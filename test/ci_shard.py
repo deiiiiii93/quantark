@@ -14,7 +14,9 @@ into shards that run as parallel jobs. Three options, all no-ops by default:
 ``--max-recorded-duration=SECONDS``
     Deselect tests whose recorded duration is at least ``SECONDS``. The
     compatibility jobs (the non-primary Python versions) use it to skip the
-    heavy numerics tests, which run once on the primary version instead.
+    heavy numerics tests, which run once on the primary version instead. The
+    light tests of a heavy module stay, so a module fixture they share with a
+    deselected heavy test is still built (a few study modules pay ~1 min).
 
 ``--store-durations=PATH``
     Record every test's setup + call + teardown time to ``PATH`` as JSON, in
@@ -84,7 +86,7 @@ def _units(items, durations, default, cap):
     """Split items into packing units: a module, or contiguous runs of one."""
     by_module = defaultdict(list)
     for item in items:  # dict preserves collection order of first appearance
-        by_module[item.nodeid.split("::", 1)[0]].append(item)
+        by_module[_module(item)].append(item)
     units = []
     for module_items in by_module.values():
         run, run_time = [], 0.0
@@ -98,6 +100,10 @@ def _units(items, durations, default, cap):
         if run:
             units.append((run_time, run))
     return units
+
+
+def _module(item):
+    return item.nodeid.split("::", 1)[0]
 
 
 def select_shard(items, k, n, durations, default):

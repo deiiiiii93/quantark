@@ -92,3 +92,4 @@ def test_merge_unions_shards_and_keeps_an_exact_default(tmp_path):
     durations, default = load_durations(str(out))
     assert durations == {"x::1": 2.0, "y::1": 5.0}  # the first file wins an overlap
     assert default == pytest.approx(0.02)  # mean of 0.01, 0.03, 0.02
+

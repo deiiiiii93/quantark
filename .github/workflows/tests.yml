@@ -13,15 +13,19 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Layout (one run must fit GitHub's 20 concurrent jobs and finish in < 30 min):
-#   test    Python 3.12, the whole suite in 12 duration-balanced shards
+#   test    Python 3.12, the whole suite in 11 duration-balanced shards
 #           (pushes: everything; pull requests: -m "not slow").
-#   compat  Python 3.10 / 3.11 / 3.13, 2 shards each: -m "not slow" minus the heavy
-#           numerics tests (recorded >= 1 s). Those exercise the same code on every
-#           version and run once, on 3.12. The ~30k quick tests still run everywhere.
-# Shards come from test/ci_shard.py and the durations in test/ci_durations.json.
-# Every job uses two workers, not `-n auto` (4 on this runner): the numerics tests
-# hold multi-GB grids, and four of them at once exceeded the 16 GB runner, which was
-# shut down mid-suite. -rfE names every failure in the final summary.
+#   compat  Python 3.10 (3 shards; its numpy/scipy run ~2x slower) and 3.11 / 3.13
+#           (2 shards each): -m "not slow" minus the ~1.1k heavy numerics tests
+#           (recorded >= 2 s on the runner). Those exercise the same code on every
+#           version and run once, on 3.12; the ~30k quick tests run everywhere.
+# 11 + 7 + accel = 19 long jobs; package-smoke frees its slot within a minute.
+# Shards come from test/ci_shard.py and the runner timings in test/ci_durations.json;
+# every shard uploads its own timings (durations-* artifacts) to refresh that file.
+# The 3.12 shards use two workers, not `-n auto` (4 on this runner): the numerics
+# tests hold multi-GB grids, and four of them at once exceeded the 16 GB runner,
+# which was shut down mid-suite. compat skips those tests, so it uses all four.
+# -rfE names every failure in the final summary.
 
 jobs:
   test:
@@ -32,8 +36,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-    name: test (3.12, ${{ matrix.shard }}/12)
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    name: test (3.12, ${{ matrix.shard }}/11)
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
@@ -43,7 +47,7 @@ jobs:
         run: pip install -e ".[dev]"
       - name: Run tests
         run: |
-          ARGS="-n 2 -rfE --shard=${{ matrix.shard }}/12 --durations=15 --store-durations=durations.json"
+          ARGS="-n 2 -rfE --shard=${{ matrix.shard }}/11 --durations=15 --store-durations=durations.json"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             python -m pytest $ARGS -m "not slow"
           else
@@ -66,9 +70,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.13"]
-        shard: [1, 2]
-    name: compat (${{ matrix.python-version }}, ${{ matrix.shard }}/2)
+        include:
+          - {python-version: "3.10", shard: 1, shards: 3}
+          - {python-version: "3.10", shard: 2, shards: 3}
+          - {python-version: "3.10", shard: 3, shards: 3}
+          - {python-version: "3.11", shard: 1, shards: 2}
+          - {python-version: "3.11", shard: 2, shards: 2}
+          - {python-version: "3.13", shard: 1, shards: 2}
+          - {python-version: "3.13", shard: 2, shards: 2}
+    name: compat (${{ matrix.python-version }}, ${{ matrix.shard }}/${{ matrix.shards }})
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
@@ -78,8 +88,8 @@ jobs:
         run: pip install -e ".[dev]"
       - name: Run tests
         run: |
-          python -m pytest -n 2 -rfE -m "not slow" --max-recorded-duration=1 \
-            --shard=${{ matrix.shard }}/2 --durations=15 --store-durations=durations.json
+          python -m pytest -n 4 -rfE -m "not slow" --max-recorded-duration=2 \
+            --shard=${{ matrix.shard }}/${{ matrix.shards }} --durations=15 --store-durations=durations.json
       - name: Upload durations
         if: always()
         uses: actions/upload-artifact@v7

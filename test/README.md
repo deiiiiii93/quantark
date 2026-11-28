@@ -50,14 +50,16 @@ by `conftest.py`; layout in `.github/workflows/tests.yml`). To reproduce one job
 locally:
 
 ```bash
-python -m pytest -n 2 --shard=3/12                                   # test (3.12, 3/12), push
-python -m pytest -n 2 -m "not slow" --max-recorded-duration=1 --shard=1/2  # compat
+python -m pytest -n 2 --shard=3/11                                         # test (3.12, 3/11), push
+python -m pytest -n 4 -m "not slow" --max-recorded-duration=2 --shard=1/2  # compat
 ```
 
-Shards are packed from `test/ci_durations.json`; tests missing from it count as
-its small `default`. After adding heavy tests, refresh the file so the shards
-stay balanced and the compat jobs keep skipping them:
+Shards are packed from `test/ci_durations.json`, GitHub-runner seconds merged
+from a push run's durations artifacts; tests missing from it count as its small
+`default`. After adding heavy tests, refresh it so the shards stay balanced and
+the compat jobs keep skipping them:
 
 ```bash
-python -m pytest -n 6 --store-durations=test/ci_durations.json
+gh run download <run-id> -p 'durations-test-*' -D /tmp/durations
+python test/ci_shard.py merge test/ci_durations.json /tmp/durations/*/*.json
 ```
