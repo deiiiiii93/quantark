@@ -70,6 +70,14 @@ def pytest_runtest_logreport(report):
         _allocator_relief()
 
 
+# Duration-balanced CI sharding (--shard, --max-recorded-duration,
+# --store-durations); see test/ci_shard.py and .github/workflows/tests.yml.
+from ci_shard import (  # noqa: E402,F401
+    pytest_addoption,
+    pytest_collection_modifyitems,
+    pytest_configure,
+)
+
 from quantark.asset.equity.engine.pde import SnowballPDESolver
 from quantark.asset.equity.engine.pde.ko_reset_snowball_pde_solver import (
     KOResetSnowballPDESolver,

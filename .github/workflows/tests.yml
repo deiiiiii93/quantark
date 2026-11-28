@@ -2,18 +2,64 @@ name: tests
 
 on:
   push:
-    branches: [main]
+    # ci/** branches run the push suite too, to measure CI changes before landing.
+    branches: [main, "ci/**"]
   pull_request:
+
+# A newer push to the same PR makes the older run moot. Pushes get one group per
+# commit, so every main commit is tested and none waits behind another.
+concurrency:
+  group: tests-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Layout (one run must fit GitHub's 20 concurrent jobs and finish in < 30 min):
+#   test    Python 3.12, the whole suite in 12 duration-balanced shards
+#           (pushes: everything; pull requests: -m "not slow").
+#   compat  Python 3.10 / 3.11 / 3.13, 2 shards each: -m "not slow" minus the heavy
+#           numerics tests (recorded >= 1 s). Those exercise the same code on every
+#           version and run once, on 3.12. The ~30k quick tests still run everywhere.
+# Shards come from test/ci_shard.py and the durations in test/ci_durations.json.
+# Every job uses two workers, not `-n auto` (4 on this runner): the numerics tests
+# hold multi-GB grids, and four of them at once exceeded the 16 GB runner, which was
+# shut down mid-suite. -rfE names every failure in the final summary.
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       QUANTARK_REQUIRE_MESH_KERNEL: python
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    name: test (3.12, ${{ matrix.shard }}/12)
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Run tests
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python -m pytest -n 2 -rfE -m "not slow" --shard=${{ matrix.shard }}/12 --durations=15
+          else
+            python -m pytest -n 2 -rfE --shard=${{ matrix.shard }}/12 --durations=15
+          fi
+
+  compat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      QUANTARK_REQUIRE_MESH_KERNEL: python
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.13"]
+        shard: [1, 2]
+    name: compat (${{ matrix.python-version }}, ${{ matrix.shard }}/2)
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
@@ -23,14 +69,8 @@ jobs:
         run: pip install -e ".[dev]"
       - name: Run tests
         run: |
-          # Two workers, not `-n auto` (4 on this runner): the numerics tests hold
-          # multi-GB grids, and four of them at once exceeded the 16 GB runner, which
-          # was shut down mid-suite. -rfE names every failure in the final summary.
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            python -m pytest -n 2 -rfE -m "not slow"
-          else
-            python -m pytest -n 2 -rfE
-          fi
+          python -m pytest -n 2 -rfE -m "not slow" --max-recorded-duration=1 \
+            --shard=${{ matrix.shard }}/2 --durations=15
 
   accel:
     runs-on: ubuntu-latest

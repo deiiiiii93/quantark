@@ -42,3 +42,22 @@ differ in the last digits across architectures, and keep same-machine invariants
 ```bash
 python -m pytest test/test_asset/equity/engine_pde
 ```
+
+## CI shards
+
+CI splits the suite into duration-balanced shards (`test/ci_shard.py`, wired in
+by `conftest.py`; layout in `.github/workflows/tests.yml`). To reproduce one job
+locally:
+
+```bash
+python -m pytest -n 2 --shard=3/12                                   # test (3.12, 3/12), push
+python -m pytest -n 2 -m "not slow" --max-recorded-duration=1 --shard=1/2  # compat
+```
+
+Shards are packed from `test/ci_durations.json`; tests missing from it count as
+its small `default`. After adding heavy tests, refresh the file so the shards
+stay balanced and the compat jobs keep skipping them:
+
+```bash
+python -m pytest -n 6 --store-durations=test/ci_durations.json
+```
