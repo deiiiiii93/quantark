@@ -80,3 +80,15 @@ def test_shipped_durations_file_loads(tmp_path):
     path = tmp_path / "d.json"
     path.write_text(json.dumps({"default": 0.5, "durations": {"a::b": 2.0}}))
     assert load_durations(str(path)) == ({"a::b": 2.0}, 0.5)
+
+
+def test_merge_unions_shards_and_keeps_an_exact_default(tmp_path):
+    from ci_shard import _write, merge
+
+    a, b, out = tmp_path / "a.json", tmp_path / "b.json", tmp_path / "out.json"
+    _write(str(a), {"x::1": 2.0, "x::2": 0.01, "x::3": 0.03}, small_count=0, small_total=0.0)
+    _write(str(b), {"y::1": 5.0, "y::2": 0.02, "x::1": 9.0}, small_count=0, small_total=0.0)
+    assert merge(str(out), [str(a), str(b)]) == 2
+    durations, default = load_durations(str(out))
+    assert durations == {"x::1": 2.0, "y::1": 5.0}  # the first file wins an overlap
+    assert default == pytest.approx(0.02)  # mean of 0.01, 0.03, 0.02

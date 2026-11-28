@@ -18,14 +18,20 @@ into shards that run as parallel jobs. Three options, all no-ops by default:
 
 ``--store-durations=PATH``
     Record every test's setup + call + teardown time to ``PATH`` as JSON, in
-    the format read back from ``test/ci_durations.json``. Refresh the shipped
-    file after large test changes with a full run, e.g.::
+    the format read back from ``test/ci_durations.json``. Every CI test job
+    stores one and uploads it as a ``durations-*`` artifact.
 
-        python -m pytest -n 6 --store-durations=test/ci_durations.json
+``test/ci_durations.json`` holds GitHub-runner seconds, merged from the
+artifacts of a push run's 3.12 shards, which between them run every test
+once. Refresh it after large test changes::
 
-Durations are reference-machine seconds (the machine that wrote the file), so
-``--max-recorded-duration`` thresholds are in those units too. Tests absent
-from the file count as the file's ``default`` duration, which keeps new tests
+    gh run download <run-id> -p 'durations-test-*' -D /tmp/durations
+    python test/ci_shard.py merge test/ci_durations.json /tmp/durations/*/*.json
+
+Use runner timings, not a laptop's: CI runs the pure-Python mesh kernel and
+pays more per test, so local timings misjudge both the balance and the
+``--max-recorded-duration`` threshold, which is in the file's units. Tests
+absent from the file count as its ``default`` duration, which keeps new tests
 in every job's selection until the file is refreshed.
 """
 
@@ -154,11 +160,45 @@ class _DurationRecorder:
         self.seconds[report.nodeid] += report.duration
 
     def pytest_sessionfinish(self):
-        if not self.seconds:
-            return
-        kept = {k: round(v, 3) for k, v in sorted(self.seconds.items()) if v >= STORE_MIN_SECONDS}
-        small = [v for v in self.seconds.values() if v < STORE_MIN_SECONDS]
-        default = round(sum(small) / len(small), 4) if small else STORE_MIN_SECONDS
-        with open(self.path, "w", encoding="utf-8") as fh:
-            json.dump({"default": default, "durations": kept}, fh, indent=0, sort_keys=True)
-            fh.write("\n")
+        if self.seconds:
+            _write(self.path, dict(self.seconds), small_count=0, small_total=0.0)
+
+
+def _write(path, seconds, small_count, small_total):
+    """Write ``seconds`` in the durations format, folding small entries into ``default``.
+
+    ``small_count`` / ``small_total`` carry small entries already folded away
+    (by an earlier write), so merged files keep an exact mean.
+    """
+    kept = {k: round(v, 3) for k, v in sorted(seconds.items()) if v >= STORE_MIN_SECONDS}
+    small = [v for v in seconds.values() if v < STORE_MIN_SECONDS]
+    small_count += len(small)
+    small_total += sum(small)
+    default = round(small_total / small_count, 4) if small_count else STORE_MIN_SECONDS
+    data = {"default": default, "durations": kept,
+            "small_count": small_count, "small_total": round(small_total, 3)}
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=0, sort_keys=True)
+        fh.write("\n")
+
+
+def merge(out_path, in_paths):
+    """Merge stored durations files (disjoint shards; on overlap the first wins)."""
+    seconds, small_count, small_total = {}, 0, 0.0
+    for path in in_paths:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        for nodeid, t in data["durations"].items():
+            seconds.setdefault(nodeid, t)
+        small_count += data.get("small_count", 0)
+        small_total += data.get("small_total", 0.0)
+    _write(out_path, seconds, small_count, small_total)
+    return len(seconds)
+
+
+if __name__ == "__main__":
+    import sys
+
+    if len(sys.argv) < 4 or sys.argv[1] != "merge":
+        sys.exit("usage: python test/ci_shard.py merge OUT.json IN.json [IN.json ...]")
+    print(f"{merge(sys.argv[2], sys.argv[3:])} timed tests -> {sys.argv[2]}")

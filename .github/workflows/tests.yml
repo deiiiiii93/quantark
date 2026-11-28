@@ -43,11 +43,20 @@ jobs:
         run: pip install -e ".[dev]"
       - name: Run tests
         run: |
+          ARGS="-n 2 -rfE --shard=${{ matrix.shard }}/12 --durations=15 --store-durations=durations.json"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            python -m pytest -n 2 -rfE -m "not slow" --shard=${{ matrix.shard }}/12 --durations=15
+            python -m pytest $ARGS -m "not slow"
           else
-            python -m pytest -n 2 -rfE --shard=${{ matrix.shard }}/12 --durations=15
+            python -m pytest $ARGS
           fi
+      - name: Upload durations
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: durations-test-${{ matrix.shard }}
+          path: durations.json
+          if-no-files-found: ignore
+          retention-days: 30
 
   compat:
     runs-on: ubuntu-latest
@@ -70,7 +79,15 @@ jobs:
       - name: Run tests
         run: |
           python -m pytest -n 2 -rfE -m "not slow" --max-recorded-duration=1 \
-            --shard=${{ matrix.shard }}/2 --durations=15
+            --shard=${{ matrix.shard }}/2 --durations=15 --store-durations=durations.json
+      - name: Upload durations
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: durations-compat-${{ matrix.python-version }}-${{ matrix.shard }}
+          path: durations.json
+          if-no-files-found: ignore
+          retention-days: 30
 
   accel:
     runs-on: ubuntu-latest
