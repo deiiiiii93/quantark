@@ -50,8 +50,8 @@ by `conftest.py`; layout in `.github/workflows/tests.yml`). To reproduce one job
 locally:
 
 ```bash
-python -m pytest -n 2 --shard=3/11                                         # test (3.12, 3/11), push
-python -m pytest -n 4 -m "not slow" --max-recorded-duration=2 --shard=1/2  # compat
+python -m pytest -n 2 --shard=3/12                                         # test (3.12, 3/12), push
+python -m pytest -n 4 -m "not slow" --max-recorded-duration=1 --shard=1/2  # compat
 ```
 
 Shards are packed from `test/ci_durations.json`, GitHub-runner seconds merged

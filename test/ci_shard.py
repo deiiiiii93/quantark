@@ -42,6 +42,7 @@ from __future__ import annotations
 import heapq
 import json
 import os
+import time
 from collections import defaultdict
 
 import pytest
@@ -156,16 +157,29 @@ def pytest_collection_modifyitems(config, items):
 
 
 class _DurationRecorder:
-    """Sum setup + call + teardown per test and write them at session end."""
+    """Sum setup + call + teardown per test and write them out.
+
+    The file is also rewritten every ``FLUSH_SECONDS`` while tests run, so a
+    job killed at its time limit still leaves the timings of what finished.
+    """
+
+    FLUSH_SECONDS = 60.0
 
     def __init__(self, path):
         self.path = path
         self.seconds = defaultdict(float)
+        self.last_flush = time.monotonic()
 
     def pytest_runtest_logreport(self, report):
         self.seconds[report.nodeid] += report.duration
+        if report.when == "teardown" and time.monotonic() - self.last_flush > self.FLUSH_SECONDS:
+            self.flush()
 
     def pytest_sessionfinish(self):
+        self.flush()
+
+    def flush(self):
+        self.last_flush = time.monotonic()
         if self.seconds:
             _write(self.path, dict(self.seconds), small_count=0, small_total=0.0)
 
