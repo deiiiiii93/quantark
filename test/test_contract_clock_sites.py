@@ -279,6 +279,8 @@ SITES = [
     (QUAD + "ko_reset.py", "KOResetSnowballQuadEngine._compute_event_stats", V1_ABS),
     (QUAD + "ko_reset.py", "KOResetSnowballQuadEngine._price_once", V1_ABS),
     (QUAD + "phoenix.py", "PhoenixQuadEngine._price_once", V1_ABS),
+    (QUAD + "phoenix.py", "PhoenixQuadEngine._price_once.observe", V1_ABS),
+    (QUAD + "phoenix.py", "PhoenixQuadEngine._price_once.observe_node", V1_ABS),
     (QUAD + "statistics.py", "knock_in_table", ("<= Tolerance.PRECISION",)),
     # ---- T6: PDE (0b03738b, f0bc062c) -------------------------------------------------------------------------------
     (PDE + "grid/request.py", "_dedup_sorted_interior", ("is_close(t, tau)", "is_close(out[-1], t)")),

@@ -562,20 +562,7 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
 
         def terminal_surfaces(spot_values):
             """``(v_in, v_out)`` at maturity, settlement discount (and folded cash) included."""
-            v_in_cash = np.array(
-                [
-                    product.get_maturity_payoff_v1(spot_value, pricing_env=pricing_env)
-                    for spot_value in spot_values
-                ],
-                dtype=float,
-            )
-            v_out_cash = np.array(
-                [
-                    product.get_maturity_payoff_v0(spot_value, pricing_env=pricing_env)
-                    for spot_value in spot_values
-                ],
-                dtype=float,
-            )
+            v_in_cash, v_out_cash = self._terminal_cash_surfaces(product, pricing_env, spot_values)
             if fold is not None:
                 terminal = payment_timings.terminal
                 v_in_cash = v_in_cash + fold.bind_terminal(
@@ -1084,14 +1071,9 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
         return route
 
     def _terminal_cash_surfaces(self, product, pricing_env, spot_grid):
-        """``(knocked-in, not knocked-in)`` maturity redemptions on the lattice, as ``price`` seeds them."""
-        v_in_cash = np.array(
-            [product.get_maturity_payoff_v1(s, pricing_env=pricing_env) for s in spot_grid], dtype=float
-        )
-        v_out_cash = np.array(
-            [product.get_maturity_payoff_v0(s, pricing_env=pricing_env) for s in spot_grid], dtype=float
-        )
-        return v_in_cash, v_out_cash
+        """``(knocked-in, not knocked-in)`` maturity redemptions on any points: the seed of ``price`` and of the
+        statistics."""
+        return self._maturity_payoff_arrays(product, pricing_env, spot_grid)
 
     def _compute_event_stats(
         self,

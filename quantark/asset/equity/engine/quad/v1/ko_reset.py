@@ -288,13 +288,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         pre_maturity = float(product.get_pre_maturity_time(pricing_env))
 
         def terminal_in(spot_values):
-            v_in_cash = np.array(
-                [
-                    product.get_maturity_payoff_v1(spot_value, pricing_env=pricing_env)
-                    for spot_value in spot_values
-                ],
-                dtype=float,
-            )
+            v_in_cash = self._maturity_payoff_v1_cash(product, pricing_env, spot_values)
             if fold is not None:
                 v_in_cash = v_in_cash + fold.bind_terminal(
                     "ki", terminal.determination_time, terminal.payment_time
@@ -313,14 +307,9 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         first_schedule = first_schedule_settlement(product, pricing_env, terminal)
 
         def terminal_out(spot_values):
-            v_out_terminal = np.array(
-                [
-                    product.get_maturity_payoff_v0(spot_value, pricing_env=pricing_env)
-                    for spot_value in spot_values
-                ],
-                dtype=float,
-            ) * (first_schedule.delay_df if first_schedule.settlement_date_governs
-                 else payment_timings.terminal.delay_df)
+            v_out_terminal = self._maturity_payoff_v0_cash(product, pricing_env, spot_values) * (
+                first_schedule.delay_df if first_schedule.settlement_date_governs
+                else payment_timings.terminal.delay_df)
             if fold is not None:
                 # Folded cash of the alive branch is paid with the note (the fold structure's slot),
                 # discounted from there to the pre-maturity by its own exact ratio; the product's own
@@ -922,12 +911,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         all_ko_records = [*pre_ko_records, *post_ko_records]
         timings = resolve_structured_payment_timings(product, pricing_env, all_ko_records)
         terminal = timings.terminal
-        v_in_cash = np.array(
-            [product.get_maturity_payoff_v1(s, pricing_env=pricing_env) for s in spot_grid], dtype=float
-        )
-        v_out_cash = np.array(
-            [product.get_maturity_payoff_v0(s, pricing_env=pricing_env) for s in spot_grid], dtype=float
-        )
+        v_in_cash, v_out_cash = self._maturity_payoff_arrays(product, pricing_env, spot_grid)
         terminal_in_cash = v_in_cash * terminal.delay_df
         # the maturity at schedule 1's end, as ``price`` seeds it (spec D33: an explicit settlement date governs)
         first_schedule = first_schedule_settlement(product, pricing_env, terminal)
@@ -1162,9 +1146,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         spots_y = spot * np.exp(y)
         terminal_out = terminal_in = None
         if seeded:
-            out_cash = np.array(
-                [product.get_maturity_payoff_v0(s, pricing_env=pricing_env) for s in spots_y], dtype=float
-            ) * (first_schedule.delay_df if first_schedule.settlement_date_governs else delay_df)
+            out_cash = self._maturity_payoff_v0_cash(product, pricing_env, spots_y) * (first_schedule.delay_df if first_schedule.settlement_date_governs else delay_df)
             out_y = np.zeros((n_rows, y.size), dtype=float)
             out_y[m_unit] = 1.0
             out_y[m_cash] = out_cash
@@ -1172,9 +1154,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         else:
             out_y = fs.lift(v_out)
         if maturity_first:
-            in_cash = np.array(
-                [product.get_maturity_payoff_v1(s, pricing_env=pricing_env) for s in spots_y], dtype=float
-            ) * delay_df
+            in_cash = self._maturity_payoff_v1_cash(product, pricing_env, spots_y) * delay_df
             in_y = np.zeros((n_rows, y.size), dtype=float)
             in_y[kis_unit] = 1.0
             in_y[kis_cash] = in_cash

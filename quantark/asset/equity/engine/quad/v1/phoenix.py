@@ -447,16 +447,9 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                 "Limit is 50 to prevent performance degradation. Use MC engine instead."
             )
 
-        # Initialize value function vectors.
-        # v_in_list[k] = Value(S, t, memory=k)
-        # At maturity, we initialize for the maximum possible accumulated coupons.
-        # Max accumulation at maturity is N (if we missed all N-1 previous and miss the last one?
-        # Actually, at maturity, we just pay what is due.
-        # Let's track surfaces based on "number of missed coupons entering the next period".
-        # At T (step N), we construct N+1 surfaces for having missed 0, 1, ..., N coupons.
+        # The value surfaces: v_in_list[k] = Value(S, t, memory=k), k = the coupons missed entering the next
+        # period. At maturity (step N) there are N+1 surfaces, for having missed 0, 1, ..., N coupons.
         num_obs = len(ko_records)
-        v_in_list = []
-        v_out_list = []
 
         # Termination-value surfaces for coupon_pay_type=EXPIRY. W is the value
         # of one unit paid when the note ENDS -- at the knock-out settlement if
@@ -506,24 +499,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
         # evaluation per state; neither array is written below).
         def terminal_lists(spot_values):
             """The per-memory-state surfaces at maturity on any points."""
-            base_in_cash = np.array(
-                [
-                    product.get_maturity_payoff_v1(spot_value, pricing_env=pricing_env)
-                    for spot_value in spot_values
-                ],
-                dtype=float,
-            )
-            base_out_cash = np.array(
-                [
-                    product.get_maturity_payoff_v0(
-                        spot_value,
-                        accumulated_coupons=0.0,
-                        pricing_env=pricing_env,
-                    )
-                    for spot_value in spot_values
-                ],
-                dtype=float,
-            )
+            base_in_cash, base_out_cash = self._terminal_cash_surfaces(product, pricing_env, spot_values)
             ins, outs = [], []
             for k in range(num_obs + 1):
                 v_in_cash, v_out_cash = base_in_cash, base_out_cash
@@ -782,9 +758,10 @@ class PhoenixQuadEngine(SnowballQuadEngine):
         first_pre = None
         first_levels = []
 
-        for step_index in range(len(times), 0, -1):
-            obs_time = times[step_index - 1]
-
+        def observe_node(step_index, obs_time, state):
+            """The march's ``observe`` hook: the recordings taken at the node, then the observation."""
+            nonlocal first_pre, first_levels
+            v_in_list, v_out_list, w_in, w_out = state
             # EX-coupon recording: capture the per-memory continuation surfaces BEFORE
             # this observation's coupon/KO jump, indexed by post-resolution memory k
             # (= the value a path carries INTO the next period). A KO'd path is handled
@@ -821,42 +798,27 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                     first_levels += [level for level in (ko_records[j].barrier, coupon_barriers[j])
                                      if level is not None]
                 first_levels += list(first_ki_narrower)     # every effective knock-in level of the instant
-            v_in_list, v_out_list, w_in, w_out = observe(
-                obs_time, grid, spot_grid, smoothing_width, v_in_list, v_out_list, w_in, w_out
-            )
+            return observe(obs_time, grid, spot_grid, smoothing_width, v_in_list, v_out_list, w_in, w_out)
 
-            # Diffusion Step
-            step = self._step_kernel(march, step_index)
+        # the knock-in bridge under continuous monitoring (``log_ki_barrier`` is set exactly then)
+        bridge = (log_ki_barrier, product.is_reverse) if ki_continuous else None
 
-            # Diffuse all surfaces
+        def diffuse(step_index, obs_time, step, state):
+            """The march's ``diffuse`` hook: every memory state's pair, row by row, then the termination pair."""
+            v_in_list, v_out_list, w_in, w_out = state
             for i in range(len(v_in_list)):
-                # Retained pre-diffusion for the bridge correction below.
-                v_in_at_obs = v_in_list[i]
-                v_in_list[i] = self._diffuse_fft(
-                    v_in_list[i], math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
-                if ki_continuous:
-                    v_out_list[i] = self._diffuse_with_bridge(
-                        v_out_list[i], v_in_at_obs, math_utils, step.omega, step.prefactor, log_ki_barrier,
-                        step.alpha, step.beta, step.vol, step.dt, step.tau, product.is_reverse,
-                    )
-                else:
-                    v_out_list[i] = self._diffuse_fft(
-                        v_out_list[i], math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
-
+                v_out_list[i], v_in_list[i] = self._diffuse_two_state(
+                    v_out_list[i], v_in_list[i], step, math_utils, bridge)
             # The termination-value surfaces ride the same operator, including
             # the knock-in bridge, so the discount a rolled-up coupon earns is
             # transported exactly as the values it is applied to.
             if expiry_coupons:
-                w_in_at_obs = w_in
-                w_in = self._diffuse_fft(w_in, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
-                if ki_continuous:
-                    w_out = self._diffuse_with_bridge(
-                        w_out, w_in_at_obs, math_utils, step.omega, step.prefactor, log_ki_barrier,
-                        step.alpha, step.beta, step.vol, step.dt, step.tau, product.is_reverse,
-                    )
-                else:
-                    w_out = self._diffuse_fft(
-                        w_out, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
+                w_out, w_in = self._diffuse_two_state(w_out, w_in, step, math_utils, bridge)
+            return v_in_list, v_out_list, w_in, w_out
+
+        v_in_list, v_out_list, w_in, w_out = self._march_backward(
+            march, (v_in_list, v_out_list, w_in, w_out), observe=observe_node, diffuse=diffuse,
+        )
 
         first_values = None
         if first_exact:
@@ -864,7 +826,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                 product, math_utils, spot, *march.first_coefficients,
                 first_levels, first_pre,
                 terminal_lists, terminal_w, expiry_coupons, observe, times[0], v_in_list, v_out_list, w_in, w_out,
-                touch=(log_ki_barrier, product.is_reverse) if ki_continuous and log_ki_barrier is not None else None,
+                touch=bridge,
                 pricing_env=pricing_env,
             )
 
@@ -1291,17 +1253,9 @@ class PhoenixQuadEngine(SnowballQuadEngine):
     _statistics_family = "phoenix"
 
     def _terminal_cash_surfaces(self, product, pricing_env, spot_grid):
-        """``(knocked-in, not knocked-in)`` maturity redemptions as ``price`` seeds them (no coupon accumulated:
-        coupons are paid by the observation jumps)."""
-        v_in_cash = np.array(
-            [product.get_maturity_payoff_v1(s, pricing_env=pricing_env) for s in spot_grid], dtype=float
-        )
-        v_out_cash = np.array(
-            [product.get_maturity_payoff_v0(s, accumulated_coupons=0.0, pricing_env=pricing_env)
-             for s in spot_grid],
-            dtype=float,
-        )
-        return v_in_cash, v_out_cash
+        """``(knocked-in, not knocked-in)`` maturity redemptions, the seed of ``price`` and of the statistics (no
+        coupon accumulated: coupons are paid by the observation jumps)."""
+        return self._maturity_payoff_arrays(product, pricing_env, spot_grid, accumulated_coupons=0.0)
 
     def _event_stats_alignment_log(
         self, spot, product, ki_barrier_override=None, ko_candidates_override=None,

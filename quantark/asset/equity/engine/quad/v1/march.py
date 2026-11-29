@@ -8,6 +8,8 @@ The product rules are hooks; this module owns the walk and the two-state roll-ba
   kernel. The not-yet-knocked-in surface ``v_out`` is diffused by the same kernel, or, under continuous knock-in, by
   the Brownian-bridge step, which reads ``v_in`` at the observation slice (before ``v_in`` is rolled back).
 - ``_march_backward``: the walk ``step_index = n .. 1`` calling ``observe`` -> ``after_event`` -> ``diffuse``.
+- ``_maturity_payoff_arrays`` (and its one-sided parts): the terminal seed's redemption cash on any points, one scalar
+  product call per node (products price one spot; they are not vectorised here).
 
 ``V1MarchMixin`` is a base of ``SnowballQuadEngine``. Diffusions go through ``self._diffuse_fft`` and
 ``self._diffuse_with_bridge``, so a test that patches them on the engine class or instance still reaches every march.
@@ -17,9 +19,36 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional, Tuple
 
+import numpy as np
+
 
 class V1MarchMixin:
     """The backward march of the QUAD V1 autocallable engines (a base of ``SnowballQuadEngine``)."""
+
+    @staticmethod
+    def _maturity_payoff_v1_cash(product, pricing_env, spot_values) -> np.ndarray:
+        """The knocked-in maturity redemption ``product.get_maturity_payoff_v1`` at each of ``spot_values``."""
+        return np.array(
+            [product.get_maturity_payoff_v1(spot_value, pricing_env=pricing_env) for spot_value in spot_values],
+            dtype=float,
+        )
+
+    @staticmethod
+    def _maturity_payoff_v0_cash(product, pricing_env, spot_values, **v0_kwargs) -> np.ndarray:
+        """The not-knocked-in maturity redemption ``product.get_maturity_payoff_v0`` at each of ``spot_values``
+        (``v0_kwargs``: the product's extra keywords, e.g. Phoenix's ``accumulated_coupons=0.0``)."""
+        return np.array(
+            [product.get_maturity_payoff_v0(spot_value, **v0_kwargs, pricing_env=pricing_env)
+             for spot_value in spot_values],
+            dtype=float,
+        )
+
+    def _maturity_payoff_arrays(self, product, pricing_env, spot_values, **v0_kwargs):
+        """``(v1_cash, v0_cash)``: the knocked-in then the not-knocked-in maturity redemption at each of
+        ``spot_values`` -- every node's ``v1`` call, then every node's ``v0`` call (the seeds' historical order)."""
+        v1_cash = self._maturity_payoff_v1_cash(product, pricing_env, spot_values)
+        v0_cash = self._maturity_payoff_v0_cash(product, pricing_env, spot_values, **v0_kwargs)
+        return v1_cash, v0_cash
 
     def _diffuse_two_state(self, v_out, v_in, step, math_utils, bridge: Optional[Tuple[float, bool]] = None, *,
                            diffuse_out: bool = True):
