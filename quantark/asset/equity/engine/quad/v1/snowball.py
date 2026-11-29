@@ -31,6 +31,7 @@ from quantark.asset.equity.engine.quad.v1.first_step import (
 )
 from quantark.asset.equity.engine.quad.v1.kernels import V1KernelMixin
 from quantark.asset.equity.engine.quad.v1.local_step import UnderResolvedStepError
+from quantark.asset.equity.engine.quad.v1.march import V1MarchMixin
 from quantark.asset.equity.engine.quad.v1.quad_math import QuadratureMath
 from quantark.asset.equity.engine.quad.v1.setup import (
     V1SetupMixin,
@@ -100,7 +101,7 @@ _BGK_MAX_EDGE_GAP_RATIO = 3.0
 _BGK_MAX_VOL_DISPERSION = 0.25
 
 
-class SnowballQuadEngine(V1SetupMixin, V1KernelMixin, BaseEngine):
+class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
     """
     Quadrature pricing engine for Snowball (autocallable) options.
 
@@ -593,23 +594,15 @@ class SnowballQuadEngine(V1SetupMixin, V1KernelMixin, BaseEngine):
         # lattice cannot price it within the accuracy target; ``first_event`` evaluates the first event on any grid.
         first_exact = self._first_step_exact(float(march.tau[1]), math_utils.h)
         first_event = None
+        first_levels = first_pre = None
 
         log_ki_barrier = None
         if product.has_ki_barrier and ki_continuous:
             log_ki_barrier = safe_log(ki_barrier_continuous / spot)
+        bridge = (log_ki_barrier, product.is_reverse) if ki_continuous else None
 
-        transition_readout = self.params.readout == "transition"
-        if transition_readout and ki_continuous:
-            # The bridged transition is not a plain convolution, so it has no
-            # pointwise form here yet. Refuse rather than quietly reading the
-            # continuous-KI price off a different rule than the one asked for.
-            raise NotImplementedError(
-                "readout='transition' does not support continuous knock-in "
-                "monitoring: the Brownian-bridge transition has no pointwise "
-                "evaluation in this engine. Use readout='legacy_linear'."
-            )
+        transition_readout = self._transition_readout(ki_continuous)
         final_transition: Optional[tuple] = None
-
 
         smoothing_width = self._resolve_event_smoothing_width(math_utils, product)
 
@@ -619,8 +612,11 @@ class SnowballQuadEngine(V1SetupMixin, V1KernelMixin, BaseEngine):
                 return record.payoff * discount
             return (record.payoff + fold_ko[id(record)]) * discount
 
-        for step_index in range(len(times), 0, -1):
-            obs_time = times[step_index - 1]
+        def observe(step_index, obs_time, state):
+            """The observation at ``obs_time`` on ``(v_out, v_in)``; the exact first step's inputs at step 1."""
+            nonlocal first_event, first_levels, first_pre
+            v_out, v_in = state
+            ko_is_reachable = False
             ko_record = self._match_record(obs_time, ko_records)
             ko_weight = None
             ko_group = None
@@ -696,9 +692,10 @@ class SnowballQuadEngine(V1SetupMixin, V1KernelMixin, BaseEngine):
             if record_grids:
                 self._backward_grids[float(obs_time)] = (
                     spot_grid.copy(), v_in.copy(), v_out.copy())
+            return v_out, v_in
 
-            step = self._step_kernel(march, step_index)
-
+        def keep_final_transition(step_index, obs_time, step, state):
+            nonlocal final_transition
             if step_index == 1 and transition_readout and not first_exact:
                 # The last transition carries the surfaces to the valuation
                 # date; retain its INPUT so the readout can evaluate it at the
@@ -707,20 +704,11 @@ class SnowballQuadEngine(V1SetupMixin, V1KernelMixin, BaseEngine):
                 # not exact -- s/h >= _FIRST_STEP_S_F = 13 -- where the lattice mass factor is exactly 1.0 at every
                 # phase, so the lattice prefactor is the readout's too. A test that lowers _FIRST_STEP_S_F below
                 # ~1.38 cells would read a phase-mismatched factor here.)
+                v_out, v_in = state
                 final_transition = (v_in, v_out, step.prefactor, step.alpha, step.beta, step.tau)
 
-            # The bridge correction below samples BOTH surfaces at this step's
-            # slice, so retain the knocked-in surface before it is rolled back.
-            v_in_at_obs = v_in
-            v_in = self._diffuse_fft(v_in, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
-            if ki_continuous:
-                v_out = self._diffuse_with_bridge(
-                    v_out, v_in_at_obs, math_utils, step.omega, step.prefactor, log_ki_barrier,
-                    step.alpha, step.beta, step.vol, step.dt, step.tau, product.is_reverse,
-                )
-            else:
-                v_out = self._diffuse_fft(
-                    v_out, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
+        v_out, v_in = self._march_backward(
+            march, (v_out, v_in), observe=observe, after_event=keep_final_transition, bridge=bridge)
 
         first_value = None
         if first_event is not None:
@@ -729,7 +717,7 @@ class SnowballQuadEngine(V1SetupMixin, V1KernelMixin, BaseEngine):
             v_out, v_in, first_out, first_in = self._first_step_two_state(
                 math_utils, spot, *march.first_coefficients, first_levels,
                 first_pre, terminal_surfaces, first_event, v_out, v_in,
-                touch=(log_ki_barrier, product.is_reverse) if ki_continuous else None, terminal_product=product,
+                touch=bridge, terminal_product=product,
                 pricing_env=pricing_env,
             )
             first_value = first_in if knocked_in_at_valuation else first_out
@@ -757,6 +745,20 @@ class SnowballQuadEngine(V1SetupMixin, V1KernelMixin, BaseEngine):
                 )
             )
         return math_utils.interpolate(value_surface, x=0.0)
+
+    def _transition_readout(self, ki_continuous) -> bool:
+        """Whether the march reads the value off its last transition evaluated at the spot (``readout='transition'``).
+
+        The bridged transition is not a plain convolution, so it has no pointwise form here yet: continuous knock-in
+        monitoring is refused rather than quietly read off a different rule than the one asked for."""
+        transition_readout = self.params.readout == "transition"
+        if transition_readout and ki_continuous:
+            raise NotImplementedError(
+                "readout='transition' does not support continuous knock-in "
+                "monitoring: the Brownian-bridge transition has no pointwise "
+                "evaluation in this engine. Use readout='legacy_linear'."
+            )
+        return transition_readout
 
     def _price_with_convergence(
         self,
@@ -1238,26 +1240,23 @@ class SnowballQuadEngine(V1SetupMixin, V1KernelMixin, BaseEngine):
 
         # The readout mode governs the event decomposition too, so its parts
         # keep reconciling with the price under either rule.
-        transition_readout = self.params.readout == "transition"
-        if transition_readout and ki_continuous:
-            raise NotImplementedError(
-                "readout='transition' does not support continuous knock-in "
-                "monitoring: the Brownian-bridge transition has no pointwise "
-                "evaluation in this engine. Use readout='legacy_linear'."
-            )
+        transition_readout = self._transition_readout(ki_continuous)
         final_transition: Optional[dict] = None
         log = MarchLog(engine=self, math_utils=math_utils, readout_in=bool(knocked_in_at_valuation),
                        terminal_out={"maturity_unit": np.ones(grid.size), "maturity_cash": terminal_out_cash},
                        terminal_in={"ki_settlement_unit": np.ones(grid.size), "ki_settlement_cash": terminal_in_cash},
                        extension=self._statistics_march_extension() if route == "forward" else None)
         log_ki_barrier = (safe_log(ki_barrier_continuous / spot) if ki_continuous else None)
+        bridge = (log_ki_barrier, product.is_reverse) if ki_continuous else None
 
         reachable_by_record = {id(record): bool(active) for record, active in zip(ko_records, reachable_ko)}
         index_of_record = {id(record): idx for idx, record in enumerate(ko_records)}
+        node = None     # the event ``observe`` resolved at the current node, which ``log_step`` logs
 
-        for step_index in range(len(times), 0, -1):
-            obs_time = times[step_index - 1]
-
+        def observe(step_index, obs_time, state):
+            """The observation at ``obs_time`` on the stacked ``(v_out, v_in)``; the exact first step at step 1."""
+            nonlocal first, node
+            v_out, v_in = state
             ko_w = None
             ko_index = None
             ko_record = None
@@ -1311,7 +1310,7 @@ class SnowballQuadEngine(V1SetupMixin, V1KernelMixin, BaseEngine):
                         ki_record.barrier if ki_record is not None else None,
                         ki_barrier_continuous if ki_continuous else None,
                     ) if level is not None] + group_levels + extra_levels + list(ki_narrower),
-                    touch=(log_ki_barrier, product.is_reverse) if ki_continuous else None, band=False,
+                    touch=bridge, band=False,
                     terminal=product if len(times) == 1 else None, pricing_env=pricing_env,
                 )
                 y = fs.y
@@ -1382,11 +1381,16 @@ class SnowballQuadEngine(V1SetupMixin, V1KernelMixin, BaseEngine):
                 coupon_index=ko_index, n_ko=ko_rows,
                 coupon_record=ko_record, observation_index=ko_index, ko_group=ko_group,
             )
+            node = (ko_record, ko_is_reachable, ko_index, ko_w, ki_record, ki_narrower, discount_delay, group,
+                    step_extension)
+            return v_out, v_in
 
-            step = self._step_kernel(march, step_index)
-
-            # The adjoint log: this step's event map (the same call with every source zero, or one knock-out
-            # source alone) and its diffusion back to the previous step.
+        def log_step(step_index, obs_time, step, state):
+            """The adjoint log: this step's event map (the same call with every source zero, or one knock-out
+            source alone) and its diffusion back to the previous step; the transition readout's inputs at step 1."""
+            nonlocal final_transition
+            (ko_record, ko_is_reachable, ko_index, ko_w, ki_record, ki_narrower, discount_delay, group,
+             step_extension) = node
             event = None
             ki_parts = ()
             if ko_record is not None or ki_record is not None or ki_continuous:
@@ -1425,24 +1429,14 @@ class SnowballQuadEngine(V1SetupMixin, V1KernelMixin, BaseEngine):
             if step_index == 1 and transition_readout and first is None:
                 # Inputs to the transition that reaches the valuation date, so
                 # the readout can evaluate it at the spot.
+                v_out, v_in = state
                 final_transition = {
                     "kernel": (step.prefactor, step.alpha, step.beta, step.tau),
                     "in": v_in,
                     "out": v_out,
                 }
 
-            # The bridge correction below samples BOTH surfaces at this step's
-            # slice, so retain the knocked-in surface before it is rolled back.
-            v_in_at_obs = v_in
-            v_in = self._diffuse_fft(v_in, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
-            if ki_continuous:
-                v_out = self._diffuse_with_bridge(
-                    v_out, v_in_at_obs, math_utils, step.omega, step.prefactor, log_ki_barrier,
-                    step.alpha, step.beta, step.vol, step.dt, step.tau, product.is_reverse,
-                )
-            else:
-                v_out = self._diffuse_fft(
-                    v_out, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
+        v_out, v_in = self._march_backward(march, (v_out, v_in), observe=observe, after_event=log_step, bridge=bridge)
 
         initial_surface = v_in if knocked_in_at_valuation else v_out
         if first is not None:

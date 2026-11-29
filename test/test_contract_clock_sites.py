@@ -271,6 +271,10 @@ SITES = [
     (QUAD + "snowball.py", "SnowballQuadEngine._match_record", V1_ABS),
     (QUAD + "snowball.py", "SnowballQuadEngine._price_once", V1_ABS),
     (QUAD + "snowball.py", "SnowballQuadEngine._compute_event_stats", V1_ABS),
+    # the backward walk shared by the V1 marches, and the Snowball hooks that match records to its nodes (0.17.0 T4)
+    (QUAD + "march.py", "V1MarchMixin._march_backward", V1_ABS),
+    (QUAD + "snowball.py", "SnowballQuadEngine._price_once.observe", V1_ABS),
+    (QUAD + "snowball.py", "SnowballQuadEngine._compute_event_stats.observe", V1_ABS),
     (QUAD + "snowball.py", "SnowballQuadEngine._fold_in_life", V1_ABS),
     (QUAD + "ko_reset.py", "KOResetSnowballQuadEngine._compute_event_stats", V1_ABS),
     (QUAD + "ko_reset.py", "KOResetSnowballQuadEngine._price_once", V1_ABS),
