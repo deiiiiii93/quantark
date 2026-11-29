@@ -7,6 +7,17 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Heston / SLV grids with near-zero vol-of-vol no longer stall on Python 3.10.** The ADI
+  variance-grid sizing and the SLV Fokker-Planck extents read CIR quantiles from
+  `scipy.stats.ncx2.ppf`. With vol-of-vol near zero (the Heston -> GBM limit; df = 4κθ/σ² ≈ 3e17 at
+  σ = 1e-9), scipy 1.15 (the last release for Python 3.10) ran that call to its iteration cap,
+  about 190 s each and six per grid, while scipy >= 1.16 returned NaN. From df = 1e7 (vol-of-vol
+  below ~3e-5) `z_extents` now takes the quantile from its Cornish-Fisher expansion, within 4e-12
+  relative of scipy 1.17's ppf. Below that it calls scipy as before. Prices are bit for bit
+  unchanged; calibrated vol-of-vol never reaches the switch.
+
 ## [0.16.0] - 2026-11-28
 
 Follow-up release built from the 0.11.0–0.15.0 open items.
