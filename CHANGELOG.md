@@ -7,6 +7,10 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-11-29
+
+Patch release: one fix, no price changes.
+
 ### Fixed
 
 - **Heston / SLV grids with near-zero vol-of-vol no longer stall on Python 3.10.** The ADI
