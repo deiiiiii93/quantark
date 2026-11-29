@@ -7,7 +7,58 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
-## [0.18.0] - 2026-11-29
+## [0.18.0] - 2026-11-30
+
+Closes the three QUAD V1 inconsistencies 0.17.0 preserved on purpose (its "R6" open item) and removes the 0.16 module
+paths. Every Snowball and Phoenix number on the default `KnockInMonitoringMode.EXACT_DISCRETE` path, and every
+flat-vol KO-reset number, is bitwise identical to 0.17.1 (equivalence harness: 26,324 numbers, 51 configurations).
+
+### QUAD V1
+
+#### Fixed
+
+- **Phoenix price honours `KnockInMonitoringMode.BGK_APPROXIMATION`.** `PhoenixQuadEngine.price` ignored the opt-in
+  mode, while `calculate_event_stats` applied it, so BGK statistics did not reconcile with the price (2.4e-3 on a
+  100 notional, 1Y daily knock-in). The price now converts a discrete knock-in schedule to the BGK-shifted continuous
+  barrier exactly as `SnowballQuadEngine` does, with the same validity gates and the same `ValidationError` text. Price
+  and statistics read one continuous knock-in level for the lattice's barrier logs and alignment, so they build the
+  same lattice and reconcile to round-off. A discrete knock-in observed at the valuation instant is decided before the
+  conversion, so it is honoured. The default mode is unchanged.
+- **KO-reset never refuses a cash-leg drill-down for `auto_converge`.** `fold_drilldown_refusal` read
+  `params.auto_converge`, but `KOResetSnowballQuadEngine` never runs the ladder. It now reads `_auto_converges()`.
+- **KO-reset sizes its lattice on the term vol and runs the knock-out reachability filter**, as Snowball and Phoenix
+  do. It sized on the scalar vol at maturity and filtered nothing. Now the largest step vol sizes the lattice. A
+  record whose trigger lies beyond the reach envelope at its own time keeps its time node and its (zero) statistics
+  row but is not applied, and it leaves the alignment candidates of the schedule in force; the barrier logs stay
+  contractual. `_last_ignored_ko_observation_indices` indexes schedule 1 then schedule 2, in contract order.
+
+#### Changed: moved prices (sanctioned)
+
+Only a KO-reset under a vol term structure moves (its lattice is now sized on the largest step vol). On the harness's
+kinked term-vol KO-reset (ABSOLUTE, monthly discrete knock-in, 1001 nodes):
+
+| quantity | 0.17.1 | 0.18.0 | QUAD V2 |
+|---|---|---|---|
+| pv | 94.8442227 | 94.8453722 (+1.149e-3) | 94.8457053 |
+| delta | 0.9089003 | 0.9087517 (−1.486e-4) | |
+| vega | −0.5399958 | −0.5403923 (−3.965e-4) | |
+
+The default-grid error against V2 falls from −1.48e-3 to −3.33e-4. It is not monotone in the node count: at 4001
+nodes it is −9.16e-4 (0.17.1: −3.07e-4), from the lattice's alignment phase. At 16001 nodes it is −4.40e-5.
+
+#### Open items
+
+- **Near-barrier delta lobe and early daily-KO probability (not fixed in this release).** An exact correction was
+  measured. It is a singularity subtraction of the jump, slope and curvature of every discrete event at its barrier,
+  with exact killed-Gaussian pairs in the continuous-KI step and an analytic point-delta readout of the exact first
+  step. It closes both: near-KI point and desk delta within 0.04 hands (a hand = per-unit delta × 2500: 50 mn
+  notional, spot 100, 200-unit contracts) of a bump-free Gaussian reference on Snowball,
+  Phoenix and KO-reset, inception and aged (today up to 61.6 hands point, 6.4 desk); the 1y daily-KO second-observation
+  probability within 0.0047 pp of exact (today +0.1695 pp); median price error against converged references 4.7e-4 →
+  5.8e-7. It costs a modelled 1.09× median and 1.34× worst-case time against the release's no-slowdown budget, so it
+  waits for a budget decision.
+- `legacy_linear` readout: when the first step is a lattice step (s/h ≥ 13), V1 reads an off-node spot by linear
+  interpolation (an O(h²·V″) error). Phoenix and KO-reset have no `transition` readout.
 
 ### Removed
 
