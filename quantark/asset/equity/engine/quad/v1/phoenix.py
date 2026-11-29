@@ -25,6 +25,7 @@ from quantark.asset.equity.product.option.observation_schedule import at_valuati
 from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import CouponPayType, ObservationType
+from quantark.util.enum.engine_enums import KnockInMonitoringMode
 from quantark.util.exceptions import PricingError, ValidationError
 from quantark.util.numerical import safe_log, same_instant
 
@@ -375,9 +376,18 @@ class PhoenixQuadEngine(SnowballQuadEngine):
             }
 
         ki_continuous = self._ki_continuous(product)
+        # the contract's monitoring: the valuation-instant knock-in decision above follows it, never the BGK route
+        contract_ki_continuous = ki_continuous
         ki_records: Sequence = []
         if product.has_ki_barrier and not ki_continuous:
             ki_records = product.resolve_ki_observations(pricing_env)
+        # the continuous knock-in level the march monitors: the contract's, or the BGK-shifted level of a discrete
+        # schedule under the opt-in KnockInMonitoringMode.BGK_APPROXIMATION (as SnowballQuadEngine prices it)
+        ki_level: Optional[float] = self._continuous_ki_barrier_value(product) if ki_continuous else None
+        if ki_records and self._ki_monitoring_mode() is KnockInMonitoringMode.BGK_APPROXIMATION:
+            ki_level = self._bgk_equivalent_continuous_ki_barrier(product, ki_records, pricing_env, vol, maturity)
+            ki_continuous = True
+            ki_records = []
 
         times = self._march_times(
             pricing_env,
@@ -404,13 +414,14 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                 coupon_barriers=coupon_barriers,
                 ki_records=ki_records,
                 product=product,
+                ki_barrier_override=ki_level,
             )
             return align_log, self._barrier_logs(
                 spot,
                 [record.barrier for record in ko_records],
                 coupon_barriers,
                 [record.barrier for record in ki_records],
-                product.barrier_config.ki_barrier,
+                ki_level if ki_level is not None else product.barrier_config.ki_barrier,
             )
 
         march = self._march_setup(
@@ -425,7 +436,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
         math_utils, grid, spot_grid = march.math_utils, march.grid, march.spot_grid
         reachable_ko = march.reachable_ko
 
-        log_ki_barrier = self._log_continuous_ki_barrier(product, spot) if ki_continuous else None
+        log_ki_barrier = safe_log(ki_level / spot) if ki_continuous else None
 
         period_year_fractions = np.array(
             product.get_coupon_period_year_fractions(pricing_env)[:len(ko_records)],
@@ -720,9 +731,9 @@ class PhoenixQuadEngine(SnowballQuadEngine):
             # KI Logic (Discrete/Continuous) applied to ALL surfaces
             if ki_continuous and log_ki_barrier is not None:
                 ki_mask = (
-                    spot_grid >= product.barrier_config.ki_barrier
+                    spot_grid >= ki_level
                     if product.is_reverse
-                    else spot_grid <= product.barrier_config.ki_barrier
+                    else spot_grid <= ki_level
                 )
                 for i in range(len(v_out_list)):
                     v_out_list[i][ki_mask] = v_in_list[i][ki_mask]
@@ -790,7 +801,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                         first_ko.barrier if first_ko is not None else None,
                         coupon_barriers[first_ko_index] if first_ko is not None else None,
                         first_ki.barrier if first_ki is not None else None,
-                        product.barrier_config.ki_barrier if ki_continuous and log_ki_barrier is not None else None,
+                        ki_level if ki_continuous and log_ki_barrier is not None else None,
                     ) if level is not None
                 ]
                 for j in group_of_index.get(first_ko_index, ())[1:]:
@@ -858,7 +869,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
             # one paid (all of them when none paid) -- the surfaces' memory index
             memory_state = (len(now) if decision.coupon_index is None
                             else sum(1 for j in now if j > decision.coupon_index))
-        knocked_in_now = carried_knock_in or (decision.knocked_in and not ki_continuous)
+        knocked_in_now = carried_knock_in or (decision.knocked_in and not contract_ki_continuous)
         value_surface = (
             v_in_list[memory_state] if knocked_in_now else v_out_list[memory_state]
         )
@@ -1270,15 +1281,19 @@ class PhoenixQuadEngine(SnowballQuadEngine):
         ki_records = (product.resolve_ki_observations(pricing_env)
                       if product.has_ki_barrier and not product.barrier_config.ki_continuous
                       else [])
+        # the continuous level the march monitors (contractual or BGK-shifted): the price's own candidate
         return self._select_phoenix_alignment_log(
             spot, reachable, coupon_barriers=coupons, ki_records=ki_records, product=product,
+            ki_barrier_override=ki_barrier_override,
         )
 
     def _event_stats_barrier_logs(self, spot, product, ko_records, ki_records, continuous_barrier):
+        # one convention with the price: the continuous level the march monitors (contractual or BGK-shifted)
         return self._barrier_logs(
             spot, [r.barrier for r in ko_records],
             [self._coupon_barrier_for_obs(product, i) for i in range(len(ko_records))],
-            [r.barrier for r in ki_records], product.barrier_config.ki_barrier,
+            [r.barrier for r in ki_records],
+            continuous_barrier if continuous_barrier is not None else product.barrier_config.ki_barrier,
         )
 
     def _apply_observation(
@@ -1748,7 +1763,10 @@ class PhoenixQuadEngine(SnowballQuadEngine):
         coupon_barriers: Optional[np.ndarray],
         ki_records: Sequence,
         product: PhoenixOption,
+        ki_barrier_override: Optional[float] = None,
     ) -> Optional[float]:
+        """``ki_barrier_override``: the continuous level the march monitors (contractual or BGK-shifted) replaces the
+        product's knock-in level as the knock-in candidate."""
         ko_candidates: list[float] = []
         for rec in ko_records:
             if rec.barrier is not None and rec.barrier > 0:
@@ -1759,7 +1777,9 @@ class PhoenixQuadEngine(SnowballQuadEngine):
             coupon_candidates.extend([float(b) for b in coupon_barriers if b > 0])
 
         ki_candidates: list[float] = []
-        if product.has_ki_barrier:
+        if ki_barrier_override is not None:
+            ki_candidates.append(float(ki_barrier_override))
+        elif product.has_ki_barrier:
             ki_barrier = product.barrier_config.ki_barrier
             if isinstance(ki_barrier, list):
                 ki_candidates.extend([float(b) for b in ki_barrier if b > 0])

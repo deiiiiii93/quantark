@@ -128,8 +128,9 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
 
     def fold_drilldown_refusal(self, product, pricing_env) -> Optional[str]:
         """``auto_converge`` refines the grid per solve: a folded and a plain solve may settle on
-        different grids, so per-leg differences would mix them (ship spec D11c)."""
-        if self.params.auto_converge:
+        different grids, so per-leg differences would mix them (ship spec D11c). Read through
+        ``_auto_converges()``: an engine that never runs the ladder (KO-reset) never refuses."""
+        if self._auto_converges():
             return "auto_converge settles each solve on its own grid"
         return None
 
