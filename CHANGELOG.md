@@ -7,6 +7,94 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-11-29
+
+QUAD V1 reorganised into `engine/quad/v1/`, simplified onto one shared autocallable core, and made faster. No
+number moves beyond floating-point round-off.
+
+Notes:
+- No tree fingerprinted by the intraday certificates changes: `engine/quad/v2`, `engine/quad/continuous_ki_days.py`,
+  `asset/equity/param` and every `COMMON_TREES` path are byte-identical to 0.16.0. Banked certificate identities are
+  unchanged (`QuadParams` is unchanged).
+- Prices and greeks are bitwise identical to 0.16.0 on arm64 across the 51-configuration QUAD equivalence harness
+  (26,324 numbers: flat and term-structure markets, dated products valued intraday, knocked-in state, auto_converge,
+  BGK, nodal and alignment variants, Barrier/OneTouch/European). 7,553 event-statistics numbers move by round-off
+  (max 8.5e-14 absolute) because the stacked FFT path now multiplies in the same operand order as the 1-D path.
+
+### QUAD V1 layout
+
+#### Changed
+
+- **Every non-V2 QUAD module lives in `quantark.asset.equity.engine.quad.v1`.** New module names mirror `v2/`:
+
+  | 0.16 module (`engine.quad.…`) | 0.17 module (`engine.quad.v1.…`) |
+  |---|---|
+  | `snowball_quad_engine` | `snowball` |
+  | `phoenix_quad_engine` | `phoenix` |
+  | `ko_reset_snowball_quad_engine` | `ko_reset` |
+  | `european_quad_engine` | `european` |
+  | `discrete_quad_engine` | `discrete` |
+  | `quad_core` | `core` |
+  | `quad_math` | `quad_math` |
+  | `quad_adapters` | `adapters` |
+  | `term_inputs` | `term_inputs` |
+  | `first_step` | `first_step` |
+  | `local_step` | `local_step` |
+  | `v1_adjoint` | `adjoint` |
+  | `v1_coupons_forward` | `coupons_forward` |
+  | `v1_statistics` | `statistics` |
+
+  `continuous_ki_days` stays at `engine.quad` (V2 shares it). The package exports
+  (`from quantark.asset.equity.engine.quad import SnowballQuadEngine, …`) are unchanged.
+
+#### Deprecated
+
+- **The 0.16 module paths** (left column above) still import, emit `DeprecationWarning`, and are removed in
+  **0.18.0**. Each is an alias of the `v1` module object itself (`engine.quad._moved`), so a monkeypatch through
+  either spelling is seen through the other and module state (the adapter registry, the first-step matrix pool)
+  exists once.
+
+### QUAD V1 shared core
+
+#### Changed
+
+- **One autocallable core.** Snowball, Phoenix and KO-reset (price and event statistics) march on shared building
+  blocks: `v1/kernels.py` (step kernel, FFT diffusion and tail correction, Brownian-bridge correction, readout, local
+  step), `v1/setup.py` (event times, term coefficients, sizing, lattice, kernel guard as one `MarchGrid`) and
+  `v1/march.py` (the backward-march driver and the two-state diffuse-with-bridge step). The engine modules hold the
+  product rules; together they shrank from 6,999 to about 5,500 lines.
+- **Dead code removed**: Phoenix's discarded terminal-payoff loop and its copies of `price` and
+  `_resolve_event_smoothing_width`; the never-read `_continuous_ki_model`; unreachable `getattr` fallbacks on
+  validated `QuadParams` fields; the constant Simpson-span arguments of the private kernel methods. Private
+  `_ko_discount` now takes `(observation_time, settlement_time, df_fn)`.
+- Phoenix's own alignment rule is `_select_phoenix_alignment_log` (it shadowed the Snowball rule with another
+  signature).
+
+### QUAD V1 performance
+
+#### Changed
+
+- **Median 1.39× faster** on the QUAD harness (116 PV / bump-greek / event-statistics entries, interleaved A/B
+  against 0.16.0, 5 rounds × 5 repetitions; no entry slower than 0.997×). Per family:
+
+  | Family | pv | greeks | stats |
+  |---|---|---|---|
+  | Snowball, monthly KI | 1.38× | 1.40× | 1.51× |
+  | Snowball, daily KI | 1.19× | 1.22× | 1.46× |
+  | Snowball, continuous KI | 1.06× | 1.10× | 1.16× |
+  | Phoenix, monthly KI | 1.43× | 1.43× | 1.38× |
+  | Phoenix, daily KI | 1.78× | 1.83× | 1.55× |
+  | Phoenix, continuous KI | 1.12× | 1.14× | 1.18× |
+  | KO-reset, monthly KI | 1.13× | 1.14× | 1.45× |
+  | KO-reset, daily KI | 1.36× | 1.37× | 1.51× |
+  | KO-reset, continuous KI | 1.09× | 1.07× | 1.26× |
+  | Barrier / OneTouch | 1.00× | 1.01× | — |
+
+  Sources: exact first-step weights read as strided table windows; adjoint event maps as dense tables; per-solve
+  caches of the step kernel, its transform and the tail `erfc` vectors; both note states (and Phoenix memory states)
+  diffused as stacked rows in one FFT; event geometry and terminal redemptions computed once per solve or statistics
+  call. All caches are bounded, scoped to one engine or one solve, and reset for bump clones.
+
 ## [0.16.1] - 2026-11-29
 
 Patch release: one fix, no price changes.
