@@ -54,6 +54,15 @@ python -m pytest -n 2 --shard=3/12                                         # tes
 python -m pytest -n 4 -m "not slow" --max-recorded-duration=1 --shard=1/2  # compat
 ```
 
+The compat jobs (3.10 / 3.11 / 3.13) skip the slow and heavy tests, which on a
+push or pull request run only on 3.12. `compat-full` runs the whole suite on
+those versions every Saturday and on demand. Start it before tagging a release
+(a dispatch also runs the full 3.12 suite):
+
+```bash
+gh workflow run tests --ref main
+```
+
 Shards are packed from `test/ci_durations.json`, GitHub-runner seconds merged
 from a push run's durations artifacts; tests missing from it count as its small
 `default`. After adding heavy tests, refresh it so the shards stay balanced and
