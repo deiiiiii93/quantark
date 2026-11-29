@@ -428,7 +428,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         projected = self._projected_knock_outs()
         pre_ko_weight = None
         pre_ko_last = False
-        pre_ko_record = self._match_record(obs_time, pre_ko_records)
+        pre_ko_record = self._reachable_record(self._match_record(obs_time, pre_ko_records))
         if pre_ko_record is not None:
             ko_value = pre_value
             ko_weight = None
@@ -469,7 +469,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                     if projected else ko_weight * ko_value + (1.0 - ko_weight) * v_out
                 )
 
-        post_ko_record = self._match_record(obs_time, post_ko_records)
+        post_ko_record = self._reachable_record(self._match_record(obs_time, post_ko_records))
         if post_ko_record is not None and not disable_ko_after_ki:
             ko_value = post_value
             if projected:
@@ -576,6 +576,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             return weight * values[id(record)] + (1.0 - weight) * surface
 
         def knock_out_schedule(surface, records):
+            records = [record for record in records if self._reachable_record(record) is not None]
             if not records:
                 return surface
             if not projected:
@@ -694,12 +695,26 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                 return index
         raise PricingError("KO-reset QUAD V1: a record of the instant is not on its schedule")
 
-    def _align_to_the_level_in_force(self, spot, product, carried_knock_in: bool):
+    #: ids of this solve's knock-out records the reachability filter suppressed (set by ``_reset_march``)
+    _unreachable_ko_ids: frozenset = frozenset()
+
+    def _reachable_record(self, record):
+        """``record``, or ``None`` when the solve's reachability filter suppressed its trigger (Snowball's semantics:
+        the observation's node stays on the time grid; only the knock-out is not applied)."""
+        if record is not None and id(record) in self._unreachable_ko_ids:
+            return None
+        return record
+
+    def _align_to_the_level_in_force(self, spot, product, carried_knock_in: bool, ko_candidates_override=None):
         """The lattice is pinned to the knock-out level in force: the second schedule's once knocked in.
 
         Pinned to the first schedule's level, a knocked-in contract converged at first order in the
         spacing (5e-3 at 2001 nodes, against 1e-4 for the same claim written as a knocked-in snowball).
+        ``ko_candidates_override``: the reachable knock-out levels of the schedule in force (``_reset_march``, only
+        when the reachability filter suppressed a record of it); ``None``: the schedule's contractual levels.
         """
+        if ko_candidates_override is not None:
+            return self._select_alignment_log(spot, product, ko_candidates_override=ko_candidates_override)
         if not carried_knock_in:
             return self._select_alignment_log(spot, product)
         levels = product.post_barrier_config.ko_barrier
@@ -734,11 +749,21 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             ki_continuous=ki_continuous,
             settlement_records=settlement_records,
         )
-        return self._march_setup(
-            pricing_env, product, times, spot=spot, maturity=maturity, rate=rate, div=div, vol=vol,
-            ki_times=ki_times,
-            lattice_targets=lambda _reachable: (
-                self._align_to_the_level_in_force(spot, product, carried_knock_in),
+        records = [*pre_ko_records, *post_ko_records]
+        n_pre = len(pre_ko_records)
+
+        def lattice_targets(reachable):
+            # Snowball's reachability semantics (0.18.0, R6 closed): a knock-out record whose trigger lies beyond the
+            # Gaussian reach envelope at its own time leaves the alignment candidates of the schedule in force; the
+            # barrier logs stay contractual. Every record reachable: the alignment is the level in force, as before.
+            override = None
+            if reachable and not all(reachable):
+                in_force = (zip(post_ko_records, reachable[n_pre:]) if carried_knock_in
+                            else zip(pre_ko_records, reachable[:n_pre]))
+                override = [float(record.barrier) for record, active in in_force
+                            if active and record.barrier is not None]
+            return (
+                self._align_to_the_level_in_force(spot, product, carried_knock_in, ko_candidates_override=override),
                 self._barrier_logs(
                     spot,
                     [record.barrier for record in pre_ko_records],
@@ -746,11 +771,19 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                     [record.barrier for record in ki_records],
                     product.barrier_config.ki_barrier,
                 ),
-            ),
+            )
+
+        # sized on the term vol (the largest step vol, as Snowball and Phoenix), the reachability filter run over
+        # both schedules; ``record_ignored`` indexes ``schedule 1 + schedule 2`` in contract order
+        march = self._march_setup(
+            pricing_env, product, times, spot=spot, maturity=maturity, rate=rate, div=div, vol=vol,
+            ki_times=ki_times, lattice_targets=lattice_targets,
             level_groups=(pre_ko_records, post_ko_records, ki_records),
-            # KO-reset sizes on the scalar vol and runs no reachability filter (R6: preserved)
-            sizing_vol=vol,
+            reachability_records=records, record_ignored=True,
         )
+        self._unreachable_ko_ids = frozenset(
+            id(record) for record, active in zip(records, march.reachable_ko) if not active)
+        return march
 
     @staticmethod
     def _first_schedule_live(obs_time: float, pre_maturity: float) -> bool:

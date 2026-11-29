@@ -173,3 +173,68 @@ def test_ko_reset_fold_refusal_ignores_auto_converge():
 def test_snowball_fold_refusal_still_reads_auto_converge():
     engine = SnowballQuadEngine(QuadParams(auto_converge=True))
     assert engine.fold_drilldown_refusal(snowball(MONTHLY), env()) is not None
+
+
+# --- KO-reset sizing and reachability ----------------------------------------------------------------------------------
+
+def _term_env():
+    from quantark.param.vol.vol_surface import TermStructureVolSurface
+
+    market = env()
+    market.vol_surface = TermStructureVolSurface(times=[0.12, 0.29, 0.5, 1.0, 2.0], vols=[0.18, 0.30, 0.22, 0.20, 0.21])
+    return market
+
+
+def test_ko_reset_sizes_its_lattice_on_the_largest_step_vol(monkeypatch):
+    market, product = _term_env(), ko_reset()
+    engine = KOResetSnowballQuadEngine(QuadParams())
+    step_vols = []
+    original = engine._term_step_params
+
+    def spy(*args, **kwargs):
+        rate_vec, div_vec, vol_vec = original(*args, **kwargs)
+        step_vols.append(np.array(vol_vec))
+        return rate_vec, div_vec, vol_vec
+
+    monkeypatch.setattr(engine, "_term_step_params", spy)
+    engine.price(product, market)
+    scalar = market.get_vol(product.strike, product.get_maturity(market))
+    assert engine._last_sizing.vol == float(np.max(step_vols[-1]))   # Snowball's rule: the largest step vol
+    assert engine._last_sizing.vol > scalar                          # not the scalar vol at maturity
+
+
+def _with_early_far_record(level):
+    """Schedule 1 led by a one-day record whose level ``level`` lies beyond the reach envelope at one day."""
+    obs = (0.25, 0.5, 0.75, 1.0)
+    records = [ObservationRecord(observation_time=1.0 / 365.0, barrier=level)] + [
+        ObservationRecord(observation_time=float(t), barrier=103.0) for t in obs]
+    return ko_reset(ObservationSchedule(records=records))
+
+
+def test_ko_reset_reachability_verdicts_index_schedule_one_then_two():
+    market = env()
+    engine = KOResetSnowballQuadEngine(QuadParams())
+    engine.price(_with_early_far_record(130.0), market)
+    assert engine._last_ignored_ko_observation_indices == (0,)
+    engine.price(ko_reset(), market)
+    assert engine._last_ignored_ko_observation_indices == ()
+
+
+def test_ko_reset_unreachable_record_has_no_trigger_but_keeps_its_row():
+    market = env()
+    engine = KOResetSnowballQuadEngine(QuadParams())
+    stats = engine.calculate_event_stats(_with_early_far_record(130.0), market)
+    assert len(stats.observations.probability) == 4 + 1 + 8   # the suppressed record keeps its (zero) row
+    assert stats.observations.probability[0] == 0.0
+    assert abs(stats.reconciliation_error) <= IDENTITY_TOL * abs(stats.pv)
+
+
+def test_ko_reset_two_unreachable_levels_price_identically():
+    """Both suppressed: the same lattice, the same events, so the same number (the filter removes the trigger)."""
+    market = env()
+    engine = KOResetSnowballQuadEngine(QuadParams())
+    near = engine.price(_with_early_far_record(130.0), market)
+    grid_near = np.array(engine._last_spot_greeks_grid[0])
+    far = engine.price(_with_early_far_record(1e300), market)
+    assert np.array_equal(np.array(engine._last_spot_greeks_grid[0]), grid_near)
+    assert near == far
