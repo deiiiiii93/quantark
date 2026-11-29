@@ -93,3 +93,56 @@ def _pieces_of(q):
         a_all.append(a)
         b_all.append(b)
     return np.concatenate(a_all), np.concatenate(b_all)
+
+
+# --- L6a: the adjoint's banded event maps ------------------------------------------------------------------------
+
+
+def _reference_apply(banded, responses, v):
+    """The T6 ``_BandedEvent._apply``: per colour, ``out[valid] += r[c][valid] * v[j[valid]]``."""
+    from quantark.asset.equity.engine.quad.v1 import adjoint
+    out = np.zeros(banded.n)
+    index = np.arange(banded.n)
+    for c in range(adjoint._COLOURS):
+        j = index + ((c - index + adjoint._HALF_BAND) % adjoint._COLOURS) - adjoint._HALF_BAND
+        valid = (j >= 0) & (j < banded.n)
+        out[valid] += responses[c][valid] * v[j[valid]]
+    return out
+
+
+def _reference_transpose(banded, state, target, dual):
+    """The T6 ``_BandedEvent.transpose``: per colour, ``np.bincount`` of the products onto their input nodes."""
+    from quantark.asset.equity.engine.quad.v1 import adjoint
+    responses = banded.blocks[(state, target)]
+    out = np.zeros(banded.n)
+    index = np.arange(banded.n)
+    for c in range(adjoint._COLOURS):
+        j = index + ((c - index + adjoint._HALF_BAND) % adjoint._COLOURS) - adjoint._HALF_BAND
+        valid = (j >= 0) & (j < banded.n)
+        out += np.bincount(j[valid], weights=responses[c][valid] * dual[valid], minlength=banded.n)
+    return out
+
+
+@pytest.mark.parametrize("n", [7, 9, 10, 101, 1001, 1165])
+def test_banded_event_apply_and_transpose_equal_the_colour_loops_bitwise(n):
+    from quantark.asset.equity.engine.quad.v1 import adjoint
+    rng = np.random.default_rng(n)
+    blocks = {}
+    for key in ("oo", "oi", "io", "ii"):
+        m = np.zeros((n, n))
+        for d in range(-adjoint._HALF_BAND, adjoint._HALF_BAND + 1):
+            m += np.diag(rng.standard_normal(n - abs(d)) * (rng.random() < 0.8), d)
+        blocks[key] = m
+
+    def event(v_out, v_in, key):
+        return v_out @ blocks["oo"].T + v_in @ blocks["io"].T, v_out @ blocks["oi"].T + v_in @ blocks["ii"].T
+
+    banded = adjoint._BandedEvent(event, n, 0.5)
+    for _ in range(4):
+        dual = rng.standard_normal(n)
+        for state in ("out", "in"):
+            for target in ("out", "in"):
+                responses = banded.blocks[(state, target)]
+                assert np.array_equal(banded.transpose(state, target, dual),
+                                      _reference_transpose(banded, state, target, dual))
+                assert np.array_equal(banded._apply(responses, dual), _reference_apply(banded, responses, dual))
