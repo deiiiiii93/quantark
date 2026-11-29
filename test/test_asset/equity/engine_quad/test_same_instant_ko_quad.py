@@ -675,7 +675,7 @@ def test_phoenix_valuation_instant_coupons_are_attributed_per_record(route, spot
 
 # === KO-reset (T3bc (c), D14: schedule-1 KO, discrete KI and schedule-2 KO records of one instant, contract order) ===
 
-from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import KOResetSnowballQuadEngine  # noqa: E402
+from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine  # noqa: E402
 from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption  # noqa: E402
 from quantark.asset.equity.product.option.snowball_config import (  # noqa: E402
     AccrualConfig,

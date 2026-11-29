@@ -39,7 +39,7 @@ from typing import Callable, Optional, Tuple
 
 import numpy as np
 
-from .v1_adjoint import AdjointUnavailable, probe_event, transpose_pair
+from .adjoint import AdjointUnavailable, probe_event, transpose_pair
 
 __all__ = ["CouponGroupStep", "CouponStep", "ForwardCouponRows", "NodalGroupStep"]
 

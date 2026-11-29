@@ -738,7 +738,7 @@ def build_engine_from_config(engine_config: dict[str, Any]) -> Any:
             params=PDEParams(grid=GridConfig(points=params["grid_points"]))
         )
     if engine_type == "quad":
-        from asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+        from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
         from asset.equity.param import QuadParams
 
         return SnowballQuadEngine(
@@ -1774,7 +1774,7 @@ def calculate_quad_demo_data(
     grid_points: int,
     parallel_workers: int | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    from asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+    from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
     from asset.equity.param import QuadParams
 
     quad_params = QuadParams(grid_points=grid_points)

@@ -33,7 +33,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 
 from quantark.asset.equity.engine.pde_engine import PDEEngine
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import PDEParams, QuadParams
 from quantark.asset.equity.product.option.snowball_helpers import create_standard_snowball
 from quantark.param import (

@@ -21,10 +21,10 @@ from quantark.asset.equity.engine.settlement_support import (
     first_schedule_terminal_timing,
     resolve_terminal_timing,
 )
-from quantark.asset.equity.engine.quad.quad_adapters import (
+from quantark.asset.equity.engine.quad.v1.adapters import (
     resolve_structured_payment_timings,
 )
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.priceenv.term_sampling import make_df_fn
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
@@ -910,8 +910,8 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
     ) -> Optional[EventStatistics]:
         from quantark.asset.equity.engine.pde.core.statistics import event_statistics as es
         from quantark.asset.equity.engine.pde.core.statistics.adjoint import AdjointUnavailable
-        from quantark.asset.equity.engine.quad import v1_statistics
-        from quantark.asset.equity.engine.quad.v1_adjoint import EventStep, FirstStepLog, MarchLog
+        from quantark.asset.equity.engine.quad.v1 import statistics as v1_statistics
+        from quantark.asset.equity.engine.quad.v1.adjoint import EventStep, FirstStepLog, MarchLog
 
         route = self._resolve_v1_route(_route)
         self._validate_product(product)
@@ -1465,7 +1465,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         whole price, nothing is left to mature. No knock-in path statistics but a carried knock-in (the knock-out
         wins a tie with a knock-in observed now)."""
         from quantark.asset.equity.engine.pde.core.statistics import event_statistics as es
-        from quantark.asset.equity.engine.quad import v1_statistics
+        from quantark.asset.equity.engine.quad.v1 import statistics as v1_statistics
 
         records = pre_ko_records if decision.ko_regime == "pre" else post_ko_records
         decided = self._match_record(decision.ko_record.observation_time, records)
@@ -1499,7 +1499,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         """The first schedule ended at the valuation instant without a knock-in: the maturity is decided on the
         known spot (``price``'s rule), certain; the whole price is its cash."""
         from quantark.asset.equity.engine.pde.core.statistics import event_statistics as es
-        from quantark.asset.equity.engine.quad import v1_statistics
+        from quantark.asset.equity.engine.quad.v1 import statistics as v1_statistics
         timing = first_schedule_terminal_timing(product, pricing_env, determination_time=pre_maturity)
         all_records = [*pre_ko_records, *post_ko_records]
         terminal = resolve_terminal_timing(product, pricing_env)

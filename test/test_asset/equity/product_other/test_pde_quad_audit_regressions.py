@@ -416,7 +416,7 @@ class TestEventStatsThetaConsistency:
 
 class TestQuadGridResolutionSafeguard:
     def test_ko_reset_daily_ki_price_is_resolved_at_default_settings(self):
-        from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import (
+        from quantark.asset.equity.engine.quad.v1.ko_reset import (
             KOResetSnowballQuadEngine,
         )
         from quantark.asset.equity.product.option import create_ko_reset_snowball
@@ -441,7 +441,7 @@ class TestQuadGridResolutionSafeguard:
         assert price == pytest.approx(83.11, rel=0.02)
 
     def test_phoenix_grid_safeguard_raises_when_cap_exceeded(self):
-        from quantark.asset.equity.engine.quad.phoenix_quad_engine import (
+        from quantark.asset.equity.engine.quad.v1.phoenix import (
             PhoenixQuadEngine,
         )
         from quantark.util.exceptions import NumericalError
@@ -686,7 +686,7 @@ class TestSubclassQuadEnginesShareTheBridgeFix:
 
     def test_phoenix_continuous_ki_price_matches_mc_just_above_the_barrier(self):
         from quantark.asset.equity.engine.mc.phoenix_mc_engine import PhoenixMCEngine
-        from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
+        from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
         from quantark.asset.equity.product.option.phoenix_helpers import (
             create_standard_phoenix,
         )
@@ -716,7 +716,7 @@ class TestSubclassQuadEnginesShareTheBridgeFix:
 
     def test_ko_reset_continuous_ki_price_matches_mc(self):
         from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
-        from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import (
+        from quantark.asset.equity.engine.quad.v1.ko_reset import (
             KOResetSnowballQuadEngine,
         )
         from quantark.asset.equity.product.option import create_ko_reset_snowball
@@ -799,7 +799,7 @@ class TestKOResetNotYetKnockedInMaturity:
         )
 
     def test_quad_price_ignores_an_unreachable_post_ki_horizon(self):
-        from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import (
+        from quantark.asset.equity.engine.quad.v1.ko_reset import (
             KOResetSnowballQuadEngine,
         )
 

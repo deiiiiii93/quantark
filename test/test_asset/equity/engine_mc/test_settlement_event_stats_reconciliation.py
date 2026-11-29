@@ -14,13 +14,13 @@ from quantark.asset.equity.engine.pde.phoenix_pde_solver import (
 from quantark.asset.equity.engine.pde.snowball_pde_solver import (
     SnowballPDESolver,
 )
-from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import (
+from quantark.asset.equity.engine.quad.v1.ko_reset import (
     KOResetSnowballQuadEngine,
 )
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import (
+from quantark.asset.equity.engine.quad.v1.phoenix import (
     PhoenixQuadEngine,
 )
-from quantark.asset.equity.engine.quad.snowball_quad_engine import (
+from quantark.asset.equity.engine.quad.v1.snowball import (
     SnowballQuadEngine,
 )
 from quantark.asset.equity.param import MCParams, QuadParams

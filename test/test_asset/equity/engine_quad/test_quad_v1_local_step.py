@@ -20,7 +20,7 @@ import pytest
 from golden_compare import PINNED_MOVE_REL_TOL
 
 from quantark.asset.equity.engine.quad import SnowballQuadEngine, UnderResolvedStepError
-from quantark.asset.equity.engine.quad.local_step import (
+from quantark.asset.equity.engine.quad.v1.local_step import (
     local_bridge_hit,
     local_step_apply,
     local_step_transpose,

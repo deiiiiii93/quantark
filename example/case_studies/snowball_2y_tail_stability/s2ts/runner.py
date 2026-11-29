@@ -73,7 +73,7 @@ def v2_engine():
 
 def v1_engine():
     if "v1" not in _ENGINES:
-        from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+        from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
         from quantark.asset.equity.param import QuadParams
 
         _ENGINES["v1"] = SnowballQuadEngine(params=QuadParams(readout="transition"))

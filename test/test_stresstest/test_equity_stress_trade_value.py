@@ -8,7 +8,7 @@ import pickle
 from datetime import datetime
 
 from quantark.asset.equity.engine import BlackScholesEngine
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.engine.quad.v2 import SnowballQuadEngineV2
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.param.quad_v2_params import QuadV2Params

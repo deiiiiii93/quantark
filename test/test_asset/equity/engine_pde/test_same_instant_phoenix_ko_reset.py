@@ -52,7 +52,7 @@ from quantark.asset.equity.engine.pde.core.statistics import adjoint
 from quantark.asset.equity.engine.pde.ko_reset_snowball_pde_solver import KOResetSnowballPDESolver
 from quantark.asset.equity.engine.pde.phoenix_vol_pde_solvers import HestonPhoenixPDESolver, LocalVolPhoenixPDESolver
 from quantark.asset.equity.engine.quad import PhoenixQuadEngine
-from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import KOResetSnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
 from quantark.asset.equity.engine.settlement_support import resolve_terminal_timing
 from quantark.asset.equity.param import MCParams, PDEParams, QuadParams
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord

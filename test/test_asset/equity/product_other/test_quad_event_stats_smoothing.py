@@ -6,7 +6,7 @@ import pytest
 from scipy.stats import norm
 
 from quantark.asset.equity.engine.mc.phoenix_mc_engine import PhoenixMCEngine
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
 from quantark.asset.equity.param import MCParams, QuadParams
 from quantark.asset.equity.product.option.phoenix_helpers import create_standard_phoenix
 from quantark.param import (

@@ -137,7 +137,7 @@ class TestSacvaSurfaces:
     def test_phoenix_settlement_beyond_zero_is_delayed_and_refused(self):
         from dataclasses import replace
 
-        from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
+        from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
         from quantark.asset.equity.param import QuadParams
         from quantark.asset.equity.product.option.observation_schedule import ObservationSchedule
         from quantark.asset.equity.product.option.phoenix_helpers import create_standard_phoenix
@@ -252,7 +252,7 @@ class TestSettlementSupport:
 # 2. AC9: the site list
 # ======================================================================================================================
 
-QUAD = "quantark/asset/equity/engine/quad/"
+QUAD = "quantark/asset/equity/engine/quad/v1/"
 PDE = "quantark/asset/equity/engine/pde/"
 MC = "quantark/asset/equity/engine/mc/"
 V1_ABS = ("abs_tol=Tolerance.PRECISION",)          # QUAD V1 / PDE: the retired 1e-6 (~31 s) absolute width
@@ -262,16 +262,16 @@ VOL_TAU = ("is_close(float(tau), float(T))",)      # the vol-model solvers' rela
 #: dotted (``adi_forward_pass.column_of``), a method is ``Class.method``.
 SITES = [
     # ---- T5: QUAD V1 (5583399e) -------------------------------------------------------------------------------------
-    (QUAD + "snowball_quad_engine.py", "SnowballQuadEngine._merge_times", V1_ABS),
-    (QUAD + "snowball_quad_engine.py", "SnowballQuadEngine._insert_settlement_times", ("Tolerance.PRECISION",)),
-    (QUAD + "snowball_quad_engine.py", "SnowballQuadEngine._match_record", V1_ABS),
-    (QUAD + "snowball_quad_engine.py", "SnowballQuadEngine._compute_event_stats", V1_ABS),
-    (QUAD + "snowball_quad_engine.py", "SnowballQuadEngine._fold_in_life", V1_ABS),
-    (QUAD + "snowball_quad_engine.py", "SnowballQuadEngine._reachable_ko_observations", ("atol=Tolerance.PRECISION",)),
-    (QUAD + "ko_reset_snowball_quad_engine.py", "KOResetSnowballQuadEngine._compute_event_stats", V1_ABS),
-    (QUAD + "ko_reset_snowball_quad_engine.py", "KOResetSnowballQuadEngine._price_once", V1_ABS),
-    (QUAD + "phoenix_quad_engine.py", "PhoenixQuadEngine._price_once", V1_ABS),
-    (QUAD + "v1_statistics.py", "knock_in_table", ("<= Tolerance.PRECISION",)),
+    (QUAD + "snowball.py", "SnowballQuadEngine._merge_times", V1_ABS),
+    (QUAD + "snowball.py", "SnowballQuadEngine._insert_settlement_times", ("Tolerance.PRECISION",)),
+    (QUAD + "snowball.py", "SnowballQuadEngine._match_record", V1_ABS),
+    (QUAD + "snowball.py", "SnowballQuadEngine._compute_event_stats", V1_ABS),
+    (QUAD + "snowball.py", "SnowballQuadEngine._fold_in_life", V1_ABS),
+    (QUAD + "snowball.py", "SnowballQuadEngine._reachable_ko_observations", ("atol=Tolerance.PRECISION",)),
+    (QUAD + "ko_reset.py", "KOResetSnowballQuadEngine._compute_event_stats", V1_ABS),
+    (QUAD + "ko_reset.py", "KOResetSnowballQuadEngine._price_once", V1_ABS),
+    (QUAD + "phoenix.py", "PhoenixQuadEngine._price_once", V1_ABS),
+    (QUAD + "statistics.py", "knock_in_table", ("<= Tolerance.PRECISION",)),
     # ---- T6: PDE (0b03738b, f0bc062c) -------------------------------------------------------------------------------
     (PDE + "grid/request.py", "_dedup_sorted_interior", ("is_close(t, tau)", "is_close(out[-1], t)")),
     (PDE + "grid/request.py", "GridRequest.__post_init__", ("is_close(t, e)",)),
@@ -360,7 +360,7 @@ SITES = [
      ("np.isclose(rec.settlement_time, rec.observation_time)",)),
     ("quantark/cashleg/event_distribution.py", "EventDistribution._survival_axis", ("tol=Tolerance.PROBABILITY",)),
     ("quantark/cashleg/event_distribution.py", "EventDistribution.survival_at", ("tol=Tolerance.PROBABILITY",)),
-    ("quantark/asset/equity/engine/quad/ko_reset_snowball_quad_engine.py", "KOResetSnowballQuadEngine._reset_rows",
+    ("quantark/asset/equity/engine/quad/v1/ko_reset.py", "KOResetSnowballQuadEngine._reset_rows",
      ("is_close(float(last_pre.observation_time), pre_maturity)",)),
     ("quantark/cashleg/folding.py", "_ko_reset_structure", ("- Tolerance.PROBABILITY",)),
     ("quantark/sacva/exposure/value_surface.py", "GridValueSurface.__init__", ("<= 1e-9",)),

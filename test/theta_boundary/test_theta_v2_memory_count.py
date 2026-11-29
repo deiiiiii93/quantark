@@ -20,7 +20,7 @@ from datetime import datetime
 import pytest
 
 from quantark.asset.equity.engine.quad import PhoenixQuadEngineV2
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
 from quantark.asset.equity.lifecycle import AutocallableLifecycleState
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.option import PhoenixOption

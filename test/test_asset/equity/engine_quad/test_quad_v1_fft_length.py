@@ -11,8 +11,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from quantark.asset.equity.engine.quad.quad_math import QuadratureMath, _even_5_smooth_at_least
-from quantark.asset.equity.engine.quad.v1_adjoint import transition_readout_weights
+from quantark.asset.equity.engine.quad.v1.quad_math import QuadratureMath, _even_5_smooth_at_least
+from quantark.asset.equity.engine.quad.v1.adjoint import transition_readout_weights
 
 # lattices whose legacy factor-2 length 4N - 2 held a prime factor >= 400 (Bluestein) in the synthetic book, plus
 # two whose legacy length was already smooth and a small odd one

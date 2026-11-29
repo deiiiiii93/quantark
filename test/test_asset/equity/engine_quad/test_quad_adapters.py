@@ -4,7 +4,7 @@ Unit tests for quad input adapter resolution.
 
 import pytest
 
-from quantark.asset.equity.engine.quad.quad_adapters import (
+from quantark.asset.equity.engine.quad.v1.adapters import (
     BarrierQuadInputAdapter,
     OneTouchQuadInputAdapter,
     resolve_quad_adapter,

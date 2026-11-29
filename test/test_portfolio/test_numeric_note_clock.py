@@ -12,7 +12,7 @@ from datetime import timedelta
 
 import pytest
 
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import QuadParams
 from quantark.backtest import BacktestEngine
 from quantark.cashleg import DeterministicLeg, EventType, LegDirection

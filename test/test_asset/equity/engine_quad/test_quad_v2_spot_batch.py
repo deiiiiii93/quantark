@@ -242,7 +242,7 @@ def _smile_surface():
 
 def test_unsupported_engines_do_not_offer_the_session():
     from quantark.asset.equity.engine.pde import SnowballPDESolver
-    from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+    from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 
     for engine_type in (SnowballPDESolver, SnowballQuadEngine):
         assert getattr(engine_type, "supports_spot_batch", False) is False

@@ -1,7 +1,7 @@
 # KO-Reset Snowball Quadrature Engine
 
 This document describes the KO-reset snowball quadrature engine implemented in:
-`asset/equity/engine/quad/ko_reset_snowball_quad_engine.py`.
+`asset/equity/engine/quad/v1/ko_reset.py`.
 
 ## Overview
 - Extends the Snowball quadrature recursion with two schedules:

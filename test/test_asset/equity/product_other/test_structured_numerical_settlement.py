@@ -15,16 +15,16 @@ from quantark.asset.equity.engine.pde import (
     PhoenixPDESolver,
     SnowballPDESolver,
 )
-from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import (
+from quantark.asset.equity.engine.quad.v1.ko_reset import (
     KOResetSnowballQuadEngine,
 )
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import (
+from quantark.asset.equity.engine.quad.v1.phoenix import (
     PhoenixQuadEngine,
 )
-from quantark.asset.equity.engine.quad.quad_adapters import (
+from quantark.asset.equity.engine.quad.v1.adapters import (
     resolve_structured_payment_timings,
 )
-from quantark.asset.equity.engine.quad.snowball_quad_engine import (
+from quantark.asset.equity.engine.quad.v1.snowball import (
     SnowballQuadEngine,
 )
 from quantark.asset.equity.param import MCParams, PDEParams, QuadParams

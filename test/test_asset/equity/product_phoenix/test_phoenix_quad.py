@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[4]))
 
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.option.phoenix_config import CouponBarrierConfig
 from quantark.asset.equity.product.option.phoenix_option import PhoenixOption

@@ -23,7 +23,7 @@ from quantark.asset.equity.engine.settlement_support import (
     resolve_terminal_timing,
 )
 from quantark.asset.equity.settlement import ResolvedPaymentTiming
-from quantark.asset.equity.engine.quad.quad_core import QuadCoreInputs
+from quantark.asset.equity.engine.quad.v1.core import QuadCoreInputs
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
 from quantark.asset.equity.product.option import (
     BarrierOption,
@@ -53,7 +53,7 @@ from quantark.util.numerical import (
 )
 
 if TYPE_CHECKING:
-    from quantark.asset.equity.engine.quad.discrete_quad_engine import DiscreteQuadEngine
+    from quantark.asset.equity.engine.quad.v1.discrete import DiscreteQuadEngine
 
 
 @dataclass(frozen=True)

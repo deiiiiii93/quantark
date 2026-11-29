@@ -15,10 +15,10 @@ from quantark.asset.equity.engine.barrier_schedule_rules import (
 )
 from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.engine.capabilities import SettlementSupport
-from quantark.asset.equity.engine.quad.european_quad_engine import EuropeanQuadEngine
-from quantark.asset.equity.engine.quad.quad_adapters import QuadInputAdapter, resolve_quad_adapter
-from quantark.asset.equity.engine.quad.term_inputs import build_quad_term_params
-from quantark.asset.equity.engine.quad.quad_core import QuadratureCore
+from quantark.asset.equity.engine.quad.v1.european import EuropeanQuadEngine
+from quantark.asset.equity.engine.quad.v1.adapters import QuadInputAdapter, resolve_quad_adapter
+from quantark.asset.equity.engine.quad.v1.term_inputs import build_quad_term_params
+from quantark.asset.equity.engine.quad.v1.core import QuadratureCore
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
 from quantark.asset.equity.product.option import (

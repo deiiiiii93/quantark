@@ -8,8 +8,8 @@ from datetime import datetime
 import numpy as np
 import pytest
 
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.cashleg import EventType
 from quantark.util.calendar import CalendarType, create_calendar
 

@@ -27,7 +27,7 @@ from quantark.asset.equity.engine.pde.grid.config import GridConfig
 from quantark.asset.equity.engine.pde.ko_reset_snowball_pde_solver import KOResetSnowballPDESolver
 from quantark.asset.equity.engine.pde.phoenix_pde_solver import PhoenixPDESolver
 from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.param.engine_params import QuadParams
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig

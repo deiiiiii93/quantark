@@ -22,7 +22,7 @@ from typing import Any
 
 from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
 from quantark.asset.equity.engine.pde import GridConfig, SnowballPDESolver
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import MCParams, PDEParams, QuadParams
 from example.case_studies.snowball_rfq_ko_rate.snowball_rfq_ko_rate_demo_workflow import (
     BASE_KI_BARRIER,

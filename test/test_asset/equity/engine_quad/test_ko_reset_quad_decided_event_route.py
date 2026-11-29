@@ -11,7 +11,7 @@ from datetime import datetime
 import numpy as np
 import pytest
 
-from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import KOResetSnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
 from quantark.asset.equity.engine.quad.v2 import KOResetSnowballQuadEngineV2
 from quantark.cashleg import EventType, LegDirection
 from quantark.cashleg.fixed_payoff_leg import FixedPayoffLeg, PaymentTrigger

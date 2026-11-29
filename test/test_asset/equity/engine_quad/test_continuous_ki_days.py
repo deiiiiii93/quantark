@@ -15,7 +15,7 @@ import pytest
 from scipy.special import ndtr
 
 from quantark.asset.equity.engine.quad import continuous_ki_days as days_mod
-from quantark.asset.equity.engine.quad import v1_statistics
+from quantark.asset.equity.engine.quad.v1 import statistics as v1_statistics
 from quantark.asset.equity.engine.quad.v2 import statistics as v2_statistics
 
 

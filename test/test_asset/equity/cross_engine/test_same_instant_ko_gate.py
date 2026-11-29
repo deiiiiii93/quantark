@@ -79,7 +79,7 @@ from quantark.asset.equity.engine.pde.ko_reset_vol_pde_solvers import (
 )
 from quantark.asset.equity.engine.pde.phoenix_vol_pde_solvers import HestonPhoenixPDESolver, LocalVolPhoenixPDESolver
 from quantark.asset.equity.engine.quad import PhoenixQuadEngine, SnowballQuadEngine
-from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import KOResetSnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
 from quantark.asset.equity.engine.quad.v2.engine import (
     KOResetSnowballQuadEngineV2,
     PhoenixQuadEngineV2,

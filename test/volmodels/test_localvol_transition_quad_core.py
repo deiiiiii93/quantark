@@ -97,7 +97,7 @@ def test_quantization_refusal():
 
 
 def test_ac2_up_out_matches_production_discrete_quad():
-    from quantark.asset.equity.engine.quad.discrete_quad_engine import DiscreteQuadEngine
+    from quantark.asset.equity.engine.quad.v1.discrete import DiscreteQuadEngine
     c = up_out_contract(S0, 1.0, 12)
     ours = quad(1600).price(c, MARKET)["values"]["pv"]
     theirs = DiscreteQuadEngine().price(adapters.production_up_out(c), adapters.environment(MARKET)) / S0

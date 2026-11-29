@@ -11,8 +11,8 @@ import pytest
 import quantark.asset.equity.engine.quad.v2.engine as v2_engine
 from quantark.asset.equity.engine import BlackScholesEngine
 from quantark.asset.equity.engine.pde import SnowballPDESolver
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.engine.quad.v2 import PhoenixQuadEngineV2, SnowballQuadEngineV2
 from quantark.asset.equity.param import PDEParams, QuadParams
 from quantark.asset.equity.param.quad_v2_params import QuadV2Params

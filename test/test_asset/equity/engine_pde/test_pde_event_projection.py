@@ -40,11 +40,11 @@ from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolv
 from quantark.asset.equity.engine.pde.snowball_vol_pde_solvers import (
     HestonSnowballPDESolver,
 )
-from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import (
+from quantark.asset.equity.engine.quad.v1.ko_reset import (
     KOResetSnowballQuadEngine,
 )
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.engine.pde.grid import GridConfig
 from quantark.asset.equity.param import PDEParams, QuadParams
 from quantark.asset.equity.product.option import (

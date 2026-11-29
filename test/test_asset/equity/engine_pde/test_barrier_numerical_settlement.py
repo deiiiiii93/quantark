@@ -10,7 +10,7 @@ from quantark.asset.equity.engine.pde import (
     LocalVolBarrierPDESolver,
 )
 from quantark.asset.equity.engine.quad import DiscreteQuadEngine
-from quantark.asset.equity.engine.quad.quad_adapters import (
+from quantark.asset.equity.engine.quad.v1.adapters import (
     BarrierQuadInputAdapter,
 )
 from quantark.asset.equity.param import PDEParams, QuadParams

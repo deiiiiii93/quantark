@@ -11,7 +11,7 @@ import pytest
 from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
 from quantark.asset.equity.engine.pde.ko_reset_snowball_pde_solver import KOResetSnowballPDESolver
 from quantark.asset.equity.engine.pde_engine import PDEEngine
-from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import KOResetSnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
 from quantark.asset.equity.lifecycle import KOResetLifecycleTracker, PortfolioLifecycleManager
 from quantark.asset.equity.param import MCParams, PDEParams, QuadParams
 from quantark.backtest.replay import (AutocallableEngineConfig, HedgeSpec, ReplayBacktestConfig,

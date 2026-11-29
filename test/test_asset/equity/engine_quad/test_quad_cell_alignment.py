@@ -23,11 +23,11 @@ import math
 import numpy as np
 import pytest
 
-from quantark.asset.equity.engine.quad.quad_math import (
+from quantark.asset.equity.engine.quad.v1.quad_math import (
     QuadratureMath,
     snap_cell_width,
 )
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.option.snowball_helpers import (
     create_standard_snowball,

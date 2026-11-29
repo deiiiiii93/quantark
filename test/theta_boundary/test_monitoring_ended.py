@@ -143,7 +143,7 @@ def pde_quad_engines(name):
     from quantark.asset.equity.engine.pde import (BarrierPDESolver, DoubleBarrierPDESolver, DoubleOneTouchPDESolver,
                                                   OneTouchPDESolver)
     from quantark.asset.equity.engine.pde.barrier_vol_pde_solvers import LocalVolBarrierPDESolver
-    from quantark.asset.equity.engine.quad.discrete_quad_engine import DiscreteQuadEngine
+    from quantark.asset.equity.engine.quad.v1.discrete import DiscreteQuadEngine
     from quantark.asset.equity.engine.mc.barrier_vol_mc_engines import LocalVolBarrierMCEngine
     single = [BarrierPDESolver(), LocalVolBarrierPDESolver(local_vol_surface=surface_const()), DiscreteQuadEngine(),
               LocalVolBarrierMCEngine(local_vol_surface=surface_const())]
@@ -246,7 +246,7 @@ def test_a_carried_knock_in_is_priced_as_the_engine_prices_its_own(observation):
     env = env_const(131.0)
     engines = _knocked_in_engines()
     if observation == "record_now":
-        from quantark.asset.equity.engine.quad.discrete_quad_engine import DiscreteQuadEngine
+        from quantark.asset.equity.engine.quad.v1.discrete import DiscreteQuadEngine
         engines.append(DiscreteQuadEngine())
     for engine in engines:
         decided = float(engine.price(make(), env))
@@ -299,7 +299,7 @@ def test_heston_and_slv_barrier_engines_take_a_carried_knock_in_as_happened(obse
 def test_quad_honours_a_carried_knock_in(make):
     """QUAD ignored the flag (a carried knock-in priced as alive, 6.9378 for 9.6011). Its own triggered value at
     the same spot is the knock-in its barrier breaches now; a knock-in's value does not depend on the barrier level."""
-    from quantark.asset.equity.engine.quad.discrete_quad_engine import DiscreteQuadEngine
+    from quantark.asset.equity.engine.quad.v1.discrete import DiscreteQuadEngine
     q, env = DiscreteQuadEngine(), env_const(100.0)
     carried = make(130.0, [0.25, 0.5, 1.0])
     carried._otc_lifecycle_knocked_in = True

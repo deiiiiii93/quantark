@@ -14,7 +14,7 @@ from scipy.stats import norm
 
 from quantark.util.exceptions import NumericalError, ValidationError
 from quantark.util.numerical import Tolerance
-from quantark.asset.equity.engine.quad.quad_math import QuadratureMath
+from quantark.asset.equity.engine.quad.v1.quad_math import QuadratureMath
 
 
 @dataclass(frozen=True)

@@ -86,7 +86,7 @@ def test_t0_surface_reprices_to_engine_price():
 
 # --- MC exposure wiring -----------------------------------------------------
 
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
 from quantark.sacva.exposure.simulator import (
     MonteCarloExposureConfig,
     MonteCarloExposureEngine,

@@ -22,7 +22,7 @@ import pytest
 from intraday.conftest import SHANGHAI, dated_ko_reset, flat_env
 from quantark.asset.equity.engine.mc import SnowballMCEngine
 from quantark.asset.equity.engine.pde.ko_reset_snowball_pde_solver import KOResetSnowballPDESolver
-from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import KOResetSnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
 from quantark.asset.equity.engine.quad.v2 import KOResetSnowballQuadEngineV2
 from quantark.asset.equity.engine.settlement_support import first_schedule_settlement
 from quantark.asset.equity.lifecycle import AutocallableLifecycleState, ValuationPoint

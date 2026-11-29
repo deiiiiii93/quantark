@@ -43,7 +43,7 @@ import numpy as np
 from scipy.special import erfc
 
 from quantark.asset.equity.engine.pde.core.statistics.adjoint import AdjointUnavailable
-from quantark.asset.equity.engine.quad.local_step import local_bridge_hit, local_step_transpose, local_step_weights
+from quantark.asset.equity.engine.quad.v1.local_step import local_bridge_hit, local_step_transpose, local_step_weights
 from quantark.util.exceptions import PricingError
 
 __all__ = [

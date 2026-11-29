@@ -4,7 +4,7 @@ import pytest
 
 from term_structure_benchmarks import make_term_env
 
-from quantark.asset.equity.engine.quad.term_inputs import build_quad_term_params
+from quantark.asset.equity.engine.quad.v1.term_inputs import build_quad_term_params
 from quantark.priceenv.term_sampling import make_df_fn
 
 

@@ -19,11 +19,11 @@ from datetime import datetime
 import numpy as np
 import pytest
 
-from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import (
+from quantark.asset.equity.engine.quad.v1.ko_reset import (
     KOResetSnowballQuadEngine,
 )
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.option.snowball_helpers import (
     create_standard_snowball,

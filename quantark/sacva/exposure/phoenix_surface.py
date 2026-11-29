@@ -22,7 +22,7 @@ from typing import List, Optional
 
 import numpy as np
 
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
 from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.sacva.exposure.value_surface import GridValueSurface
 from quantark.util.enum import CouponPayType, ObservationType

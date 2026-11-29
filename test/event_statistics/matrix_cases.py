@@ -82,9 +82,9 @@ from quantark.asset.equity.engine.pde import (
 )
 from quantark.asset.equity.engine.pde.grid.config import GridConfig
 from quantark.asset.equity.engine.quad import KOResetSnowballQuadEngineV2, PhoenixQuadEngineV2, SnowballQuadEngineV2
-from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import KOResetSnowballQuadEngine
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.lifecycle import AutocallableLifecycleState, DCNLifecycleState, ValuationPoint
 from quantark.asset.equity.lifecycle.cashflows import LifecycleCashflowLedger, RealizedCashflow
 from quantark.asset.equity.lifecycle.events import LifecycleEventType

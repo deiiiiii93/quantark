@@ -13,9 +13,9 @@ import pytest
 from golden_compare import PINNED_MOVE_REL_TOL
 
 from quantark.asset.equity.engine.quad import SnowballQuadEngine
-from quantark.asset.equity.engine.quad.local_step import UnderResolvedStepError
-from quantark.asset.equity.engine.quad.quad_math import QuadratureMath, lattice_mass_factor
-from quantark.asset.equity.engine.quad.v1_adjoint import forward_pass
+from quantark.asset.equity.engine.quad.v1.local_step import UnderResolvedStepError
+from quantark.asset.equity.engine.quad.v1.quad_math import QuadratureMath, lattice_mass_factor
+from quantark.asset.equity.engine.quad.v1.adjoint import forward_pass
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption

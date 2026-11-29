@@ -41,7 +41,7 @@ from quantark.asset.equity.engine.pde.ko_reset_vol_pde_solvers import (
     HestonKOResetSnowballPDESolver,
     LocalVolKOResetSnowballPDESolver,
 )
-from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import KOResetSnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
 from quantark.asset.equity.engine.quad.v2.engine import KOResetSnowballQuadEngineV2
 from quantark.asset.equity.engine.settlement_support import resolve_terminal_timing
 from quantark.asset.equity.param import MCParams, PDEParams, QuadParams, QuadV2Params

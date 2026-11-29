@@ -12,7 +12,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.lifecycle import AutocallableLifecycleTracker
 from quantark.asset.equity.market import IndexFuturesQuote
 from quantark.asset.equity.param import QuadParams

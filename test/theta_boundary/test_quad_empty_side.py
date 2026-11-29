@@ -61,7 +61,7 @@ def test_legacy_quad_prices_an_ended_side_as_the_pde_does(family, times, knocked
 
     # the lattice's own gap, measured on the readout the aged contract takes: its first step is long, so the exact
     # first step (which brings the unaged price closer to the PDE) does not apply to it
-    from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+    from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 
     saved, SnowballQuadEngine._FIRST_STEP_S_F = SnowballQuadEngine._FIRST_STEP_S_F, 0.0
     try:

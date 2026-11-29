@@ -554,7 +554,7 @@ def test_statistics_partition_and_reconcile(name, route):
 def test_forward_pass_reproduces_the_backward_columns(name):
     """AC14 on the projected march: the transposed march's masses equal every backward column read at the spot (the
     event maps are read off the projection by probes), and the forward route reconstructs the price to 1e-10."""
-    from quantark.asset.equity.engine.quad.v1_adjoint import forward_pass
+    from quantark.asset.equity.engine.quad.v1.adjoint import forward_pass
 
     product, e = _stats_products()[name]
     engine = kor_route("stacked")

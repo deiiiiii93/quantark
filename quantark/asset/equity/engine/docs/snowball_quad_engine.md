@@ -1,7 +1,7 @@
 # Snowball Quadrature Engine
 
 This document describes the direct regime-switching quadrature engine implemented in
-`asset/equity/engine/quad/snowball_quad_engine.py`. The method follows the discrete
+`asset/equity/engine/quad/v1/snowball.py`. The method follows the discrete
 quadrature framework in `docs/quad/quad.md` and maintains two value functions during
 the backward recursion.
 

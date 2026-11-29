@@ -30,7 +30,7 @@ ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT))
 import quad_reference_snapshot as ref
 from contracts import Case, cases, european_put, mc
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.option.snowball_config import AccrualConfig, BarrierConfig, PayoffConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption

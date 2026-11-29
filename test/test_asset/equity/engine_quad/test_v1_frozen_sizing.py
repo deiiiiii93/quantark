@@ -21,7 +21,7 @@ from quantark.asset.equity.engine.quad import (
     SnowballQuadEngine,
     SnowballQuadEngineV2,
 )
-from quantark.asset.equity.engine.quad.local_step import UnderResolvedStepError
+from quantark.asset.equity.engine.quad.v1.local_step import UnderResolvedStepError
 from quantark.asset.equity.param import BumpConfig, EngineParams, QuadParams
 from quantark.asset.equity.param.quad_v2_params import QuadV2Params
 from quantark.asset.equity.product.option import PhoenixOption, SnowballOption

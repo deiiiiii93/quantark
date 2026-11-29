@@ -15,13 +15,13 @@ import numpy as np
 
 from quantark.asset.equity.engine.event_stats import CouponTable
 from quantark.asset.equity.engine.pde.grid.events import project_piecewise_event
-from quantark.asset.equity.engine.quad.first_step import pointwise_piecewise_event
-from quantark.asset.equity.engine.quad.quad_adapters import (
+from quantark.asset.equity.engine.quad.v1.first_step import pointwise_piecewise_event
+from quantark.asset.equity.engine.quad.v1.adapters import (
     resolve_structured_payment_timings,
 )
-from quantark.asset.equity.engine.quad.quad_math import QuadratureMath
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
-from quantark.asset.equity.engine.quad.v1_coupons_forward import CouponGroupStep, ForwardCouponRows, NodalGroupStep
+from quantark.asset.equity.engine.quad.v1.quad_math import QuadratureMath
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.coupons_forward import CouponGroupStep, ForwardCouponRows, NodalGroupStep
 from quantark.priceenv.term_sampling import make_df_fn
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct

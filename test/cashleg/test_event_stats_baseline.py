@@ -1513,7 +1513,7 @@ def _legacy_ko_reset_knock_outs(case_id: str):
     if not str(BANKED["cases"][case_id]["engine"]).startswith("quad_v1"):
         yield
         return
-    from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import KOResetSnowballQuadEngine
+    from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
 
     saved = KOResetSnowballQuadEngine.__dict__["_projected_knock_outs"]
     KOResetSnowballQuadEngine._projected_knock_outs = lambda self: False
@@ -1532,7 +1532,7 @@ def _without_exact_first_step(case_id: str):
     if not str(BANKED["cases"][case_id]["engine"]).startswith("quad_v1"):
         yield
         return
-    from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+    from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 
     saved = SnowballQuadEngine._FIRST_STEP_S_F
     SnowballQuadEngine._FIRST_STEP_S_F = 0.0

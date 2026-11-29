@@ -182,7 +182,7 @@ def _migrated(name):
     from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
     from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver
     from quantark.asset.equity.engine.quad import SnowballQuadEngineV2
-    from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+    from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
     from quantark.util.enum.engine_enums import MonteCarloMethod
 
     from test_asset.equity.engine_mc import mc_price_path_routes as routes

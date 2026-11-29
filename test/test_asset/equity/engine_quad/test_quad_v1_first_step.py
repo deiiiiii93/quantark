@@ -25,9 +25,9 @@ from quantark.asset.equity.engine.quad import (
     PhoenixQuadEngine,
     SnowballQuadEngine,
 )
-from quantark.asset.equity.engine.quad import first_step as first_step_module
-from quantark.asset.equity.engine.quad.first_step import GaussianFirstStep
-from quantark.asset.equity.engine.quad.v1_adjoint import forward_pass
+from quantark.asset.equity.engine.quad.v1 import first_step as first_step_module
+from quantark.asset.equity.engine.quad.v1.first_step import GaussianFirstStep
+from quantark.asset.equity.engine.quad.v1.adjoint import forward_pass
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.option import PhoenixOption, SnowballOption
 from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
@@ -219,7 +219,7 @@ def within(value, ref, hw, rel, floor):
 def test_the_matrix_pool_never_leases_a_much_larger_buffer():
     """CP2: a small matrix must not pin a recycled buffer far larger than itself on a long-lived engine."""
     import gc
-    from quantark.asset.equity.engine.quad import first_step as fs_mod
+    from quantark.asset.equity.engine.quad.v1 import first_step as fs_mod
 
     pool = fs_mod._MatrixPool()
 

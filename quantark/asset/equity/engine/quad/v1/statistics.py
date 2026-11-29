@@ -42,8 +42,8 @@ from quantark.asset.equity.engine.pde.core.statistics.adjoint import (
 from quantark.util.exceptions import PricingError
 from quantark.util.numerical import Tolerance, is_zero
 
-from .continuous_ki_days import crossed_by, split_interval_mass, survival_after_rows
-from .v1_adjoint import MarchLog, forward_pass
+from ..continuous_ki_days import crossed_by, split_interval_mass, survival_after_rows
+from .adjoint import MarchLog, forward_pass
 
 __all__ = [
     "BGK_REASON",

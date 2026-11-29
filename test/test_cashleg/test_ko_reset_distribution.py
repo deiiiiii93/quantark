@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from quantark.asset.equity.engine.pde.ko_reset_snowball_pde_solver import KOResetSnowballPDESolver
-from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import KOResetSnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
 from quantark.asset.equity.param import PDEParams, QuadParams
 from quantark.cashleg.event_distribution import EventDistribution, EventType
 from quantark.modelvalidation.builders.equity_ko_reset import make_ko_reset

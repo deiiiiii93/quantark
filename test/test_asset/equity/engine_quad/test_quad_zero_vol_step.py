@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from golden_compare import GOLDEN_REL_TOL
 
-from quantark.asset.equity.engine.quad.quad_core import QuadCoreInputs, QuadratureCore
+from quantark.asset.equity.engine.quad.v1.core import QuadCoreInputs, QuadratureCore
 
 SPOT, K = 100.0, 100.0
 

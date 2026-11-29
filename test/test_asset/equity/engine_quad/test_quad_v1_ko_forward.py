@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 
 from quantark.asset.equity.engine.pde.core.statistics.adjoint import AdjointUnavailable
-from quantark.asset.equity.engine.quad import v1_statistics
+from quantark.asset.equity.engine.quad.v1 import statistics as v1_statistics
 
 from test_asset.equity.engine_quad.test_quad_v1_event_statistics import ADJOINT_CASES, adjoint_case
 from test_asset.equity.engine_quad.test_quad_v1_exact_mass import CASES as EXACT_MASS
@@ -103,7 +103,7 @@ def test_forward_route_matches_the_stacked_route(name):
 
 def _assert_coupons_forward(engine):
     """A Phoenix statistics call on the forward route read its coupons off the pass (no stacked re-run, spec D7)."""
-    from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
+    from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
 
     if isinstance(engine, PhoenixQuadEngine):
         assert engine._last_v1_march.extension is not None, "the forward route fell back to the stacked march"
@@ -287,7 +287,7 @@ def test_phoenix_coupons_match_on_the_lattice_readouts(name):
 def test_a_refused_branch_map_reruns_the_stacked_march(name, monkeypatch):
     """A coupon observation's branch map that is not local in the probe band refuses the pass (spec D7, D2): the call
     re-runs the stacked march and gives its numbers bitwise."""
-    from quantark.asset.equity.engine.quad import v1_coupons_forward
+    from quantark.asset.equity.engine.quad.v1 import coupons_forward as v1_coupons_forward
 
     def refuse(event, n, time):
         raise AdjointUnavailable("undefined: test refusal")

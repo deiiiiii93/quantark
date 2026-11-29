@@ -33,10 +33,10 @@ from quantark.asset.equity.engine.pde.snowball_vol_pde_solvers import (
     LocalVolSnowballPDESolver,
 )
 from quantark.asset.equity.engine.pde_engine import PDEEngine
-from quantark.asset.equity.engine.quad.european_quad_engine import EuropeanQuadEngine
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
-from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import KOResetSnowballQuadEngine
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.european import EuropeanQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import EngineParams, MCParams, PDEParams, QuadParams
 from quantark.asset.equity.param.pde_removed_names import removed_name_error
 from quantark.asset.equity.product.option import (

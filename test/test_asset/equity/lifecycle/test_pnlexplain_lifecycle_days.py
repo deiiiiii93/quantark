@@ -8,7 +8,7 @@ import pytest
 from quantark.asset.equity.engine.analytical import BarrierAnalyticalEngine
 from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackScholesEngine
 from quantark.asset.equity.engine.pde import SnowballPDESolver
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
 from quantark.asset.equity.lifecycle.autocallable import AutocallableLifecycleTracker
 from quantark.asset.equity.lifecycle.barrier import BarrierLifecycleTracker
 from quantark.asset.equity.lifecycle.events import LifecycleEventType

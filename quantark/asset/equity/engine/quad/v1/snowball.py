@@ -25,22 +25,22 @@ from quantark.asset.equity.engine.pde.grid.events import (
     project_event_values as _project_event_values,
     project_piecewise_event as _project_piecewise_event,
 )
-from quantark.asset.equity.engine.quad.first_step import (
+from quantark.asset.equity.engine.quad.v1.first_step import (
     GaussianFirstStep,
     pointwise_breach,
     pointwise_event_values,
 )
-from quantark.asset.equity.engine.quad.local_step import (
+from quantark.asset.equity.engine.quad.v1.local_step import (
     UnderResolvedStepError,
     local_bridge_hit,
     local_step_apply,
     local_step_weights,
 )
-from quantark.asset.equity.engine.quad.quad_math import QuadratureMath, lattice_mass_factor
-from quantark.asset.equity.engine.quad.quad_adapters import (
+from quantark.asset.equity.engine.quad.v1.quad_math import QuadratureMath, lattice_mass_factor
+from quantark.asset.equity.engine.quad.v1.adapters import (
     resolve_structured_payment_timings,
 )
-from quantark.asset.equity.engine.quad.term_inputs import build_quad_term_params
+from quantark.asset.equity.engine.quad.v1.term_inputs import build_quad_term_params
 from quantark.priceenv.term_sampling import make_df_fn
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.param.engine_params import QUAD_READOUT_MODES
@@ -1270,8 +1270,8 @@ class SnowballQuadEngine(BaseEngine):
     ) -> Optional[EventStatistics]:
         from quantark.asset.equity.engine.pde.core.statistics import event_statistics as es
         from quantark.asset.equity.engine.pde.core.statistics.adjoint import AdjointUnavailable
-        from quantark.asset.equity.engine.quad import v1_statistics
-        from quantark.asset.equity.engine.quad.v1_adjoint import EventStep, FirstStepLog, MarchLog
+        from quantark.asset.equity.engine.quad.v1 import statistics as v1_statistics
+        from quantark.asset.equity.engine.quad.v1.adjoint import EventStep, FirstStepLog, MarchLog
 
         route = self._resolve_v1_route(_route)
 
@@ -1831,7 +1831,7 @@ class SnowballQuadEngine(BaseEngine):
                             unavailable=None):
         """The statistics of a note decided at the valuation instant: nothing left to mature."""
         from quantark.asset.equity.engine.pde.core.statistics import event_statistics as es
-        from quantark.asset.equity.engine.quad import v1_statistics
+        from quantark.asset.equity.engine.quad.v1 import statistics as v1_statistics
 
         nothing = dict(time=float(terminal.determination_time), payment_time=float(terminal.payment_time),
                        date=terminal.determination_date, payment_date=terminal.payment_date,

@@ -19,7 +19,7 @@ from datetime import datetime
 import numpy as np
 
 from quantark.asset.equity.engine.mc.phoenix_mc_engine import PhoenixMCEngine
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
 from quantark.asset.equity.param import MCParams, QuadParams
 from quantark.asset.equity.product.option.phoenix_helpers import create_standard_phoenix
 from quantark.param import (
@@ -171,7 +171,7 @@ def test_snowball_mc_quad_agree_on_both_ki_definitions():
     from quantark.asset.equity.product.option.snowball_config import BarrierConfig
     from quantark.asset.equity.product.option.snowball_option import SnowballOption
     from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
-    from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+    from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
     from quantark.util.enum import ObservationType
 
     barrier = BarrierConfig(

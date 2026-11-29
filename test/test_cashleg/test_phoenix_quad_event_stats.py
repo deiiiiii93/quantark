@@ -5,7 +5,7 @@ import pathlib
 import numpy as np
 
 from quantark.asset.equity.engine.event_stats import EventStatistics
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
 from quantark.asset.equity.param import QuadParams
 from test_cashleg._autocallable_helpers import make_env, make_snowball, make_phoenix, make_engine
 
@@ -38,7 +38,7 @@ def test_phoenix_quad_ko_survival_match_mc():
 
 
 def test_phoenix_quad_module_has_no_mc_import():
-    import quantark.asset.equity.engine.quad.phoenix_quad_engine as mod
+    import quantark.asset.equity.engine.quad.v1.phoenix as mod
 
     assert "MCEngine" not in pathlib.Path(mod.__file__).read_text()
 

@@ -19,11 +19,12 @@ import numpy as np
 import pytest
 
 from quantark.asset.equity.engine.event_stats import EventStatistics
-from quantark.asset.equity.engine.quad import v1_adjoint, v1_statistics
-from quantark.asset.equity.engine.quad.ko_reset_snowball_quad_engine import KOResetSnowballQuadEngine
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
-from quantark.asset.equity.engine.quad.v1_adjoint import forward_pass
+from quantark.asset.equity.engine.quad.v1 import adjoint as v1_adjoint
+from quantark.asset.equity.engine.quad.v1 import statistics as v1_statistics
+from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.adjoint import forward_pass
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.option import PhoenixOption, SnowballOption
 from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption

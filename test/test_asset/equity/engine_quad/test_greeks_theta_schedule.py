@@ -5,8 +5,8 @@ from copy import deepcopy
 
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.engine.pde_engine import PDEEngine
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import BumpConfig, EngineParams, PDEParams, QuadParams
 from quantark.asset.equity.product.option import (
     BarrierConfig,

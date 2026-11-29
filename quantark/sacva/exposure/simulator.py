@@ -41,7 +41,7 @@ from quantark.sacva.exposure.snowball_surface import (
 )
 from quantark.sacva.exposure.statemachine import BarrierStateMachine, PhoenixStateMachine
 from quantark.sacva.exposure.value_surface import AnalyticValueSurface
-from quantark.asset.equity.engine.quad.phoenix_quad_engine import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
 from quantark.param.rrf.rate_curve import is_flat_rate_curve
 from quantark.util.exceptions import ValidationError
 

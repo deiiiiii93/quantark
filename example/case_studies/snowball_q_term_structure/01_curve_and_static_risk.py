@@ -73,7 +73,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _common as C  # noqa: E402
 
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine  # noqa: E402
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine  # noqa: E402
 from quantark.asset.equity.param import QuadParams  # noqa: E402
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator  # noqa: E402
 from quantark.backtest.replay.market import SignedDividendYield  # noqa: E402
