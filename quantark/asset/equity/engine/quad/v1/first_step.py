@@ -36,6 +36,7 @@ import weakref
 from typing import Optional, Sequence, Tuple
 
 import numpy as np
+from numpy.lib.stride_tricks import as_strided
 
 __all__ = [
     "GaussianFirstStep",
@@ -269,7 +270,7 @@ class GaussianFirstStep:
         for lo, hi in merged:
             cuts = [lo, hi]
             cuts += [float(b) for b in self._breaks if lo < b < hi]
-            cuts += [float(g) for g in self.grid[(self.grid > lo) & (self.grid < hi)]]
+            cuts += self.grid[np.searchsorted(self.grid, lo, side="right"):np.searchsorted(self.grid, hi)].tolist()
             a, b = self._pieces(cuts)
             a_all.append(a)
             b_all.append(b)
@@ -290,27 +291,35 @@ class GaussianFirstStep:
         self.y = np.concatenate([y_whole.ravel(), y_part])
         w = np.concatenate([w_whole.ravel(), w_part])
         n_whole = y_whole.size
-        node_cell = np.repeat(cell[whole], gx.size)
-        node_point = np.tile(np.arange(gx.size), int(whole.sum()))
-        self.W = _POOL.lease(self, (self.centres.size, self.y.size), fill=0.0)
+        self.W = _POOL.lease(self, (self.centres.size, self.y.size))     # every entry is written below
         on_node = np.flatnonzero(np.isin(self.centres, self.grid))
         off_node = np.setdiff1d(np.arange(self.centres.size), on_node)
-        # centres x nodes work runs on blocks of centres (``_row_blocks``: the allocator's small range, see
-        # ``_MatrixPool``); every entry is the same elementwise expression as on the whole matrix
         if on_node.size:
             index = np.searchsorted(self.grid, self.centres[on_node])
             reach_cells = int(math.ceil((_SUPPORT * self.std + abs(self.mean)) / self.h)) + 2
             offsets = np.arange(-reach_cells, reach_cells + 1)
             xi = 0.5 * self.h * (1.0 + gx)
             z = (offsets[:, None] * self.h + xi[None, :] - self.mean) / self.std
-            table = np.where(np.abs(z) <= _SUPPORT, _phi(z) / self.std, 0.0)
-            for block in _row_blocks(on_node.size, self.y.size):
+            table = np.where(np.abs(z) <= _SUPPORT, _phi(z) / self.std, 0.0).ravel()
+            # whole node j of a run of consecutive cells from c0 is the table entry (c0 - index + R) * G + j, so a
+            # run of consecutive on-node centres reads one window each, stepping -G: one strided view of the
+            # zero-padded table multiplied straight into W (no centres x nodes temporary; ``_MatrixPool``)
+            dw, g, cells = self.disc * w[None, :n_whole], gx.size, cell[whole]
+            centre_runs = np.split(np.arange(on_node.size),
+                                   np.flatnonzero((np.diff(on_node) != 1) | (np.diff(index) != 1)) + 1)
+            for cr in np.split(np.arange(cells.size), np.flatnonzero(np.diff(cells) != 1) + 1) if cells.size else ():
+                j0, j1 = int(cr[0]) * g, (int(cr[-1]) + 1) * g
+                for rr in centre_runs:
+                    s0 = (int(cells[cr[0]]) - int(index[rr[0]]) + reach_cells) * g
+                    s1 = (int(cells[cr[0]]) - int(index[rr[-1]]) + reach_cells) * g
+                    left = max(0, -s1)
+                    padded = np.zeros(left + table.size + max(0, s0 + j1 - j0 - table.size))
+                    padded[left:left + table.size] = table
+                    view = as_strided(padded[left + s0:], shape=(rr.size, j1 - j0), writeable=False,
+                                      strides=(-g * padded.itemsize, padded.itemsize))
+                    np.multiply(dw[:, j0:j1], view, out=self.W[int(on_node[rr[0]]):int(on_node[rr[-1]]) + 1, j0:j1])
+            for block in _row_blocks(on_node.size, self.y.size - n_whole):
                 rows_at = on_node[block]
-                k = node_cell[None, :] - index[block, None]
-                inside = np.abs(k) <= reach_cells
-                rows = np.where(inside, table[np.clip(k + reach_cells, 0, offsets.size - 1), node_point[None, :]],
-                                0.0)
-                self.W[rows_at, :n_whole] = self.disc * w[None, :n_whole] * rows
                 self.W[rows_at, n_whole:] = self.disc * w[None, n_whole:] * self._density(
                     self.y[None, n_whole:], self.centres[rows_at, None])
         for block in _row_blocks(off_node.size, self.y.size):
