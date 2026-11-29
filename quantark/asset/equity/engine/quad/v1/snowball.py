@@ -20,6 +20,9 @@ from quantark.asset.equity.engine.settlement_support import validate_settlement_
 from quantark.asset.equity.engine.capabilities import SettlementSupport
 from quantark.asset.equity.engine.event_stats import EventStatistics
 from quantark.asset.equity.engine.pde.grid.events import (
+    _dual_cell_edges,
+    _pl_integral,
+    _straddle_cell,
     breach_fractions,
     project_event_values as _project_event_values,
     project_piecewise_event as _project_piecewise_event,
@@ -168,7 +171,13 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
         # _BRIDGE_KERNEL_CACHE_MAX_ENTRIES (clear-all on overflow): a flat env
         # needs only a handful of entries; a term-structure env may produce one
         # per step, where eviction degrades gracefully to the uncached cost.
-        self._bridge_kernel_cache: dict = {}
+        self.__dict__.update(self._fresh_solve_caches())
+
+    @staticmethod
+    def _fresh_solve_caches() -> dict:
+        """The engine's bounded solve caches, empty: set at construction and on every clone (a bump context, a sizing
+        probe) so a clone never shares them: the bridge kernels and the one-threshold event geometry."""
+        return {"_bridge_kernel_cache": {}, "_event_geometry_cache": {}}
 
     def price(
         self, product: BaseEquityProduct, pricing_env: PricingEnvironment
@@ -252,20 +261,20 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             _frozen_product=product,
             _frozen_key=self._contract_key(product),
             frozen_sizing_fallbacks=0,
-            _bridge_kernel_cache={},
             _backward_grids={},
+            **self._fresh_solve_caches(),
         )
         return clone
 
     def _base_sizing(self, product, pricing_env) -> Optional[V1Sizing]:
         """The sizing record of the base solve, read without marching (a probe stops at the lattice)."""
         probe = copy.copy(self)
-        probe._bridge_kernel_cache = {}
+        probe.__dict__.update(self._fresh_solve_caches())
         if self._auto_converges():
             probe._price_with_convergence(product, pricing_env)
             info = probe._last_convergence_info
             probe = copy.copy(self)
-            probe._bridge_kernel_cache = {}
+            probe.__dict__.update(self._fresh_solve_caches())
             probe.params = replace(self.params, auto_converge=False, grid_points=int(info["grid_points"]))
             probe._local_steps_allowed = bool(info.get("local_steps_allowed", True))
         probe._capture_sizing = True
@@ -2201,9 +2210,7 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
         if self._use_cell_average_events():
             if self._pointwise_events:
                 return pointwise_breach(grid, barrier_log, breach_up=not trigger_is_down)
-            return breach_fractions(
-                grid, barrier_log, breach_up=not trigger_is_down
-            )
+            return self._event_geometry(grid, barrier_log, not trigger_is_down)[0].copy()
         weight = self._smooth_step_weight(
             grid,
             barrier,
@@ -2240,17 +2247,45 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
         if stacked:
             survive = np.moveaxis(survive, -1, 0)
             breach = np.moveaxis(breach, -1, 0)
-        project_event_values = (
-            pointwise_event_values if self._pointwise_events else _project_event_values
-        )
-        projected = project_event_values(
-            grid,
-            safe_log(float(barrier) / float(spot)),
-            survive,
-            breach,
-            breach_up,
-        )
+        b_x = safe_log(float(barrier) / float(spot))
+        if self._pointwise_events:
+            projected = pointwise_event_values(grid, b_x, survive, breach, breach_up)
+        else:
+            projected = self._project_event_on_geometry(grid, b_x, survive, breach, breach_up)
         return np.moveaxis(projected, 0, -1) if stacked else projected
+
+    #: clear-all bound of ``_event_geometry_cache`` (each entry: two lattice-length arrays)
+    _EVENT_GEOMETRY_MAX_ENTRIES = 64
+
+    def _event_geometry(self, grid: np.ndarray, b_x: float, breach_up: bool) -> tuple:
+        """``(breach fractions, straddling dual cell)`` of a one-threshold event: fixed for a solve's lattice (held,
+        matched by identity) and the exact level, so kept on the engine rather than rebuilt at every observation."""
+        key = (id(grid), float(b_x), bool(breach_up))
+        hit = self._event_geometry_cache.get(key)
+        if hit is None or hit[0] is not grid:
+            x = np.asarray(grid, dtype=float)
+            if len(self._event_geometry_cache) >= self._EVENT_GEOMETRY_MAX_ENTRIES:
+                self._event_geometry_cache.clear()
+            hit = self._event_geometry_cache[key] = (
+                grid, breach_fractions(x, b_x, breach_up), _straddle_cell(x, _dual_cell_edges(x), b_x))
+        return hit[1], hit[2]
+
+    def _project_event_on_geometry(self, grid, b_x, v_survive, v_breach, breach_up: bool) -> np.ndarray:
+        """``project_event_values`` (the dual-cell projection, spot on axis 0) on the cached ``_event_geometry``: the
+        same arithmetic, bitwise."""
+        frac, straddle = self._event_geometry(grid, b_x, breach_up)
+        x = np.asarray(grid, dtype=float)
+        v_s, v_b = np.asarray(v_survive, dtype=float), np.asarray(v_breach, dtype=float)
+        if v_s.ndim == 0 and v_b.ndim == 0:
+            v_s, v_b = np.full(x.shape[0], float(v_s)), np.full(x.shape[0], float(v_b))
+        else:
+            v_s, v_b = (np.array(a, dtype=float) for a in np.broadcast_arrays(v_s, v_b))
+        out = v_s + (v_b - v_s) * (frac if v_s.ndim == 1 else frac[:, None])
+        if straddle is not None:
+            i, e_lo, e_hi = straddle
+            lower, upper = (v_s, v_b) if breach_up else (v_b, v_s)
+            out[i] = (_pl_integral(x, lower, e_lo, b_x) + _pl_integral(x, upper, b_x, e_hi)) / (e_hi - e_lo)
+        return out
 
     def _smooth_step_weight(
         self,

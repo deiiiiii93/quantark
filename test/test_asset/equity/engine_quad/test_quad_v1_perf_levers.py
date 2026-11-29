@@ -240,3 +240,46 @@ def test_stacked_two_state_step_equals_row_by_row(bridge):
         o, i = engine._diffuse_two_state(v_out[r], v_in[r], step, mu, bridge)
         assert np.array_equal(out[r], o) and np.array_equal(inn[r], i)
         assert np.array_equal(i, engine._diffuse_fft(v_in[r], mu, step.omega, 0.4, alpha, beta, tau))
+
+
+# --- L5: one-threshold event geometry kept on the engine ------------------------------------------------------------
+
+
+def test_event_projection_on_cached_geometry_equals_project_event_values_bitwise():
+    from quantark.asset.equity.engine.pde.grid.events import breach_fractions, project_event_values
+    from quantark.asset.equity.engine.quad import SnowballQuadEngine
+    from quantark.asset.equity.param import QuadParams
+
+    engine = SnowballQuadEngine(QuadParams())
+    grid = _lattice().grid
+    rng = np.random.default_rng(17)
+    for barrier in (103.0, 75.0, 100.0 * math.exp(grid[400])):            # off-node levels and one on a node
+        b_x = math.log(barrier / 100.0)
+        for up in (True, False):
+            for shape in ((grid.size,), (3, grid.size)):
+                v_s, v_b = rng.standard_normal(shape), rng.standard_normal(shape)
+                for _ in range(2):                                         # a miss, then a hit
+                    got = engine._project_quad_event(grid, barrier, 100.0, v_survive=v_s, v_breach=v_b, breach_up=up)
+                    spot_first = (lambda a: np.moveaxis(a, -1, 0)) if len(shape) == 2 else (lambda a: a)
+                    expected = project_event_values(grid, b_x, spot_first(v_s), spot_first(v_b), up)
+                    assert np.array_equal(got, np.moveaxis(expected, 0, -1) if len(shape) == 2 else expected)
+            weight = engine._event_weight(grid, barrier, 100.0, 0.0, trigger_is_down=not up)
+            assert np.array_equal(weight, breach_fractions(grid, b_x, up))
+            weight[:] = -1.0                                               # a caller may write its copy
+            assert np.array_equal(engine._event_weight(grid, barrier, 100.0, 0.0, trigger_is_down=not up),
+                                  breach_fractions(grid, b_x, up))
+    assert 0 < len(engine._event_geometry_cache) <= engine._EVENT_GEOMETRY_MAX_ENTRIES
+
+
+def test_clones_start_with_empty_solve_caches(monkeypatch):
+    from quantark.asset.equity.engine.quad import SnowballQuadEngine
+    from quantark.asset.equity.param import QuadParams
+
+    engine = SnowballQuadEngine(QuadParams())
+    engine._event_geometry(_lattice().grid, 0.03, True)
+    engine._bridge_kernel_cache["x"] = 1
+    monkeypatch.setattr(SnowballQuadEngine, "_base_sizing", lambda self, product, env: object())
+    monkeypatch.setattr(SnowballQuadEngine, "_contract_key", staticmethod(lambda product: ()))
+    clone = engine.create_bump_context(object(), None)
+    for name in SnowballQuadEngine._fresh_solve_caches():
+        assert getattr(clone, name) == {} and getattr(clone, name) is not getattr(engine, name)
