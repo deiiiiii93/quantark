@@ -312,15 +312,15 @@ def test_every_transposed_operator_passes_the_dot_product_test(name):
     v, d = rng.normal(size=n), rng.normal(size=n)
     for step in log.steps:
         tau, alpha, beta, prefactor, omega = step.diffusion
-        forward = engine._diffuse_fft(v.copy(), mu, omega, prefactor, 0, n - 1, (n - 1) % 2, alpha, beta, tau)
+        forward = engine._diffuse_fft(v.copy(), mu, omega, prefactor, alpha, beta, tau)
         adjoint = v1_adjoint.diffuse_transpose(d, mu, omega, prefactor, alpha, beta, tau)[0]
         assert float(forward @ d) == pytest.approx(float(v @ adjoint), rel=1e-11, abs=1e-12)
         if step.bridge is not None:
             log_barrier, vol, dt, reverse = step.bridge
             zero = np.zeros(n)
-            with_bridge = engine._diffuse_with_bridge(zero, v.copy(), mu, omega, prefactor, 0, n - 1, (n - 1) % 2,
-                                                      log_barrier, alpha, beta, vol, dt, tau, reverse)
-            plain = engine._diffuse_fft(zero, mu, omega, prefactor, 0, n - 1, (n - 1) % 2, alpha, beta, tau)
+            with_bridge = engine._diffuse_with_bridge(zero, v.copy(), mu, omega, prefactor, log_barrier, alpha, beta,
+                                                      vol, dt, tau, reverse)
+            plain = engine._diffuse_fft(zero, mu, omega, prefactor, alpha, beta, tau)
             bridged = v1_adjoint.bridge_transpose(d, engine, mu, prefactor, alpha, tau, log_barrier, vol, dt, reverse)
             assert float((with_bridge - plain) @ d) == pytest.approx(float(v @ bridged), rel=1e-11, abs=1e-12)
         if step.event is not None:
@@ -334,7 +334,7 @@ def test_every_transposed_operator_passes_the_dot_product_test(name):
     if log.transition is not None:
         prefactor, alpha, beta, tau = log.transition
         row = v1_adjoint.transition_readout_weights(mu, prefactor, alpha, beta, tau)
-        direct = engine._readout_at_spot(v, mu, prefactor, 0, n - 1, (n - 1) % 2, alpha, beta, tau)
+        direct = engine._readout_at_spot(v, mu, prefactor, alpha, beta, tau)
         assert float(row @ v) == pytest.approx(float(direct), rel=1e-11, abs=1e-12)
     assert float(v1_adjoint.interpolation_weights(mu) @ v) == pytest.approx(mu.interpolate(v, 0.0), abs=1e-13)
 

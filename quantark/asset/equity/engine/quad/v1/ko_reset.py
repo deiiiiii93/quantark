@@ -380,7 +380,6 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                     raise PricingError("Continuous KI requires scalar ki_barrier.")
                 log_ki_barrier = safe_log(product.barrier_config.ki_barrier / spot)
 
-        full_p_lr, full_p_ur, full_p0 = 0, len(grid) - 1, (len(grid) - 1) % 2
         omega_grid = math_utils.z_grid
 
         disable_ko_after_ki = product.barrier_config.disable_ko_after_ki
@@ -476,9 +475,6 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                 math_utils,
                 omega_array,
                 prefactor,
-                full_p_lr,
-                full_p_ur,
-                full_p0,
                 alpha,
                 beta,
                 tau_step,
@@ -496,9 +492,6 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                     math_utils,
                     omega_array,
                     prefactor,
-                    full_p_lr,
-                    full_p_ur,
-                    full_p0,
                     log_ki_barrier,
                     alpha,
                     beta,
@@ -513,9 +506,6 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                     math_utils,
                     omega_array,
                     prefactor,
-                    full_p_lr,
-                    full_p_ur,
-                    full_p0,
                     alpha,
                     beta,
                     tau_step,
@@ -1068,7 +1058,6 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             ki_continuous=ki_continuous,
             ki_records=ki_records,
         )
-        full_p_lr, full_p_ur, full_p0 = 0, len(grid) - 1, (len(grid) - 1) % 2
         omega_grid = math_utils.z_grid
         smoothing_width = self._resolve_event_smoothing_width(math_utils, product)
         pre_maturity = float(product.get_pre_maturity_time(pricing_env))
@@ -1184,9 +1173,6 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                 math_utils,
                 omega_array,
                 prefactor,
-                full_p_lr,
-                full_p_ur,
-                full_p0,
                 alpha,
                 beta,
                 tau_step,
@@ -1204,9 +1190,6 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                     math_utils,
                     omega_array,
                     prefactor,
-                    full_p_lr,
-                    full_p_ur,
-                    full_p0,
                     log_ki_barrier,
                     alpha,
                     beta,
@@ -1221,9 +1204,6 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                     math_utils,
                     omega_array,
                     prefactor,
-                    full_p_lr,
-                    full_p_ur,
-                    full_p0,
                     alpha,
                     beta,
                     tau_step,

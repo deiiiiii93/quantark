@@ -582,7 +582,6 @@ class PhoenixQuadEngine(SnowballQuadEngine):
 
         v_in_list, v_out_list = terminal_lists(spot_grid)
 
-        full_p_lr, full_p_ur, full_p0 = 0, len(grid) - 1, (len(grid) - 1) % 2
         omega_grid = math_utils.z_grid
         disable_ko_after_ki = product.barrier_config.disable_ko_after_ki
         smoothing_width = self._resolve_event_smoothing_width(math_utils, product)
@@ -889,9 +888,6 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                     math_utils,
                     omega_array,
                     prefactor,
-                    full_p_lr,
-                    full_p_ur,
-                    full_p0,
                     alpha,
                     beta,
                     tau_step,
@@ -904,9 +900,6 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                         math_utils,
                         omega_array,
                         prefactor,
-                        full_p_lr,
-                        full_p_ur,
-                        full_p0,
                         log_ki_barrier,
                         alpha,
                         beta,
@@ -921,9 +914,6 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                         math_utils,
                         omega_array,
                         prefactor,
-                        full_p_lr,
-                        full_p_ur,
-                        full_p0,
                         alpha,
                         beta,
                         tau_step,
@@ -936,19 +926,19 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                 w_in_at_obs = w_in
                 w_in = self._diffuse_fft(
                     w_in, math_utils, omega_array, prefactor,
-                    full_p_lr, full_p_ur, full_p0, alpha, beta, tau_step,
+                    alpha, beta, tau_step,
                 )
                 if ki_continuous:
                     w_out = self._diffuse_with_bridge(
                         w_out, w_in_at_obs, math_utils, omega_array, prefactor,
-                        full_p_lr, full_p_ur, full_p0, log_ki_barrier, alpha,
+                        log_ki_barrier, alpha,
                         beta, vol_step, dt[step_index], tau_step,
                         product.is_reverse,
                     )
                 else:
                     w_out = self._diffuse_fft(
                         w_out, math_utils, omega_array, prefactor,
-                        full_p_lr, full_p_ur, full_p0, alpha, beta, tau_step,
+                        alpha, beta, tau_step,
                     )
 
         first_values = None

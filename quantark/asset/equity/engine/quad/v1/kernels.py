@@ -1,0 +1,402 @@
+"""The QUAD V1 diffusion kernels shared by the five autocallable backward marches.
+
+One step of every march rolls the value surfaces back by the Gaussian transition of log-spot: the sampled kernel
+``omega`` and its prefactor (``_step_kernel``), the FFT convolution plus the boundary tail term (``_diffuse_fft``), the
+Brownian-bridge correction under continuous knock-in (``_diffuse_with_bridge``), the local stencil for a step the
+lattice cannot resolve (``_local_step``), and the transition evaluated at the spot (``_readout_at_spot``).
+
+``V1KernelMixin`` is a base of ``SnowballQuadEngine``, so every method stays an engine attribute: the marches call
+them through ``self``, tests patch them on the engine class or instance, and ``v1/adjoint.py`` transposes them through
+the engine (``engine._local_step`` / ``_bridge_band`` / ``_bridge_kernels``).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.special import erfc
+
+from quantark.asset.equity.engine.quad.v1.local_step import (
+    local_bridge_hit,
+    local_step_apply,
+    local_step_weights,
+)
+from quantark.asset.equity.engine.quad.v1.quad_math import QuadratureMath, lattice_mass_factor
+
+
+@dataclass(frozen=True)
+class StepKernel:
+    """One backward step's diffusion inputs: the step's variance ``tau = vol^2 dt / 2``, drift ``alpha`` and discount
+    ``beta`` coefficients, its vol and ``dt`` (the bridge's ``vol^2 dt``), the kernel prefactor (with the exact lattice
+    mass, ``_step_prefactor``) and the sampled kernel ``omega`` on the convolution's offsets."""
+
+    tau: float
+    alpha: float
+    beta: float
+    vol: float
+    dt: float
+    prefactor: float
+    omega: np.ndarray
+
+
+def _full_span(math_utils: QuadratureMath) -> tuple:
+    """The Simpson index span of the whole lattice, ``(p_lr, p_ur, p0)``: every march integrates over every node."""
+    n = len(math_utils.grid)
+    return 0, n - 1, (n - 1) % 2
+
+
+class V1KernelMixin:
+    """The diffusion kernels of the QUAD V1 autocallable engines (a base of ``SnowballQuadEngine``)."""
+
+    # Every lattice-sampled step kernel is divided by its trapezoid lattice sum over its exact integral
+    # (``lattice_mass_factor``), so each step carries the exact transition mass: the sampled kernel's alias mass
+    # 2 exp(-2 pi^2 (s/h)^2) cos(2 pi phi) multiplies the value on every step and compounds (0.12.1; daily knock-out
+    # with sparse knock-in at default params, 2y vol 10%: +2.1e-3 of notional before). Off reproduces 0.12.0; set it
+    # on the CLASS for comparisons (spawned workers and auto_converge rungs copy the class / this instance's value).
+    _exact_lattice_mass = True
+
+    # Clear-all bound for _bridge_kernel_cache; each entry holds ~(2*band+1)
+    # grid-length arrays (~1 MB at grid 1001 / band ~63).
+    _BRIDGE_KERNEL_CACHE_MAX_ENTRIES = 64
+
+    def _step_kernel(self, march, step_index: int) -> StepKernel:
+        """Step ``step_index``'s kernel on ``march`` (a ``MarchGrid``): its coefficients, prefactor and ``omega``."""
+        tau_step = float(march.tau[step_index])
+        alpha = float(march.alpha_vec[step_index])
+        beta = float(march.beta_vec[step_index])
+        omega_grid = march.omega_grid
+        prefactor = self._step_prefactor(
+            math.exp(-beta * tau_step) / math.sqrt(math.pi * tau_step) / 2.0, tau_step, alpha, march.math_utils.h)
+        omega_array = np.exp(-(omega_grid**2) / (4.0 * tau_step) - alpha * omega_grid)
+        return StepKernel(
+            tau=tau_step,
+            alpha=alpha,
+            beta=beta,
+            vol=float(march.vol_vec[step_index]),
+            dt=float(march.dt[step_index]),
+            prefactor=prefactor,
+            omega=omega_array,
+        )
+
+    @staticmethod
+    def _kernel_mass_error_bound(s_over_h: float, integration_rule: str = "trapezoid") -> float:
+        """Relative mass the sampled Gaussian kernel of one step loses to aliasing, for a kernel of standard
+        deviation ``s`` (log-spot) sampled on cells of width ``h``.
+
+        Trapezoid weights alias at the grid frequency: ``2 exp(-2 pi^2 (s/h)^2)`` (measured on this engine's operator:
+        s/h 1.047 -> 8.0e-10, 0.722 -> 6.7e-5, 0.574 -> 3.0e-3, 0.331 -> 0.23). Simpson's alternating 4/2 weights also
+        alias at half that frequency: ``+ (2/3) exp(-pi^2 (s/h)^2 / 2)`` (s/h 0.85 -> 1.9e-2, CP2 measurement).
+        """
+        bound = 2.0 * math.exp(-2.0 * math.pi * math.pi * s_over_h * s_over_h)
+        if integration_rule == "simpson":
+            bound += (2.0 / 3.0) * math.exp(-0.5 * math.pi * math.pi * s_over_h * s_over_h)
+        return bound
+
+    def _step_prefactor(self, prefactor: float, tau_step: float, alpha: float, h: float) -> float:
+        """The step's kernel prefactor with the exact lattice mass: ``prefactor / Theta``.
+
+        The sampled kernel ``exp(-z^2 / (4 tau) - alpha z)`` is centred at ``-2 alpha tau`` on lattice offsets that
+        are whole multiples of ``h`` (the convolution's ``z_grid``, the bridge offsets); a transposed kernel
+        (``+alpha``) is centred at ``+2 alpha tau``, which gives the same Theta (it is even in the phase). The factor is
+        one scalar per step, applied wherever the step's prefactor is applied (base convolution, bridge correction, the
+        logged adjoint), so every transpose stays exact and cached kernels stay factor-free.
+
+        Unchanged (the same float) when the switch is off, under Simpson (its full-frequency term is exactly 1 on
+        every step the routing samples; its parity alias is filter-dependent and out of scope), for local steps (the
+        stencil never samples the kernel), and wherever Theta rounds to exactly 1.0 (s/h >~ 1.38): bit-identical.
+        """
+        if (
+            not self._exact_lattice_mass
+            or str(self.params.integration_rule).lower() != "trapezoid"
+            or not tau_step > 0.0
+            or self._local_step(tau_step, h)
+        ):
+            return prefactor
+        theta = lattice_mass_factor(tau_step, h, -2.0 * float(alpha) * float(tau_step) / float(h))
+        return prefactor if theta == 1.0 else prefactor / theta
+
+    def _local_step(self, tau_step: float, h: float) -> bool:
+        """True when this diffusion step is priced by the local stencil (``local_step``): its sampled kernel's mass
+        error exceeds the accuracy target -- exactly the steps ``_require_resolved_kernels`` admits as local."""
+        if not tau_step > 0.0:
+            return False
+        bound = self._kernel_mass_error_bound(
+            math.sqrt(2.0 * float(tau_step)) / float(h),
+            str(self.params.integration_rule).lower(),
+        )
+        return bound > float(self.params.convergence_rel_tol)
+
+    def _diffuse_fft(
+        self,
+        values: np.ndarray,
+        math_utils: QuadratureMath,
+        omega_array: np.ndarray,
+        prefactor: float,
+        alpha: float,
+        beta: float,
+        tau_step: float,
+    ) -> np.ndarray:
+        if self._local_step(tau_step, math_utils.h):
+            return local_step_apply(values, local_step_weights(float(math_utils.h), alpha, beta, tau_step))
+        if values.ndim == 1:
+            u_array = math_utils.simpson_weights(values, *_full_span(math_utils))
+            conv = math_utils.convolution_fft(omega_array, u_array)
+            base = prefactor * conv
+            return base + self._tail_correction(values, math_utils, alpha, beta, tau_step)
+
+        # Stacked indicator rows are identically zero until the backward sweep
+        # crosses their own observation date; diffusion and the tail correction
+        # are linear, so those rows stay exactly zero — skip them. Bit-identical
+        # because pocketfft transforms rows independently and 0 * erfc = +0.0.
+        active = np.any(values != 0.0, axis=1)
+        if not bool(active.all()):
+            out = np.zeros_like(values, dtype=float)
+            if bool(active.any()):
+                out[active] = self._diffuse_fft(
+                    values[active], math_utils, omega_array, prefactor, alpha, beta, tau_step,
+                )
+            return out
+
+        u_array = math_utils.simpson_weights_many(values, *_full_span(math_utils))
+        conv = math_utils.convolution_fft_many(omega_array, u_array)
+        base = prefactor * conv
+        return base + self._tail_correction(values, math_utils, alpha, beta, tau_step)
+
+    def _diffuse_with_bridge(
+        self,
+        v_out: np.ndarray,
+        v_in: np.ndarray,
+        math_utils: QuadratureMath,
+        omega_array: np.ndarray,
+        prefactor: float,
+        log_barrier: float,
+        alpha: float,
+        beta: float,
+        vol: float,
+        dt: float,
+        tau_step: float,
+        is_reverse: bool,
+    ) -> np.ndarray:
+        """Roll ``v_out`` back one step under CONTINUOUS knock-in monitoring.
+
+        Between two observation dates a path may touch the KI barrier and
+        recover, so the not-yet-knocked-in surface must be blended with the
+        knocked-in one using the Brownian-bridge touch probability::
+
+            V_out(x, t_km1) = INT K(x,y) [ (1 - p_hit) V_out(y, t_k)
+                                           + p_hit     V_in (y, t_k) ] dy
+
+        which is evaluated here as ``base + INT K p_hit (v_in - v_out)``.
+
+        Contract, and the reason this method takes ``v_in`` as an argument
+        rather than reading a rolled surface: **both ``v_out`` and ``v_in``
+        must be the slices at ``t_k``**, i.e. neither may have been diffused
+        yet. Passing a ``v_in`` that the caller has already rolled back to
+        ``t_km1`` subtracts surfaces from two different times, and in the
+        ``p_hit -> 1`` limit returns ``K(K(v_in))`` instead of ``K(v_in)``.
+        That defect biased PV low in proportion to ``p_hit`` -- worst just
+        above the barrier -- and was invisible to grid refinement.
+        """
+        grid = math_utils.grid
+        base = self._diffuse_fft(v_out, math_utils, omega_array, prefactor, alpha, beta, tau_step)
+
+        delta = v_in - v_out
+        if self._local_step(tau_step, math_utils.h):
+            weights = local_step_weights(float(math_utils.h), alpha, beta, tau_step)
+            hit = local_bridge_hit(grid, log_barrier, vol * vol * dt, is_reverse)
+            return base + local_step_apply(delta, weights, hit)
+
+        # Indicator rows whose delta is identically zero contribute an exactly
+        # zero correction (the kernel is finite and non-negative); reduce the
+        # accumulation to the active rows and scatter back.
+        active = None
+        work = delta
+        if delta.ndim == 2:
+            row_active = np.any(delta != 0.0, axis=1)
+            if not bool(row_active.all()):
+                active = row_active
+                work = delta[row_active]
+
+        band = self._bridge_band(tau_step, math_utils.h, grid.size)
+        denom = vol * vol * dt
+        kernels = self._bridge_kernels(
+            math_utils, band, tau_step, alpha, denom, log_barrier, is_reverse
+        )
+
+        correction_work = np.zeros_like(work, dtype=float)
+        if work.size:
+            for source, target, kernel in kernels:
+                if work.ndim == 1:
+                    correction_work[target] += prefactor * kernel * work[source]
+                else:
+                    correction_work[:, target] += (
+                        prefactor * kernel.reshape(1, -1) * work[:, source]
+                    )
+
+        if active is not None:
+            correction = np.zeros_like(delta, dtype=float)
+            if work.size:
+                correction[active] = correction_work
+        else:
+            correction = correction_work
+        return base + correction
+
+    def _bridge_kernels(
+        self,
+        math_utils: QuadratureMath,
+        band: int,
+        tau_step: float,
+        alpha: float,
+        denom: float,
+        log_barrier: float,
+        is_reverse: bool,
+    ) -> list:
+        """Per-offset ``(source, target, omega * w * p_hit)`` kernel stack for
+        ``_diffuse_with_bridge``, cached on the engine (see ``SnowballQuadEngine.__init__``).
+
+        Computed exactly as the historical loop body computed them — the cache
+        key carries every input the kernel depends on, so a hit is
+        bit-identical to a rebuild.
+        """
+        grid = math_utils.grid
+        key = (
+            grid.size,
+            float(math_utils.h),
+            float(grid[0]),
+            band,
+            float(tau_step),
+            float(alpha),
+            float(denom),
+            float(log_barrier),
+            bool(is_reverse),
+        )
+        cached = self._bridge_kernel_cache.get(key)
+        if cached is not None:
+            return cached
+
+        weights = math_utils.simpson_weight_vector()
+        kernels = []
+        for offset in range(-band, band + 1):
+            if offset >= 0:
+                source = slice(0, grid.size - offset)
+                target = slice(offset, grid.size)
+            else:
+                source = slice(-offset, grid.size)
+                target = slice(0, grid.size + offset)
+
+            source_grid = grid[source]
+            target_grid = grid[target]
+            z = float(offset) * math_utils.h
+            omega = math.exp(-(z**2) / (4.0 * tau_step) - alpha * z)
+            w = weights[source]
+
+            if is_reverse:
+                d0 = log_barrier - target_grid
+                d1 = log_barrier - source_grid
+            else:
+                d0 = target_grid - log_barrier
+                d1 = source_grid - log_barrier
+
+            safe = (d0 > 0.0) & (d1 > 0.0)
+            exponent = np.where(safe, -2.0 * d0 * d1 / denom, 0.0)
+            exponent = np.clip(exponent, -745.0, 0.0)
+            p_hit = np.where(safe, np.exp(exponent), 1.0)
+            kernels.append((source, target, omega * w * p_hit))
+
+        if len(self._bridge_kernel_cache) >= self._BRIDGE_KERNEL_CACHE_MAX_ENTRIES:
+            self._bridge_kernel_cache.clear()
+        self._bridge_kernel_cache[key] = kernels
+        return kernels
+
+    def _bridge_band(self, tau_step: float, h: float, n: int) -> int:
+        std = math.sqrt(2.0 * tau_step)
+        band = int(math.ceil(self.params.num_std_devs * std / h))
+        return max(1, min(band, n - 1))
+
+    def _readout_at_spot(
+        self,
+        values: np.ndarray,
+        math_utils: QuadratureMath,
+        prefactor: float,
+        alpha: float,
+        beta: float,
+        tau_step: float,
+    ) -> np.ndarray:
+        """Evaluate the final backward transition AT the spot, x = 0.
+
+        ``values`` is the surface BEFORE that transition. The transition is
+        an explicit smooth function of the readout coordinate, so the price
+        needs no interpolation between nodes: this is one off-grid row of the
+        operator the sweep already applies, exactly as
+        ``QuadratureCore._calculate_final_value`` evaluates it for the
+        product-agnostic path. Returns a scalar for a single surface and one
+        value per row for the stacked indicator surfaces.
+        """
+        grid = math_utils.grid
+        h = float(math_utils.h)
+        scale = h if math_utils.integration_rule == "trapezoid" else h / 3.0
+        if values.ndim == 1:
+            weighted = math_utils.simpson_weights(values, *_full_span(math_utils))
+        else:
+            weighted = math_utils.simpson_weights_many(values, *_full_span(math_utils))
+
+        # The convolution multiplies omega, u and the spectral filter in
+        # frequency, so the filter can be carried by EITHER factor. Moving it
+        # onto the weighted values leaves an analytic kernel that can be
+        # evaluated off-lattice, which is the whole point of this readout.
+        weighted = math_utils.filtered_weights(weighted)
+
+        # omega(x - x_j) at x = 0, over the extended lattice the convolution
+        # implies: entry j pairs with the node at grid[0] + j*h.
+        offsets = grid[0] + np.arange(weighted.shape[-1], dtype=float) * h
+        omega = np.exp(-(offsets * offsets) / (4.0 * tau_step) + alpha * offsets)
+        if values.ndim == 1:
+            main = prefactor * scale * float(np.dot(weighted, omega))
+        else:
+            main = prefactor * scale * (weighted @ omega)
+        return main + self._tail_at_spot(values, math_utils, alpha, beta, tau_step)
+
+    def _tail_at_spot(
+        self,
+        values: np.ndarray,
+        math_utils: QuadratureMath,
+        alpha: float,
+        beta: float,
+        tau_step: float,
+    ) -> np.ndarray:
+        """``_tail_correction`` evaluated at x = 0 rather than on the grid."""
+        grid = math_utils.grid
+        sqrt_tau = math.sqrt(tau_step)
+        u_left = (-grid[0] + 2.0 * tau_step * alpha) / (2.0 * sqrt_tau)
+        u_right = (-grid[-1] + 2.0 * tau_step * alpha) / (2.0 * sqrt_tau)
+        tail_scale = 0.5 * math.exp(tau_step * (alpha * alpha - beta))
+        left = values[0] if values.ndim == 1 else values[:, 0]
+        right = values[-1] if values.ndim == 1 else values[:, -1]
+        return left * tail_scale * erfc(u_left) + right * tail_scale * erfc(-u_right)
+
+    def _tail_correction(
+        self,
+        values: np.ndarray,
+        math_utils: QuadratureMath,
+        alpha: float,
+        beta: float,
+        tau_step: float,
+    ) -> np.ndarray:
+        grid = math_utils.grid
+        x_min = grid[0]
+        x_max = grid[-1]
+        sqrt_tau = math.sqrt(tau_step)
+        u_left = (grid - x_min + 2.0 * tau_step * alpha) / (2.0 * sqrt_tau)
+        u_right = (grid - x_max + 2.0 * tau_step * alpha) / (2.0 * sqrt_tau)
+        tail_scale = 0.5 * math.exp(tau_step * (alpha * alpha - beta))
+        if values.ndim == 1:
+            return (
+                values[0] * tail_scale * erfc(u_left)
+                + values[-1] * tail_scale * erfc(-u_right)
+            )
+
+        left = values[:, 0].reshape(-1, 1)
+        right = values[:, -1].reshape(-1, 1)
+        return left * tail_scale * erfc(u_left) + right * tail_scale * erfc(-u_right)

@@ -87,7 +87,7 @@ def _operator(r: float, filter_alpha: float):
 
     def diffuse(engine, values):
         prefactor = engine._step_prefactor(base, tau, alpha, h)
-        return engine._diffuse_fft(values, math_utils, omega, prefactor, 0, n - 1, (n - 1) % 2, alpha, beta, tau)
+        return engine._diffuse_fft(values, math_utils, omega, prefactor, alpha, beta, tau)
 
     return diffuse, n, math.exp((alpha * alpha - beta) * tau), tau, alpha, h
 
