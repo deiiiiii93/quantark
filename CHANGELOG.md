@@ -19,7 +19,8 @@ Notes:
 - Prices and greeks are bitwise identical to 0.16.0 on arm64 across the 51-configuration QUAD equivalence harness
   (26,324 numbers: flat and term-structure markets, dated products valued intraday, knocked-in state, auto_converge,
   BGK, nodal and alignment variants, Barrier/OneTouch/European). 7,553 event-statistics numbers move by round-off
-  (max 8.5e-14 absolute) because the stacked FFT path now multiplies in the same operand order as the 1-D path.
+  (max 8.5e-14 absolute; max 4.2e-13 relative on values above 1e-3) because the stacked FFT path now multiplies in
+  the same operand order as the 1-D path.
 
 ### QUAD V1 layout
 
@@ -93,7 +94,9 @@ Notes:
   Sources: exact first-step weights read as strided table windows; adjoint event maps as dense tables; per-solve
   caches of the step kernel, its transform and the tail `erfc` vectors; both note states (and Phoenix memory states)
   diffused as stacked rows in one FFT; event geometry and terminal redemptions computed once per solve or statistics
-  call. All caches are bounded, scoped to one engine or one solve, and reset for bump clones.
+  call. All caches are bounded and reset for bump clones. A solve's kernel cache lives on its lattice, which the
+  engine's last statistics log (`_last_v1_march`) keeps alive until the next statistics call (about 0.3-4 MB per
+  engine, by grid size and schedule density).
 
 ## [0.16.1] - 2026-11-29
 

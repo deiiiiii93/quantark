@@ -200,7 +200,9 @@ def test_no_removed_name_is_read_in_the_library():
     hits = []
     for root in roots:
         for p in pathlib.Path(root).rglob("*.py"):
-            if p.name == "pde_removed_names.py" or "/mc/" in str(p) or "quad" in p.name:
+            # QUAD reads QuadParams fields that share names removed from PDEParams (``ki_monitoring_mode``); since 0.17.0
+            # its engines live under engine/quad/v1/ without "quad" in their file names, so the package is exempted
+            if p.name == "pde_removed_names.py" or "/mc/" in str(p) or "quad" in p.name or "/engine/quad/" in str(p):
                 continue
             for n in ast.walk(ast.parse(p.read_text())):
                 if (isinstance(n, ast.Attribute) and n.attr in names
