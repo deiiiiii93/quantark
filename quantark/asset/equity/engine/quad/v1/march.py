@@ -17,6 +17,7 @@ The product rules are hooks; this module owns the walk and the two-state roll-ba
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from typing import Any, Callable, Optional, Tuple
 
 import numpy as np
@@ -25,23 +26,50 @@ import numpy as np
 class V1MarchMixin:
     """The backward march of the QUAD V1 autocallable engines (a base of ``SnowballQuadEngine``)."""
 
-    @staticmethod
-    def _maturity_payoff_v1_cash(product, pricing_env, spot_values) -> np.ndarray:
+    @contextmanager
+    def _terminal_memo_scope(self):
+        """One statistics call's memo of the terminal redemption sweeps (``_terminal_cash``): ``calculate_event_stats``
+        prices (``pv``) and then seeds its own march on the same nodes, so each product sweep runs once per call.
+        Dropped on exit; a clone starts without one (``_fresh_solve_caches``)."""
+        owner = self.__dict__.get("_terminal_memo") is None
+        if owner:
+            self._terminal_memo = {}
+        try:
+            yield
+        finally:
+            if owner:
+                self._terminal_memo = None
+
+    def _terminal_cash(self, side: str, product, pricing_env, spot_values, kwargs: dict, sweep) -> np.ndarray:
+        """``sweep()`` (one product call per node), or inside ``_terminal_memo_scope`` a copy of the array the same
+        sweep returned on the same product and env objects (held, matched by identity), nodes and keywords."""
+        memo = self.__dict__.get("_terminal_memo")
+        if memo is None:
+            return sweep()
+        key = (side, id(product), id(pricing_env), np.ascontiguousarray(spot_values, dtype=float).tobytes(),
+               tuple(sorted(kwargs.items())))
+        hit = memo.get(key)
+        if hit is None or hit[0] is not product or hit[1] is not pricing_env:
+            if len(memo) >= 16:
+                memo.clear()
+            hit = memo[key] = (product, pricing_env, sweep())
+        return hit[2].copy()
+
+    def _maturity_payoff_v1_cash(self, product, pricing_env, spot_values) -> np.ndarray:
         """The knocked-in maturity redemption ``product.get_maturity_payoff_v1`` at each of ``spot_values``."""
-        return np.array(
+        return self._terminal_cash("v1", product, pricing_env, spot_values, {}, lambda: np.array(
             [product.get_maturity_payoff_v1(spot_value, pricing_env=pricing_env) for spot_value in spot_values],
             dtype=float,
-        )
+        ))
 
-    @staticmethod
-    def _maturity_payoff_v0_cash(product, pricing_env, spot_values, **v0_kwargs) -> np.ndarray:
+    def _maturity_payoff_v0_cash(self, product, pricing_env, spot_values, **v0_kwargs) -> np.ndarray:
         """The not-knocked-in maturity redemption ``product.get_maturity_payoff_v0`` at each of ``spot_values``
         (``v0_kwargs``: the product's extra keywords, e.g. Phoenix's ``accumulated_coupons=0.0``)."""
-        return np.array(
+        return self._terminal_cash("v0", product, pricing_env, spot_values, v0_kwargs, lambda: np.array(
             [product.get_maturity_payoff_v0(spot_value, **v0_kwargs, pricing_env=pricing_env)
              for spot_value in spot_values],
             dtype=float,
-        )
+        ))
 
     def _maturity_payoff_arrays(self, product, pricing_env, spot_values, **v0_kwargs):
         """``(v1_cash, v0_cash)``: the knocked-in then the not-knocked-in maturity redemption at each of

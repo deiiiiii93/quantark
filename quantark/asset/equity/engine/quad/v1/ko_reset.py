@@ -805,7 +805,8 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             return None
         if pricing_env is None:
             raise PricingError("PricingEnvironment is required for KOResetSnowballQuadEngine.")
-        return self._converging(lambda: self._compute_event_stats(product, pricing_env, streams=streams), None)
+        with self._terminal_memo_scope():
+            return self._converging(lambda: self._compute_event_stats(product, pricing_env, streams=streams), None)
 
     _statistics_family = "ko_reset"
 

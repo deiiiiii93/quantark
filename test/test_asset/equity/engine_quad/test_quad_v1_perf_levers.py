@@ -281,5 +281,56 @@ def test_clones_start_with_empty_solve_caches(monkeypatch):
     monkeypatch.setattr(SnowballQuadEngine, "_base_sizing", lambda self, product, env: object())
     monkeypatch.setattr(SnowballQuadEngine, "_contract_key", staticmethod(lambda product: ()))
     clone = engine.create_bump_context(object(), None)
-    for name in SnowballQuadEngine._fresh_solve_caches():
-        assert getattr(clone, name) == {} and getattr(clone, name) is not getattr(engine, name)
+    for name, empty in SnowballQuadEngine._fresh_solve_caches().items():
+        assert getattr(clone, name) == empty
+        assert empty is None or getattr(clone, name) is not getattr(engine, name)
+
+
+# --- L8: one statistics call sweeps each terminal redemption once ---------------------------------------------------
+
+
+def _monthly_snowball():
+    from datetime import datetime
+
+    from quantark.asset.equity.product.option import SnowballOption
+    from quantark.asset.equity.product.option.snowball_config import AccrualConfig, BarrierConfig, PayoffConfig
+    from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+    from quantark.priceenv import PricingEnvironment
+    from quantark.util.enum import ObservationType
+
+    months = [round(i / 12.0, 12) for i in range(1, 13)]
+    product = SnowballOption(
+        initial_price=100.0, strike=100.0, maturity=1.0, contract_multiplier=1.0,
+        barrier_config=BarrierConfig(ko_barrier=103.0, ko_rate=0.15, ko_observation_type=ObservationType.DISCRETE,
+                                     ko_observation_dates=months, ki_barrier=75.0,
+                                     ki_observation_type=ObservationType.DISCRETE, ki_observation_dates=months),
+        payoff_config=PayoffConfig(rebate_rate=0.05, include_principal=True), accrual_config=AccrualConfig())
+    env = PricingEnvironment(spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(volatility=0.22),
+                             rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+                             valuation_date=datetime(2026, 1, 1))
+    return product, env
+
+
+def test_statistics_call_reuses_its_terminal_sweeps_and_matches_unmemoised_bitwise(monkeypatch):
+    import contextlib
+    import dataclasses
+
+    from quantark.asset.equity.engine.quad import SnowballQuadEngine
+    from quantark.asset.equity.param import QuadParams
+
+    product, env = _monthly_snowball()
+    calls = []
+    original = type(product).get_maturity_payoff_v0
+    monkeypatch.setattr(type(product), "get_maturity_payoff_v0",
+                        lambda self, *a, **k: calls.append(1) or original(self, *a, **k))
+    engine = SnowballQuadEngine(QuadParams())
+    memoised = engine.calculate_event_stats(product, env)
+    with_memo = len(calls)
+    assert engine._terminal_memo is None                                     # dropped on exit
+    calls.clear()
+    monkeypatch.setattr(SnowballQuadEngine, "_terminal_memo_scope", lambda self: contextlib.nullcontext())
+    plain = SnowballQuadEngine(QuadParams()).calculate_event_stats(product, env)
+    assert with_memo < len(calls)                                            # price and statistics share the sweep
+    for field in dataclasses.fields(plain):
+        a, b = getattr(plain, field.name), getattr(memoised, field.name)
+        assert repr(a) == repr(b), field.name

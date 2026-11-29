@@ -176,8 +176,9 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
     @staticmethod
     def _fresh_solve_caches() -> dict:
         """The engine's bounded solve caches, empty: set at construction and on every clone (a bump context, a sizing
-        probe) so a clone never shares them: the bridge kernels and the one-threshold event geometry."""
-        return {"_bridge_kernel_cache": {}, "_event_geometry_cache": {}}
+        probe) so a clone never shares them: the bridge kernels, the one-threshold event geometry and the
+        statistics call's terminal memo (``_terminal_memo_scope``)."""
+        return {"_bridge_kernel_cache": {}, "_event_geometry_cache": {}, "_terminal_memo": None}
 
     def price(
         self, product: BaseEquityProduct, pricing_env: PricingEnvironment
@@ -902,10 +903,11 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             return None
         if pricing_env is None:
             raise PricingError("PricingEnvironment is required for SnowballQuadEngine.")
-        return self._converging(
-            lambda: self._compute_event_stats(product, pricing_env, streams=streams),
-            lambda: self._event_stats_on_converged_grid(product, pricing_env, streams=streams),
-        )
+        with self._terminal_memo_scope():
+            return self._converging(
+                lambda: self._compute_event_stats(product, pricing_env, streams=streams),
+                lambda: self._event_stats_on_converged_grid(product, pricing_env, streams=streams),
+            )
 
     def _event_stats_on_converged_grid(self, product, pricing_env, *, streams=None):
         """Use the accepted price grid for every statistical column; ``pv`` is the converged price itself."""
