@@ -1,10 +1,35 @@
 from __future__ import annotations
 
 import numpy as np
-from scipy.stats import ncx2
+from scipy.stats import ncx2, norm
 
 from quantark.util.exceptions import ValidationError
 from quantark.volmodels.heston.params import HestonParams
+
+# Degrees of freedom from which the CIR transition quantile is taken from its
+# large-df expansion instead of ``ncx2.ppf``. d = 4 kappa theta / sigma_eff^2, so
+# this is vol-of-vol below ~3e-5 at kappa*theta = 0.08: the near-degenerate
+# (Heston -> GBM) limit, never a calibrated model. There scipy's ppf either runs
+# its series to the iteration cap (scipy 1.15, the last release for Python 3.10:
+# ~190 s per call at d = 3e17) or returns NaN (scipy >= 1.16 from d ~ 1e10).
+# The Cornish-Fisher expansion below agrees with scipy 1.17's ppf to <= 4e-12
+# relative at d >= 1e7 for q in {1e-5, 1 - 1e-5} (measured 2026-11-29).
+NCX2_ASYMPTOTIC_DF = 1e7
+
+
+def _ncx2_ppf(q: float, df: float, nc: float) -> float:
+    """``ncx2.ppf(q, df, nc)``; for ``df >= NCX2_ASYMPTOTIC_DF`` its Cornish-Fisher expansion.
+
+    The expansion uses the law's exact mean ``df + nc``, variance ``2 (df + 2 nc)``
+    and skewness ``2^{3/2} (df + 3 nc) / (df + 2 nc)^{3/2}``; its error is
+    O(1/df) relative to the quantile's distance from the mean.
+    """
+    if df < NCX2_ASYMPTOTIC_DF:
+        return float(ncx2.ppf(q, df, nc))
+    z = float(norm.ppf(q))
+    var = 2.0 * (df + 2.0 * nc)
+    skew = 2.0 ** 1.5 * (df + 3.0 * nc) / (df + 2.0 * nc) ** 1.5
+    return float(df + nc + np.sqrt(var) * (z + (z * z - 1.0) * skew / 6.0))
 
 
 def concentrated_grid(lo: float, hi: float, center: float, n: int, concentration: float) -> np.ndarray:
@@ -62,8 +87,8 @@ def z_extents(params: HestonParams, eta: float, t_nodes: np.ndarray,
             continue                                   # t=0 is a point mass at v0 (anchor covers it)
         c = sig_eff2 * (1.0 - np.exp(-kappa * t)) / (4.0 * kappa)
         lam = (4.0 * kappa * np.exp(-kappa * t)) / (sig_eff2 * (1.0 - np.exp(-kappa * t))) * v0
-        lows.append(c * ncx2.ppf(cir_quantile, d, lam))
-        highs.append(c * ncx2.ppf(1.0 - cir_quantile, d, lam))
+        lows.append(c * _ncx2_ppf(cir_quantile, d, lam))
+        highs.append(c * _ncx2_ppf(1.0 - cir_quantile, d, lam))
     q_low = max(v_floor, min(lows)) if lows else v_floor   # floor applies to CIR quantile only
     v_min = min(v0, theta, q_low)
     v_max = max(v0, theta, max(highs)) if highs else max(v0, theta)
