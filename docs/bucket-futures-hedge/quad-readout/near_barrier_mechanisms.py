@@ -11,7 +11,7 @@ Vary the smoothing and the projection against the PDE and see what moves.
 from __future__ import annotations
 
 from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import PDEParams, QuadParams
 
 import near_barrier_vs_pde as P

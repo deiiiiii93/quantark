@@ -21,8 +21,8 @@ import numpy as np
 from scipy.special import erfc
 
 import repro
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
-from quantark.asset.equity.engine.quad.quad_math import QuadratureMath
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.quad_math import QuadratureMath
 from quantark.asset.equity.param import QuadParams
 from candidates import cubic_interpolate
 

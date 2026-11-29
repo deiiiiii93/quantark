@@ -2,8 +2,8 @@
 Quadrature-based pricing engines for equity derivatives.
 
 ``v1``: the FFT-lattice engines (European, discrete barrier / one-touch, Snowball, Phoenix, KO-reset).
-``v2``: the opt-in Gaussian autocallable engines. The 0.16 module paths (``snowball_quad_engine`` and the like) are
-deprecated aliases of their ``v1`` modules until 0.18.0 (``_moved``).
+``v2``: the opt-in Gaussian autocallable engines. The 0.16 module paths (``snowball_quad_engine`` and the like),
+deprecated aliases since 0.17.0, were removed in 0.18.0: import from ``quad.v1`` (or this package).
 """
 
 from .v1 import (

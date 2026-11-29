@@ -54,7 +54,7 @@ import quantark  # noqa: E402
 assert str(REPO) in quantark.__file__, quantark.__file__
 
 import _common as C  # noqa: E402
-from quantark.asset.equity.engine.quad.snowball_quad_engine import (  # noqa: E402
+from quantark.asset.equity.engine.quad.v1.snowball import (  # noqa: E402
     SnowballQuadEngine,
 )
 from quantark.asset.equity.lifecycle import AutocallableLifecycleTracker  # noqa: E402

@@ -68,9 +68,6 @@ def test_base_derived_operations_expose_lifecycle_state(method_name):
 
 
 def test_all_discoverable_concrete_equity_engine_prices_expose_lifecycle_state():
-    from quantark.asset.equity.engine.quad._moved import MOVED
-
-    deprecated = {f"{quad_package.__name__}.{old}" for old in MOVED}
     for package in (
         analytical_package,
         mc_package,
@@ -81,8 +78,6 @@ def test_all_discoverable_concrete_equity_engine_prices_expose_lifecycle_state()
             package.__path__,
             package.__name__ + ".",
         ):
-            if module.name in deprecated:  # aliases of quad.v1 modules, discovered there
-                continue
             importlib.import_module(module.name)
 
     checked = []

@@ -17,7 +17,7 @@ REPO = Path("/Users/fuxinyao/quant-ark/.claude/worktrees/bucket-futures-hedge")
 sys.path[:0] = [str(REPO), str(REPO / "example/case_studies/snowball_q_term_structure")]
 import pandas as pd
 import _common as C
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.lifecycle import AutocallableLifecycleTracker
 from quantark.asset.equity.market import IndexFuturesQuote
 from quantark.asset.equity.param import QuadParams

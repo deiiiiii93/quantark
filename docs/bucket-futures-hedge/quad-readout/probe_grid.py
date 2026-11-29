@@ -6,7 +6,7 @@ fail, the grid ladder measured nothing on those dates.
 """
 import math
 import numpy as np
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import QuadParams
 
 VOL = 0.155

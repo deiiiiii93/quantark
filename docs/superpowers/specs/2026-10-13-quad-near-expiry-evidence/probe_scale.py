@@ -9,7 +9,7 @@ from __future__ import annotations
 from measure import env
 
 from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackScholesEngine
-from quantark.asset.equity.engine.quad.european_quad_engine import EuropeanQuadEngine
+from quantark.asset.equity.engine.quad.v1.european import EuropeanQuadEngine
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.util.enum import OptionType
 from quantark.util.enum.engine_enums import QuadratureMethod

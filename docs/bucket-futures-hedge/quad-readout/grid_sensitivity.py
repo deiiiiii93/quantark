@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 
 import repro
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import QuadParams
 
 TTM = 0.295890

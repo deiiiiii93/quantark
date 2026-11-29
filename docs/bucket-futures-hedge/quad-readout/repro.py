@@ -13,7 +13,7 @@ from quantark.asset.equity.product.option.snowball_helpers import (
     create_standard_snowball,
 )
 from quantark.util.enum import ObservationType
-from quantark.asset.equity.engine.quad.snowball_quad_engine import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import QuadParams
 from quantark.param import FlatVolSurface, SpotQuote
 from quantark.param.rrf.rate_curve import FlatRateCurve

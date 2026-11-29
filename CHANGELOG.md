@@ -7,6 +7,19 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-11-29
+
+### Removed
+
+- **The 0.16 QUAD V1 module paths (breaking).** `quantark.asset.equity.engine.quad.snowball_quad_engine`,
+  `phoenix_quad_engine`, `ko_reset_snowball_quad_engine`, `european_quad_engine`, `discrete_quad_engine`, `quad_core`,
+  `quad_math`, `quad_adapters`, `term_inputs`, `first_step`, `local_step`, `v1_adjoint`, `v1_coupons_forward` and
+  `v1_statistics`, deprecated aliases since 0.17.0, are gone (`ModuleNotFoundError`), with `quad._moved`. Import from
+  `quantark.asset.equity.engine.quad.v1.<module>` (`snowball`, `phoenix`, `ko_reset`, `european`, `discrete`, `core`,
+  `quad_math`, `adapters`, `term_inputs`, `first_step`, `local_step`, `adjoint`, `coupons_forward`, `statistics`) or
+  from the `quantark.asset.equity.engine.quad` package, whose exports are unchanged. The tracked `docs/` evidence
+  scripts were rewritten to the new paths.
+
 ## [0.17.1] - 2026-11-29
 
 No number moves: every price, greek and event statistic is bitwise identical to 0.17.0.

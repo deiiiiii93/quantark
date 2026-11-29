@@ -14,7 +14,7 @@ from datetime import datetime
 import math
 
 from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackScholesEngine
-from quantark.asset.equity.engine.quad.european_quad_engine import EuropeanQuadEngine
+from quantark.asset.equity.engine.quad.v1.european import EuropeanQuadEngine
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
