@@ -58,6 +58,13 @@ class V1MarchMixin:
         ``diffuse_out=False`` holds ``v_out`` as it is (a state that has stopped living, KO-reset's first schedule
         past its end) and rolls back ``v_in`` alone. Either surface may be one row or rows x points.
         """
+        if bridge is None and diffuse_out and np.shape(v_out) == np.shape(v_in) and np.ndim(v_out) in (1, 2):
+            # both surfaces as the rows of ONE diffusion (row-wise transforms, elementwise operators: each row is
+            # the result its own call gives); price and statistics both step through here
+            rows = np.vstack([v_out, v_in])
+            rolled = self._diffuse_fft(rows, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
+            half = rolled.shape[0] // 2
+            return (rolled[0], rolled[1]) if np.ndim(v_out) == 1 else (rolled[:half], rolled[half:])
         # The bridge correction samples BOTH surfaces at this step's slice, so retain the knocked-in surface before
         # it is rolled back.
         v_in_at_obs = v_in

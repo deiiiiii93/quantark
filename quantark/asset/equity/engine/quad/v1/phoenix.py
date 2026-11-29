@@ -806,14 +806,16 @@ class PhoenixQuadEngine(SnowballQuadEngine):
         def diffuse(step_index, obs_time, step, state):
             """The march's ``diffuse`` hook: every memory state's pair, row by row, then the termination pair."""
             v_in_list, v_out_list, w_in, w_out = state
-            for i in range(len(v_in_list)):
-                v_out_list[i], v_in_list[i] = self._diffuse_two_state(
-                    v_out_list[i], v_in_list[i], step, math_utils, bridge)
-            # The termination-value surfaces ride the same operator, including
-            # the knock-in bridge, so the discount a rolled-up coupon earns is
-            # transported exactly as the values it is applied to.
+            # Every state's pair as the rows of ONE two-state step. The termination-value surfaces ride the same
+            # operator, including the knock-in bridge, so the discount a rolled-up coupon earns is transported
+            # exactly as the values it is applied to.
+            k = len(v_in_list)
+            outs = list(v_out_list) + ([w_out] if expiry_coupons else [])
+            ins = list(v_in_list) + ([w_in] if expiry_coupons else [])
+            rolled_out, rolled_in = self._diffuse_two_state(np.vstack(outs), np.vstack(ins), step, math_utils, bridge)
+            v_out_list[:], v_in_list[:] = list(rolled_out[:k]), list(rolled_in[:k])
             if expiry_coupons:
-                w_out, w_in = self._diffuse_two_state(w_out, w_in, step, math_utils, bridge)
+                w_out, w_in = rolled_out[k], rolled_in[k]
             return v_in_list, v_out_list, w_in, w_out
 
         v_in_list, v_out_list, w_in, w_out = self._march_backward(

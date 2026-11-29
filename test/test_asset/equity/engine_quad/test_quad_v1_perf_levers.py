@@ -200,3 +200,43 @@ def test_step_cache_is_bounded():
     for k in range(3 * kernels._STEP_CACHE_MAX):
         kernels._step_omega(mu, 0.01 + 1e-6 * k, 0.1)
     assert len(mu.step_cache) <= kernels._STEP_CACHE_MAX + 1
+
+
+# --- L3: stacked rows ------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("filt", [0.0, 1e-3])
+def test_convolution_rows_equal_the_one_dimensional_convolution_bitwise(filt):
+    """``convolution_fft_many`` multiplies the spectra in ``convolution_fft``'s operand order (numpy's complex multiply
+    is not bitwise commutative), so a stacked row is the 1-D convolution of that row."""
+    mu = _lattice("trapezoid", filt)
+    rng = np.random.default_rng(11)
+    omega = np.exp(-(mu.z_grid ** 2) / 0.016 - 0.2 * mu.z_grid)
+    rows = rng.standard_normal((5, mu.z_grid.size))
+    many = mu.convolution_fft_many(omega, rows)
+    for r in range(rows.shape[0]):
+        assert np.array_equal(many[r], mu.convolution_fft(omega, rows[r]))
+
+
+@pytest.mark.parametrize("bridge", [None, (float(np.log(0.75)), False)])
+def test_stacked_two_state_step_equals_row_by_row(bridge):
+    """Phoenix's memory states (and any pair) rolled back as the rows of one two-state step equal the row-by-row
+    steps (T8 L3a/L3b); without a bridge both states also ride one diffusion."""
+    from quantark.asset.equity.engine.quad import SnowballQuadEngine
+    from quantark.asset.equity.engine.quad.v1.kernels import StepKernel, _step_omega
+    from quantark.asset.equity.param import QuadParams
+
+    engine = SnowballQuadEngine(QuadParams())
+    mu = _lattice()
+    tau, alpha, beta = 0.004, 0.31, 0.03
+    step = StepKernel(tau=tau, alpha=alpha, beta=beta, vol=0.22, dt=1.0 / 12.0, prefactor=0.4,
+                      omega=_step_omega(mu, tau, alpha))
+    rng = np.random.default_rng(13)
+    v_out = np.maximum(rng.standard_normal((4, mu.grid.size)), 0.0)
+    v_in = np.maximum(rng.standard_normal((4, mu.grid.size)), 0.0)
+    v_out[2] = v_in[2] = 0.0                                                  # an identically zero state row
+    out, inn = engine._diffuse_two_state(v_out, v_in, step, mu, bridge)
+    for r in range(v_out.shape[0]):
+        o, i = engine._diffuse_two_state(v_out[r], v_in[r], step, mu, bridge)
+        assert np.array_equal(out[r], o) and np.array_equal(inn[r], i)
+        assert np.array_equal(i, engine._diffuse_fft(v_in[r], mu, step.omega, 0.4, alpha, beta, tau))

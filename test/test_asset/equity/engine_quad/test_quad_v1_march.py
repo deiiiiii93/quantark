@@ -95,13 +95,15 @@ def test_two_state_step_can_hold_the_out_state(march_and_engine):
 def test_two_state_step_goes_through_the_engine_methods(march_and_engine, monkeypatch):
     engine, march = march_and_engine
     calls = []
-    monkeypatch.setattr(engine, "_diffuse_fft", lambda v, *args: calls.append("fft") or v)
-    monkeypatch.setattr(engine, "_diffuse_with_bridge", lambda v, *args: calls.append("bridge") or v)
+    monkeypatch.setattr(engine, "_diffuse_fft", lambda v, *args: calls.append(("fft", np.shape(v))) or v)
+    monkeypatch.setattr(engine, "_diffuse_with_bridge", lambda v, *args: calls.append(("bridge", np.shape(v))) or v)
     v_out, v_in = _surfaces(march)
+    n = v_out.shape
     step = engine._step_kernel(march, 1)
     engine._diffuse_two_state(v_out, v_in, step, march.math_utils, (-0.3, False))
     engine._diffuse_two_state(v_out, v_in, step, march.math_utils, None)
-    assert calls == ["fft", "bridge", "fft", "fft"]
+    # without a bridge both states ride ONE diffusion as two rows (0.17.0, T8 L3a)
+    assert calls == [("fft", n), ("bridge", n), ("fft", (2,) + n)]
 
 
 def test_march_visits_steps_backward_observe_then_after_event_then_diffuse(march_and_engine):

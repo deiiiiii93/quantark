@@ -445,7 +445,7 @@ class QuadratureMath:
             u_fft = np.fft.rfft(u_array, n=fft_len, axis=1)
         else:
             u_fft = np.fft.fft(u_array, n=fft_len, axis=1)
-        product = u_fft * omega_fft.reshape(1, -1)
+        product = omega_fft.reshape(1, -1) * u_fft    # convolution_fft's operand order: each row is its 1-D result
         fft_filter = self._get_fft_filter(fft_len)
         if fft_filter is not None:
             shaped = fft_filter[: fft_len // 2 + 1] if real else fft_filter

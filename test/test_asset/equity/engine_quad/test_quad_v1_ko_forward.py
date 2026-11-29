@@ -230,16 +230,26 @@ PHOENIX_DAILY = ["daily_nomem_instant", "daily_nomem_expiry", "daily_mem_expiry"
 
 
 def _backward_rows(engine, product, market, route, monkeypatch):
-    """The most rows the statistics march diffuses backward at once (``_diffuse_fft`` on a stacked surface)."""
-    rows = []
-    original = type(engine)._diffuse_fft
+    """The most rows of one state the statistics march diffuses backward at once (``_diffuse_two_state`` on stacked
+    surfaces; since 0.17.0 both states of a step ride one ``_diffuse_fft`` call, so the per-state count is read at the
+    two-state step; the ``pv`` solve, whose Phoenix memory states also ride stacked, is not the statistics march)."""
+    rows, in_price = [], []
+    original, original_price = type(engine)._diffuse_two_state, type(engine).price
 
-    def spy(self, values, *args, **kwargs):
-        if np.ndim(values) == 2:
-            rows.append(np.shape(values)[0])
-        return original(self, values, *args, **kwargs)
+    def spy(self, v_out, *args, **kwargs):
+        if np.ndim(v_out) == 2 and not in_price:
+            rows.append(np.shape(v_out)[0])
+        return original(self, v_out, *args, **kwargs)
 
-    monkeypatch.setattr(type(engine), "_diffuse_fft", spy)
+    def price(self, *args, **kwargs):
+        in_price.append(True)
+        try:
+            return original_price(self, *args, **kwargs)
+        finally:
+            in_price.pop()
+
+    monkeypatch.setattr(type(engine), "_diffuse_two_state", spy)
+    monkeypatch.setattr(type(engine), "price", price)
     _stats(engine, product, market, route)
     monkeypatch.undo()
     return max(rows)
