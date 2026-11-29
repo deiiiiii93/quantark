@@ -7,6 +7,22 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-11-29
+
+No number moves: every price, greek and event statistic is bitwise identical to 0.17.0.
+
+### QUAD V1
+
+#### Fixed
+
+- **A statistics call no longer leaves its step kernels on the engine.** In 0.17.0 the march log that
+  `calculate_event_stats` keeps (`_last_v1_march`) held the solve's whole kernel cache (step kernels, their
+  transforms and the tail `erfc` vectors, up to 128 entries), so every QUAD V1 Snowball, Phoenix or KO-reset engine
+  that had computed event statistics kept about 0.3-4 MB alive: 0.87 MB for a monthly 1-year snowball on 1,001
+  nodes, more on dense schedules. A book with one engine per trade multiplied that by the number of trades. The cache
+  is now cleared when the statistics call returns. The log still keeps its lattice and event maps for inspection; a
+  later `v1.adjoint.forward_pass` over it rebuilds the kernels, bitwise the same.
+
 ## [0.17.0] - 2026-11-29
 
 QUAD V1 reorganised into `engine/quad/v1/`, simplified onto one shared autocallable core, and made faster. No
@@ -96,7 +112,7 @@ Notes:
   diffused as stacked rows in one FFT; event geometry and terminal redemptions computed once per solve or statistics
   call. All caches are bounded and reset for bump clones. A solve's kernel cache lives on its lattice, which the
   engine's last statistics log (`_last_v1_march`) keeps alive until the next statistics call (about 0.3-4 MB per
-  engine, by grid size and schedule density).
+  engine, by grid size and schedule density). Fixed in 0.17.1.
 
 ## [0.16.1] - 2026-11-29
 

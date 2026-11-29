@@ -902,7 +902,7 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             return None
         if pricing_env is None:
             raise PricingError("PricingEnvironment is required for SnowballQuadEngine.")
-        with self._terminal_memo_scope():
+        with self._statistics_call():
             return self._converging(
                 lambda: self._compute_event_stats(product, pricing_env, streams=streams),
                 lambda: self._event_stats_on_converged_grid(product, pricing_env, streams=streams),

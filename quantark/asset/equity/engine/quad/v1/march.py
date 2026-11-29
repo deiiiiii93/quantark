@@ -40,6 +40,20 @@ class V1MarchMixin:
             if owner:
                 self._terminal_memo = None
 
+    @contextmanager
+    def _statistics_call(self):
+        """One ``calculate_event_stats`` call: its terminal memo (``_terminal_memo_scope``), and on exit the step
+        kernels of the march log it keeps (``_last_v1_march``) released: the log keeps its lattice for inspection, a
+        later pass over it rebuilds the kernels (the same arrays), and an engine holds no solve's kernels between
+        calls."""
+        try:
+            with self._terminal_memo_scope():
+                yield
+        finally:
+            log = self.__dict__.get("_last_v1_march")
+            if log is not None:
+                log.math_utils.step_cache.clear()
+
     def _terminal_cash(self, side: str, product, pricing_env, spot_values, kwargs: dict, sweep) -> np.ndarray:
         """``sweep()`` (one product call per node), or inside ``_terminal_memo_scope`` a copy of the array the same
         sweep returned on the same product and env objects (held, matched by identity), nodes and keywords."""

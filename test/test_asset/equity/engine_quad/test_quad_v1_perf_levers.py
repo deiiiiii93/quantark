@@ -334,3 +334,57 @@ def test_statistics_call_reuses_its_terminal_sweeps_and_matches_unmemoised_bitwi
     for field in dataclasses.fields(plain):
         a, b = getattr(plain, field.name), getattr(memoised, field.name)
         assert repr(a) == repr(b), field.name
+
+
+# --- 0.17.1: a statistics call leaves no step kernels behind --------------------------------------------------------
+
+
+def _ko_reset_note():
+    from datetime import datetime
+
+    from quantark.modelvalidation.builders.equity_ko_reset import make_ko_reset
+    from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+    from quantark.priceenv import PricingEnvironment
+
+    product = make_ko_reset(dict(initial_price=100.0, strike=100.0, maturity_pre=1.0, maturity_post=2.0,
+                                 pre_ko_barrier=103.0, pre_ko_rate=0.15, post_ko_barrier=95.0, post_ko_rate=0.03,
+                                 ki_barrier=80.0, ki_continuous=False, contract_multiplier=1.0))
+    env = PricingEnvironment(spot_quote=SpotQuote(100.0), vol_surface=FlatVolSurface(0.22),
+                             rate_curve=FlatRateCurve(0.025), div_yield=ContinuousDividendYield(0.03),
+                             valuation_date=datetime(2026, 9, 11))
+    return product, env
+
+
+@pytest.mark.parametrize("family, auto_converge", [("snowball", False), ("snowball", True), ("ko_reset", False)])
+def test_statistics_call_releases_the_step_cache_of_the_log_it_keeps(family, auto_converge):
+    """The march log ``calculate_event_stats`` keeps (``_last_v1_march``) holds its lattice for inspection; the solve's
+    step kernels (``step_cache``, up to 128 grid-length vectors) are released when the call returns."""
+    import dataclasses
+
+    from quantark.asset.equity.engine.quad import KOResetSnowballQuadEngine, SnowballQuadEngine
+    from quantark.asset.equity.param import QuadParams
+
+    engine_type, (product, env) = ((SnowballQuadEngine, _monthly_snowball()) if family == "snowball"
+                                   else (KOResetSnowballQuadEngine, _ko_reset_note()))
+    engine = engine_type(QuadParams(auto_converge=auto_converge))
+    first = engine.calculate_event_stats(product, env)
+    log = engine._last_v1_march
+    assert log is not None and log.math_utils.step_cache == {}
+    again = engine.calculate_event_stats(product, env)                       # rebuilt kernels: the same numbers
+    for field in dataclasses.fields(first):
+        assert repr(getattr(first, field.name)) == repr(getattr(again, field.name)), field.name
+
+
+def test_forward_pass_on_a_released_log_rebuilds_the_same_kernels_bitwise():
+    from quantark.asset.equity.engine.quad import SnowballQuadEngine
+    from quantark.asset.equity.engine.quad.v1.adjoint import forward_pass
+    from quantark.asset.equity.param import QuadParams
+
+    product, env = _monthly_snowball()
+    engine = SnowballQuadEngine(QuadParams(auto_converge=False))
+    engine.calculate_event_stats(product, env)
+    log = engine._last_v1_march
+    cold = forward_pass(log)                                                  # empty cache: rebuilt on the way
+    assert log.math_utils.step_cache
+    warm = forward_pass(log)
+    assert repr(cold.sources) == repr(warm.sources) and repr(cold.terminal) == repr(warm.terminal)
