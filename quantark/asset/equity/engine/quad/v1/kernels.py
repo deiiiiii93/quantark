@@ -47,6 +47,56 @@ def _full_span(math_utils: QuadratureMath) -> tuple:
     return 0, n - 1, (n - 1) % 2
 
 
+#: entries of a solve's ``QuadratureMath.step_cache`` before it is cleared (each at most two grid-length vectors or one
+#: kernel and its transform)
+_STEP_CACHE_MAX = 128
+
+
+def _step_cached(math_utils: QuadratureMath, key: tuple, build):
+    """``build()`` kept on the solve's lattice (``step_cache``) under ``key``: exact step scalars, so a hit is the very
+    array a rebuild would produce. Bounded (clear-all); nothing outlives the solve's ``QuadratureMath``."""
+    cache = math_utils.step_cache
+    hit = cache.get(key)
+    if hit is None:
+        if len(cache) >= _STEP_CACHE_MAX:
+            cache.clear()
+        hit = cache[key] = build()
+    return hit
+
+
+def _step_omega(math_utils: QuadratureMath, tau: float, alpha: float, reverse: bool = False) -> np.ndarray:
+    """The step kernel ``exp(-z^2 / (4 tau) - alpha z)`` on the convolution's offsets (``reverse``: the adjoint's
+    reversed kernel), cached per solve and registered so ``_kernel_fft`` finds its transform by identity."""
+    def build():
+        z = math_utils.z_grid
+        omega = np.exp(-(z**2) / (4.0 * tau) - alpha * z)
+        omega = np.ascontiguousarray(omega[::-1]) if reverse else omega
+        math_utils.step_cache[("fft", id(omega))] = [omega, None]
+        return omega
+    return _step_cached(math_utils, ("omega", tau, alpha, reverse), build)
+
+
+def _kernel_fft(math_utils: QuadratureMath, omega: np.ndarray):
+    """The transform of a kernel ``_step_omega`` built (found by identity, no bytes hash), else ``None``."""
+    hit = math_utils.step_cache.get(("fft", id(omega)))
+    if hit is None or hit[0] is not omega:
+        return None
+    if hit[1] is None:
+        hit[1] = math_utils._get_omega_fft(omega, *math_utils.fft_length(omega.size))
+    return hit[1]
+
+
+def _tail_erfc(math_utils: QuadratureMath, alpha: float, tau: float) -> tuple:
+    """``(erfc(u_left), erfc(-u_right))`` of the boundary tail term on the lattice, cached per solve."""
+    def build():
+        grid = math_utils.grid
+        sqrt_tau = math.sqrt(tau)
+        u_left = (grid - grid[0] + 2.0 * tau * alpha) / (2.0 * sqrt_tau)
+        u_right = (grid - grid[-1] + 2.0 * tau * alpha) / (2.0 * sqrt_tau)
+        return erfc(u_left), erfc(-u_right)
+    return _step_cached(math_utils, ("tail", float(tau), float(alpha)), build)
+
+
 class V1KernelMixin:
     """The diffusion kernels of the QUAD V1 autocallable engines (a base of ``SnowballQuadEngine``)."""
 
@@ -66,10 +116,9 @@ class V1KernelMixin:
         tau_step = float(march.tau[step_index])
         alpha = float(march.alpha_vec[step_index])
         beta = float(march.beta_vec[step_index])
-        omega_grid = march.omega_grid
         prefactor = self._step_prefactor(
             math.exp(-beta * tau_step) / math.sqrt(math.pi * tau_step) / 2.0, tau_step, alpha, march.math_utils.h)
-        omega_array = np.exp(-(omega_grid**2) / (4.0 * tau_step) - alpha * omega_grid)
+        omega_array = _step_omega(march.math_utils, tau_step, alpha)
         return StepKernel(
             tau=tau_step,
             alpha=alpha,
@@ -142,7 +191,7 @@ class V1KernelMixin:
             return local_step_apply(values, local_step_weights(float(math_utils.h), alpha, beta, tau_step))
         if values.ndim == 1:
             u_array = math_utils.simpson_weights(values, *_full_span(math_utils))
-            conv = math_utils.convolution_fft(omega_array, u_array)
+            conv = math_utils.convolution_fft(omega_array, u_array, _kernel_fft(math_utils, omega_array))
             base = prefactor * conv
             return base + self._tail_correction(values, math_utils, alpha, beta, tau_step)
 
@@ -160,7 +209,7 @@ class V1KernelMixin:
             return out
 
         u_array = math_utils.simpson_weights_many(values, *_full_span(math_utils))
-        conv = math_utils.convolution_fft_many(omega_array, u_array)
+        conv = math_utils.convolution_fft_many(omega_array, u_array, _kernel_fft(math_utils, omega_array))
         base = prefactor * conv
         return base + self._tail_correction(values, math_utils, alpha, beta, tau_step)
 
@@ -384,19 +433,10 @@ class V1KernelMixin:
         beta: float,
         tau_step: float,
     ) -> np.ndarray:
-        grid = math_utils.grid
-        x_min = grid[0]
-        x_max = grid[-1]
-        sqrt_tau = math.sqrt(tau_step)
-        u_left = (grid - x_min + 2.0 * tau_step * alpha) / (2.0 * sqrt_tau)
-        u_right = (grid - x_max + 2.0 * tau_step * alpha) / (2.0 * sqrt_tau)
+        erfc_left, erfc_right = _tail_erfc(math_utils, alpha, tau_step)
         tail_scale = 0.5 * math.exp(tau_step * (alpha * alpha - beta))
         if values.ndim == 1:
-            return (
-                values[0] * tail_scale * erfc(u_left)
-                + values[-1] * tail_scale * erfc(-u_right)
-            )
-
+            return values[0] * tail_scale * erfc_left + values[-1] * tail_scale * erfc_right
         left = values[:, 0].reshape(-1, 1)
         right = values[:, -1].reshape(-1, 1)
-        return left * tail_scale * erfc(u_left) + right * tail_scale * erfc(-u_right)
+        return left * tail_scale * erfc_left + right * tail_scale * erfc_right

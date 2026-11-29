@@ -146,3 +146,57 @@ def test_banded_event_apply_and_transpose_equal_the_colour_loops_bitwise(n):
                 assert np.array_equal(banded.transpose(state, target, dual),
                                       _reference_transpose(banded, state, target, dual))
                 assert np.array_equal(banded._apply(responses, dual), _reference_apply(banded, responses, dual))
+
+
+# --- L1 / L2: per-solve step caches on the lattice -------------------------------------------------------------------
+
+
+def _lattice(rule="trapezoid", alpha=0.0):
+    from quantark.asset.equity.engine.quad.v1.quad_math import QuadratureMath
+    return QuadratureMath(1001, 100.0, 1.0, 0.25, 10.0, integration_rule=rule, fft_padding_factor=2,
+                          fft_filter_alpha=alpha)
+
+
+@pytest.mark.parametrize("rule, filt", [("trapezoid", 0.0), ("trapezoid", 1e-3), ("simpson", 0.0)])
+def test_cached_step_kernel_and_tail_equal_uncached_bitwise(rule, filt):
+    """A diffusion on the cached kernel (its transform found by identity, the tail's erfc vectors cached) equals the
+    same diffusion on an unregistered copy of the kernel with the tail rebuilt from scratch; the adjoint likewise."""
+    from scipy.special import erfc
+
+    from quantark.asset.equity.engine.quad import SnowballQuadEngine
+    from quantark.asset.equity.engine.quad.v1 import adjoint, kernels
+    from quantark.asset.equity.param import QuadParams
+
+    engine = SnowballQuadEngine(QuadParams())
+    rng = np.random.default_rng(7)
+    for tau, alpha, beta in ((0.004, 0.31, 0.03), (0.02, -0.12, 0.01)):
+        mu = _lattice(rule, filt)
+        omega = kernels._step_omega(mu, tau, alpha)
+        assert kernels._step_omega(mu, tau, alpha) is omega                   # one array per (tau, alpha)
+        z = mu.z_grid
+        plain = np.exp(-(z ** 2) / (4.0 * tau) - alpha * z)
+        assert np.array_equal(omega, plain)
+        for values in (rng.standard_normal(mu.grid.size), rng.standard_normal((3, mu.grid.size))):
+            fast = engine._diffuse_fft(values, mu, omega, 0.4, alpha, beta, tau)
+            slow_mu = _lattice(rule, filt)
+            slow = engine._diffuse_fft(values, slow_mu, plain.copy(), 0.4, alpha, beta, tau)
+            assert np.array_equal(fast, slow)
+            grid = mu.grid
+            u_left = (grid - grid[0] + 2.0 * tau * alpha) / (2.0 * math.sqrt(tau))
+            u_right = (grid - grid[-1] + 2.0 * tau * alpha) / (2.0 * math.sqrt(tau))
+            scale = 0.5 * math.exp(tau * (alpha * alpha - beta))
+            v = np.atleast_2d(values)
+            tail = v[:, :1] * scale * erfc(u_left) + v[:, -1:] * scale * erfc(-u_right)
+            assert np.array_equal(np.atleast_2d(engine._tail_correction(values, mu, alpha, beta, tau)), tail)
+            duals = np.atleast_2d(values)
+            assert np.array_equal(adjoint.diffuse_transpose(duals, mu, omega, 0.4, alpha, beta, tau),
+                                  adjoint.diffuse_transpose(duals, _lattice(rule, filt), plain.copy(), 0.4, alpha,
+                                                            beta, tau))
+
+
+def test_step_cache_is_bounded():
+    from quantark.asset.equity.engine.quad.v1 import kernels
+    mu = _lattice()
+    for k in range(3 * kernels._STEP_CACHE_MAX):
+        kernels._step_omega(mu, 0.01 + 1e-6 * k, 0.1)
+    assert len(mu.step_cache) <= kernels._STEP_CACHE_MAX + 1

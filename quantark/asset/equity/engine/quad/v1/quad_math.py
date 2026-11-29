@@ -290,6 +290,8 @@ class QuadratureMath:
         self._weights: np.ndarray | None = None
         self._fft_filter_cache: dict[int, np.ndarray] = {}
         self._omega_fft_cache: dict[tuple[int, bool, bytes], np.ndarray] = {}
+        #: one solve's step quantities on this lattice, kept by the V1 autocallable kernels (``v1/kernels.py``)
+        self.step_cache: dict = {}
 
     @property
     def barrier_cell_offset(self) -> float:
@@ -403,13 +405,16 @@ class QuadratureMath:
             return _even_5_smooth_at_least(legacy), True
         return legacy, False
 
-    def convolution_fft(self, omega_array: np.ndarray, u_array: np.ndarray) -> np.ndarray:
+    def convolution_fft(self, omega_array: np.ndarray, u_array: np.ndarray,
+                        omega_fft: Optional[np.ndarray] = None) -> np.ndarray:
+        """``omega_fft``: the kernel's transform at this length when the caller holds it (else computed)."""
         omega_array = np.asarray(omega_array).ravel()
         u_array = np.asarray(u_array).ravel()
         if len(omega_array) != len(u_array):
             raise NumericalError("omega_array and u_array must have the same length.")
         fft_len, real = self.fft_length(len(u_array))
-        omega_fft = self._get_omega_fft(omega_array, fft_len, real)
+        if omega_fft is None:
+            omega_fft = self._get_omega_fft(omega_array, fft_len, real)
         if real:
             product = omega_fft * np.fft.rfft(u_array, n=fft_len)
         else:
@@ -422,7 +427,7 @@ class QuadratureMath:
         return f_array[self.grid_x - 1 : 2 * self.grid_x - 1] * scale
 
     def convolution_fft_many(
-        self, omega_array: np.ndarray, u_array: np.ndarray
+        self, omega_array: np.ndarray, u_array: np.ndarray, omega_fft: Optional[np.ndarray] = None
     ) -> np.ndarray:
         omega_array = np.asarray(omega_array).ravel()
         u_array = np.asarray(u_array)
@@ -434,7 +439,8 @@ class QuadratureMath:
             )
 
         fft_len, real = self.fft_length(len(omega_array))
-        omega_fft = self._get_omega_fft(omega_array, fft_len, real)
+        if omega_fft is None:
+            omega_fft = self._get_omega_fft(omega_array, fft_len, real)
         if real:
             u_fft = np.fft.rfft(u_array, n=fft_len, axis=1)
         else:

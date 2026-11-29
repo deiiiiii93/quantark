@@ -43,6 +43,7 @@ import numpy as np
 from scipy.special import erfc
 
 from quantark.asset.equity.engine.pde.core.statistics.adjoint import AdjointUnavailable
+from quantark.asset.equity.engine.quad.v1.kernels import _kernel_fft, _step_omega, _tail_erfc
 from quantark.asset.equity.engine.quad.v1.local_step import local_bridge_hit, local_step_transpose, local_step_weights
 from quantark.util.exceptions import PricingError
 
@@ -173,12 +174,9 @@ def _simpson_coefficients(math_utils) -> np.ndarray:
 
 
 def _tail_vectors(math_utils, alpha: float, beta: float, tau: float):
-    grid = math_utils.grid
-    sqrt_tau = math.sqrt(tau)
-    u_left = (grid - grid[0] + 2.0 * tau * alpha) / (2.0 * sqrt_tau)
-    u_right = (grid - grid[-1] + 2.0 * tau * alpha) / (2.0 * sqrt_tau)
+    erfc_left, erfc_right = _tail_erfc(math_utils, alpha, tau)
     scale = 0.5 * math.exp(tau * (alpha * alpha - beta))
-    return scale * erfc(u_left), scale * erfc(-u_right)
+    return scale * erfc_left, scale * erfc_right
 
 
 def diffuse_transpose(values: np.ndarray, math_utils, omega: np.ndarray, prefactor: float, alpha: float,
@@ -196,7 +194,11 @@ def diffuse_transpose(values: np.ndarray, math_utils, omega: np.ndarray, prefact
     n = math_utils.grid.size
     padded = np.zeros((values.shape[0], 2 * n - 1), dtype=float)
     padded[:, :n] = values
-    conv = math_utils.convolution_fft_many(np.ascontiguousarray(omega[::-1]), padded)
+    if math_utils.step_cache.get(("omega", tau, alpha, False)) is omega:     # the step's cached kernel
+        reversed_omega = _step_omega(math_utils, tau, alpha, reverse=True)
+    else:
+        reversed_omega = np.ascontiguousarray(omega[::-1])
+    conv = math_utils.convolution_fft_many(reversed_omega, padded, _kernel_fft(math_utils, reversed_omega))
     out = _simpson_coefficients(math_utils)[None, :] * (prefactor * conv)
     left, right = _tail_vectors(math_utils, alpha, beta, tau)
     out[:, 0] += values @ left
