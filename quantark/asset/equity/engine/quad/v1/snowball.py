@@ -602,7 +602,7 @@ class SnowballQuadEngine(BaseEngine):
         if ki_continuous:
             from quantark.asset.equity.engine.continuous_ki_support import continuous_time_grid
             contract_times = times
-            times, self._continuous_ki_model = continuous_time_grid(pricing_env, times, self.params)
+            times, _model = continuous_time_grid(pricing_env, times, self.params)
             # the knots are engine-added nodes: a contract instant is never displaced by one (contract clock D2)
             times = self._merge_times(times, (), maturity, anchors=contract_times)
         if not times:
@@ -620,7 +620,6 @@ class SnowballQuadEngine(BaseEngine):
             pricing_env, product.strike, times, rate, div, vol
         )
         vol_max_val = float(np.max(vol_vec))
-        df_local = make_df_fn(pricing_env)
         dt = self._build_dt(times)
         reachable_ko = self._reachable_ko_observations(
             ko_records,
@@ -728,7 +727,6 @@ class SnowballQuadEngine(BaseEngine):
             )
         final_transition: Optional[tuple] = None
 
-        disable_ko_after_ki = product.barrier_config.disable_ko_after_ki
 
         smoothing_width = self._resolve_event_smoothing_width(math_utils, product)
 
@@ -1351,7 +1349,7 @@ class SnowballQuadEngine(BaseEngine):
         if ki_continuous:
             from quantark.asset.equity.engine.continuous_ki_support import continuous_time_grid
             contract_times = times
-            times, self._continuous_ki_model = continuous_time_grid(pricing_env, times, self.params)
+            times, _model = continuous_time_grid(pricing_env, times, self.params)
             # the knots are engine-added nodes: a contract instant is never displaced by one (contract clock D2)
             times = self._merge_times(times, (), maturity, anchors=contract_times)
         dt = self._build_dt(times)
@@ -1480,7 +1478,7 @@ class SnowballQuadEngine(BaseEngine):
                     # a record whose knock-out is unreachable keeps its place (a Phoenix coupon date), its test inert
                     group = tuple(
                         (index_of_record[id(rec)], rec if reachable_by_record[id(rec)] else replace(rec, barrier=None),
-                         float(self._ko_discount(rate, obs_time, rec.settlement_time, df_fn=df_local)))
+                         float(self._ko_discount(obs_time, rec.settlement_time, df_local)))
                         for rec in group_records)
 
             ko_is_reachable = ko_record is not None and bool(reachable_ko[int(ko_index)])
@@ -1488,9 +1486,7 @@ class SnowballQuadEngine(BaseEngine):
             discount_delay = 1.0
             ko_group = None
             if ko_record is not None:
-                discount_delay = self._ko_discount(
-                    rate, obs_time, ko_record.settlement_time, df_fn=df_local
-                )
+                discount_delay = self._ko_discount(obs_time, ko_record.settlement_time, df_local)
                 if ko_rows:
                     ko_breach[int(ko_index)] = float(discount_delay)
                 ko_w = self._event_weight(
@@ -1856,7 +1852,7 @@ class SnowballQuadEngine(BaseEngine):
     ) -> int:
         """Refine the spatial grid until the shortest diffusion step is resolved."""
         requested = int(self.params.grid_points)
-        min_cells = float(getattr(self.params, "min_diffusion_stddev_cells", 0.0) or 0.0)
+        min_cells = float(self.params.min_diffusion_stddev_cells or 0.0)
         if min_cells <= 0.0 or not times:
             return requested
 
@@ -1876,7 +1872,7 @@ class SnowballQuadEngine(BaseEngine):
         )
         if required % 2 == 0:
             required += 1
-        max_adaptive = int(getattr(self.params, "max_adaptive_grid_points", 5001))
+        max_adaptive = int(self.params.max_adaptive_grid_points)
         if required > max_adaptive and requested < required and self._local_steps_allowed:
             # rule (i): the shortest steps that would push the lattice past its cap are left to the local stencil
             # (``_require_resolved_kernels`` decides whether they can be priced); size from the rest
@@ -2015,7 +2011,7 @@ class SnowballQuadEngine(BaseEngine):
                 "dates; use KnockInMonitoringMode.EXACT_DISCRETE."
             )
 
-        min_count = int(getattr(self.params, "bgk_min_ki_observations", 100))
+        min_count = int(self.params.bgk_min_ki_observations)
         if obs_times.size < min_count:
             raise ValidationError(
                 "BGK_APPROXIMATION is a performance mode for dense KI schedules: "
@@ -2420,21 +2416,14 @@ class SnowballQuadEngine(BaseEngine):
         band = int(math.ceil(self.params.num_std_devs * std / h))
         return max(1, min(band, n - 1))
 
-    def _ko_discount(
-        self,
-        rate: float,
-        obs_time: float,
-        settlement_time: Optional[float],
-        df_fn=None,
-    ) -> float:
+    def _ko_discount(self, obs_time: float, settlement_time: Optional[float], df_fn) -> float:
+        """Discount from a knock-out observation to its settlement, read off the curve ``df_fn``."""
         if settlement_time is None:
             return 1.0
         delay = max(settlement_time - obs_time, 0.0)
         if is_zero(delay, tol=Tolerance.ZERO):
             return 1.0
-        if df_fn is not None:
-            return float(df_fn(obs_time + delay)) / float(df_fn(obs_time))
-        return safe_exp(-rate * delay)
+        return float(df_fn(obs_time + delay)) / float(df_fn(obs_time))
 
     def _insert_settlement_times(
         self, times: Sequence[float], ko_records: Sequence, maturity: float
@@ -2584,7 +2573,7 @@ class SnowballQuadEngine(BaseEngine):
         """
         if (
             not self._exact_lattice_mass
-            or str(getattr(self.params, "integration_rule", "trapezoid")).lower() != "trapezoid"
+            or str(self.params.integration_rule).lower() != "trapezoid"
             or not tau_step > 0.0
             or self._local_step(tau_step, h)
         ):
@@ -2599,9 +2588,9 @@ class SnowballQuadEngine(BaseEngine):
             return False
         bound = self._kernel_mass_error_bound(
             math.sqrt(2.0 * float(tau_step)) / float(h),
-            str(getattr(self.params, "integration_rule", "trapezoid")).lower(),
+            str(self.params.integration_rule).lower(),
         )
-        return bound > float(getattr(self.params, "convergence_rel_tol", 1.0e-4))
+        return bound > float(self.params.convergence_rel_tol)
 
     # The first step from the valuation instant is priced exactly at the spot (``first_step``, S3b) when its kernel
     # spans fewer than this many cells, resolved or not (owner decision 2026-11-23, "fix it"). Measured in S3b against
@@ -2821,8 +2810,8 @@ class SnowballQuadEngine(BaseEngine):
         local = np.array([self._local_step(float(t), h) for t in step_tau], dtype=bool)
         if not local.any():
             return
-        accuracy = float(getattr(self.params, "convergence_rel_tol", 1.0e-4))
-        rule = str(getattr(self.params, "integration_rule", "trapezoid")).lower()
+        accuracy = float(self.params.convergence_rel_tol)
+        rule = str(self.params.integration_rule).lower()
 
         def refuse(index: int, why: str):
             a, b = float(times_full[index]), float(times_full[index + 1])
@@ -3091,32 +3080,20 @@ class SnowballQuadEngine(BaseEngine):
             return any(spot >= float(rec.barrier) for rec in at_zero)
         return any(spot <= float(rec.barrier) for rec in at_zero)
 
+    # QuadParams.__post_init__ validates every field read below (padding >= 1, filter alpha >= 0 and power >= 1,
+    # align_priority one of auto/ko/coupon/ki, stretch in (0, 1] or None), so these are plain reads.
+
     def _resolve_fft_padding_factor(self) -> int:
-        factor = getattr(self.params, "fft_padding_factor", None)
-        if factor is None or int(factor) <= 0:
-            return 2
-        return int(factor)
+        return int(self.params.fft_padding_factor)
 
     def _resolve_fft_filter(self) -> tuple[float, int]:
-        alpha = getattr(self.params, "fft_filter_alpha", None)
-        power = getattr(self.params, "fft_filter_power", None)
-
-        if alpha is None:
-            alpha = 12.0
-        if power is None:
-            power = 8
-
-        return float(alpha), int(power)
+        return float(self.params.fft_filter_alpha), int(self.params.fft_filter_power)
 
     def _resolve_align_priority(self) -> str:
-        priority = getattr(self.params, "align_priority", None)
-        if priority is None:
-            return "auto"
-        return str(priority).lower()
+        return self.params.align_priority
 
     def _resolve_align_cell_stretch(self) -> Optional[float]:
-        stretch = getattr(self.params, "align_cell_stretch", None)
-        return None if stretch is None else float(stretch)
+        return self.params.align_cell_stretch
 
     @staticmethod
     def _barrier_logs(spot: float, *barrier_groups) -> tuple[float, ...]:
@@ -3209,12 +3186,10 @@ class SnowballQuadEngine(BaseEngine):
             return float(logs[idx])
 
         priority = self._resolve_align_priority()
-        if priority == "ko":
+        if priority in ("ko", "coupon"):  # a Snowball has no coupon barrier: "coupon" aligns as "ko"
             return closest(ko_logs) or closest(ki_logs)
         if priority == "ki":
             return closest(ki_logs) or closest(ko_logs)
-        if priority == "coupon":
-            return closest(ko_logs) or closest(ki_logs)
 
         # auto: prefer KO near spot for reverse, else closest overall
         if product.is_reverse:
@@ -3226,11 +3201,11 @@ class SnowballQuadEngine(BaseEngine):
         return closest(ko_logs + ki_logs)
 
     def _resolve_event_smoothing_width(
-        self, math_utils: QuadratureMath, product: SnowballOption
+        self, math_utils: QuadratureMath, product: BaseEquityProduct
     ) -> float:
-        mode = getattr(self.params, "event_smoothing_mode", "fixed")
-        cells = getattr(self.params, "event_smoothing_cells", 0)
-        kernel_width = getattr(self.params, "event_smoothing_log_width", 0.002)
+        mode = self.params.event_smoothing_mode
+        cells = self.params.event_smoothing_cells
+        kernel_width = self.params.event_smoothing_log_width
 
         try:
             cells = int(cells)
@@ -3392,7 +3367,7 @@ class SnowballQuadEngine(BaseEngine):
         if width <= 0.0:
             return None
         x = grid - float(barrier_log)
-        kernel = str(getattr(self.params, "event_smoothing_kernel", "cosine")).lower()
+        kernel = str(self.params.event_smoothing_kernel).lower()
         if kernel == "tanh":
             base = 0.5 * (1.0 + np.tanh(x / width))
         else:

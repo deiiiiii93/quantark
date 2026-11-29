@@ -19,18 +19,15 @@ from quantark.asset.equity.engine.quad.v1.first_step import pointwise_piecewise_
 from quantark.asset.equity.engine.quad.v1.adapters import (
     resolve_structured_payment_timings,
 )
-from quantark.asset.equity.engine.quad.v1.quad_math import QuadratureMath
 from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.engine.quad.v1.coupons_forward import CouponGroupStep, ForwardCouponRows, NodalGroupStep
-from quantark.priceenv.term_sampling import make_df_fn
-from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
 from quantark.asset.equity.product.option.observation_schedule import at_valuation_instant
 from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import CouponPayType, ObservationType
 from quantark.util.exceptions import PricingError, ValidationError
-from quantark.util.numerical import Tolerance, is_close, safe_log, same_instant
+from quantark.util.numerical import safe_log, same_instant
 
 
 @dataclass(frozen=True)
@@ -282,20 +279,9 @@ class PhoenixQuadEngine(SnowballQuadEngine):
     # than report a legacy-readout price under another name.
     supported_readouts = ("legacy_linear",)
 
-    def __init__(self, params: Optional[QuadParams] = None):
-        super().__init__(params=params)
-
     def _validate_product(self, product: PhoenixOption) -> None:
         if product.barrier_config.ko_observation_type != ObservationType.DISCRETE:
             raise PricingError("PhoenixQuadEngine requires discrete KO monitoring.")
-
-    def price(
-        self, product: BaseEquityProduct, pricing_env: PricingEnvironment
-    ) -> float:
-        return self._converging(
-            lambda: self._price_once(product, pricing_env),
-            lambda: self._price_with_convergence(product, pricing_env),
-        )
 
     def _price_once(
         self,
@@ -405,7 +391,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
         if ki_continuous:
             from quantark.asset.equity.engine.continuous_ki_support import continuous_time_grid
             contract_times = times
-            times, self._continuous_ki_model = continuous_time_grid(pricing_env, times, self.params)
+            times, _model = continuous_time_grid(pricing_env, times, self.params)
             # the knots are engine-added nodes: a contract instant is never displaced by one (contract clock D2)
             times = self._merge_times(times, (), maturity, anchors=contract_times)
         if not times:
@@ -425,7 +411,6 @@ class PhoenixQuadEngine(SnowballQuadEngine):
             pricing_env, product.strike, times, rate, div, vol
         )
         vol_max_val = float(np.max(vol_vec))
-        df_local = make_df_fn(pricing_env)
         dt = self._build_dt(times)
         reachable_ko = self._reachable_ko_observations(
             ko_records,
@@ -478,21 +463,6 @@ class PhoenixQuadEngine(SnowballQuadEngine):
             vol_vec**4
         ) + 2.0 * rate_vec / (vol_vec * vol_vec)
 
-        v_in = np.array(
-            [
-                product.get_maturity_payoff_v1(spot_value, pricing_env=pricing_env)
-                for spot_value in spot_grid
-            ],
-            dtype=float,
-        )
-        v_out = np.array(
-            [
-                product.get_maturity_payoff_v0(spot_value, pricing_env=pricing_env)
-                for spot_value in spot_grid
-            ],
-            dtype=float,
-        )
-
         log_ki_barrier = None
         if product.has_ki_barrier and ki_continuous:
             if product.barrier_config.ki_barrier is None:
@@ -501,7 +471,6 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                 raise PricingError("Continuous KI requires scalar ki_barrier.")
             log_ki_barrier = safe_log(product.barrier_config.ki_barrier / spot)
 
-        ko_times = np.array([rec.observation_time for rec in ko_records], dtype=float)
         period_year_fractions = np.array(
             product.get_coupon_period_year_fractions(pricing_env)[:len(ko_records)],
             dtype=float,
@@ -1973,28 +1942,5 @@ class PhoenixQuadEngine(SnowballQuadEngine):
 
         return closest(ko_logs + coupon_logs + ki_logs)
 
-    # _resolve_align_priority / _resolve_fft_padding_factor /
-    # _resolve_fft_filter / _smooth_step_weight / _smooth_step_weight_log are
-    # inherited from SnowballQuadEngine.
-
-    def _resolve_event_smoothing_width(
-        self, math_utils: QuadratureMath, product: PhoenixOption
-    ) -> float:
-        mode = getattr(self.params, "event_smoothing_mode", "fixed")
-        cells = getattr(self.params, "event_smoothing_cells", 0)
-        kernel_width = getattr(self.params, "event_smoothing_log_width", 0.002)
-
-        try:
-            cells = int(cells)
-        except (TypeError, ValueError):
-            cells = 0
-
-        if str(mode).lower() == "reverse_aware" and product.is_reverse:
-            cells = 0
-        elif str(mode).lower() == "auto":
-            h = float(math_utils.h)
-            cells = max(1, int(0.5 + float(kernel_width) / h))
-
-        if cells <= 0:
-            return 0.0
-        return float(cells) * float(math_utils.h)
+    # _resolve_align_priority / _resolve_fft_padding_factor / _resolve_fft_filter / _resolve_event_smoothing_width /
+    # _smooth_step_weight / _smooth_step_weight_log are inherited from SnowballQuadEngine.

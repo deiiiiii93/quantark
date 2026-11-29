@@ -318,7 +318,7 @@ def test_ko_discount_forward_df_on_term_curve():
     rate = env.get_rate(1.0)  # cumulative scalar the engine threads around
     obs, settle = 0.5, 0.75
 
-    got = engine._ko_discount(rate, obs, settle, df_fn=df)
+    got = engine._ko_discount(obs, settle, df)
     expected = env.get_discount_factor(settle) / env.get_discount_factor(obs)
     assert got == pytest.approx(expected, rel=1e-14)
     # and it must differ from the flat-rate delay discount on a kinked curve

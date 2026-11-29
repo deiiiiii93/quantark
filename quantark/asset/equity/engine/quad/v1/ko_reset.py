@@ -26,7 +26,6 @@ from quantark.asset.equity.engine.quad.v1.adapters import (
 )
 from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.priceenv.term_sampling import make_df_fn
-from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
 from quantark.asset.equity.product.option.ko_reset_snowball_option import (
     KnockOutResetSnowballOption,
@@ -38,14 +37,12 @@ from quantark.asset.equity.product.option.observation_schedule import (
 )
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import CouponPayType, ObservationType, PostKOScheduleMode
-from quantark.util.enum.engine_enums import EngineType
 from quantark.util.exceptions import PricingError, ValidationError
 from quantark.util.numerical import (
     Tolerance,
     is_close,
     same_instant,
     safe_log,
-    validate_non_negative,
     validate_positive,
 )
 
@@ -91,15 +88,10 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
     Quadrature pricing engine for KO-reset Snowball options.
     """
 
-    engine_type = EngineType.QUADRATURE
-
     # This engine reads its price off its OWN surfaces, so the
     # transition readout is not implemented here yet; refuse it rather
     # than report a legacy-readout price under another name.
     supported_readouts = ("legacy_linear",)
-
-    def __init__(self, params: Optional[QuadParams] = None) -> None:
-        super().__init__(params=params)
 
     def price(
         self, product: BaseEquityProduct, pricing_env: PricingEnvironment
@@ -280,7 +272,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         if ki_continuous:
             from quantark.asset.equity.engine.continuous_ki_support import continuous_time_grid
             contract_times = times
-            times, self._continuous_ki_model = continuous_time_grid(pricing_env, times, self.params)
+            times, _model = continuous_time_grid(pricing_env, times, self.params)
             # the knots are engine-added nodes: a contract instant is never displaced by one (contract clock D2)
             times = self._merge_times(times, (), maturity, anchors=contract_times)
         if not times:
@@ -308,7 +300,6 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         rate_vec, div_vec, vol_vec = self._term_step_params(
             pricing_env, product.strike, times, rate, div, vol
         )
-        df_local = make_df_fn(pricing_env)
         tau = 0.5 * vol_vec * vol_vec * dt
         self._require_resolved_kernels(
             times, tau, math_utils.h,
@@ -989,7 +980,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         if ki_continuous:
             from quantark.asset.equity.engine.continuous_ki_support import continuous_time_grid
             contract_times = times
-            times, self._continuous_ki_model = continuous_time_grid(pricing_env, times, self.params)
+            times, _model = continuous_time_grid(pricing_env, times, self.params)
             # the knots are engine-added nodes: a contract instant is never displaced by one (contract clock D2)
             times = self._merge_times(times, (), maturity, anchors=contract_times)
         if not times:
@@ -1103,13 +1094,13 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             units = {}
             pre_unit = post_unit = 0.0
             if pre_record is not None:
-                pre_unit = self._ko_discount(rate, obs_time, pre_record.settlement_time, df_fn=df_local)
+                pre_unit = self._ko_discount(obs_time, pre_record.settlement_time, df_local)
                 if m_unit:
                     pre_value[pre_ko_records.index(pre_record)] = pre_unit
                 sources.append(("ko", pre_ko_records.index(pre_record)))
                 units[sources[-1]] = float(pre_unit)
             if post_record is not None:
-                post_unit = self._ko_discount(rate, obs_time, post_record.settlement_time, df_fn=df_local)
+                post_unit = self._ko_discount(obs_time, post_record.settlement_time, df_local)
                 if m_unit:
                     post_value[post_offset + post_ko_records.index(post_record)] = post_unit
                 if not product.barrier_config.disable_ko_after_ki:
@@ -1124,7 +1115,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                                                    (True, instant.post_records, post_ko_records)):
                     for rec in schedule:
                         key = ("ko", (post_offset if is_post else 0) + self._index_of(rec, records))
-                        unit = float(self._ko_discount(rate, obs_time, rec.settlement_time, df_fn=df_local))
+                        unit = float(self._ko_discount(obs_time, rec.settlement_time, df_local))
                         value = np.zeros_like(v_out)
                         if m_unit:
                             value[key[1]] = unit
