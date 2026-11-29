@@ -24,7 +24,6 @@ from quantark.asset.equity.engine.pde.grid.events import (
     _pl_integral,
     _straddle_cell,
     breach_fractions,
-    project_event_values as _project_event_values,
     project_piecewise_event as _project_piecewise_event,
 )
 from quantark.asset.equity.engine.quad.v1.first_step import (
@@ -1588,12 +1587,8 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
         # Airbag and call-rebate features are handled via product payoff functions.
 
     def _ki_monitoring_mode(self) -> KnockInMonitoringMode:
-        mode = getattr(
-            self.params, "ki_monitoring_mode", KnockInMonitoringMode.EXACT_DISCRETE
-        )
-        if isinstance(mode, str):
-            mode = KnockInMonitoringMode(mode.lower())
-        return mode
+        # QuadParams.__post_init__ turns a string into the enum and refuses anything else
+        return self.params.ki_monitoring_mode
 
     def _continuous_ki_barrier_value(self, product: SnowballOption) -> float:
         """Validated scalar KI barrier for continuous-monitoring pricing."""
@@ -2262,14 +2257,19 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
     def _event_geometry(self, grid: np.ndarray, b_x: float, breach_up: bool) -> tuple:
         """``(breach fractions, straddling dual cell)`` of a one-threshold event: fixed for a solve's lattice (held,
         matched by identity) and the exact level, so kept on the engine rather than rebuilt at every observation."""
+        cache = self._event_geometry_cache
+        if cache and next(iter(cache.values()))[0] is not grid:
+            # a new solve's lattice: the previous lattice's geometry can never hit again, so it is not kept alive
+            cache.clear()
         key = (id(grid), float(b_x), bool(breach_up))
-        hit = self._event_geometry_cache.get(key)
+        hit = cache.get(key)
         if hit is None or hit[0] is not grid:
             x = np.asarray(grid, dtype=float)
-            if len(self._event_geometry_cache) >= self._EVENT_GEOMETRY_MAX_ENTRIES:
-                self._event_geometry_cache.clear()
-            hit = self._event_geometry_cache[key] = (
-                grid, breach_fractions(x, b_x, breach_up), _straddle_cell(x, _dual_cell_edges(x), b_x))
+            if len(cache) >= self._EVENT_GEOMETRY_MAX_ENTRIES:
+                cache.clear()
+            fractions = breach_fractions(x, b_x, breach_up)
+            fractions.setflags(write=False)  # shared by every later hit: never written in place
+            hit = cache[key] = (grid, fractions, _straddle_cell(x, _dual_cell_edges(x), b_x))
         return hit[1], hit[2]
 
     def _project_event_on_geometry(self, grid, b_x, v_survive, v_breach, breach_up: bool) -> np.ndarray:

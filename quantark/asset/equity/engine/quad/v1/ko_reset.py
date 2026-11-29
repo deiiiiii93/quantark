@@ -1107,7 +1107,8 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         spots_y = spot * np.exp(y)
         terminal_out = terminal_in = None
         if seeded:
-            out_cash = self._maturity_payoff_v0_cash(product, pricing_env, spots_y) * (first_schedule.delay_df if first_schedule.settlement_date_governs else delay_df)
+            out_delay = first_schedule.delay_df if first_schedule.settlement_date_governs else delay_df
+            out_cash = self._maturity_payoff_v0_cash(product, pricing_env, spots_y) * out_delay
             out_y = np.zeros((n_rows, y.size), dtype=float)
             out_y[m_unit] = 1.0
             out_y[m_cash] = out_cash

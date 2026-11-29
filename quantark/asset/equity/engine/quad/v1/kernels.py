@@ -71,6 +71,7 @@ def _step_omega(math_utils: QuadratureMath, tau: float, alpha: float, reverse: b
         z = math_utils.z_grid
         omega = np.exp(-(z**2) / (4.0 * tau) - alpha * z)
         omega = np.ascontiguousarray(omega[::-1]) if reverse else omega
+        omega.setflags(write=False)  # shared by every later hit of this solve: never written in place
         math_utils.step_cache[("fft", id(omega))] = [omega, None]
         return omega
     return _step_cached(math_utils, ("omega", tau, alpha, reverse), build)
@@ -93,7 +94,10 @@ def _tail_erfc(math_utils: QuadratureMath, alpha: float, tau: float) -> tuple:
         sqrt_tau = math.sqrt(tau)
         u_left = (grid - grid[0] + 2.0 * tau * alpha) / (2.0 * sqrt_tau)
         u_right = (grid - grid[-1] + 2.0 * tau * alpha) / (2.0 * sqrt_tau)
-        return erfc(u_left), erfc(-u_right)
+        pair = erfc(u_left), erfc(-u_right)
+        for vector in pair:
+            vector.setflags(write=False)  # shared by every later hit of this solve: never written in place
+        return pair
     return _step_cached(math_utils, ("tail", float(tau), float(alpha)), build)
 
 
