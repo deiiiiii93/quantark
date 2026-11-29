@@ -5,7 +5,8 @@ knock-in grid, opt-in settlement nodes; ``_march_times``), then the per-step rat
 variance ``tau`` and the drift and discount coefficients, the knock-out reachability filter, the lattice (sizing,
 alignment, ``QuadratureMath``) and the kernel guard (``_march_setup``, returning a ``MarchGrid``). What differs by
 product is passed in, never decided here: the records whose barriers align and resolve the lattice, the levels each
-step observes, the sizing vol (KO-reset sizes on the scalar vol), and whether the reachability filter runs.
+step observes, an optional sizing vol (no production caller since 0.18.0: every engine sizes on the largest step vol),
+and the records the reachability filter decides.
 
 ``V1SetupMixin`` is a base of ``SnowballQuadEngine``, so every method stays an engine attribute (tests read and
 patch ``_merge_times``, ``_insert_settlement_times``, ``_resolve_grid_points``, ``_require_resolved_kernels`` ...

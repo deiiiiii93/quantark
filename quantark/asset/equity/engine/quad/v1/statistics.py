@@ -4,7 +4,7 @@ The V1 statistics read every termination outcome off the price's own operators
 (``SnowballQuadEngine._compute_event_stats``, ``KOResetSnowballQuadEngine._compute_event_stats``): per knock-out
 record its discounted unit (one paid at its settlement), the maturity unit and cash (never knocked in), the
 knocked-in settlement unit and cash, and the Phoenix coupon columns. Since 0.16.0 they all come from ONE adjoint
-forward pass of the march (``v1_adjoint.forward_pass``; the Phoenix coupon columns as its extension,
+forward pass of the march (``adjoint.forward_pass``; the Phoenix coupon columns as its extension,
 ``v1_coupons_forward.ForwardCouponRows``); the stacked route (one backward column per outcome, ``_CouponCashRows``)
 runs only when the march has no exact transpose. This module turns them into the one result type:
 

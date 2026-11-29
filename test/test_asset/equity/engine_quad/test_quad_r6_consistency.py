@@ -238,3 +238,71 @@ def test_ko_reset_two_unreachable_levels_price_identically():
     far = engine.price(_with_early_far_record(1e300), market)
     assert np.array_equal(np.array(engine._last_spot_greeks_grid[0]), grid_near)
     assert near == far
+
+
+@pytest.mark.parametrize("route", ["forward", "stacked"])
+def test_ko_reset_suppressed_record_with_mass_stays_suppressed_in_the_statistics(route):
+    """A reach envelope of 3 sd suppresses a one-day 104 record that carries real mass (P0 ~ 3.3e-4 unfiltered). The
+    adjoint pass replays the statistics march's event closures after the call's nested ``price`` solve: they must
+    keep their own solve's suppressed set (review 2026-11-30 Critical)."""
+    market = env()
+    engine = KOResetSnowballQuadEngine(QuadParams(barrier_reach_stddevs=3.0))
+    engine._v1_statistics_route = route
+    stats = engine.calculate_event_stats(_with_early_far_record(104.0), market)
+    assert stats.observations.probability[0] == 0.0
+    assert abs(stats.reconciliation_error) <= IDENTITY_TOL * abs(stats.pv)
+    unfiltered = KOResetSnowballQuadEngine(QuadParams()).calculate_event_stats(_with_early_far_record(104.0), market)
+    assert unfiltered.observations.probability[0] > 1e-4     # the record does carry mass when it is applied
+
+
+def _step_down():
+    times = [2.0 / 365.0, 0.25, 0.5, 0.75, 1.0]
+    levels = [110.0, 102.0, 101.0, 100.0, 99.0]
+    return ko_reset(ObservationSchedule(records=[ObservationRecord(observation_time=t, barrier=b)
+                                                 for t, b in zip(times, levels)]))
+
+
+@pytest.mark.parametrize("spot", [93.45, 93.50])
+def test_ko_reset_alignment_does_not_jump_when_a_far_record_flips_reachable(spot):
+    """The 2-day 110 record flips reachable between spot 93.45 and 93.50; the alignment candidates are always the
+    reachable record levels (Snowball's rule), so the lattice and the price equal the unfiltered solve on both sides
+    (the flip only removes a trigger whose mass is below double precision)."""
+    product, market = _step_down(), env(spot=spot)
+    on = KOResetSnowballQuadEngine(QuadParams())
+    off = KOResetSnowballQuadEngine(QuadParams(filter_unreachable_barriers=False))
+    p_on, p_off = on.price(product, market), off.price(product, market)
+    assert on._last_ignored_ko_observation_indices == ((0,) if spot < 93.475 else ())
+    assert np.array_equal(on._last_spot_greeks_grid[0], off._last_spot_greeks_grid[0])
+    assert p_on == pytest.approx(p_off, rel=IDENTITY_TOL, abs=0.0)
+
+
+def test_ko_reset_carried_knock_in_aligns_to_the_reachable_schedule_two_levels():
+    """Knocked in: schedule 2 is in force. Its one-day 101 record lies outside a 0.5 sd envelope, so the verdict
+    indexes it after schedule 1's records and the lattice aligns to the reachable schedule-2 level 95."""
+    obs1 = (0.25, 0.5, 0.75, 1.0)
+    product = KnockOutResetSnowballOption(
+        initial_price=100.0, strike=100.0, maturity=2.0, contract_multiplier=1.0,
+        barrier_config=BarrierConfig(
+            ko_barrier=103.0, ko_rate=0.15, ko_observation_type=ObservationType.DISCRETE,
+            ko_observation_schedule=_schedule(obs1, 103.0), ki_barrier=80.0,
+            ki_observation_type=ObservationType.DISCRETE, ki_observation_schedule=_schedule(obs1, 80.0)),
+        post_barrier_config=BarrierConfig(
+            ko_barrier=95.0, ko_rate=0.03, ko_observation_type=ObservationType.DISCRETE,
+            ko_observation_schedule=ObservationSchedule(records=[ObservationRecord(observation_time=1.0 / 365.0,
+                                                                                   barrier=101.0)]
+                                                        + list(_schedule((0.5, 1.0, 1.5, 2.0), 95.0).records))),
+        accrual_config=AccrualConfig(is_annualized=True, is_annualized_ki=True, is_annualized_rebate=True),
+        payoff_config=PayoffConfig(rebate_rate=0.05, include_principal=True),
+        post_ko_mode=PostKOScheduleMode.ABSOLUTE,
+    )
+    product._otc_lifecycle_knocked_in = True
+    market = env()
+    engine = KOResetSnowballQuadEngine(QuadParams(barrier_reach_stddevs=0.5))
+    engine.price(product, market)
+    n_pre = 4
+    assert n_pre + 0 in engine._last_ignored_ko_observation_indices
+    spot_grid = np.asarray(engine._last_spot_greeks_grid[0])
+    assert np.min(np.abs(spot_grid - 95.0)) <= 1e-9 * 95.0               # a node on the reachable level in force
+    unfiltered = KOResetSnowballQuadEngine(QuadParams(barrier_reach_stddevs=0.5, filter_unreachable_barriers=False))
+    unfiltered.price(product, market)
+    assert not np.array_equal(np.asarray(unfiltered._last_spot_greeks_grid[0]), spot_grid)

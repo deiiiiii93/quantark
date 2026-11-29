@@ -1,9 +1,9 @@
 """The Phoenix coupon columns of the QUAD V1 statistics off the adjoint forward pass (spec 2026-11-26 D7).
 
-The stacked route marches the coupon columns backward (``phoenix_quad_engine._CouponCashRows``): per observation an
+The stacked route marches the coupon columns backward (``quad.v1.phoenix._CouponCashRows``): per observation an
 indicator row, a cash row ``U_k``, a release row ``N_k`` (memory) and, under EXPIRY pay, the payment buckets and the
 earned-coupon rows -- O(n_obs) rows through every step. Each of them is a linear functional of the march's operators,
-so it reads off the ONE forward pass (``v1_adjoint.forward_pass``) instead, with at most two extra dual rows riding it
+so it reads off the ONE forward pass (``quad.v1.adjoint.forward_pass``) instead, with at most two extra dual rows riding it
 (``MarchLog.extension``). With ``p`` the main dual (the discounted density of the note's states) before observation
 ``j`` and the observation's branch-resolved event map -- ``A_pay`` (the continuation after a paid coupon), ``A_miss``
 (after a missed coupon, no knock-out), the knock-out values with (``K_pay``) and without (``K_miss``) the coupon:
@@ -194,7 +194,7 @@ def _dot(dual_out, dual_in, out, inn) -> float:
 
 
 class _CouponRun:
-    """One forward pass's coupon accumulator (``v1_adjoint`` extension protocol): rows ``m`` (memory) then ``d``
+    """One forward pass's coupon accumulator (``adjoint`` extension protocol): rows ``m`` (memory) then ``d``
     (EXPIRY) of the extra dual."""
 
     def __init__(self, rows: ForwardCouponRows):

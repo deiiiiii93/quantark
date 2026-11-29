@@ -253,7 +253,10 @@ NODAL_PRICE_PINS = {
     "cert_ordinary": "0x1.82bd6c100745dp+6",
     "cert_discrete_ki": "0x1.82ed7bff2c4b4p+6",
     "cert_discrete_ki_width0": "0x1.833c3bbb1d306p+6",
-    "instant_schedule1_and_ki_pair": "0x1.f84212775e401p+2",    # pre-T7 0x1.f84212775e3e9p+2
+    # 0.18.0 (R6 closed: KO-reset aligns to the reachable record levels of the schedule in force, as Snowball):
+    # 7.879032723 -> 7.885785680 (+6.753e-3); NODAL legacy moves away from the converged 7.877117 (+1.92e-3 ->
+    # +8.67e-3) while the default CELL_AVERAGE projection improves (-1.91e-3 -> -4.31e-4). Was 0x1.f84212775e401p+2.
+    "instant_schedule1_and_ki_pair": "0x1.f8b0b66c2e20cp+2",
     "instant_schedule2_width0": "0x1.91a7cb0311d01p+2",         # pre-T7 0x1.91a7cb0311cf0p+2
     "reverse": "0x1.b2a8e0994065dp+2",                          # pre-T7 0x1.b2a8e099405bap+2
 }
@@ -281,9 +284,9 @@ NODAL_STATS_PINS = {
          "0x1.ae48006ecab05p-9", "0x1.8f11831411f7ap-9", "0x1.73453f6edd971p-9", "0x1.5a6e5bee24ebap-9"],
         "0x1.e230da1a18f8ap-5", "0x1.2ac694129fd7cp-3"),
     "instant_schedule1_and_ki_pair/forward": (
-        ["0x1.80415fbd50682p-2", "0x1.2504dcfdc4bfdp-3", "0x1.2969dcf4d335ap-4", "0x1.dbf4e911af406p-6",
-         "0x1.0196f2ef21c37p-9", "0x1.27d49ece2359bp-8", "0x1.845019eee3ef4p-9"],
-        "0x1.197b984108caap-2", "0x1.87eecc7e004d8p-4"),     # unchanged by the run-9 revert of T7 (see above)
+        ["0x1.80ca8d302b6d7p-2", "0x1.2507b4ac5b979p-3", "0x1.2944ef6eba803p-4", "0x1.db8f28b6388dfp-6",
+         "0x1.00602400a028ap-9", "0x1.272fae6ffe64ep-8", "0x1.83a4e47439943p-9"],
+        "0x1.19141146b22a8p-2", "0x1.87ba4004e31aap-4"),     # 0.18.0 alignment to the record levels (see price pin)
 }
 #: (out_y, in_y) moments -- sum, two position-weighted sums, min, max -- in place of the earlier sha256 of the raw
 #: bytes (single_date 97e73ef5..., instant aea9b0b6...), which no cross-arch tolerance can absorb; captured on the

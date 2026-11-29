@@ -24,8 +24,8 @@ REMOVED = (
 def test_a_removed_path_no_longer_imports(old):
     out = subprocess.run(
         [sys.executable, "-c",
-         f"import importlib\ntry:\n    importlib.import_module('{QUAD}.{old}')\nexcept ModuleNotFoundError:\n"
-         f"    raise SystemExit(0)\nraise SystemExit(1)"],
+         f"import importlib\ntry:\n    importlib.import_module('{QUAD}.{old}')\nexcept ModuleNotFoundError as e:\n"
+         f"    raise SystemExit(0 if e.name == '{QUAD}.{old}' else 2)\nraise SystemExit(1)"],
         capture_output=True, text=True,
     )
     assert out.returncode == 0, out.stderr or f"{QUAD}.{old} still imports"

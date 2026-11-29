@@ -892,7 +892,7 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
 
         Every termination outcome through the price's operators -- per knock-out record its discounted unit, the
         maturity unit and cash (never knocked in), the knocked-in settlement unit and cash, and the Phoenix coupon
-        columns -- is read off ONE forward adjoint pass of the march (``v1_adjoint.py``, 0.16.0); the stacked
+        columns -- is read off ONE forward adjoint pass of the march (``adjoint.py``, 0.16.0); the stacked
         recursion (one backward column per outcome) runs only when the march has no exact transpose.
         P(knock in before any knock-out), its expected time and the per-date knock-in table come from the same pass,
         reported only when ``streams`` asks for the knock-in stream (spec D17); every other field is never
@@ -1057,7 +1057,7 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
         return None
 
     def _statistics_march_extension(self):
-        """The forward pass's extension (``v1_adjoint``: extra dual rows riding the one forward march; ``None``: none,
+        """The forward pass's extension (``adjoint``: extra dual rows riding the one forward march; ``None``: none,
         Snowball)."""
         return None
 
@@ -1398,7 +1398,7 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
                     )
                 event = event_at(ki_record)
                 # a same-instant knock-in (0.16.0 zero-gap rule): the same event at each narrower effective level,
-                # whose first knock-in masses split the instant's per record (``v1_adjoint.EventStep.ki_parts``)
+                # whose first knock-in masses split the instant's per record (``adjoint.EventStep.ki_parts``)
                 ki_parts = tuple(event_at(replace(ki_record, barrier=level)) for level in ki_narrower)
             if group is not None:
                 # each record of the group is its own knock-out source (D8)

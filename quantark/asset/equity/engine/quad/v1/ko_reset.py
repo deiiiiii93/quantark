@@ -407,9 +407,14 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
     def _apply_reset_observation(
         self, product, grid, spot_grid, spot, smoothing_width, v_out, v_in,
         obs_time, out_live, pre_ko_records, post_ko_records, ki_records,
-        ki_continuous, log_ki_barrier, pre_value, post_value, *, instant=None, instant_values=None,
+        ki_continuous, log_ki_barrier, pre_value, post_value, *, instant=None, instant_values=None, unreachable=None,
     ):
         """Shared price/statistics event ordering, including overlapping barriers.
+
+        ``unreachable``: ids of the solve's knock-out records whose trigger the reachability filter suppressed
+        (``None``: the set ``_reset_march`` recorded for the solve in progress). The adjoint pass replays logged event
+        closures after the statistics call has run a nested ``price`` solve, so those closures pass their own solve's
+        set explicitly (``_reset_statistics_event``).
 
         ``instant``: the zero-gap instant at ``obs_time`` (``_reset_instants``), applied by ``_apply_reset_instant``
         with ``instant_values`` (``{id(record): knock-out value}``) in place of ``pre_value`` / ``post_value``.
@@ -419,16 +424,18 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         the exact first step's quadrature nodes (pointwise, width 0), the nodal weight (cosine smoothing over
         ``smoothing_width``, a node mask at width 0) as before. The one event map serves price, statistics, the exact
         first step and the adjoint pass (``_reset_statistics_event``)."""
+        if unreachable is None:
+            unreachable = self._unreachable_ko_ids
         if instant is not None:
             return self._apply_reset_instant(
                 product, grid, spot_grid, spot, smoothing_width, v_out, v_in, instant, out_live,
-                ki_continuous, log_ki_barrier, instant_values,
+                ki_continuous, log_ki_barrier, instant_values, unreachable=unreachable,
             )
         disable_ko_after_ki = product.barrier_config.disable_ko_after_ki
         projected = self._projected_knock_outs()
         pre_ko_weight = None
         pre_ko_last = False
-        pre_ko_record = self._reachable_record(self._match_record(obs_time, pre_ko_records))
+        pre_ko_record = self._reachable_record(self._match_record(obs_time, pre_ko_records), unreachable)
         if pre_ko_record is not None:
             ko_value = pre_value
             ko_weight = None
@@ -469,7 +476,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                     if projected else ko_weight * ko_value + (1.0 - ko_weight) * v_out
                 )
 
-        post_ko_record = self._reachable_record(self._match_record(obs_time, post_ko_records))
+        post_ko_record = self._reachable_record(self._match_record(obs_time, post_ko_records), unreachable)
         if post_ko_record is not None and not disable_ko_after_ki:
             ko_value = post_value
             if projected:
@@ -553,7 +560,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                                         breach_up=not is_reverse)
 
     def _apply_reset_instant(self, product, grid, spot_grid, spot, width, v_out, v_in, instant, out_live,
-                             ki_continuous, log_ki_barrier, values):
+                             ki_continuous, log_ki_barrier, values, *, unreachable=frozenset()):
         """A zero-gap instant (0.16.0 D14, ``_ResetInstant``) as one unit. Backward, the schedule-2 knock-outs on the
         knocked-in surface in reverse contract order, then ONE knock-in at the instant's widest level (blended /
         projected as a single record's), then the schedule-1 knock-outs on the not-knocked-in surface in reverse
@@ -576,7 +583,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             return weight * values[id(record)] + (1.0 - weight) * surface
 
         def knock_out_schedule(surface, records):
-            records = [record for record in records if self._reachable_record(record) is not None]
+            records = [record for record in records if self._reachable_record(record, unreachable) is not None]
             if not records:
                 return surface
             if not projected:
@@ -662,7 +669,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
     @staticmethod
     def _narrower_knock_ins(instant, out_live: bool, ki_continuous: bool) -> tuple:
         """The instant at each narrower effective knock-in level (all but the widest, contract order): the event maps
-        whose first knock-in masses split the instant's knock-in per record (``v1_adjoint.EventStep.ki_parts``)."""
+        whose first knock-in masses split the instant's knock-in per record (``adjoint.EventStep.ki_parts``)."""
         if instant is None or len(instant.ki) < 2 or not out_live or ki_continuous:
             return ()
         return tuple(replace(instant, ki=instant.ki[:k + 1]) for k in range(len(instant.ki) - 1))
@@ -698,10 +705,12 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
     #: ids of this solve's knock-out records the reachability filter suppressed (set by ``_reset_march``)
     _unreachable_ko_ids: frozenset = frozenset()
 
-    def _reachable_record(self, record):
-        """``record``, or ``None`` when the solve's reachability filter suppressed its trigger (Snowball's semantics:
-        the observation's node stays on the time grid; only the knock-out is not applied)."""
-        if record is not None and id(record) in self._unreachable_ko_ids:
+    @staticmethod
+    def _reachable_record(record, unreachable: frozenset):
+        """``record``, or ``None`` when the solve's reachability filter suppressed its trigger (``unreachable``: the
+        solve's suppressed record ids; Snowball's semantics: the observation's node stays on the time grid, only the
+        knock-out is not applied)."""
+        if record is not None and id(record) in unreachable:
             return None
         return record
 
@@ -710,8 +719,8 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
 
         Pinned to the first schedule's level, a knocked-in contract converged at first order in the
         spacing (5e-3 at 2001 nodes, against 1e-4 for the same claim written as a knocked-in snowball).
-        ``ko_candidates_override``: the reachable knock-out levels of the schedule in force (``_reset_march``, only
-        when the reachability filter suppressed a record of it); ``None``: the schedule's contractual levels.
+        ``ko_candidates_override``: the reachable record levels of the schedule in force (``_reset_march``, as Snowball
+        aligns); ``None``: the schedule's configured ``ko_barrier``.
         """
         if ko_candidates_override is not None:
             return self._select_alignment_log(spot, product, ko_candidates_override=ko_candidates_override)
@@ -753,15 +762,13 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         n_pre = len(pre_ko_records)
 
         def lattice_targets(reachable):
-            # Snowball's reachability semantics (0.18.0, R6 closed): a knock-out record whose trigger lies beyond the
-            # Gaussian reach envelope at its own time leaves the alignment candidates of the schedule in force; the
-            # barrier logs stay contractual. Every record reachable: the alignment is the level in force, as before.
-            override = None
-            if reachable and not all(reachable):
-                in_force = (zip(post_ko_records, reachable[n_pre:]) if carried_knock_in
-                            else zip(pre_ko_records, reachable[:n_pre]))
-                override = [float(record.barrier) for record, active in in_force
-                            if active and record.barrier is not None]
+            # Snowball's reachability semantics (0.18.0, R6 closed): the alignment candidates are the reachable
+            # record levels of the schedule in force (a record whose trigger lies beyond the Gaussian reach envelope
+            # at its own time leaves them); the barrier logs stay contractual.
+            in_force = (zip(post_ko_records, reachable[n_pre:]) if carried_knock_in
+                        else zip(pre_ko_records, reachable[:n_pre]))
+            override = [float(record.barrier) for record, active in in_force
+                        if active and record.barrier is not None]
             return (
                 self._align_to_the_level_in_force(spot, product, carried_knock_in, ko_candidates_override=override),
                 self._barrier_logs(
@@ -1189,7 +1196,10 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                                 pre_key, instant=None, group_units=None):
         """The observation's event map on the two note states, for the adjoint pass: ``_apply_reset_observation``
         with every knock-out source zero (``source=None``) or one schedule's source alone (a zero-gap instant: one
-        record's source alone, ``group_units`` ``(key, record, unit)``)."""
+        record's source alone, ``group_units`` ``(key, record, unit)``). The solve's suppressed knock-out records are
+        captured here, inside the statistics march: the closure is replayed by the adjoint pass after a nested
+        ``price`` solve has recorded its own set."""
+        unreachable = self._unreachable_ko_ids
 
         def event(v_out, v_in, source):
             v_out = np.array(v_out, dtype=float)
@@ -1199,7 +1209,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                 return self._apply_reset_observation(
                     product, grid, spot_grid, spot, width, v_out, v_in, obs_time, out_live, pre_ko_records,
                     post_ko_records, ki_records, ki_continuous, log_ki_barrier, 0.0, 0.0,
-                    instant=instant, instant_values=values,
+                    instant=instant, instant_values=values, unreachable=unreachable,
                 )
             pre_value = np.zeros_like(v_out)
             post_value = np.zeros_like(v_in)
@@ -1211,6 +1221,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             return self._apply_reset_observation(
                 product, grid, spot_grid, spot, width, v_out, v_in, obs_time, out_live, pre_ko_records,
                 post_ko_records, ki_records, ki_continuous, log_ki_barrier, pre_value, post_value,
+                unreachable=unreachable,
             )
 
         return event

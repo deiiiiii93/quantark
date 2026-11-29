@@ -10,8 +10,10 @@ During 0.x the public API may still change between minor versions.
 ## [0.18.0] - 2026-11-30
 
 Closes the three QUAD V1 inconsistencies 0.17.0 preserved on purpose (its "R6" open item) and removes the 0.16 module
-paths. Every Snowball and Phoenix number on the default `KnockInMonitoringMode.EXACT_DISCRETE` path, and every
-flat-vol KO-reset number, is bitwise identical to 0.17.1 (equivalence harness: 26,324 numbers, 51 configurations).
+paths. Every Snowball and Phoenix number on the default `KnockInMonitoringMode.EXACT_DISCRETE` path is bitwise
+identical to 0.17.1. A KO-reset moves under a vol term structure, or when its record levels differ from the configured
+`ko_barrier` (a step-down schedule); every other KO-reset is bitwise. Equivalence harness: 26,324 numbers in 51
+configurations, of which only the term-vol KO-reset moves.
 
 ### QUAD V1
 
@@ -29,13 +31,14 @@ flat-vol KO-reset number, is bitwise identical to 0.17.1 (equivalence harness: 2
 - **KO-reset sizes its lattice on the term vol and runs the knock-out reachability filter**, as Snowball and Phoenix
   do. It sized on the scalar vol at maturity and filtered nothing. Now the largest step vol sizes the lattice. A
   record whose trigger lies beyond the reach envelope at its own time keeps its time node and its (zero) statistics
-  row but is not applied, and it leaves the alignment candidates of the schedule in force; the barrier logs stay
-  contractual. `_last_ignored_ko_observation_indices` indexes schedule 1 then schedule 2, in contract order.
+  row but is not applied, in the price and in both statistics routes. The lattice aligns to the reachable record
+  levels of the schedule in force, not to the configured `ko_barrier`; the barrier logs stay contractual.
+  `_last_ignored_ko_observation_indices` indexes schedule 1 then schedule 2, in contract order.
 
 #### Changed: moved prices (sanctioned)
 
-Only a KO-reset under a vol term structure moves (its lattice is now sized on the largest step vol). On the harness's
-kinked term-vol KO-reset (ABSOLUTE, monthly discrete knock-in, 1001 nodes):
+**Term vol.** A KO-reset under a vol term structure moves because its lattice is now sized on the largest step vol.
+On the harness's kinked term-vol KO-reset (ABSOLUTE, monthly discrete knock-in, 1001 nodes):
 
 | quantity | 0.17.1 | 0.18.0 | QUAD V2 |
 |---|---|---|---|
@@ -45,6 +48,24 @@ kinked term-vol KO-reset (ABSOLUTE, monthly discrete knock-in, 1001 nodes):
 
 The default-grid error against V2 falls from −1.48e-3 to −3.33e-4. It is not monotone in the node count: at 4001
 nodes it is −9.16e-4 (0.17.1: −3.07e-4), from the lattice's alignment phase. At 16001 nodes it is −4.40e-5.
+
+**Step-down schedules.** A KO-reset whose record levels differ from its configured `ko_barrier` moves, because the
+lattice now aligns to the record levels (as Snowball's does). Before, it aligned to `ko_barrier`, which may be no
+record's level. Flat vol 22%, schedule 1 = 110 at 2 days then 102 / 101 / 100 / 99 quarterly, `ko_barrier` 103,
+1001 nodes, against QUAD V2:
+
+| spot | 0.17.1 − V2 | 0.18.0 − V2 |
+|---|---|---|
+| 90 | −5.196e-3 | +2.214e-4 |
+| 92 | +2.045e-3 | −1.587e-4 |
+| 100 | +1.328e-4 | −1.101e-3 |
+| 104 | −6.133e-4 | −8.002e-4 |
+
+The worst error falls from 5.2e-3 to 1.1e-3, but not every spot improves: the error is the lattice's O(h²) alignment
+phase, and it moves. The price does not jump at the spot where a far record turns reachable. The pinned
+case `instant_schedule1_and_ki_pair` (dated, a schedule-1 / knock-in pair at one instant) moves 7.879033 → 7.885786
+under the legacy `event_projection=NODAL`, away from the converged 7.877117 (+1.92e-3 → +8.67e-3); under the default
+`CELL_AVERAGE` projection the same note improves, −1.91e-3 → −4.31e-4.
 
 #### Open items
 
