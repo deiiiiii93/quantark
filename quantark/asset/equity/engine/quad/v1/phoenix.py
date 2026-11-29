@@ -56,7 +56,7 @@ class _CouponCashRows:
     by an observation decided at the valuation instant without a knock-out.
 
     This is the stacked statistics route's layout (the ``n_ko`` knock-out rows come first); the forward
-    route reads these columns off the adjoint forward pass (``v1_coupons_forward.ForwardCouponRows``).
+    route reads these columns off the adjoint forward pass (``coupons_forward.ForwardCouponRows``).
     """
 
     n_ko: int
