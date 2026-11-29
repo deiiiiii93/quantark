@@ -8,7 +8,6 @@ Uses two value surfaces (V_out/V_in) with separate KO schedules:
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, replace
 from typing import List, Optional, Sequence
 
@@ -42,7 +41,6 @@ from quantark.util.numerical import (
     Tolerance,
     is_close,
     same_instant,
-    safe_log,
     validate_positive,
 )
 
@@ -202,12 +200,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             # monitored level below the spot stays with the surfaces, which already carry it
             carried_knock_in = decision.knocked_in
 
-        rate = pricing_env.get_rate(maturity)
-        div = pricing_env.get_div_yield(maturity)
-        vol = pricing_env.get_vol(product.strike, maturity)
-        validate_positive(vol, "volatility")
-        if vol > 5.0:
-            raise ValidationError(f"Volatility too high for quadrature stability: {vol}")
+        rate, div, vol = self._market_inputs(pricing_env, product, maturity, finite_div=False)
 
         pre_ko_records = self._resolve_ko_records(
             product, pricing_env, product.barrier_config
@@ -245,10 +238,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                 payment_timings.event_delay_dfs,
             )
         }
-        ki_continuous = product.has_ki_barrier and (
-            product.barrier_config.ki_continuous
-            or product.barrier_config.ki_observation_type == ObservationType.CONTINUOUS
-        )
+        ki_continuous = self._ki_continuous(product)
         ki_records: Sequence = []
         if product.has_ki_barrier and not ki_continuous and not carried_knock_in:
             ki_records = product.resolve_ki_observations(pricing_env)
@@ -263,57 +253,36 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                 + [("post", rec) for rec in self._fold_in_life(post_ko_records, maturity)],
             )
 
-        times = self._merge_times(
+        # When recording for CVA exposure, diffuse through (and record at) delayed KO
+        # settlement times from BOTH the pre-KI and post-KI schedules (no-event nodes).
+        times = self._march_times(
+            pricing_env,
             [rec.observation_time for rec in pre_ko_records]
             + [rec.observation_time for rec in post_ko_records],
             [rec.observation_time for rec in ki_records],
             maturity,
+            ki_continuous=ki_continuous,
+            settlement_records=list(pre_ko_records) + list(post_ko_records) if record_grids else None,
         )
-        if ki_continuous:
-            from quantark.asset.equity.engine.continuous_ki_support import continuous_time_grid
-            contract_times = times
-            times, _model = continuous_time_grid(pricing_env, times, self.params)
-            # the knots are engine-added nodes: a contract instant is never displaced by one (contract clock D2)
-            times = self._merge_times(times, (), maturity, anchors=contract_times)
-        if not times:
-            raise PricingError("Observation time grid is empty for KOResetSnowballQuadEngine.")
 
-        # When recording for CVA exposure, diffuse through (and record at) delayed KO
-        # settlement times from BOTH the pre-KI and post-KI schedules (no-event nodes).
-        if record_grids:
-            times = self._insert_settlement_times(
-                times, list(pre_ko_records) + list(post_ko_records), maturity)
-
-        align_log = self._align_to_the_level_in_force(spot, product, carried_knock_in)
-        barrier_logs = self._barrier_logs(
-            spot,
-            [record.barrier for record in pre_ko_records],
-            [record.barrier for record in post_ko_records],
-            [record.barrier for record in ki_records],
-            product.barrier_config.ki_barrier,
+        march = self._march_setup(
+            pricing_env, product, times, spot=spot, maturity=maturity, rate=rate, div=div, vol=vol,
+            ki_times=[rec.observation_time for rec in ki_records],
+            lattice_targets=lambda _reachable: (
+                self._align_to_the_level_in_force(spot, product, carried_knock_in),
+                self._barrier_logs(
+                    spot,
+                    [record.barrier for record in pre_ko_records],
+                    [record.barrier for record in post_ko_records],
+                    [record.barrier for record in ki_records],
+                    product.barrier_config.ki_barrier,
+                ),
+            ),
+            level_groups=(pre_ko_records, post_ko_records, ki_records),
+            # KO-reset sizes on the scalar vol and runs no reachability filter (R6: preserved)
+            sizing_vol=vol,
         )
-        sizing = self._size(product, maturity, vol, [rec.observation_time for rec in ki_records])
-        math_utils = self._lattice(sizing, spot=spot, align_log=align_log, barrier_logs=barrier_logs)
-        grid = math_utils.grid
-        spot_grid = spot * np.exp(grid)
-        dt = self._build_dt(times)
-        rate_vec, div_vec, vol_vec = self._term_step_params(
-            pricing_env, product.strike, times, rate, div, vol
-        )
-        tau = 0.5 * vol_vec * vol_vec * dt
-        self._require_resolved_kernels(
-            times, tau, math_utils.h,
-            levels=self._observed_levels(times, pre_ko_records, post_ko_records, ki_records),
-        )
-        if np.any(tau[1:] <= 0.0):
-            raise ValidationError("time step too small for quadrature solver.")
-
-        alpha_vec = (rate_vec - div_vec - 0.5 * vol_vec * vol_vec) / (
-            vol_vec * vol_vec
-        )
-        beta_vec = (rate_vec - div_vec - 0.5 * vol_vec * vol_vec) ** 2 / (
-            vol_vec**4
-        ) + 2.0 * rate_vec / (vol_vec * vol_vec)
+        math_utils, grid, spot_grid = march.math_utils, march.grid, march.spot_grid
 
         terminal = payment_timings.terminal
         pre_maturity = float(product.get_pre_maturity_time(pricing_env))
@@ -367,20 +336,11 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
 
         v_out_terminal = terminal_out(spot_grid)
         v_out = np.zeros_like(v_out_terminal)
-        first_exact = self._first_step_exact(float(tau[1]), math_utils.h)
+        first_exact = self._first_step_exact(float(march.tau[1]), math_utils.h)
         first_event = None
         v_out_seeded = False
 
-        log_ki_barrier = None
-        if product.has_ki_barrier:
-            if ki_continuous:
-                if product.barrier_config.ki_barrier is None:
-                    raise PricingError("KI barrier configuration is missing.")
-                if isinstance(product.barrier_config.ki_barrier, list):
-                    raise PricingError("Continuous KI requires scalar ki_barrier.")
-                log_ki_barrier = safe_log(product.barrier_config.ki_barrier / spot)
-
-        omega_grid = math_utils.z_grid
+        log_ki_barrier = self._log_continuous_ki_barrier(product, spot) if ki_continuous else None
 
         disable_ko_after_ki = product.barrier_config.disable_ko_after_ki
 
@@ -457,28 +417,12 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                 self._backward_grids[float(obs_time)] = (
                     spot_grid.copy(), v_in.copy(), v_out.copy())
 
-            tau_step = float(tau[step_index])
-            alpha = float(alpha_vec[step_index])
-            beta = float(beta_vec[step_index])
-            vol_step = float(vol_vec[step_index])
-            prefactor = self._step_prefactor(
-                math.exp(-beta * tau_step) / math.sqrt(math.pi * tau_step) / 2.0, tau_step, alpha, math_utils.h)
-            omega_array = np.exp(
-                -(omega_grid**2) / (4.0 * tau_step) - alpha * omega_grid
-            )
+            step = self._step_kernel(march, step_index)
 
             # The bridge correction below samples BOTH surfaces at this step's
             # slice, so retain the knocked-in surface before it is rolled back.
             v_in_at_obs = v_in
-            v_in = self._diffuse_fft(
-                v_in,
-                math_utils,
-                omega_array,
-                prefactor,
-                alpha,
-                beta,
-                tau_step,
-            )
+            v_in = self._diffuse_fft(v_in, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
 
             if not out_live:
                 # v_out is identically zero above pre_maturity: in that
@@ -487,35 +431,18 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
 
             if ki_continuous and log_ki_barrier is not None:
                 v_out = self._diffuse_with_bridge(
-                    v_out,
-                    v_in_at_obs,
-                    math_utils,
-                    omega_array,
-                    prefactor,
-                    log_ki_barrier,
-                    alpha,
-                    beta,
-                    vol_step,
-                    dt[step_index],
-                    tau_step,
-                    product.is_reverse,
+                    v_out, v_in_at_obs, math_utils, step.omega, step.prefactor, log_ki_barrier,
+                    step.alpha, step.beta, step.vol, step.dt, step.tau, product.is_reverse,
                 )
             else:
                 v_out = self._diffuse_fft(
-                    v_out,
-                    math_utils,
-                    omega_array,
-                    prefactor,
-                    alpha,
-                    beta,
-                    tau_step,
-                )
+                    v_out, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
 
         first_value = None
         if first_event is not None:
             # the exact first step (S3b): F at the spot is the price, F near the first event's barriers the t=0 values
             v_out, v_in, first_out, first_in = self._first_step_two_state(
-                math_utils, spot, float(tau[1]), float(alpha_vec[1]), float(beta_vec[1]), first_levels,
+                math_utils, spot, *march.first_coefficients, first_levels,
                 first_pre, lambda values: (terminal_in(values), terminal_out(values)), first_event, v_out, v_in,
                 touch=(log_ki_barrier, product.is_reverse)
                 if ki_continuous and log_ki_barrier is not None and first_out_live else None,
@@ -908,12 +835,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         if maturity <= 0.0:
             return None
 
-        rate = pricing_env.get_rate(maturity)
-        div = pricing_env.get_div_yield(maturity)
-        vol = pricing_env.get_vol(product.strike, maturity)
-        validate_positive(vol, "volatility")
-        if vol > 5.0:
-            raise ValidationError(f"Volatility too high for quadrature stability: {vol}")
+        rate, div, vol = self._market_inputs(pricing_env, product, maturity, finite_div=False)
 
         pre_ko_records = self._resolve_ko_records(
             product, pricing_env, product.barrier_config
@@ -952,61 +874,39 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         if not pre_ko_records and not carried_knock_in:
             return None
 
-        ki_continuous = product.has_ki_barrier and (
-            product.barrier_config.ki_continuous
-            or product.barrier_config.ki_observation_type == ObservationType.CONTINUOUS
-        )
+        ki_continuous = self._ki_continuous(product)
         ki_records: Sequence = []
         if product.has_ki_barrier and not ki_continuous and not carried_knock_in:
             ki_records = product.resolve_ki_observations(pricing_env)
         instants = self._reset_instants(product, pre_ko_records, post_ko_records, ki_records)
 
-        times = self._merge_times(
+        times = self._march_times(
+            pricing_env,
             [rec.observation_time for rec in pre_ko_records]
             + [rec.observation_time for rec in post_ko_records],
             [rec.observation_time for rec in ki_records],
             maturity,
+            ki_continuous=ki_continuous,
         )
-        if ki_continuous:
-            from quantark.asset.equity.engine.continuous_ki_support import continuous_time_grid
-            contract_times = times
-            times, _model = continuous_time_grid(pricing_env, times, self.params)
-            # the knots are engine-added nodes: a contract instant is never displaced by one (contract clock D2)
-            times = self._merge_times(times, (), maturity, anchors=contract_times)
-        if not times:
-            return None
-
-        align_log = self._align_to_the_level_in_force(spot, product, carried_knock_in)
-        barrier_logs = self._barrier_logs(
-            spot,
-            [record.barrier for record in pre_ko_records],
-            [record.barrier for record in post_ko_records],
-            [record.barrier for record in ki_records],
-            product.barrier_config.ki_barrier,
+        march = self._march_setup(
+            pricing_env, product, times, spot=spot, maturity=maturity, rate=rate, div=div, vol=vol,
+            ki_times=[rec.observation_time for rec in ki_records],
+            lattice_targets=lambda _reachable: (
+                self._align_to_the_level_in_force(spot, product, carried_knock_in),
+                self._barrier_logs(
+                    spot,
+                    [record.barrier for record in pre_ko_records],
+                    [record.barrier for record in post_ko_records],
+                    [record.barrier for record in ki_records],
+                    product.barrier_config.ki_barrier,
+                ),
+            ),
+            level_groups=(pre_ko_records, post_ko_records, ki_records),
+            # KO-reset sizes on the scalar vol and runs no reachability filter (R6: preserved)
+            sizing_vol=vol,
         )
-        sizing = self._size(product, maturity, vol, [rec.observation_time for rec in ki_records])
-        math_utils = self._lattice(sizing, spot=spot, align_log=align_log, barrier_logs=barrier_logs)
-        grid = math_utils.grid
-        spot_grid = spot * np.exp(grid)
-        dt = self._build_dt(times)
-        rate_vec, div_vec, vol_vec = self._term_step_params(
-            pricing_env, product.strike, times, rate, div, vol
-        )
+        math_utils, grid, spot_grid = march.math_utils, march.grid, march.spot_grid
         df_local = make_df_fn(pricing_env)
-        tau = 0.5 * vol_vec * vol_vec * dt
-        self._require_resolved_kernels(
-            times, tau, math_utils.h,
-            levels=self._observed_levels(times, pre_ko_records, post_ko_records, ki_records),
-        )
-        if np.any(tau[1:] <= 0.0):
-            raise ValidationError("time step too small for quadrature solver.")
-
-        alpha_vec = (rate_vec - div_vec - 0.5 * vol_vec * vol_vec) / (
-            vol_vec * vol_vec
-        )
-        beta_vec = (rate_vec - div_vec - 0.5 * vol_vec * vol_vec) ** 2 / (
-            vol_vec**4
-        ) + 2.0 * rate_vec / (vol_vec * vol_vec)
 
         # Columns (stacked route): knock-out units of both schedules, then the maturity unit and cash (the first
         # schedule's end: v_out is seeded there, as ``price`` seeds it) and the knocked-in settlement unit and cash.
@@ -1040,16 +940,10 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         v_in[kis_unit] = 1.0
         v_in[kis_cash] = terminal_in_cash
         v_out_seeded = False
-        first_exact = self._first_step_exact(float(tau[1]), math_utils.h)
+        first_exact = self._first_step_exact(float(march.tau[1]), math_utils.h)
         first = None
 
-        log_ki_barrier = None
-        if product.has_ki_barrier and ki_continuous:
-            if product.barrier_config.ki_barrier is None:
-                raise PricingError("KI barrier configuration is missing.")
-            if isinstance(product.barrier_config.ki_barrier, list):
-                raise PricingError("Continuous KI requires scalar ki_barrier.")
-            log_ki_barrier = safe_log(product.barrier_config.ki_barrier / spot)
+        log_ki_barrier = self._log_continuous_ki_barrier(product, spot) if ki_continuous else None
 
         knocked_in_at_valuation = self._is_knocked_in_at_valuation(
             product,
@@ -1058,7 +952,6 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             ki_continuous=ki_continuous,
             ki_records=ki_records,
         )
-        omega_grid = math_utils.z_grid
         smoothing_width = self._resolve_event_smoothing_width(math_utils, product)
         pre_maturity = float(product.get_pre_maturity_time(pricing_env))
         log = MarchLog(engine=self, math_utils=math_utils, readout_in=bool(knocked_in_at_valuation),
@@ -1116,7 +1009,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                             units[key] = unit
             if step_index == 1 and first_exact:
                 first = self._reset_first_step_statistics(
-                    product, pricing_env, math_utils, spot, float(tau[1]), float(alpha_vec[1]), float(beta_vec[1]),
+                    product, pricing_env, math_utils, spot, *march.first_coefficients,
                     obs_time, out_live, seed, len(times) == 1, v_out, v_in, pre_value, post_value,
                     pre_record, post_record, pre_ko_records, post_ko_records, ki_records, ki_continuous,
                     log_ki_barrier, rows=(n_rows, m_unit, m_cash, kis_unit, kis_cash),
@@ -1131,15 +1024,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                 instant=instant, instant_values=group_values,
             )
 
-            tau_step = float(tau[step_index])
-            alpha = float(alpha_vec[step_index])
-            beta = float(beta_vec[step_index])
-            vol_step = float(vol_vec[step_index])
-            prefactor = self._step_prefactor(
-                math.exp(-beta * tau_step) / math.sqrt(math.pi * tau_step) / 2.0, tau_step, alpha, math_utils.h)
-            omega_array = np.exp(
-                -(omega_grid**2) / (4.0 * tau_step) - alpha * omega_grid
-            )
+            step = self._step_kernel(march, step_index)
             log.steps.append(EventStep(
                 time=float(obs_time),
                 event=self._reset_statistics_event(
@@ -1158,8 +1043,8 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                     for narrower in self._narrower_knock_ins(instant, out_live, ki_continuous)),
                 sources=tuple(sources),
                 source_units=units,
-                diffusion=(tau_step, alpha, beta, prefactor, omega_array),
-                bridge=((log_ki_barrier, vol_step, float(dt[step_index]), bool(product.is_reverse))
+                diffusion=(step.tau, step.alpha, step.beta, step.prefactor, step.omega),
+                bridge=((log_ki_barrier, step.vol, step.dt, bool(product.is_reverse))
                         if ki_continuous and log_ki_barrier is not None else None),
                 out_diffused=bool(out_live),
                 seed_out=bool(seed),
@@ -1168,15 +1053,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             # The bridge correction below samples BOTH surfaces at this step's
             # slice, so retain the knocked-in surface before it is rolled back.
             v_in_at_obs = v_in
-            v_in = self._diffuse_fft(
-                v_in,
-                math_utils,
-                omega_array,
-                prefactor,
-                alpha,
-                beta,
-                tau_step,
-            )
+            v_in = self._diffuse_fft(v_in, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
 
             if not out_live:
                 # v_out is identically zero above pre_maturity: in that
@@ -1185,29 +1062,12 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
 
             if ki_continuous and log_ki_barrier is not None:
                 v_out = self._diffuse_with_bridge(
-                    v_out,
-                    v_in_at_obs,
-                    math_utils,
-                    omega_array,
-                    prefactor,
-                    log_ki_barrier,
-                    alpha,
-                    beta,
-                    vol_step,
-                    dt[step_index],
-                    tau_step,
-                    product.is_reverse,
+                    v_out, v_in_at_obs, math_utils, step.omega, step.prefactor, log_ki_barrier,
+                    step.alpha, step.beta, step.vol, step.dt, step.tau, product.is_reverse,
                 )
             else:
                 v_out = self._diffuse_fft(
-                    v_out,
-                    math_utils,
-                    omega_array,
-                    prefactor,
-                    alpha,
-                    beta,
-                    tau_step,
-                )
+                    v_out, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
 
         if pv is None:
             pv = float(self.price(product, pricing_env))

@@ -7,7 +7,6 @@ with coupon jumps at observation times.
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from typing import Optional, Sequence
 
@@ -375,27 +374,18 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                 for branch in ("no_ki", "ki")
             }
 
-        ki_continuous = product.has_ki_barrier and (
-            product.barrier_config.ki_continuous
-            or product.barrier_config.ki_observation_type == ObservationType.CONTINUOUS
-        )
+        ki_continuous = self._ki_continuous(product)
         ki_records: Sequence = []
         if product.has_ki_barrier and not ki_continuous:
             ki_records = product.resolve_ki_observations(pricing_env)
 
-        times = self._merge_times(
+        times = self._march_times(
+            pricing_env,
             [rec.observation_time for rec in ko_records],
             [rec.observation_time for rec in ki_records],
             maturity,
+            ki_continuous=ki_continuous,
         )
-        if ki_continuous:
-            from quantark.asset.equity.engine.continuous_ki_support import continuous_time_grid
-            contract_times = times
-            times, _model = continuous_time_grid(pricing_env, times, self.params)
-            # the knots are engine-added nodes: a contract instant is never displaced by one (contract clock D2)
-            times = self._merge_times(times, (), maturity, anchors=contract_times)
-        if not times:
-            raise PricingError("Observation time grid is empty for PhoenixQuadEngine.")
 
         coupon_barrier = product.coupon_config.coupon_barrier
         if isinstance(coupon_barrier, list):
@@ -407,69 +397,35 @@ class PhoenixQuadEngine(SnowballQuadEngine):
         else:
             coupon_barriers = np.full(len(ko_records), float(coupon_barrier))
 
-        rate_vec, div_vec, vol_vec = self._term_step_params(
-            pricing_env, product.strike, times, rate, div, vol
-        )
-        vol_max_val = float(np.max(vol_vec))
-        dt = self._build_dt(times)
-        reachable_ko = self._reachable_ko_observations(
-            ko_records,
-            times,
-            spot,
-            rate_vec,
-            div_vec,
-            vol_vec,
-            dt,
-            is_reverse=product.is_reverse,
-        )
-        self._last_ignored_ko_observation_indices = tuple(
-            index for index, active in enumerate(reachable_ko) if not active
-        )
+        def lattice_targets(reachable_ko):
+            align_log = self._select_phoenix_alignment_log(
+                spot,
+                [rec for rec, active in zip(ko_records, reachable_ko) if active],
+                coupon_barriers=coupon_barriers,
+                ki_records=ki_records,
+                product=product,
+            )
+            return align_log, self._barrier_logs(
+                spot,
+                [record.barrier for record in ko_records],
+                coupon_barriers,
+                [record.barrier for record in ki_records],
+                product.barrier_config.ki_barrier,
+            )
 
-        align_log = self._select_alignment_log(
-            spot,
-            [rec for rec, active in zip(ko_records, reachable_ko) if active],
-            coupon_barriers=coupon_barriers,
-            ki_records=ki_records,
-            product=product,
-        )
-
-        barrier_logs = self._barrier_logs(
-            spot,
-            [record.barrier for record in ko_records],
-            coupon_barriers,
-            [record.barrier for record in ki_records],
-            product.barrier_config.ki_barrier,
-        )
-        sizing = self._size(product, maturity, vol_max_val, [rec.observation_time for rec in ki_records])
-        math_utils = self._lattice(sizing, spot=spot, align_log=align_log, barrier_logs=barrier_logs)
-        grid = math_utils.grid
-        spot_grid = spot * np.exp(grid)
-        tau = 0.5 * vol_vec * vol_vec * dt
-        self._require_resolved_kernels(
-            times, tau, math_utils.h,
-            levels=self._observed_levels(
-                times, ko_records, ki_records,
+        march = self._march_setup(
+            pricing_env, product, times, spot=spot, maturity=maturity, rate=rate, div=div, vol=vol,
+            ki_times=[rec.observation_time for rec in ki_records], lattice_targets=lattice_targets,
+            level_groups=(
+                ko_records, ki_records,
                 [(r.observation_time, coupon_barriers[i]) for i, r in enumerate(ko_records)],
             ),
+            reachability_records=ko_records, record_ignored=True,
         )
-        if np.any(tau[1:] <= 0.0):
-            raise ValidationError("time step too small for quadrature solver.")
+        math_utils, grid, spot_grid = march.math_utils, march.grid, march.spot_grid
+        reachable_ko = march.reachable_ko
 
-        alpha_vec = (rate_vec - div_vec - 0.5 * vol_vec * vol_vec) / (
-            vol_vec * vol_vec
-        )
-        beta_vec = (rate_vec - div_vec - 0.5 * vol_vec * vol_vec) ** 2 / (
-            vol_vec**4
-        ) + 2.0 * rate_vec / (vol_vec * vol_vec)
-
-        log_ki_barrier = None
-        if product.has_ki_barrier and ki_continuous:
-            if product.barrier_config.ki_barrier is None:
-                raise PricingError("KI barrier configuration is missing.")
-            if isinstance(product.barrier_config.ki_barrier, list):
-                raise PricingError("Continuous KI requires scalar ki_barrier.")
-            log_ki_barrier = safe_log(product.barrier_config.ki_barrier / spot)
+        log_ki_barrier = self._log_continuous_ki_barrier(product, spot) if ki_continuous else None
 
         period_year_fractions = np.array(
             product.get_coupon_period_year_fractions(pricing_env)[:len(ko_records)],
@@ -582,7 +538,6 @@ class PhoenixQuadEngine(SnowballQuadEngine):
 
         v_in_list, v_out_list = terminal_lists(spot_grid)
 
-        omega_grid = math_utils.z_grid
         disable_ko_after_ki = product.barrier_config.disable_ko_after_ki
         smoothing_width = self._resolve_event_smoothing_width(math_utils, product)
 
@@ -823,7 +778,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
 
             return v_in_list, v_out_list, w_in, w_out
 
-        first_exact = self._first_step_exact(float(tau[1]), math_utils.h)
+        first_exact = self._first_step_exact(float(march.tau[1]), math_utils.h)
         first_pre = None
         first_levels = []
 
@@ -871,80 +826,42 @@ class PhoenixQuadEngine(SnowballQuadEngine):
             )
 
             # Diffusion Step
-            tau_step = float(tau[step_index])
-            alpha = float(alpha_vec[step_index])
-            beta = float(beta_vec[step_index])
-            vol_step = float(vol_vec[step_index])
-            prefactor = self._step_prefactor(
-                math.exp(-beta * tau_step) / math.sqrt(math.pi * tau_step) / 2.0, tau_step, alpha, math_utils.h)
-            omega_array = np.exp(-(omega_grid**2) / (4.0 * tau_step) - alpha * omega_grid)
+            step = self._step_kernel(march, step_index)
 
             # Diffuse all surfaces
             for i in range(len(v_in_list)):
                 # Retained pre-diffusion for the bridge correction below.
                 v_in_at_obs = v_in_list[i]
                 v_in_list[i] = self._diffuse_fft(
-                    v_in_list[i],
-                    math_utils,
-                    omega_array,
-                    prefactor,
-                    alpha,
-                    beta,
-                    tau_step,
-                )
-
+                    v_in_list[i], math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
                 if ki_continuous:
                     v_out_list[i] = self._diffuse_with_bridge(
-                        v_out_list[i],
-                        v_in_at_obs,
-                        math_utils,
-                        omega_array,
-                        prefactor,
-                        log_ki_barrier,
-                        alpha,
-                        beta,
-                        vol_step,
-                        dt[step_index],
-                        tau_step,
-                        product.is_reverse,
+                        v_out_list[i], v_in_at_obs, math_utils, step.omega, step.prefactor, log_ki_barrier,
+                        step.alpha, step.beta, step.vol, step.dt, step.tau, product.is_reverse,
                     )
                 else:
                     v_out_list[i] = self._diffuse_fft(
-                        v_out_list[i],
-                        math_utils,
-                        omega_array,
-                        prefactor,
-                        alpha,
-                        beta,
-                        tau_step,
-                    )
+                        v_out_list[i], math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
 
             # The termination-value surfaces ride the same operator, including
             # the knock-in bridge, so the discount a rolled-up coupon earns is
             # transported exactly as the values it is applied to.
             if expiry_coupons:
                 w_in_at_obs = w_in
-                w_in = self._diffuse_fft(
-                    w_in, math_utils, omega_array, prefactor,
-                    alpha, beta, tau_step,
-                )
+                w_in = self._diffuse_fft(w_in, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
                 if ki_continuous:
                     w_out = self._diffuse_with_bridge(
-                        w_out, w_in_at_obs, math_utils, omega_array, prefactor,
-                        log_ki_barrier, alpha,
-                        beta, vol_step, dt[step_index], tau_step,
-                        product.is_reverse,
+                        w_out, w_in_at_obs, math_utils, step.omega, step.prefactor, log_ki_barrier,
+                        step.alpha, step.beta, step.vol, step.dt, step.tau, product.is_reverse,
                     )
                 else:
                     w_out = self._diffuse_fft(
-                        w_out, math_utils, omega_array, prefactor,
-                        alpha, beta, tau_step,
-                    )
+                        w_out, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
 
         first_values = None
         if first_exact:
             first_values, v_in_list, v_out_list, w_in, w_out = self._phoenix_first_step(
-                product, math_utils, spot, float(tau[1]), float(alpha_vec[1]), float(beta_vec[1]),
+                product, math_utils, spot, *march.first_coefficients,
                 first_levels, first_pre,
                 terminal_lists, terminal_w, expiry_coupons, observe, times[0], v_in_list, v_out_list, w_in, w_out,
                 touch=(log_ki_barrier, product.is_reverse) if ki_continuous and log_ki_barrier is not None else None,
@@ -1397,7 +1314,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
         ki_records = (product.resolve_ki_observations(pricing_env)
                       if product.has_ki_barrier and not product.barrier_config.ki_continuous
                       else [])
-        return self._select_alignment_log(
+        return self._select_phoenix_alignment_log(
             spot, reachable, coupon_barriers=coupons, ki_records=ki_records, product=product,
         )
 
@@ -1868,7 +1785,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
 
         return project(out_branches), project(in_branches)
 
-    def _select_alignment_log(
+    def _select_phoenix_alignment_log(
         self,
         spot: float,
         ko_records: Sequence,
