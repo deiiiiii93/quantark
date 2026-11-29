@@ -262,12 +262,16 @@ VOL_TAU = ("is_close(float(tau), float(T))",)      # the vol-model solvers' rela
 #: dotted (``adi_forward_pass.column_of``), a method is ``Class.method``.
 SITES = [
     # ---- T5: QUAD V1 (5583399e) -------------------------------------------------------------------------------------
-    (QUAD + "snowball.py", "SnowballQuadEngine._merge_times", V1_ABS),
-    (QUAD + "snowball.py", "SnowballQuadEngine._insert_settlement_times", ("Tolerance.PRECISION",)),
+    # the march setup shared by the five V1 marches (0.17.0 T3: moved out of SnowballQuadEngine and the marches)
+    (QUAD + "setup.py", "V1SetupMixin._merge_times", V1_ABS),
+    (QUAD + "setup.py", "V1SetupMixin._insert_settlement_times", ("Tolerance.PRECISION",)),
+    (QUAD + "setup.py", "V1SetupMixin._reachable_ko_observations", ("atol=Tolerance.PRECISION",)),
+    (QUAD + "setup.py", "V1SetupMixin._march_times", V1_ABS),
+    (QUAD + "setup.py", "V1SetupMixin._march_setup", V1_ABS),
     (QUAD + "snowball.py", "SnowballQuadEngine._match_record", V1_ABS),
+    (QUAD + "snowball.py", "SnowballQuadEngine._price_once", V1_ABS),
     (QUAD + "snowball.py", "SnowballQuadEngine._compute_event_stats", V1_ABS),
     (QUAD + "snowball.py", "SnowballQuadEngine._fold_in_life", V1_ABS),
-    (QUAD + "snowball.py", "SnowballQuadEngine._reachable_ko_observations", ("atol=Tolerance.PRECISION",)),
     (QUAD + "ko_reset.py", "KOResetSnowballQuadEngine._compute_event_stats", V1_ABS),
     (QUAD + "ko_reset.py", "KOResetSnowballQuadEngine._price_once", V1_ABS),
     (QUAD + "phoenix.py", "PhoenixQuadEngine._price_once", V1_ABS),

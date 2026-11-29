@@ -10,7 +10,7 @@ import copy
 import logging
 import math
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import TYPE_CHECKING, Optional, Sequence, Tuple
 
 import numpy as np
@@ -32,10 +32,15 @@ from quantark.asset.equity.engine.quad.v1.first_step import (
 from quantark.asset.equity.engine.quad.v1.kernels import V1KernelMixin
 from quantark.asset.equity.engine.quad.v1.local_step import UnderResolvedStepError
 from quantark.asset.equity.engine.quad.v1.quad_math import QuadratureMath
+from quantark.asset.equity.engine.quad.v1.setup import (
+    V1SetupMixin,
+    V1Sizing,
+    _OutsideFrozenSizing,
+    _SizingCaptured,
+)
 from quantark.asset.equity.engine.quad.v1.adapters import (
     resolve_structured_payment_timings,
 )
-from quantark.asset.equity.engine.quad.v1.term_inputs import build_quad_term_params
 from quantark.priceenv.term_sampling import make_df_fn
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.param.engine_params import QUAD_READOUT_MODES
@@ -55,7 +60,6 @@ from quantark.util.exceptions import NumericalError, PricingError, QuantArkExcep
 from quantark.util.numerical import (
     Tolerance,
     is_close,
-    merge_time_nodes,
     same_instant,
     is_greater_than,
     is_less_than,
@@ -96,38 +100,7 @@ _BGK_MAX_EDGE_GAP_RATIO = 3.0
 _BGK_MAX_VOL_DISPERSION = 0.25
 
 
-@dataclass(frozen=True)
-class V1Sizing:
-    """The spatial lattice one V1 solve sizes from its inputs (0.16.0 D2, "freeze sizing at base").
-
-    ``grid_points`` is ``_resolve_grid_points``'s node count (the knock-in spacing rule, the 5001-node cap and rule
-    (i)); ``maturity`` and ``vol`` are the inputs of the domain half-width (``QuadratureMath``), so with the node count
-    they fix the cell h; ``cell_width`` is the solve's final cell (after the opt-in ``align_cell_stretch``), set once
-    the lattice is built. Nothing time-dependent is in it: the exact first step, the local-step mask and the kernel
-    guard are decided per solve on the cell (``_require_resolved_kernels``).
-    """
-
-    grid_points: int
-    maturity: float
-    vol: float
-    cell_width: Optional[float] = None
-
-
-class _SizingCaptured(Exception):
-    """Raised by a sizing probe (``create_bump_context``) once the base solve has built its lattice: the record is
-    all the probe wants, so nothing is marched."""
-
-    def __init__(self, sizing: V1Sizing):
-        super().__init__("V1 sizing captured")
-        self.sizing = sizing
-
-
-class _OutsideFrozenSizing(Exception):
-    """A bump context on an ``auto_converge`` engine was asked to solve a contract its record was not sized for: the
-    caller runs the ladder for it instead (the contract sizes itself, as before 0.16.0)."""
-
-
-class SnowballQuadEngine(V1KernelMixin, BaseEngine):
+class SnowballQuadEngine(V1SetupMixin, V1KernelMixin, BaseEngine):
     """
     Quadrature pricing engine for Snowball (autocallable) options.
 
@@ -322,43 +295,6 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
             self._frozen_sizing.maturity
         )
 
-    def _size(self, product, maturity: float, vol: float, ki_times: Sequence[float]) -> V1Sizing:
-        """One solve's sizing record (side-effect free, no solve): a bump context's base record for the contract it was
-        sized for, else the node count from the knock-in spacing and the domain from ``maturity`` and ``vol``."""
-        record = self._frozen_sizing
-        if record is not None and not self.__dict__.get("_frozen_suspended"):
-            if self._frozen_covers(product, maturity):
-                self._frozen_hit = True
-                return record
-            if self._auto_converges():
-                raise _OutsideFrozenSizing()
-        return V1Sizing(grid_points=self._resolve_grid_points(maturity, vol, ki_times), maturity=maturity, vol=vol)
-
-    def _lattice(self, sizing: V1Sizing, *, spot: float, align_log, barrier_logs) -> QuadratureMath:
-        """The solve's ``QuadratureMath`` on ``sizing``; the alignment follows the solve's own spot and barriers."""
-        fft_padding_factor = self._resolve_fft_padding_factor()
-        fft_filter_alpha, fft_filter_power = self._resolve_fft_filter()
-        math_utils = QuadratureMath(
-            grid_x=sizing.grid_points,
-            spot=spot,
-            maturity=sizing.maturity,
-            vol_max=sizing.vol,
-            num_std_devs=self.params.num_std_devs,
-            align_log=align_log,
-            barrier_logs=barrier_logs,
-            cell_stretch=self._resolve_align_cell_stretch(),
-            cell_width=sizing.cell_width,
-            integration_rule=self.params.integration_rule,
-            fft_padding_factor=fft_padding_factor,
-            fft_filter_alpha=fft_filter_alpha,
-            fft_filter_power=fft_filter_power,
-        )
-        built = sizing if sizing.cell_width is not None else replace(sizing, cell_width=math_utils.h)
-        if self.__dict__.get("_capture_sizing"):
-            raise _SizingCaptured(built)
-        self._last_sizing = built
-        return math_utils
-
     def __getstate__(self):
         """Pickle without the last statistics march's adjoint log (``_last_v1_march``): a per-solve artefact whose
         event maps are closures over the solve (a process pool ships engines between workers)."""
@@ -517,14 +453,7 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
             redemption = product.get_payoff(spot, pricing_env, knocked_in=knocked_in)
             return float(redemption) * float(resolve_terminal_timing(product, pricing_env).payment_df)
 
-        rate = pricing_env.get_rate(maturity)
-        div = pricing_env.get_div_yield(maturity)
-        vol = pricing_env.get_vol(product.strike, maturity)
-        validate_positive(vol, "volatility")
-        if not np.isfinite(div):
-            raise ValidationError(f"Dividend yield must be finite, got {div}")
-        if vol > 5.0:
-            raise ValidationError(f"Volatility too high for quadrature stability: {vol}")
+        rate, div, vol = self._market_inputs(pricing_env, product, maturity)
 
         # An empty side (spec 2026-10-07 theta boundary: aged past its last date) folds away:
         # no knock-out records = no autocall before maturity; no knock-in records = no knock-in.
@@ -539,10 +468,7 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
             )
         }
 
-        ki_continuous = product.has_ki_barrier and (
-            product.barrier_config.ki_continuous
-            or product.barrier_config.ki_observation_type == ObservationType.CONTINUOUS
-        )
+        ki_continuous = self._ki_continuous(product)
         ki_records: Sequence = []
         ki_barrier_continuous: Optional[float] = None
         if ki_continuous:
@@ -589,84 +515,49 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
             ki_continuous = True
             ki_records = []
 
-        times = self._merge_times(
-            [rec.observation_time for rec in ko_records],
-            [rec.observation_time for rec in ki_records],
-            maturity,
-        )
-        if ki_continuous:
-            from quantark.asset.equity.engine.continuous_ki_support import continuous_time_grid
-            contract_times = times
-            times, _model = continuous_time_grid(pricing_env, times, self.params)
-            # the knots are engine-added nodes: a contract instant is never displaced by one (contract clock D2)
-            times = self._merge_times(times, (), maturity, anchors=contract_times)
-        if not times:
-            raise PricingError("Observation time grid is empty for SnowballQuadEngine.")
-
         # When the CVA exposure layer is recording surfaces, also diffuse through (and
         # record at) delayed KO-settlement times so a still-alive path can be valued at
         # the settlement node. These are pure recording nodes (no KO/KI event matches
         # them), so the recursion records the bare continuation surface there. Gated on
         # record_grids: normal pricing keeps its exact observation-only time grid.
-        if record_grids:
-            times = self._insert_settlement_times(times, ko_records, maturity)
+        times = self._march_times(
+            pricing_env,
+            [rec.observation_time for rec in ko_records],
+            [rec.observation_time for rec in ki_records],
+            maturity,
+            ki_continuous=ki_continuous,
+            settlement_records=ko_records if record_grids else None,
+        )
 
-        rate_vec, div_vec, vol_vec = self._term_step_params(
-            pricing_env, product.strike, times, rate, div, vol
+        def lattice_targets(reachable_ko):
+            align_log = self._select_alignment_log(
+                spot,
+                product,
+                ki_barrier_override=ki_barrier_continuous,
+                ko_candidates_override=[
+                    float(record.barrier)
+                    for record, active in zip(ko_records, reachable_ko)
+                    if active and record.barrier is not None
+                ],
+            )
+            return align_log, self._barrier_logs(
+                spot,
+                [record.barrier for record in ko_records],
+                ki_barrier_continuous
+                if ki_barrier_continuous is not None
+                else [record.barrier for record in ki_records],
+            )
+
+        march = self._march_setup(
+            pricing_env, product, times, spot=spot, maturity=maturity, rate=rate, div=div, vol=vol,
+            ki_times=[rec.observation_time for rec in ki_records], lattice_targets=lattice_targets,
+            level_groups=(ko_records, ki_records), reachability_records=ko_records, record_ignored=True,
         )
-        vol_max_val = float(np.max(vol_vec))
-        dt = self._build_dt(times)
-        reachable_ko = self._reachable_ko_observations(
-            ko_records,
-            times,
-            spot,
-            rate_vec,
-            div_vec,
-            vol_vec,
-            dt,
-            is_reverse=product.is_reverse,
-        )
+        math_utils, grid, spot_grid = march.math_utils, march.grid, march.spot_grid
         reachable_by_record = {
             id(record): active
-            for record, active in zip(ko_records, reachable_ko)
+            for record, active in zip(ko_records, march.reachable_ko)
         }
-        self._last_ignored_ko_observation_indices = tuple(
-            index for index, active in enumerate(reachable_ko) if not active
-        )
-
-        align_log = self._select_alignment_log(
-            spot,
-            product,
-            ki_barrier_override=ki_barrier_continuous,
-            ko_candidates_override=[
-                float(record.barrier)
-                for record, active in zip(ko_records, reachable_ko)
-                if active and record.barrier is not None
-            ],
-        )
-        barrier_logs = self._barrier_logs(
-            spot,
-            [record.barrier for record in ko_records],
-            ki_barrier_continuous
-            if ki_barrier_continuous is not None
-            else [record.barrier for record in ki_records],
-        )
-        sizing = self._size(product, maturity, vol_max_val, [rec.observation_time for rec in ki_records])
-        math_utils = self._lattice(sizing, spot=spot, align_log=align_log, barrier_logs=barrier_logs)
-        grid = math_utils.grid
-        spot_grid = spot * np.exp(grid)
-        tau = 0.5 * vol_vec * vol_vec * dt
-        self._require_resolved_kernels(
-            times, tau, math_utils.h, levels=self._observed_levels(times, ko_records, ki_records))
-        if np.any(tau[1:] <= 0.0):
-            raise ValidationError("time step too small for quadrature solver.")
-
-        alpha_vec = (rate_vec - div_vec - 0.5 * vol_vec * vol_vec) / (
-            vol_vec * vol_vec
-        )
-        beta_vec = (rate_vec - div_vec - 0.5 * vol_vec * vol_vec) ** 2 / (
-            vol_vec**4
-        ) + 2.0 * rate_vec / (vol_vec * vol_vec)
 
         def terminal_surfaces(spot_values):
             """``(v_in, v_out)`` at maturity, settlement discount (and folded cash) included."""
@@ -700,14 +591,12 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
         v_in, v_out = terminal_surfaces(spot_grid)
         # The first step from the valuation instant is priced exactly at the spot (S3b, ``first_step``) when the
         # lattice cannot price it within the accuracy target; ``first_event`` evaluates the first event on any grid.
-        first_exact = self._first_step_exact(float(tau[1]), math_utils.h)
+        first_exact = self._first_step_exact(float(march.tau[1]), math_utils.h)
         first_event = None
 
         log_ki_barrier = None
         if product.has_ki_barrier and ki_continuous:
             log_ki_barrier = safe_log(ki_barrier_continuous / spot)
-
-        omega_grid = math_utils.z_grid
 
         transition_readout = self.params.readout == "transition"
         if transition_readout and ki_continuous:
@@ -808,13 +697,7 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
                 self._backward_grids[float(obs_time)] = (
                     spot_grid.copy(), v_in.copy(), v_out.copy())
 
-            tau_step = float(tau[step_index])
-            alpha = float(alpha_vec[step_index])
-            beta = float(beta_vec[step_index])
-            vol_step = float(vol_vec[step_index])
-            prefactor = self._step_prefactor(
-                math.exp(-beta * tau_step) / math.sqrt(math.pi * tau_step) / 2.0, tau_step, alpha, math_utils.h)
-            omega_array = np.exp(-(omega_grid**2) / (4.0 * tau_step) - alpha * omega_grid)
+            step = self._step_kernel(march, step_index)
 
             if step_index == 1 and transition_readout and not first_exact:
                 # The last transition carries the surfaces to the valuation
@@ -824,53 +707,27 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
                 # not exact -- s/h >= _FIRST_STEP_S_F = 13 -- where the lattice mass factor is exactly 1.0 at every
                 # phase, so the lattice prefactor is the readout's too. A test that lowers _FIRST_STEP_S_F below
                 # ~1.38 cells would read a phase-mismatched factor here.)
-                final_transition = (v_in, v_out, prefactor, alpha, beta, tau_step)
+                final_transition = (v_in, v_out, step.prefactor, step.alpha, step.beta, step.tau)
 
             # The bridge correction below samples BOTH surfaces at this step's
             # slice, so retain the knocked-in surface before it is rolled back.
             v_in_at_obs = v_in
-            v_in = self._diffuse_fft(
-                v_in,
-                math_utils,
-                omega_array,
-                prefactor,
-                alpha,
-                beta,
-                tau_step,
-            )
-
+            v_in = self._diffuse_fft(v_in, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
             if ki_continuous:
                 v_out = self._diffuse_with_bridge(
-                    v_out,
-                    v_in_at_obs,
-                    math_utils,
-                    omega_array,
-                    prefactor,
-                    log_ki_barrier,
-                    alpha,
-                    beta,
-                    vol_step,
-                    dt[step_index],
-                    tau_step,
-                    product.is_reverse,
+                    v_out, v_in_at_obs, math_utils, step.omega, step.prefactor, log_ki_barrier,
+                    step.alpha, step.beta, step.vol, step.dt, step.tau, product.is_reverse,
                 )
             else:
                 v_out = self._diffuse_fft(
-                    v_out,
-                    math_utils,
-                    omega_array,
-                    prefactor,
-                    alpha,
-                    beta,
-                    tau_step,
-                )
+                    v_out, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
 
         first_value = None
         if first_event is not None:
             # F at the spot is the price; F at the nodes near the first event's barriers replaces the lattice's t=0
             # values there, so the recorded surfaces and the spot-greeks grid agree with the price
             v_out, v_in, first_out, first_in = self._first_step_two_state(
-                math_utils, spot, float(tau[1]), float(alpha_vec[1]), float(beta_vec[1]), first_levels,
+                math_utils, spot, *march.first_coefficients, first_levels,
                 first_pre, terminal_surfaces, first_event, v_out, v_in,
                 touch=(log_ki_barrier, product.is_reverse) if ki_continuous else None, terminal_product=product,
                 pricing_env=pricing_env,
@@ -1170,14 +1027,9 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
         ko_candidates_override: Optional[Sequence[float]] = None,
         pricing_env=None,
     ) -> Optional[float]:
-        """Grid-alignment log used by event stats.
-
-        Calls the Snowball implementation explicitly so a subclass that overrides
-        the price-path ``_select_alignment_log`` (e.g. PhoenixQuadEngine, with a
-        different signature) does not intercept the event-stats recursion.
-        """
-        return SnowballQuadEngine._select_alignment_log(
-            self,
+        """Grid-alignment log used by event stats (Phoenix overrides it with its coupon-aware rule,
+        ``_select_phoenix_alignment_log``)."""
+        return self._select_alignment_log(
             spot,
             product,
             ki_barrier_override=ki_barrier_override,
@@ -1266,23 +1118,13 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
         if maturity <= 0.0:
             return None
 
-        rate = pricing_env.get_rate(maturity)
-        div = pricing_env.get_div_yield(maturity)
-        vol = pricing_env.get_vol(product.strike, maturity)
-        validate_positive(vol, "volatility")
-        if not np.isfinite(div):
-            raise ValidationError(f"Dividend yield must be finite, got {div}")
-        if vol > 5.0:
-            raise ValidationError(f"Volatility too high for quadrature stability: {vol}")
+        rate, div, vol = self._market_inputs(pricing_env, product, maturity)
 
         ko_records = product.resolve_ko_observations(pricing_env)
         if not ko_records:
             return None
 
-        ki_continuous = product.has_ki_barrier and (
-            product.barrier_config.ki_continuous
-            or product.barrier_config.ki_observation_type == ObservationType.CONTINUOUS
-        )
+        ki_continuous = self._ki_continuous(product)
         ki_records = []
         ki_barrier_continuous: Optional[float] = None
         if ki_continuous:
@@ -1323,66 +1165,40 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
             ki_records = []
             knock_in_refusal = v1_statistics.BGK_REASON
 
-        times = self._merge_times(
+        times = self._march_times(
+            pricing_env,
             [rec.observation_time for rec in ko_records],
             [rec.observation_time for rec in ki_records],
             maturity,
+            ki_continuous=ki_continuous,
         )
-        if ki_continuous:
-            from quantark.asset.equity.engine.continuous_ki_support import continuous_time_grid
-            contract_times = times
-            times, _model = continuous_time_grid(pricing_env, times, self.params)
-            # the knots are engine-added nodes: a contract instant is never displaced by one (contract clock D2)
-            times = self._merge_times(times, (), maturity, anchors=contract_times)
-        dt = self._build_dt(times)
 
-        rate_vec, div_vec, vol_vec = self._term_step_params(
-            pricing_env, product.strike, times, rate, div, vol
+        def lattice_targets(reachable_ko):
+            align_log = self._event_stats_alignment_log(
+                spot,
+                product,
+                ki_barrier_override=ki_barrier_continuous,
+                ko_candidates_override=[
+                    float(record.barrier)
+                    for record, active in zip(ko_records, reachable_ko)
+                    if active and record.barrier is not None
+                ],
+                pricing_env=pricing_env,
+            )
+            return align_log, self._event_stats_barrier_logs(
+                spot, product, ko_records, ki_records, ki_barrier_continuous
+            )
+
+        march = self._march_setup(
+            pricing_env, product, times, spot=spot, maturity=maturity, rate=rate, div=div, vol=vol,
+            ki_times=[rec.observation_time for rec in ki_records], lattice_targets=lattice_targets,
+            level_groups=(self._observation_levels(product, ko_records, ki_records),),
+            reachability_records=ko_records, require_positive_tau=False,
         )
-        vol_max_val = float(np.max(vol_vec))
+        math_utils, grid, spot_grid = march.math_utils, march.grid, march.spot_grid
+        reachable_ko = march.reachable_ko
         df_local = make_df_fn(pricing_env)
-        reachable_ko = self._reachable_ko_observations(
-            ko_records,
-            times,
-            spot,
-            rate_vec,
-            div_vec,
-            vol_vec,
-            dt,
-            is_reverse=product.is_reverse,
-        )
-
-        align_log = self._event_stats_alignment_log(
-            spot,
-            product,
-            ki_barrier_override=ki_barrier_continuous,
-            ko_candidates_override=[
-                float(record.barrier)
-                for record, active in zip(ko_records, reachable_ko)
-                if active and record.barrier is not None
-            ],
-            pricing_env=pricing_env,
-        )
-        barrier_logs = self._event_stats_barrier_logs(
-            spot, product, ko_records, ki_records, ki_barrier_continuous
-        )
-        sizing = self._size(product, maturity, vol_max_val, [rec.observation_time for rec in ki_records])
-        math_utils = self._lattice(sizing, spot=spot, align_log=align_log, barrier_logs=barrier_logs)
-        grid = math_utils.grid
-        spot_grid = spot * np.exp(grid)
         smoothing_width = self._resolve_event_smoothing_width(math_utils, product)
-
-        tau = 0.5 * vol_vec * vol_vec * dt
-        self._require_resolved_kernels(
-            times, tau, math_utils.h,
-            levels=self._observed_levels(times, self._observation_levels(product, ko_records, ki_records)))
-        alpha_vec = (rate_vec - div_vec - 0.5 * vol_vec * vol_vec) / (
-            vol_vec * vol_vec
-        )
-        beta_vec = (rate_vec - div_vec - 0.5 * vol_vec * vol_vec) ** 2 / (
-            vol_vec**4
-        ) + 2.0 * rate_vec / (vol_vec * vol_vec)
-        omega_grid = math_utils.z_grid
 
         timings = resolve_structured_payment_timings(product, pricing_env, ko_records)
         terminal = timings.terminal
@@ -1417,7 +1233,7 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
         terminal_out_cash = v_out_cash * terminal.delay_df
         terminal_in_cash = v_in_cash * terminal.delay_df
         v_out, v_in = terminal_stack(terminal_out_cash, terminal_in_cash)
-        first_exact = self._first_step_exact(float(tau[1]), math_utils.h)
+        first_exact = self._first_step_exact(float(march.tau[1]), math_utils.h)
         first = None
 
         # The readout mode governs the event decomposition too, so its parts
@@ -1489,7 +1305,7 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
                     for idx, _, _ in group[1:]:
                         extra_levels = extra_levels + self._first_event_extra_levels(product, idx)
                 fs = self._first_step_quadrature(
-                    math_utils, spot, float(tau[1]), float(alpha_vec[1]), float(beta_vec[1]),
+                    math_utils, spot, *march.first_coefficients,
                     [level for level in (
                         ko_record.barrier if ko_is_reachable else None,
                         ki_record.barrier if ki_record is not None else None,
@@ -1567,15 +1383,7 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
                 coupon_record=ko_record, observation_index=ko_index, ko_group=ko_group,
             )
 
-            tau_step = float(tau[step_index])
-            alpha = float(alpha_vec[step_index])
-            beta = float(beta_vec[step_index])
-            vol_step = float(vol_vec[step_index])
-            prefactor = self._step_prefactor(
-                math.exp(-beta * tau_step) / math.sqrt(math.pi * tau_step) / 2.0, tau_step, alpha, math_utils.h)
-            omega_array = np.exp(
-                -(omega_grid**2) / (4.0 * tau_step) - alpha * omega_grid
-            )
+            step = self._step_kernel(march, step_index)
 
             # The adjoint log: this step's event map (the same call with every source zero, or one knock-out
             # source alone) and its diffusion back to the previous step.
@@ -1608,9 +1416,8 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
                 time=float(obs_time), event=event,
                 sources=sources,
                 source_units=source_units,
-                diffusion=(tau_step, alpha, beta, prefactor, omega_array),
-                bridge=(log_ki_barrier, vol_step, float(dt[step_index]), bool(product.is_reverse))
-                if ki_continuous else None,
+                diffusion=(step.tau, step.alpha, step.beta, step.prefactor, step.omega),
+                bridge=(log_ki_barrier, step.vol, step.dt, bool(product.is_reverse)) if ki_continuous else None,
                 extension=step_extension,
                 ki_parts=ki_parts,
             ))
@@ -1619,7 +1426,7 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
                 # Inputs to the transition that reaches the valuation date, so
                 # the readout can evaluate it at the spot.
                 final_transition = {
-                    "kernel": (prefactor, alpha, beta, tau_step),
+                    "kernel": (step.prefactor, step.alpha, step.beta, step.tau),
                     "in": v_in,
                     "out": v_out,
                 }
@@ -1627,41 +1434,15 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
             # The bridge correction below samples BOTH surfaces at this step's
             # slice, so retain the knocked-in surface before it is rolled back.
             v_in_at_obs = v_in
-            v_in = self._diffuse_fft(
-                v_in,
-                math_utils,
-                omega_array,
-                prefactor,
-                alpha,
-                beta,
-                tau_step,
-            )
-
+            v_in = self._diffuse_fft(v_in, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
             if ki_continuous:
                 v_out = self._diffuse_with_bridge(
-                    v_out,
-                    v_in_at_obs,
-                    math_utils,
-                    omega_array,
-                    prefactor,
-                    log_ki_barrier,
-                    alpha,
-                    beta,
-                    vol_step,
-                    dt[step_index],
-                    tau_step,
-                    product.is_reverse,
+                    v_out, v_in_at_obs, math_utils, step.omega, step.prefactor, log_ki_barrier,
+                    step.alpha, step.beta, step.vol, step.dt, step.tau, product.is_reverse,
                 )
             else:
                 v_out = self._diffuse_fft(
-                    v_out,
-                    math_utils,
-                    omega_array,
-                    prefactor,
-                    alpha,
-                    beta,
-                    tau_step,
-                )
+                    v_out, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
 
         initial_surface = v_in if knocked_in_at_valuation else v_out
         if first is not None:
@@ -1819,120 +1600,6 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
             raise PricingError("SnowballQuadEngine requires discrete KO monitoring.")
         # Airbag and call-rebate features are handled via product payoff functions.
 
-    def _resolve_grid_points(
-        self, maturity: float, vol: float, times: Sequence[float]
-    ) -> int:
-        """Refine the spatial grid until the shortest diffusion step is resolved."""
-        requested = int(self.params.grid_points)
-        min_cells = float(self.params.min_diffusion_stddev_cells or 0.0)
-        if min_cells <= 0.0 or not times:
-            return requested
-
-        times_full = np.concatenate(([0.0], np.asarray(times, dtype=float)))
-        positive_dt = np.diff(times_full)
-        positive_dt = positive_dt[positive_dt > Tolerance.ZERO]
-        if positive_dt.size == 0:
-            return requested
-
-        min_diffusion_stddev = vol * math.sqrt(float(np.min(positive_dt)))
-        log_half_width = (
-            float(self.params.num_std_devs) * vol * math.sqrt(maturity)
-            + (1.0 + 0.5 * vol * vol) * maturity
-        )
-        required = int(
-            math.ceil(1.0 + 2.0 * log_half_width * min_cells / min_diffusion_stddev)
-        )
-        if required % 2 == 0:
-            required += 1
-        max_adaptive = int(self.params.max_adaptive_grid_points)
-        if required > max_adaptive and requested < required and self._local_steps_allowed:
-            # rule (i): the shortest steps that would push the lattice past its cap are left to the local stencil
-            # (``_require_resolved_kernels`` decides whether they can be priced); size from the rest
-            for dt_min in np.unique(positive_dt):
-                fits = int(math.ceil(1.0 + 2.0 * log_half_width * min_cells / (vol * math.sqrt(float(dt_min)))))
-                if fits % 2 == 0:
-                    fits += 1
-                if fits <= max_adaptive:
-                    return max(requested, fits)
-            return requested
-        if required > max_adaptive and requested < required:
-            raise UnderResolvedStepError(
-                "Observation intervals require at least "
-                f"{required} quadrature grid points to resolve the shortest diffusion "
-                f"step, exceeding max_adaptive_grid_points={max_adaptive}. Increase "
-                "max_adaptive_grid_points or use a different pricing engine."
-            )
-        return max(requested, required)
-
-    def _reachable_ko_observations(
-        self,
-        ko_records: Sequence,
-        times: Sequence[float],
-        spot: float,
-        rate_vec: np.ndarray,
-        div_vec: np.ndarray,
-        vol_vec: np.ndarray,
-        dt: np.ndarray,
-        *,
-        is_reverse: bool,
-    ) -> tuple[bool, ...]:
-        """KO reachability at each record's own observation time.
-
-        This is a numerical sentinel policy, not schedule mutation. Every
-        observation remains on the time grid; only a KO trigger beyond the
-        configured Gaussian tail envelope is suppressed. A barrier already
-        triggered at valuation is always active.
-        """
-        if not self.params.filter_unreachable_barriers:
-            return tuple(True for _ in ko_records)
-
-        mu = (
-            np.asarray(rate_vec, dtype=float)
-            - np.asarray(div_vec, dtype=float)
-            - 0.5 * np.asarray(vol_vec, dtype=float) ** 2
-        )
-        dt_arr = np.asarray(dt, dtype=float)
-        cumulative_mean = np.cumsum(mu * dt_arr)
-        cumulative_var = np.cumsum(
-            np.asarray(vol_vec, dtype=float) ** 2 * dt_arr
-        )
-        reach_std = float(
-            self.params.barrier_reach_stddevs
-            if self.params.barrier_reach_stddevs is not None
-            else self.params.num_std_devs
-        )
-        time_arr = np.asarray(times, dtype=float)
-        active = []
-        for rec in ko_records:
-            barrier = getattr(rec, "barrier", None)
-            if barrier is None or not np.isfinite(float(barrier)) or barrier <= 0:
-                active.append(False)
-                continue
-            barrier = float(barrier)
-            triggered_now = barrier >= spot if is_reverse else barrier <= spot
-            if float(rec.observation_time) <= Tolerance.ZERO:
-                active.append(triggered_now)
-                continue
-            if triggered_now:
-                active.append(True)
-                continue
-
-            matches = np.flatnonzero(np.abs(time_arr - float(rec.observation_time)) < Tolerance.ZERO)
-            if matches.size == 0:
-                raise ValidationError(
-                    "KO observation time is missing from the QUAD recursion grid: "
-                    f"{rec.observation_time}"
-                )
-            step = int(matches[0]) + 1
-            sigma = math.sqrt(max(float(cumulative_var[step]), 0.0))
-            lower = float(cumulative_mean[step]) - reach_std * sigma
-            upper = float(cumulative_mean[step]) + reach_std * sigma
-            barrier_log = safe_log(barrier / float(spot))
-            active.append(
-                barrier_log >= lower if is_reverse else barrier_log <= upper
-            )
-        return tuple(active)
-
     def _ki_monitoring_mode(self) -> KnockInMonitoringMode:
         mode = getattr(
             self.params, "ki_monitoring_mode", KnockInMonitoringMode.EXACT_DISCRETE
@@ -1949,6 +1616,10 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
         if isinstance(ki_barrier, list):
             raise PricingError("Continuous KI requires scalar ki_barrier.")
         return float(ki_barrier)
+
+    def _log_continuous_ki_barrier(self, product, spot: float) -> float:
+        """The contractual continuous knock-in level in log-moneyness (validated as ``_continuous_ki_barrier_value``)."""
+        return safe_log(self._continuous_ki_barrier_value(product) / spot)
 
     def _bgk_equivalent_continuous_ki_barrier(
         self,
@@ -2099,142 +1770,12 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
             return 1.0
         return float(df_fn(obs_time + delay)) / float(df_fn(obs_time))
 
-    def _insert_settlement_times(
-        self, times: Sequence[float], ko_records: Sequence, maturity: float
-    ) -> list[float]:
-        """Merge delayed KO-settlement times (within (obs, maturity]) into ``times``.
-
-        Used only when recording backward grids for CVA exposure: a KO that settles
-        after its observation creates a pending receivable whose default window ends at
-        settlement, so the exposure grid needs a node there, and a still-alive path
-        needs a continuation surface at that node. Settlements beyond maturity are not
-        added here (no diffusion exists past the terminal node); the exposure builder
-        rejects those rather than approximating.
-        """
-        merged = list(times)
-        for rec in ko_records:
-            st = rec.settlement_time
-            if st is None:
-                continue
-            st = float(st)
-            obs = float(rec.observation_time)
-            if st <= obs or same_instant(st, obs):
-                continue  # immediate settlement: already an observation node
-            if st > maturity and not same_instant(st, maturity):
-                continue  # post-maturity tail: handled (rejected) by the exposure layer
-            st = min(st, float(maturity))
-            if not any(same_instant(st, t) for t in merged):
-                merged.append(st)
-        return sorted(merged)
-
-    @staticmethod
-    def _require_resolvable_time(time: float) -> None:
-        """Refuse a positive time the lattice cannot resolve.
-
-        Zero is the valuation instant, decided on the known spot. A positive time is still ahead and carries
-        variance, but below ``Tolerance.ZERO`` years (about 3 ms) the recursion has no step to put it on: it used to
-        drop such an observation or decide it on the spot (review 2026-09-21 R1).
-        """
-        if 0.0 < time <= Tolerance.ZERO:
-            raise ValidationError(
-                f"a time {time:.3g} years after valuation is below the quadrature lattice's time resolution "
-                f"({Tolerance.ZERO:g} years): it is still ahead of the valuation instant and carries variance"
-            )
-
-    def _merge_times(
-        self,
-        ko_times: Sequence[float],
-        ki_times: Sequence[float],
-        maturity: float,
-        *,
-        anchors: Optional[Sequence[float]] = None,
-    ) -> list[float]:
-        """The recursion's step times in (0, maturity], one per instant, maturity last and exact.
-
-        One instant is the contract clock's rule (``merge_time_nodes``: closer than ``Tolerance.ZERO``, the LAST of a
-        run, maturity pinned). Contract times arrive canonical, so for them this is a no-op; ``anchors`` (the contract
-        times) pins them against nodes the engine adds itself (continuous-KI knots).
-        """
-        maturity = float(maturity)
-        kept = []
-        for t in list(ko_times) + list(ki_times):
-            t = float(t)
-            self._require_resolvable_time(t)
-            if t <= 0.0 or (t > maturity and not same_instant(t, maturity)):
-                continue
-            kept.append(t)
-        if anchors is not None:
-            anchors = [float(a) for a in anchors]
-        nodes = merge_time_nodes(kept + [maturity], pin=maturity, anchors=anchors)
-        return [float(t) for t in nodes]
-
-    def _term_step_params(
-        self, pricing_env, ref_strike, times, rate, div, vol
-    ):
-        """0-prefixed per-step forward (rate, div, vol) arrays for the
-        recursion; collapses back to constant arrays built from the exact
-        cumulative scalars when the curves are flat (bit-identical to the
-        pre-term code path)."""
-        tp = build_quad_term_params(pricing_env, ref_strike, times)
-        if (
-            np.all(np.abs(tp.rate - rate) <= 1e-12)
-            and np.all(np.abs(tp.div - div) <= 1e-12)
-            and np.all(np.abs(tp.vol - vol) <= 1e-12)
-        ):
-            n = len(times) + 1
-            return (
-                np.full(n, float(rate)),
-                np.full(n, float(div)),
-                np.full(n, float(vol)),
-            )
-
-        def z(a):
-            return np.concatenate(([a[0]], np.asarray(a, dtype=float)))
-
-        return z(tp.rate), z(tp.div), z(tp.vol)
-
-    def _build_dt(self, times: Sequence[float]) -> np.ndarray:
-        times_full = np.concatenate(([0.0], np.asarray(times, dtype=float)))
-        dt = np.diff(times_full)
-        if np.any(dt <= Tolerance.ZERO):
-            raise ValidationError("observation_times must be strictly increasing.")
-        return np.concatenate(([0.0], dt))
-
-    # Local steps whose accumulated variance exceeds this many squared cells are refused (AC5d). The stencil's error
-    # per step is (s^2 h^2 - 3 s^4) V_xxxx / 24, so a chain's error scales with sum s_i^2 / h^2. Measured (hourly and
-    # quarter-hourly knock-in windows, vol 5/20/60%, against grids where every step resolves): <= 4.8e-5 relative up
-    # to 8 cells^2 (vol 20%), 1.24e-4 at 128; S1's five-year daily chain (~250 cells^2) -5.9e-4.
-    _LOCAL_CHAIN_CELLS2 = 8.0
-
-    # ``auto_converge`` turns this off on its first ladder so rungs that cannot resolve a step are skipped as before
-    # (contracts that converge today are bit-identical); the second ladder, run only when every rung refused, turns
-    # it back on.
-    _local_steps_allowed = True
-
-    # The first step from the valuation instant is priced exactly at the spot (``first_step``, S3b) when its kernel
-    # spans fewer than this many cells, resolved or not (owner decision 2026-11-23, "fix it"). Measured in S3b against
-    # F on the same lattice (the first step's own error: the lattice step plus the linear readout of a value surface
-    # curved on the step's scale), knock-out or discrete knock-in first, vol 5/20/60%, spot 0 .. 5 kernel widths from
-    # the barrier at four sub-cell offsets: worst 8.7e-5 at 8 cells, 6.3e-5 at 10, 5.4e-5 at 12, 4.0e-5 at 13 and above
-    # (the convergence_rel_tol / 2 = 5e-5 rule); the S1 distances alone would have allowed 9.
-    _FIRST_STEP_S_F = 13.0
-
     #: the engine's event maps evaluate pointwise (each point on its own side of every barrier) instead of
     #: projecting onto dual cells: the exact first step's quadrature nodes (``_pointwise``)
     _pointwise_events = False
 
     #: the last solve's exact first step (its quadrature), ``None`` when the lattice priced the first step
     _last_first_step = None
-
-    def _first_step_exact(self, tau1: float, h: float) -> bool:
-        """Whether the first step (valuation -> first event) is priced by the exact first step F: always when the
-        lattice cannot resolve it (``_local_step``; with local steps off ``_require_resolved_kernels`` has refused
-        it already), and when it spans fewer than ``_FIRST_STEP_S_F`` cells."""
-        if not tau1 > 0.0:
-            return False
-        if self._local_step(tau1, h):
-            return True
-        return math.sqrt(2.0 * float(tau1)) / float(h) < float(self._FIRST_STEP_S_F)
 
     @contextmanager
     def _pointwise(self):
@@ -2371,108 +1912,6 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
         v_in0[fs.band] = f_in[1:]
         self._last_first_step = fs
         return v_out0, v_in0, float(f_out[0]), float(f_in[0])
-
-    @staticmethod
-    def _observed_levels(times: Sequence[float], *groups) -> list:
-        """Per step time, the barrier levels observed there: ``groups`` of records (anything with
-        ``observation_time`` and ``barrier``) or of ``(time, level)`` pairs."""
-        times_arr = np.asarray(times, dtype=float)
-        out = [set() for _ in range(times_arr.size)]
-        for group in groups:
-            for item in group:
-                t, level = ((item.observation_time, item.barrier) if hasattr(item, "observation_time") else item)
-                if t is None or level is None:
-                    continue
-                k = int(np.searchsorted(times_arr, float(t) - Tolerance.ZERO))
-                if k < times_arr.size and same_instant(float(t), float(times_arr[k])):
-                    out[k].add(float(level))
-        return out
-
-    def _observation_levels(self, product, ko_records, ki_records) -> list:
-        """``(time, level)`` of every barrier the statistics recursion observes (Phoenix adds its coupon barriers)."""
-        return [(r.observation_time, r.barrier) for r in list(ko_records) + list(ki_records)]
-
-    def _require_resolved_kernels(self, times: Sequence[float], tau: np.ndarray, h: float, *,
-                                  levels: Optional[Sequence] = None) -> None:
-        """Decide how every diffusion step is applied, refusing what cannot be priced to the accuracy target.
-
-        The lattice is sized for the whole maturity and refined only for the knock-in spacing
-        (``_resolve_grid_points``), so a step shorter than that -- a knock-out minutes from a knock-in, a settlement
-        node, two instants seconds apart -- can carry a kernel narrower than the cells; sampling it aliases its mass
-        (``_kernel_mass_error_bound``: a knock-out and a knock-in 1e-4 years apart priced 109.3 against 98.9). A step
-        whose bound exceeds ``params.convergence_rel_tol`` is applied by the local stencil instead (``local_step``,
-        sub-resolution run C1), unless
-
-        * local steps are switched off (the first ``auto_converge`` ladder);
-        * the step separates two observations of the same barrier (``levels``: the levels observed at each step
-          time): the mass crossing between them lies in a layer of width s at the barrier, which the stencil cannot
-          carry (CP1, measured against grids resolving the step: a knock-out pair's probability increment off by up
-          to 1.07e-3 at vol 5%, its price by 1.5e-4 at vol 60%; a knock-in pair's probability by 3.0e-4);
-        * the local steps chain: their accumulated variance exceeds ``_LOCAL_CHAIN_CELLS2`` squared cells, beyond
-          which the stencil's fourth-moment error was measured to exceed the accuracy target (AC5d).
-
-        The first step, from the valuation instant, is priced by the exact first step (``_first_step_exact``, S3b):
-        the stencil only carries the lattice's t=0 surface away from the first event's barriers, so it does not
-        count towards the chain.
-
-        Refusals raise ``UnderResolvedStepError``; MC and the PDE price such contracts.
-        """
-        times_full = np.concatenate(([0.0], np.asarray(times, dtype=float)))
-        step_tau = np.asarray(tau[1:], dtype=float)
-        self._last_local_steps = ()
-        self._last_local_chain = 0.0
-        self._last_first_step = None
-        if not np.any(step_tau > 0.0):
-            return                            # no diffusion to resolve; zero-variance steps have their own checks
-        s_over_h = np.full(step_tau.shape, np.inf)
-        s_over_h[step_tau > 0.0] = np.sqrt(2.0 * step_tau[step_tau > 0.0]) / float(h)
-        local = np.array([self._local_step(float(t), h) for t in step_tau], dtype=bool)
-        if not local.any():
-            return
-        accuracy = float(self.params.convergence_rel_tol)
-        rule = str(self.params.integration_rule).lower()
-
-        def refuse(index: int, why: str):
-            a, b = float(times_full[index]), float(times_full[index + 1])
-            bound = self._kernel_mass_error_bound(float(s_over_h[index]), rule)
-            raise UnderResolvedStepError(
-                f"QUAD V1: the diffusion step from {a!r} to {b!r} ({b - a:.3g} years) is under-resolved by the "
-                f"lattice: its kernel spans {s_over_h[index]:.3g} cells (mass error bound {bound:.2g} > the engine's "
-                f"accuracy target convergence_rel_tol={accuracy:g}); {why} Raise grid_points or use auto_converge, "
-                "or price this contract on the MC or PDE engine (QUAD V2 with max_nodes raised)."
-            )
-
-        indices = np.flatnonzero(local)
-        worst = int(indices[np.argmin(s_over_h[indices])])
-        if not self._local_steps_allowed:
-            refuse(worst, "local steps are off on this auto_converge rung.")
-        chained = indices[indices > 0]
-        chain = float(np.sum(s_over_h[chained] ** 2))
-        self._last_local_chain = chain
-        if chain > self._LOCAL_CHAIN_CELLS2:
-            refuse(int(chained[np.argmin(s_over_h[chained])]),
-                   f"{chained.size} local steps carry {chain:.3g} squared cells of variance, beyond the "
-                   f"{self._LOCAL_CHAIN_CELLS2:g} the local stencil prices within the accuracy target.")
-        if levels is not None:
-            for j in indices[indices > 0]:
-                # walk back over consecutive local steps (another event between the two observations does not
-                # resolve the layer: final review, KO / KI 2.5 min / KO 5 min priced 1.4e-4 off); levels within ~3
-                # standard deviations of the local variance in between cut the same crossing layer (CP2: 103 /
-                # 103.001, vol 60%, 5 min); exactly equal levels are the limit
-                variance, k, shared = float(s_over_h[j]) ** 2, j - 1, []
-                while True:
-                    width = max(Tolerance.ZERO, 3.0 * math.sqrt(variance) * float(h))
-                    shared = [a for a in levels[k] for b in levels[j]
-                              if a > 0.0 and b > 0.0 and abs(math.log(float(a) / float(b))) < width]
-                    if shared or k == 0 or not local[k]:
-                        break
-                    variance += float(s_over_h[k]) ** 2
-                    k -= 1
-                if shared:
-                    refuse(int(j), f"it separates two observations of the same barrier ({shared[0]:g}): the mass "
-                                   "crossing it between them lies in a layer narrower than a cell, which the local "
-                                   "stencil does not carry.")
-        self._last_local_steps = tuple(int(i) for i in indices)
 
     def _match_record(self, target_time: float, records: Sequence) -> Optional[object]:
         for rec in records:
@@ -2698,126 +2137,6 @@ class SnowballQuadEngine(V1KernelMixin, BaseEngine):
         if product.is_reverse:
             return any(spot >= float(rec.barrier) for rec in at_zero)
         return any(spot <= float(rec.barrier) for rec in at_zero)
-
-    # QuadParams.__post_init__ validates every field read below (padding >= 1, filter alpha >= 0 and power >= 1,
-    # align_priority one of auto/ko/coupon/ki, stretch in (0, 1] or None), so these are plain reads.
-
-    def _resolve_fft_padding_factor(self) -> int:
-        return int(self.params.fft_padding_factor)
-
-    def _resolve_fft_filter(self) -> tuple[float, int]:
-        return float(self.params.fft_filter_alpha), int(self.params.fft_filter_power)
-
-    def _resolve_align_priority(self) -> str:
-        return self.params.align_priority
-
-    def _resolve_align_cell_stretch(self) -> Optional[float]:
-        return self.params.align_cell_stretch
-
-    @staticmethod
-    def _barrier_logs(spot: float, *barrier_groups) -> tuple[float, ...]:
-        """Every barrier level the lattice should resolve, in log-moneyness.
-
-        Deliberately the CONTRACTUAL set, not the reachability-filtered one
-        that picks the alignment target. The cell width derived from these
-        must not move when a remote knock-out flips reachable across a spot
-        bump, or the cure would reintroduce the discontinuity it is for.
-        Separations are differences of these logs, so the spot they are
-        quoted against cancels and the result is spot-independent.
-        """
-        logs: list[float] = []
-        for group in barrier_groups:
-            if group is None:
-                continue
-            if isinstance(group, (list, tuple, np.ndarray)):
-                values = list(group)
-            else:
-                values = [group]
-            for barrier in values:
-                if barrier is None:
-                    continue
-                try:
-                    level = float(barrier)
-                except (TypeError, ValueError):
-                    continue
-                if level <= 0.0:
-                    continue
-                try:
-                    logs.append(safe_log(level / spot))
-                except Exception:
-                    continue
-        return tuple(sorted(set(logs)))
-
-    def _select_alignment_log(
-        self,
-        spot: float,
-        product: SnowballOption,
-        ki_barrier_override: Optional[float] = None,
-        ko_candidates_override: Optional[Sequence[float]] = None,
-    ) -> Optional[float]:
-        ko_candidates: list[float] = []
-        ki_candidates: list[float] = []
-
-        if ko_candidates_override is not None:
-            ko_candidates.extend(
-                float(barrier)
-                for barrier in ko_candidates_override
-                if barrier is not None and barrier > 0
-            )
-        else:
-            ko_barrier = product.barrier_config.ko_barrier
-            if isinstance(ko_barrier, list):
-                ko_candidates.extend([float(b) for b in ko_barrier if b > 0])
-            elif ko_barrier is not None and ko_barrier > 0:
-                ko_candidates.append(float(ko_barrier))
-
-        if ki_barrier_override is not None:
-            # The model's operative KI barrier (e.g. BGK-shifted) takes
-            # precedence over the contractual level for grid alignment.
-            if ki_barrier_override > 0:
-                ki_candidates.append(float(ki_barrier_override))
-        elif product.has_ki_barrier:
-            ki_barrier = product.barrier_config.ki_barrier
-            if isinstance(ki_barrier, list):
-                ki_candidates.extend([float(b) for b in ki_barrier if b > 0])
-            elif ki_barrier is not None and ki_barrier > 0:
-                ki_candidates.append(float(ki_barrier))
-
-        def to_logs(candidates: list[float]) -> list[float]:
-            logs = []
-            for b in candidates:
-                try:
-                    logs.append(safe_log(b / spot))
-                except Exception:
-                    continue
-            return logs
-
-        ko_logs = to_logs(ko_candidates)
-        ki_logs = to_logs(ki_candidates)
-
-        if not ko_logs and not ki_logs:
-            return None
-
-        def closest(logs: list[float]) -> Optional[float]:
-            if not logs:
-                return None
-            idx = int(np.argmin(np.abs(np.asarray(logs))))
-            return float(logs[idx])
-
-        priority = self._resolve_align_priority()
-        if priority in ("ko", "coupon"):  # a Snowball has no coupon barrier: "coupon" aligns as "ko"
-            return closest(ko_logs) or closest(ki_logs)
-        if priority == "ki":
-            return closest(ki_logs) or closest(ko_logs)
-
-        # auto: prefer KO near spot for reverse, else closest overall
-        if product.is_reverse:
-            ko_near = closest(ko_logs)
-            if ko_near is not None and abs(ko_near) <= 0.05:
-                return ko_near
-            return closest(ko_logs + ki_logs)
-
-        return closest(ko_logs + ki_logs)
 
     def _resolve_event_smoothing_width(
         self, math_utils: QuadratureMath, product: BaseEquityProduct
