@@ -202,27 +202,11 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
 
         rate, div, vol = self._market_inputs(pricing_env, product, maturity, finite_div=False)
 
-        pre_ko_records = self._resolve_ko_records(
-            product, pricing_env, product.barrier_config
-        )
-        pre_ko_records = [
-            rec
-            for rec in pre_ko_records
-            if rec.observation_time <= maturity
-            or same_instant(rec.observation_time, maturity)
-        ]
+        pre_ko_records = self._schedule_records(product, pricing_env, product.barrier_config, maturity)
         if not pre_ko_records and not carried_knock_in:
             raise PricingError("Pre-KO observation schedule is empty for KOResetSnowballQuadEngine.")
 
-        post_ko_records = self._resolve_ko_records(
-            product, pricing_env, product.post_barrier_config
-        )
-        post_ko_records = [
-            rec
-            for rec in post_ko_records
-            if rec.observation_time <= maturity
-            or same_instant(rec.observation_time, maturity)
-        ]
+        post_ko_records = self._schedule_records(product, pricing_env, product.post_barrier_config, maturity)
         # An empty schedule 2 (aged past its last date, spec 2026-10-07) is legal: a knock-in
         # then leaves no knock-out before maturity. An empty knock-in side folds away too.
         all_ko_records = [*pre_ko_records, *post_ko_records]
@@ -255,33 +239,12 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
 
         # When recording for CVA exposure, diffuse through (and record at) delayed KO
         # settlement times from BOTH the pre-KI and post-KI schedules (no-event nodes).
-        times = self._march_times(
-            pricing_env,
-            [rec.observation_time for rec in pre_ko_records]
-            + [rec.observation_time for rec in post_ko_records],
-            [rec.observation_time for rec in ki_records],
-            maturity,
-            ki_continuous=ki_continuous,
+        march = self._reset_march(
+            pricing_env, product, pre_ko_records, post_ko_records, ki_records, spot=spot, maturity=maturity,
+            rate=rate, div=div, vol=vol, ki_continuous=ki_continuous, carried_knock_in=carried_knock_in,
             settlement_records=list(pre_ko_records) + list(post_ko_records) if record_grids else None,
         )
-
-        march = self._march_setup(
-            pricing_env, product, times, spot=spot, maturity=maturity, rate=rate, div=div, vol=vol,
-            ki_times=[rec.observation_time for rec in ki_records],
-            lattice_targets=lambda _reachable: (
-                self._align_to_the_level_in_force(spot, product, carried_knock_in),
-                self._barrier_logs(
-                    spot,
-                    [record.barrier for record in pre_ko_records],
-                    [record.barrier for record in post_ko_records],
-                    [record.barrier for record in ki_records],
-                    product.barrier_config.ki_barrier,
-                ),
-            ),
-            level_groups=(pre_ko_records, post_ko_records, ki_records),
-            # KO-reset sizes on the scalar vol and runs no reachability filter (R6: preserved)
-            sizing_vol=vol,
-        )
+        times = march.times
         math_utils, grid, spot_grid = march.math_utils, march.grid, march.spot_grid
 
         terminal = payment_timings.terminal
@@ -326,19 +289,26 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         v_out_terminal = terminal_out(spot_grid)
         v_out = np.zeros_like(v_out_terminal)
         first_exact = self._first_step_exact(float(march.tau[1]), math_utils.h)
-        first_event = None
+        first_event = first_pre = first_levels = first_out_live = None
         v_out_seeded = False
 
         log_ki_barrier = self._log_continuous_ki_barrier(product, spot) if ki_continuous else None
-
-        disable_ko_after_ki = product.barrier_config.disable_ko_after_ki
+        bridge = (log_ki_barrier, product.is_reverse) if ki_continuous and log_ki_barrier is not None else None
 
         smoothing_width = self._resolve_event_smoothing_width(math_utils, product)
 
-        for step_index in range(len(times), 0, -1):
-            obs_time = times[step_index - 1]
+        def ko_cash(record):
+            if record is None:
+                return 0.0
+            extra = 0.0 if fold_ko is None else fold_ko[id(record)]
+            return (record.payoff + extra) * event_delay_by_record[id(record)]
 
-            out_live = obs_time < pre_maturity or same_instant(obs_time, pre_maturity)
+        def observe(step_index, obs_time, state):
+            """The node's events on ``(v_out, v_in)``: v_out seeded on reaching schedule 1's end, the exact first
+            step's inputs at step 1, the post-event surfaces recorded for the exposure layer."""
+            nonlocal v_out_seeded, first_event, first_pre, first_levels, first_out_live
+            v_out, v_in = state
+            out_live = self._first_schedule_live(obs_time, pre_maturity)
             seed_now = out_live and not v_out_seeded
             if seed_now:
                 v_out = v_out_terminal.copy()
@@ -347,12 +317,6 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             pre_record = self._match_record(obs_time, pre_ko_records)
             post_record = self._match_record(obs_time, post_ko_records)
             instant = self._reset_instant_at(obs_time, instants)
-
-            def ko_cash(record):
-                if record is None:
-                    return 0.0
-                extra = 0.0 if fold_ko is None else fold_ko[id(record)]
-                return (record.payoff + extra) * event_delay_by_record[id(record)]
 
             group_values = None
             if instant is not None:
@@ -366,22 +330,10 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                     None if len(times) == 1 else v_in.copy(),
                 )
                 first_out_live = out_live
-                first_ki_record = self._match_record(obs_time, ki_records) if ki_records else None
-                first_levels = [
-                    level for level in (
-                        pre_record.barrier if pre_record is not None else None,
-                        post_record.barrier
-                        if post_record is not None and not disable_ko_after_ki else None,
-                        first_ki_record.barrier if first_ki_record is not None and out_live else None,
-                        product.barrier_config.ki_barrier
-                        if ki_continuous and log_ki_barrier is not None and out_live else None,
-                    ) if level is not None
-                ]
-                if instant is not None:
-                    # every level the instant observes is a level of the first step's quadrature
-                    first_levels = instant.levels(out_live, disable_ko_after_ki) + [
-                        product.barrier_config.ki_barrier
-                    ] * bool(ki_continuous and log_ki_barrier is not None and out_live)
+                first_levels = self._reset_first_levels(
+                    product, obs_time, out_live, pre_record, post_record, ki_records, instant,
+                    bridged=bool(bridge is not None and out_live),
+                )
 
                 def first_event(y, out_y, in_y, _t=obs_time, _live=out_live,
                                 _pre=ko_cash(pre_record), _post=ko_cash(post_record),
@@ -405,27 +357,11 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             if record_grids:
                 self._backward_grids[float(obs_time)] = (
                     spot_grid.copy(), v_in.copy(), v_out.copy())
+            return v_out, v_in
 
-            step = self._step_kernel(march, step_index)
-
-            # The bridge correction below samples BOTH surfaces at this step's
-            # slice, so retain the knocked-in surface before it is rolled back.
-            v_in_at_obs = v_in
-            v_in = self._diffuse_fft(v_in, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
-
-            if not out_live:
-                # v_out is identically zero above pre_maturity: in that
-                # state the contract has already matured.
-                continue
-
-            if ki_continuous and log_ki_barrier is not None:
-                v_out = self._diffuse_with_bridge(
-                    v_out, v_in_at_obs, math_utils, step.omega, step.prefactor, log_ki_barrier,
-                    step.alpha, step.beta, step.vol, step.dt, step.tau, product.is_reverse,
-                )
-            else:
-                v_out = self._diffuse_fft(
-                    v_out, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
+        v_out, v_in = self._march_backward(
+            march, (v_out, v_in), observe=observe, diffuse=self._reset_diffuse(math_utils, bridge, pre_maturity),
+        )
 
         first_value = None
         if first_event is not None:
@@ -433,8 +369,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             v_out, v_in, first_out, first_in = self._first_step_two_state(
                 math_utils, spot, *march.first_coefficients, first_levels,
                 first_pre, lambda values: (terminal_in(values), terminal_out(values)), first_event, v_out, v_in,
-                touch=(log_ki_barrier, product.is_reverse)
-                if ki_continuous and log_ki_barrier is not None and first_out_live else None,
+                touch=bridge if first_out_live else None,
                 terminal_product=product, pricing_env=pricing_env,
             )
             if not first_out_live:
@@ -774,6 +709,84 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             ko_candidates_override=levels if isinstance(levels, list) else [levels],
         )
 
+    def _schedule_records(self, product, pricing_env, config, maturity: float) -> list:
+        """One schedule's knock-out records (``config``: the first or the second barrier config) up to ``maturity``."""
+        records = self._resolve_ko_records(product, pricing_env, config)
+        return [
+            rec
+            for rec in records
+            if rec.observation_time <= maturity
+            or same_instant(rec.observation_time, maturity)
+        ]
+
+    def _reset_march(self, pricing_env, product, pre_ko_records, post_ko_records, ki_records, *, spot, maturity,
+                     rate, div, vol, ki_continuous, carried_knock_in, settlement_records=None):
+        """The march of both schedules (``_march_times`` + ``_march_setup``): every record's instant, the lattice
+        pinned to the knock-out level in force (``_align_to_the_level_in_force``). ``settlement_records``: the
+        exposure layer's delayed-settlement nodes (``None``: none)."""
+        ki_times = [rec.observation_time for rec in ki_records]
+        times = self._march_times(
+            pricing_env,
+            [rec.observation_time for rec in pre_ko_records]
+            + [rec.observation_time for rec in post_ko_records],
+            ki_times,
+            maturity,
+            ki_continuous=ki_continuous,
+            settlement_records=settlement_records,
+        )
+        return self._march_setup(
+            pricing_env, product, times, spot=spot, maturity=maturity, rate=rate, div=div, vol=vol,
+            ki_times=ki_times,
+            lattice_targets=lambda _reachable: (
+                self._align_to_the_level_in_force(spot, product, carried_knock_in),
+                self._barrier_logs(
+                    spot,
+                    [record.barrier for record in pre_ko_records],
+                    [record.barrier for record in post_ko_records],
+                    [record.barrier for record in ki_records],
+                    product.barrier_config.ki_barrier,
+                ),
+            ),
+            level_groups=(pre_ko_records, post_ko_records, ki_records),
+            # KO-reset sizes on the scalar vol and runs no reachability filter (R6: preserved)
+            sizing_vol=vol,
+        )
+
+    @staticmethod
+    def _first_schedule_live(obs_time: float, pre_maturity: float) -> bool:
+        """``out_live``: the not-yet-knocked-in state (the first schedule) still lives at ``obs_time``."""
+        return obs_time < pre_maturity or same_instant(obs_time, pre_maturity)
+
+    def _reset_diffuse(self, math_utils, bridge, pre_maturity: float):
+        """The marches' ``diffuse`` hook: both states rolled back one step, except that ``v_out`` is held once the
+        node is past the first schedule's end (``out_live`` false: in that state the contract has already matured,
+        v_out is identically zero there)."""
+        def diffuse(step_index, obs_time, step, state):
+            v_out, v_in = state
+            return self._diffuse_two_state(
+                v_out, v_in, step, math_utils, bridge,
+                diffuse_out=self._first_schedule_live(obs_time, pre_maturity),
+            )
+        return diffuse
+
+    def _reset_first_levels(self, product, obs_time, out_live, pre_record, post_record, ki_records, instant, *,
+                            bridged: bool) -> list:
+        """The barrier levels of the exact first step's quadrature: the node's first-schedule record, its second-
+        schedule record (unless ``disable_ko_after_ki``), its knock-in while the first schedule lives, and the
+        continuously monitored knock-in level when ``bridged``; at a zero-gap instant (D14) every level it observes."""
+        disable_ko_after_ki = product.barrier_config.disable_ko_after_ki
+        ki_record = self._match_record(obs_time, ki_records) if ki_records else None
+        if instant is not None:
+            return instant.levels(out_live, disable_ko_after_ki) + [product.barrier_config.ki_barrier] * bridged
+        return [
+            level for level in (
+                pre_record.barrier if pre_record is not None else None,
+                post_record.barrier if post_record is not None and not disable_ko_after_ki else None,
+                ki_record.barrier if ki_record is not None and out_live else None,
+                product.barrier_config.ki_barrier if bridged else None,
+            ) if level is not None
+        ]
+
     def calculate_event_stats(
         self,
         product: BaseEquityProduct,
@@ -826,24 +839,8 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
 
         rate, div, vol = self._market_inputs(pricing_env, product, maturity, finite_div=False)
 
-        pre_ko_records = self._resolve_ko_records(
-            product, pricing_env, product.barrier_config
-        )
-        pre_ko_records = [
-            rec
-            for rec in pre_ko_records
-            if rec.observation_time <= maturity
-            or same_instant(rec.observation_time, maturity)
-        ]
-        post_ko_records = self._resolve_ko_records(
-            product, pricing_env, product.post_barrier_config
-        )
-        post_ko_records = [
-            rec
-            for rec in post_ko_records
-            if rec.observation_time <= maturity
-            or same_instant(rec.observation_time, maturity)
-        ]
+        pre_ko_records = self._schedule_records(product, pricing_env, product.barrier_config, maturity)
+        post_ko_records = self._schedule_records(product, pricing_env, product.post_barrier_config, maturity)
         # A knock-out at the valuation instant is decided on the known spot, as in ``price``.
         decision = product.decide_observations_at_valuation(
             spot, pricing_env, knocked_in=carried_knock_in
@@ -869,31 +866,11 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             ki_records = product.resolve_ki_observations(pricing_env)
         instants = self._reset_instants(product, pre_ko_records, post_ko_records, ki_records)
 
-        times = self._march_times(
-            pricing_env,
-            [rec.observation_time for rec in pre_ko_records]
-            + [rec.observation_time for rec in post_ko_records],
-            [rec.observation_time for rec in ki_records],
-            maturity,
-            ki_continuous=ki_continuous,
+        march = self._reset_march(
+            pricing_env, product, pre_ko_records, post_ko_records, ki_records, spot=spot, maturity=maturity,
+            rate=rate, div=div, vol=vol, ki_continuous=ki_continuous, carried_knock_in=carried_knock_in,
         )
-        march = self._march_setup(
-            pricing_env, product, times, spot=spot, maturity=maturity, rate=rate, div=div, vol=vol,
-            ki_times=[rec.observation_time for rec in ki_records],
-            lattice_targets=lambda _reachable: (
-                self._align_to_the_level_in_force(spot, product, carried_knock_in),
-                self._barrier_logs(
-                    spot,
-                    [record.barrier for record in pre_ko_records],
-                    [record.barrier for record in post_ko_records],
-                    [record.barrier for record in ki_records],
-                    product.barrier_config.ki_barrier,
-                ),
-            ),
-            level_groups=(pre_ko_records, post_ko_records, ki_records),
-            # KO-reset sizes on the scalar vol and runs no reachability filter (R6: preserved)
-            sizing_vol=vol,
-        )
+        times = march.times
         math_utils, grid, spot_grid = march.math_utils, march.grid, march.spot_grid
         df_local = make_df_fn(pricing_env)
 
@@ -928,6 +905,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         first = None
 
         log_ki_barrier = self._log_continuous_ki_barrier(product, spot) if ki_continuous else None
+        bridge = (log_ki_barrier, product.is_reverse) if ki_continuous and log_ki_barrier is not None else None
 
         knocked_in_at_valuation = self._is_knocked_in_at_valuation(
             product,
@@ -941,11 +919,14 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         log = MarchLog(engine=self, math_utils=math_utils, readout_in=bool(knocked_in_at_valuation),
                        terminal_out={"maturity_unit": np.ones(grid.size), "maturity_cash": terminal_out_cash},
                        terminal_in={"ki_settlement_unit": np.ones(grid.size), "ki_settlement_cash": terminal_in_cash})
+        node = None     # the event ``observe`` resolved at the current node, which ``log_step`` logs
 
-        for step_index in range(len(times), 0, -1):
-            obs_time = times[step_index - 1]
-
-            out_live = obs_time < pre_maturity or same_instant(obs_time, pre_maturity)
+        def observe(step_index, obs_time, state):
+            """The node's events on the stacked ``(v_out, v_in)``: the maturity columns seeded on reaching schedule
+            1's end, each knock-out record's row / adjoint source, the exact first step's log at step 1."""
+            nonlocal v_out_seeded, first, node
+            v_out, v_in = state
+            out_live = self._first_schedule_live(obs_time, pre_maturity)
             seed = out_live and not v_out_seeded
             if seed:
                 v_out[m_unit] = 1.0
@@ -991,6 +972,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                         if not is_post or not product.barrier_config.disable_ko_after_ki:
                             sources.append(key)
                             units[key] = unit
+            pre_key = sources[0] if pre_record is not None and instant is None else None
             if step_index == 1 and first_exact:
                 first = self._reset_first_step_statistics(
                     product, pricing_env, math_utils, spot, *march.first_coefficients,
@@ -998,8 +980,8 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                     pre_record, post_record, pre_ko_records, post_ko_records, ki_records, ki_continuous,
                     log_ki_barrier, rows=(n_rows, m_unit, m_cash, kis_unit, kis_cash),
                     cash=(terminal.delay_df, first_schedule), pre_unit=float(pre_unit), post_unit=float(post_unit),
-                    pre_key=sources[0] if pre_record is not None and instant is None else None,
-                    log_type=FirstStepLog, instant=instant, group_values=group_values, group_units=group_units,
+                    pre_key=pre_key, log_type=FirstStepLog, instant=instant, group_values=group_values,
+                    group_units=group_units,
                 )
             v_out, v_in = self._apply_reset_observation(
                 product, grid, spot_grid, spot, smoothing_width, v_out, v_in,
@@ -1007,15 +989,20 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                 ki_continuous, log_ki_barrier, pre_value, post_value,
                 instant=instant, instant_values=group_values,
             )
+            node = (out_live, seed, pre_unit, post_unit, pre_key, instant, group_units, sources, units)
+            return v_out, v_in
 
-            step = self._step_kernel(march, step_index)
+        def log_step(step_index, obs_time, step, state):
+            """The adjoint log: this step's event map (``_reset_statistics_event``, with each narrower knock-in of a
+            zero-gap instant as a ``ki_parts`` map) and its diffusion back to the previous step."""
+            out_live, seed, pre_unit, post_unit, pre_key, instant, group_units, sources, units = node
             log.steps.append(EventStep(
                 time=float(obs_time),
                 event=self._reset_statistics_event(
                     product, grid, spot_grid, spot, smoothing_width, obs_time, out_live, pre_ko_records,
                     post_ko_records, ki_records, ki_continuous, log_ki_barrier,
                     pre_unit=float(pre_unit), post_unit=float(post_unit),
-                    pre_key=sources[0] if pre_record is not None and instant is None else None,
+                    pre_key=pre_key,
                     instant=instant, group_units=group_units,
                 ),
                 ki_parts=tuple(
@@ -1028,30 +1015,15 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                 sources=tuple(sources),
                 source_units=units,
                 diffusion=(step.tau, step.alpha, step.beta, step.prefactor, step.omega),
-                bridge=((log_ki_barrier, step.vol, step.dt, bool(product.is_reverse))
-                        if ki_continuous and log_ki_barrier is not None else None),
+                bridge=None if bridge is None else (log_ki_barrier, step.vol, step.dt, bool(product.is_reverse)),
                 out_diffused=bool(out_live),
                 seed_out=bool(seed),
             ))
 
-            # The bridge correction below samples BOTH surfaces at this step's
-            # slice, so retain the knocked-in surface before it is rolled back.
-            v_in_at_obs = v_in
-            v_in = self._diffuse_fft(v_in, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
-
-            if not out_live:
-                # v_out is identically zero above pre_maturity: in that
-                # state the contract has already matured.
-                continue
-
-            if ki_continuous and log_ki_barrier is not None:
-                v_out = self._diffuse_with_bridge(
-                    v_out, v_in_at_obs, math_utils, step.omega, step.prefactor, log_ki_barrier,
-                    step.alpha, step.beta, step.vol, step.dt, step.tau, product.is_reverse,
-                )
-            else:
-                v_out = self._diffuse_fft(
-                    v_out, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
+        v_out, v_in = self._march_backward(
+            march, (v_out, v_in), observe=observe, after_event=log_step,
+            diffuse=self._reset_diffuse(math_utils, bridge, pre_maturity),
+        )
 
         if pv is None:
             pv = float(self.price(product, pricing_env))
@@ -1122,21 +1094,9 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         evaluated on the nodes), read at the spot; and its log for the adjoint pass."""
         n_rows, m_unit, m_cash, kis_unit, kis_cash = rows
         delay_df, first_schedule = cash
-        ki_record = self._match_record(obs_time, ki_records) if ki_records else None
         bridged = bool(ki_continuous and log_ki_barrier is not None and out_live)
-        levels = [
-            level for level in (
-                pre_record.barrier if pre_record is not None else None,
-                post_record.barrier
-                if post_record is not None and not product.barrier_config.disable_ko_after_ki else None,
-                ki_record.barrier if ki_record is not None and out_live else None,
-                product.barrier_config.ki_barrier if bridged else None,
-            ) if level is not None
-        ]
-        if instant is not None:
-            # every level the zero-gap instant observes (D14)
-            levels = instant.levels(out_live, product.barrier_config.disable_ko_after_ki) + [
-                product.barrier_config.ki_barrier] * bridged
+        levels = self._reset_first_levels(product, obs_time, out_live, pre_record, post_record, ki_records, instant,
+                                          bridged=bridged)
         fs = self._first_step_quadrature(
             math_utils, spot, tau1, alpha1, beta1, levels,
             touch=(log_ki_barrier, product.is_reverse) if bridged else None, band=False,

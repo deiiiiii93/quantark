@@ -278,6 +278,14 @@ SITES = [
     (QUAD + "snowball.py", "SnowballQuadEngine._fold_in_life", V1_ABS),
     (QUAD + "ko_reset.py", "KOResetSnowballQuadEngine._compute_event_stats", V1_ABS),
     (QUAD + "ko_reset.py", "KOResetSnowballQuadEngine._price_once", V1_ABS),
+    # KO-reset on the shared walk (0.17.0 T6): the node hooks, the schedules' maturity cut, the first schedule's
+    # ``out_live`` instant test and the diffuse hook that applies it
+    (QUAD + "ko_reset.py", "KOResetSnowballQuadEngine._price_once.observe", V1_ABS),
+    (QUAD + "ko_reset.py", "KOResetSnowballQuadEngine._compute_event_stats.observe", V1_ABS),
+    (QUAD + "ko_reset.py", "KOResetSnowballQuadEngine._schedule_records", V1_ABS),
+    (QUAD + "ko_reset.py", "KOResetSnowballQuadEngine._first_schedule_live", V1_ABS),
+    (QUAD + "ko_reset.py", "KOResetSnowballQuadEngine._reset_diffuse", V1_ABS),
+    (QUAD + "ko_reset.py", "KOResetSnowballQuadEngine._reset_first_levels", V1_ABS),
     (QUAD + "phoenix.py", "PhoenixQuadEngine._price_once", V1_ABS),
     (QUAD + "phoenix.py", "PhoenixQuadEngine._price_once.observe", V1_ABS),
     (QUAD + "phoenix.py", "PhoenixQuadEngine._price_once.observe_node", V1_ABS),

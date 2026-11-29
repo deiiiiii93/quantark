@@ -230,3 +230,45 @@ def test_maturity_payoff_arrays_call_v1_on_every_node_then_v0_with_the_keywords(
         ("v0", 2.0, {"accumulated_coupons": 0.0, "pricing_env": env}),
     ]
     assert v1_cash.tolist() == [2.0, 3.0] and v0_cash.tolist() == [0.0, 1.0]
+
+
+# --- KO-reset on the driver (0.17.0 T6): v_out stops living past the first schedule's end --------------------------
+
+
+def test_ko_reset_diffuse_hook_holds_v_out_past_the_first_schedule_and_rolls_it_back_up_to_its_end(
+        march_and_engine):
+    from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
+
+    _, march = march_and_engine
+    engine = KOResetSnowballQuadEngine(QuadParams(grid_points=201))
+    mu = march.math_utils
+    pre_maturity = 0.5
+    diffuse = engine._reset_diffuse(mu, None, pre_maturity)
+    v_out, v_in = _surfaces(march)
+    step = engine._step_kernel(march, 3)
+    expected_in = engine._diffuse_fft(v_in, mu, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
+    expected_out = engine._diffuse_fft(v_out, mu, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
+
+    # past schedule 1's end: v_in rolls back, v_out is held (the same object)
+    out, inn = diffuse(3, 0.75, step, (v_out, v_in))
+    assert out is v_out and np.array_equal(inn, expected_in)
+    # at schedule 1's end (and within the contract clock's instant of it) and before it: both roll back, bitwise
+    for obs_time in (pre_maturity, pre_maturity + 5e-11, 0.25):
+        out, inn = diffuse(3, obs_time, step, (v_out, v_in))
+        assert np.array_equal(out, expected_out) and np.array_equal(inn, expected_in)
+
+
+def test_ko_reset_diffuse_hook_carries_the_bridge_through_the_engine(march_and_engine, monkeypatch):
+    from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
+
+    _, march = march_and_engine
+    engine = KOResetSnowballQuadEngine(QuadParams(grid_points=201))
+    calls = []
+    monkeypatch.setattr(engine, "_diffuse_fft", lambda v, *args: calls.append("fft") or v)
+    monkeypatch.setattr(engine, "_diffuse_with_bridge", lambda v, *args: calls.append(("bridge", args[4])) or v)
+    diffuse = engine._reset_diffuse(march.math_utils, (-0.3, False), 0.5)
+    v_out, v_in = _surfaces(march)
+    step = engine._step_kernel(march, 2)
+    diffuse(2, 0.25, step, (v_out, v_in))
+    diffuse(2, 0.75, step, (v_out, v_in))
+    assert calls == ["fft", ("bridge", -0.3), "fft"]
