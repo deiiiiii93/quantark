@@ -131,14 +131,39 @@ def test_setter_writes_the_alias(family):
 
 
 @pytest.mark.parametrize("family", list(BUILDERS))
-def test_not_a_dataclass_field_and_ignored_by_equality_asdict_and_cache_key(family):
+def test_not_a_dataclass_field_but_seen_by_equality_and_cache_key(family):
+    """0.18.2 (#16): two contracts differing only in the knock-in flag are different contracts. ``asdict`` still
+    ignores it (it is not a dataclass field); Phoenix has no ``cache_key``."""
     a = BUILDERS[family](knocked_in_at_valuation=True)
     plain = BUILDERS[family]()
     assert "knocked_in_at_valuation" not in {f.name for f in fields(a)}
-    assert a == plain
+    assert a != plain and not (a == plain)
+    assert a == BUILDERS[family](knocked_in_at_valuation=True)
+    assert by_alias(family) == a
     assert asdict(a) == asdict(plain)
     if hasattr(a, "cache_key"):
-        assert a.cache_key() == plain.cache_key()
+        assert a.cache_key() != plain.cache_key()
+        assert a.cache_key()["knocked_in_at_valuation"] is True
+
+
+#: sha256 of ``json.dumps(cache_key(), sort_keys=True, default=str)`` of the unflagged builders, at 0.18.1 (db1391c4)
+_UNFLAGGED_CACHE_KEY_SHA256 = {
+    "snowball": "4f346a449b8eabde581f07c2f1770e5189813930f322be9fc7382a204e54867a",
+    "ko_reset": "df32af44c4e6accb40e8751b27ada9c2bb6848bd03d8a7d39a8fd7ae60843a5b",
+}
+
+
+@pytest.mark.parametrize("family", sorted(_UNFLAGGED_CACHE_KEY_SHA256))
+def test_unflagged_cache_key_is_unchanged(family):
+    import hashlib
+    import json
+
+    key = BUILDERS[family]().cache_key()
+    assert "knocked_in_at_valuation" not in key
+    digest = hashlib.sha256(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()
+    assert digest == _UNFLAGGED_CACHE_KEY_SHA256[family]
+    explicit = BUILDERS[family](knocked_in_at_valuation=False)
+    assert explicit == BUILDERS[family]() and explicit.cache_key() == key
 
 
 @pytest.mark.parametrize("family", list(BUILDERS))

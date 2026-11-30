@@ -34,6 +34,7 @@ from .observation_schedule import (
     at_valuation_instant,
     ObservationRecord,
     ObservationsAtValuation,
+    fields_and_knock_in_flag_equal,
     knock_in_decided_at_valuation,
     ObservationSchedule,
     PricingEnv,
@@ -176,12 +177,12 @@ class KnockOutResetSnowballOption(SnowballOption):
         self._validate_first_schedule_settlement_range()
 
     def __eq__(self, other):
-        """The dataclass fields, and ``first_schedule_settlement_time`` when either side sets it (it is not a field,
-        so contracts without it compare exactly as before; CP9 M3)."""
+        """The dataclass fields, the knock-in flag ``knocked_in_at_valuation`` (0.18.2), and
+        ``first_schedule_settlement_time`` when either side sets it (it is not a field, so contracts without it compare
+        exactly as before; CP9 M3)."""
         if other.__class__ is not self.__class__:
             return NotImplemented
-        names = [f.name for f in fields(self) if f.compare]
-        if tuple(getattr(self, n) for n in names) != tuple(getattr(other, n) for n in names):
+        if not fields_and_knock_in_flag_equal(self, other):
             return False
         return self.first_schedule_settlement_time == other.first_schedule_settlement_time
 

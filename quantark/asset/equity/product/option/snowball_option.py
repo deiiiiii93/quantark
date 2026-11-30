@@ -38,6 +38,8 @@ from .observation_schedule import (
     at_valuation_instant,
     ObservationsAtValuation,
     knock_in_decided_at_valuation,
+    add_knock_in_flag_to_cache_key,
+    fields_and_knock_in_flag_equal,
     knocked_in_at_valuation_property,
     LIFECYCLE_KNOCKED_IN,
     ObservationRecord,
@@ -141,6 +143,14 @@ class SnowballOption(BaseEquityOption):
 
     # not annotated: a property, not a dataclass field (0.16.0 run 6, spec D3)
     knocked_in_at_valuation = knocked_in_at_valuation_property
+
+    def __eq__(self, other):
+        """The dataclass fields and the knock-in flag ``knocked_in_at_valuation`` (not a field; 0.18.2)."""
+        if other.__class__ is not self.__class__:
+            return NotImplemented
+        return fields_and_knock_in_flag_equal(self, other)
+
+    __hash__ = None
 
     def __init__(
         self,
@@ -1282,7 +1292,7 @@ class SnowballOption(BaseEquityOption):
 
         key = {f.name: _serialize_value(getattr(self, f.name)) for f in fields(self)}
         key["contract_multiplier"] = _serialize_value(self.contract_multiplier)
-        return key
+        return add_knock_in_flag_to_cache_key(self, key)
 
     def __repr__(self) -> str:
         ko_barrier_str = (
