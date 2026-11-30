@@ -297,9 +297,37 @@ def _rolled_equal(a: Any, b: Any) -> bool:
             if not _rolled_suffix(fa.pop(name, None), fb.pop(name, None)):
                 return False
         return fa == fb
+    if _barrier_config_node(a):
+        if not _barrier_config_node(b):
+            return False
+        fa, fb = dict(a[1]), dict(b[1])
+        if set(fa) != set(fb):
+            return False
+        # per-observation lists lose the prefix their side lost; a spent side keeps its last value as a scalar
+        # (BarrierConfig.time_shift, 0.18.2)
+        for name in _PER_OBSERVATION_BARRIER_FIELDS:
+            if not _rolled_per_observation(fa.pop(name, None), fb.pop(name, None)):
+                return False
+        return all(_rolled_equal(fa[k], fb[k]) for k in fa)
     if isinstance(a, tuple) and isinstance(b, tuple) and len(a) == len(b):
         return all(_rolled_equal(x, y) for x, y in zip(a, b))
     return a == b
+
+
+#: ``BarrierConfig`` fields that may hold one value per observation of their side
+_PER_OBSERVATION_BARRIER_FIELDS = ("ko_barrier", "ko_rate", "ki_barrier")
+
+
+def _barrier_config_node(node: Any) -> bool:
+    return isinstance(node, tuple) and len(node) == 2 and node[0] == "BarrierConfig"
+
+
+def _rolled_per_observation(a: Any, b: Any) -> bool:
+    """A per-observation ``BarrierConfig`` value rolled forward: unchanged, a suffix of the original list, or the
+    original list's last value as a scalar once its side is spent."""
+    if a == b or _rolled_suffix(a, b):
+        return True
+    return isinstance(a, tuple) and a[:1] == ("seq",) and bool(a[1]) and b == a[1][-1]
 
 
 def _clock_equal(a: Any, b: Any) -> bool:
