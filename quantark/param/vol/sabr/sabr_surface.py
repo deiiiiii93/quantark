@@ -21,7 +21,12 @@ from typing import Callable, ClassVar, Dict, Mapping, Optional, Union
 
 import numpy as np
 
-from quantark.param.vol.vol_surface import VolatilitySurface
+from quantark.param.vol.vol_surface import (
+    VolatilitySurface,
+    _apply_iv,
+    _iv_repr_suffix,
+    _validated_iv_fields,
+)
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import validate_positive
 
@@ -58,6 +63,9 @@ class SABRVolSurface(VolatilitySurface):
         forward: Forward rule. ``None`` uses spot as the forward; a float is a
             constant forward; a callable is ``spot -> forward`` or
             ``(spot, ttm) -> forward``.
+        iv_scale, iv_shift: post-interpolation adjustment ``vol = sabr_vol * iv_scale + iv_shift`` (spec
+            0.19.0 A1), identity by default. The SABR parameters (``slices``) stay the unadjusted model: an
+            engine that diffuses them (SABR MC) must account for non-identity fields.
     """
 
     is_smile: ClassVar[bool] = True
@@ -65,7 +73,11 @@ class SABRVolSurface(VolatilitySurface):
     slices: Dict[float, Dict[str, float]]
     forward: ForwardRule = None
     check_arbitrage: bool = False
+    iv_scale: float = 1.0
+    iv_shift: float = 0.0
     _sorted_t: np.ndarray = field(init=False, repr=False)
+
+    _has_iv_fields: ClassVar[bool] = True
 
     def __post_init__(self) -> None:
         if not self.slices:
@@ -96,6 +108,7 @@ class SABRVolSurface(VolatilitySurface):
 
         self.slices = normalized
         self._sorted_t = np.array(sorted(normalized.keys()), dtype=float)
+        self.iv_scale, self.iv_shift = _validated_iv_fields(self.iv_scale, self.iv_shift)
 
         if self.check_arbitrage:
             from .diagnostics import check_arbitrage as _check
@@ -191,10 +204,17 @@ class SABRVolSurface(VolatilitySurface):
             params["nu"],
             shift=params["shift"],
         )
-        return float(np.asarray(vol).reshape(-1)[0])
+        out = float(np.asarray(vol).reshape(-1)[0])
+        if self.iv_scale == 1.0 and self.iv_shift == 0.0:
+            return out
+        return _apply_iv(out, self.iv_scale, self.iv_shift)
+
+    def parallel_shifted(self, shift: float) -> "SABRVolSurface":
+        """No native form: ``adjusted(shift=shift)`` (the shift wrapper's arithmetic, spec A1)."""
+        return self.adjusted(shift=shift)
 
     def __repr__(self) -> str:
-        return f"SABRVolSurface(pillars={list(self.slices.keys())})"
+        return f"SABRVolSurface(pillars={list(self.slices.keys())}{_iv_repr_suffix(self)})"
 
 
 __all__ = ["SABRVolSurface"]

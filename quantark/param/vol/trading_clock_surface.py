@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from quantark.param.vol.vol_surface import BlackImpliedVolSurface
+from quantark.param.vol.vol_surface import BlackImpliedVolSurface, _deterministic_of
 from quantark.util.calendar.trading_clock import BusinessTimeMap, DateKnotTimeMap
 from quantark.util.exceptions import ValidationError
 
@@ -92,6 +92,20 @@ class TradingClockVolSurface(BlackImpliedVolSurface):
         (calendar-quoted) inners for the same reason.
         """
         return TradingClockVolSurface(self.inner.parallel_shifted(shift), self.time_map)
+
+    def adjusted(self, shift: float = 0.0, scale: float = 1.0) -> "TradingClockVolSurface":
+        """The TRADING-quoted inner adjusted (spec A1), re-exposed through the same map (as
+        :meth:`parallel_shifted`): the adjustment lives on the quote axis, so engines that read the inner in
+        trading time see it."""
+        return TradingClockVolSurface(self.inner.adjusted(shift=shift, scale=scale), self.time_map)
+
+    def scaled(self, factor: float) -> "TradingClockVolSurface":
+        """The inner scaled (natively where it can be), re-exposed through the same map."""
+        return TradingClockVolSurface(self.inner.scaled(factor), self.time_map)
+
+    def _model_deterministic_variance(self) -> bool:
+        # QUAD V2 recursed into the inner; laws stay undeclared (continuous-KI: inexact; spec C6)
+        return _deterministic_of(self.inner)
 
     def to_inner_time(self, time_to_maturity: float) -> float:
         """A time on THIS surface's axis (calendar) expressed on the inner's
@@ -171,6 +185,17 @@ class CalendarQuotedVolSurface(BlackImpliedVolSurface):
     def parallel_shifted(self, shift: float) -> "CalendarQuotedVolSurface":
         """Shift the CALENDAR-quoted inner (one point of sigma_cal, the quote) and re-expose it through the same map."""
         return CalendarQuotedVolSurface(self.inner.parallel_shifted(shift), self.time_map)
+
+    def adjusted(self, shift: float = 0.0, scale: float = 1.0) -> "CalendarQuotedVolSurface":
+        """The CALENDAR-quoted inner adjusted (spec A1), re-exposed through the same map."""
+        return CalendarQuotedVolSurface(self.inner.adjusted(shift=shift, scale=scale), self.time_map)
+
+    def scaled(self, factor: float) -> "CalendarQuotedVolSurface":
+        """The inner scaled (natively where it can be), re-exposed through the same map."""
+        return CalendarQuotedVolSurface(self.inner.scaled(factor), self.time_map)
+
+    def _model_deterministic_variance(self) -> bool:
+        return _deterministic_of(self.inner)
 
     def to_inner_time(self, time_to_maturity: float) -> float:
         """A time on THIS surface's axis (trading) expressed on the inner's axis (calendar)."""

@@ -23,6 +23,7 @@ from typing import Callable, List, Optional, Sequence
 import numpy as np
 
 from quantark.param.extrapolation import VolExtrapolation
+from quantark.param.vol.vol_surface import VolFamilyOperations, _apply_iv, _validated_iv_fields
 from quantark.util.exceptions import NumericalError, ValidationError
 
 from .svi_fit import SVISliceFit
@@ -34,7 +35,17 @@ _DEFAULT_N_STRIKES = 31
 _DEFAULT_N_MATURITIES = 9
 
 
-class SVIVolSurface:
+class SVIVolSurface(VolFamilyOperations):
+    """SVI implied-vol surface (see module doc). Not a ``BlackImpliedVolSurface`` (``get_vol``'s spot is
+    optional), but a params vol object with the family operations and capabilities (spec 0.19.0).
+
+    ``iv_scale`` / ``iv_shift``: post-interpolation adjustment ``vol = svi_vol * iv_scale + iv_shift`` of
+    ``get_vol`` (and so of ``iv_grid``), identity by default (spec A1). ``total_variance(y, T)`` stays the
+    unadjusted SVI model. Capabilities: a smile (not deterministic, no knots, no law).
+    """
+
+    _has_iv_fields = True
+
     def __init__(
         self,
         slice_fits: Sequence[SVISliceFit],
@@ -43,6 +54,8 @@ class SVIVolSurface:
         vol_extrapolation: VolExtrapolation = VolExtrapolation.FLAT_FORWARD_VOL,
         sample_strikes: Optional[Sequence[float]] = None,
         sample_maturities: Optional[Sequence[float]] = None,
+        iv_scale: float = 1.0,
+        iv_shift: float = 0.0,
     ):
         if not slice_fits:
             raise ValidationError("SVIVolSurface needs at least one slice fit")
@@ -61,6 +74,7 @@ class SVIVolSurface:
         self.vol_extrapolation = vol_extrapolation
         self._sample_strikes = sample_strikes
         self._sample_maturities = sample_maturities
+        self.iv_scale, self.iv_shift = _validated_iv_fields(iv_scale, iv_shift)
         self._calendar_check()
 
     # -- construction ------------------------------------------------------
@@ -129,7 +143,14 @@ class SVIVolSurface:
             raise NumericalError(
                 f"negative total variance {w:.3e} at (K={strike}, T={T})"
             )
-        return float(np.sqrt(max(w, _W_FLOOR) / T))
+        vol = float(np.sqrt(max(w, _W_FLOOR) / T))
+        if self.iv_scale == 1.0 and self.iv_shift == 0.0:
+            return vol
+        return _apply_iv(vol, self.iv_scale, self.iv_shift)
+
+    def parallel_shifted(self, shift: float) -> "SVIVolSurface":
+        """No native form: ``adjusted(shift=shift)`` (the shift wrapper's arithmetic, spec A1)."""
+        return self.adjusted(shift=shift)
 
     def calendar_check(self) -> dict:
         """Min Δw per adjacent slice pair on the dense y grid."""
@@ -175,7 +196,7 @@ class SVIVolSurface:
         return list(self._fits)
 
     def to_dict(self) -> dict:
-        return {
+        out = {
             "slices": [f.to_dict() for f in self._fits],
             "last_observable_tenor": self.last_observable_tenor,
             "vol_extrapolation": self.vol_extrapolation.value,
@@ -184,3 +205,7 @@ class SVIVolSurface:
                 for (a, b), v in self.calendar_check().items()
             },
         }
+        if not (self.iv_scale == 1.0 and self.iv_shift == 0.0):   # unchanged output with identity fields
+            out["iv_scale"] = self.iv_scale
+            out["iv_shift"] = self.iv_shift
+        return out

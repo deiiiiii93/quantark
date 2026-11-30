@@ -19,7 +19,12 @@ from typing import ClassVar, Tuple
 
 import numpy as np
 
-from quantark.param.vol.vol_surface import VolatilitySurface
+from quantark.param.vol.vol_surface import (
+    VolatilitySurface,
+    _apply_iv,
+    _iv_repr_suffix,
+    _validated_iv_fields,
+)
 from quantark.util.exceptions import NumericalError, ValidationError
 
 from .bs_fx import GKInput, greeks_gk, price_gk
@@ -47,6 +52,9 @@ class VannaVolgaVolSurface(VolatilitySurface):
         quotes: ATM vol, 25d risk-reversal, 25d butterfly (2-vol).
         conv: Delta convention used to locate 25d strikes.
         premium_included_atm: Whether the ATM strike is premium-included.
+        iv_scale, iv_shift: post-interpolation adjustment ``vol = vv_vol * iv_scale + iv_shift`` (spec
+            0.19.0 A1), identity by default; carried through ``rebound`` / ``with_quotes``. The quotes stay
+            the unadjusted model: an engine that reads them directly must account for non-identity fields.
     """
 
     is_smile: ClassVar[bool] = True
@@ -55,7 +63,11 @@ class VannaVolgaVolSurface(VolatilitySurface):
     quotes: SmileQuotes
     conv: DeltaConvention = DeltaConvention.SPOT
     premium_included_atm: bool = False
+    iv_scale: float = 1.0
+    iv_shift: float = 0.0
     _omega: np.ndarray = field(init=False, repr=False)
+
+    _has_iv_fields: ClassVar[bool] = True
 
     def __post_init__(self) -> None:
         if self.quotes.sigma_atm <= 0.0:
@@ -63,6 +75,7 @@ class VannaVolgaVolSurface(VolatilitySurface):
         if self.env.tau <= 0.0:
             raise ValidationError("tau must be positive")
         self.conv = DeltaConvention(self.conv)
+        self.iv_scale, self.iv_shift = _validated_iv_fields(self.iv_scale, self.iv_shift)
         omega, _ = compute_omega(
             self.env, self.quotes, self.conv, premium_included_atm=self.premium_included_atm
         )
@@ -86,6 +99,8 @@ class VannaVolgaVolSurface(VolatilitySurface):
             quotes=self.quotes,
             conv=self.conv,
             premium_included_atm=self.premium_included_atm,
+            iv_scale=self.iv_scale,
+            iv_shift=self.iv_shift,
         )
 
     def with_quotes(self, quotes: SmileQuotes) -> "VannaVolgaVolSurface":
@@ -102,6 +117,8 @@ class VannaVolgaVolSurface(VolatilitySurface):
             quotes=quotes,
             conv=self.conv,
             premium_included_atm=self.premium_included_atm,
+            iv_scale=self.iv_scale,
+            iv_shift=self.iv_shift,
         )
 
     def _vv_price(self, strike: float) -> Tuple[float, float]:
@@ -172,13 +189,21 @@ class VannaVolgaVolSurface(VolatilitySurface):
         # is ill-conditioned, and the VV smile is known to break down. There we
         # cap at the ATM vol (exact for a flat smile, whose correction is zero).
         if vega < self.env.spot * _DEGENERATE_VEGA_FLOOR:
-            return self.quotes.sigma_atm
-        return float(self._implied_vol(strike, target))
+            vol = self.quotes.sigma_atm
+        else:
+            vol = float(self._implied_vol(strike, target))
+        if self.iv_scale == 1.0 and self.iv_shift == 0.0:
+            return vol
+        return _apply_iv(vol, self.iv_scale, self.iv_shift)
+
+    def parallel_shifted(self, shift: float) -> "VannaVolgaVolSurface":
+        """No native form: ``adjusted(shift=shift)`` (the shift wrapper's arithmetic, spec A1)."""
+        return self.adjusted(shift=shift)
 
     def __repr__(self) -> str:
         return (
             f"VannaVolgaVolSurface(atm={self.quotes.sigma_atm:.4f}, "
-            f"rr25={self.quotes.rr25:.4f}, bf25={self.quotes.bf25_2vol:.4f})"
+            f"rr25={self.quotes.rr25:.4f}, bf25={self.quotes.bf25_2vol:.4f}{_iv_repr_suffix(self)})"
         )
 
 

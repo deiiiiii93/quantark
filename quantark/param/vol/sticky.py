@@ -51,6 +51,66 @@ class _StickyMoneynessView:
                 float(strike) * self._ratio, time_to_maturity
             )
 
+    # ---- params operations (spec 0.19.0 A1 / C3). Defined here so ``__getattr__`` does not forward them to
+    # the base and silently drop the moneyness re-anchor.
+
+    def _over(self, base) -> "_StickyMoneynessView":
+        return _StickyMoneynessView(base, self._s_base, self._s_shocked)
+
+    def adjusted(self, shift: float = 0.0, scale: float = 1.0) -> "_StickyMoneynessView":
+        """The view over ``base.adjusted(shift, scale)``: ``get_vol(K) = adjusted_base(K * s_base / s_shocked)``,
+        bitwise the shift / scale wrappers around the view when the base carries identity fields."""
+        return self._over(self._base.adjusted(shift=shift, scale=scale))
+
+    def parallel_shifted(self, shift: float) -> "_StickyMoneynessView":
+        """``adjusted(shift=shift)`` (what wrapping the view in the shift wrapper read)."""
+        return self.adjusted(shift=shift)
+
+    def scaled(self, factor: float) -> "_StickyMoneynessView":
+        """``adjusted(scale=factor)`` (what wrapping the view in the scale wrapper read)."""
+        return self.adjusted(scale=factor)
+
+    def rolled(self, dt: float):
+        """The view seen ``dt`` later (a ``RolledVolSurface`` over the view)."""
+        from quantark.param.vol.rolled_surface import RolledVolSurface
+
+        return RolledVolSurface(self, dt)
+
+    def with_skew_smile(self, skew: float = 0.0, smile: float = 0.0):
+        """A skew / smile scenario surface over the view."""
+        from quantark.param.vol.skew_smile_surface import SkewSmileVolSurface
+
+        return SkewSmileVolSurface(self, skew, smile)
+
+    # time-only pillar operations commute with the strike re-anchor: re-wrap the base's result
+    def pillar_bumped(self, tenor: float, bump: float) -> "_StickyMoneynessView":
+        return self._over(self._base.pillar_bumped(tenor, bump))
+
+    def with_node_values(self, values) -> "_StickyMoneynessView":
+        return self._over(self._base.with_node_values(values))
+
+    def with_pillar_inserted(self, tenor: float, vol: float) -> "_StickyMoneynessView":
+        return self._over(self._base.with_pillar_inserted(tenor, vol))
+
+    def with_knots(self, tenors) -> "_StickyMoneynessView":
+        return self._over(self._base.with_knots(tenors))
+
+    def forward_bucket_bumped(self, start: float, end: float, bump: float) -> "_StickyMoneynessView":
+        return self._over(self._base.forward_bucket_bumped(start, end, bump))
+
+    # ---- capabilities (C6 / A3): a re-anchored view is not a declared deterministic market (QUAD V2 did not
+    # recognise it); its knots are the base's (continuous-KI read ``times`` through ``__getattr__``).
+
+    def deterministic_variance(self) -> bool:
+        return False
+
+    def knots(self):
+        probe = getattr(self._base, "knots", None)
+        return tuple(probe()) if callable(probe) else ()
+
+    def total_variance_law(self):
+        return None
+
     def __getattr__(self, name):
         return getattr(self._base, name)
 

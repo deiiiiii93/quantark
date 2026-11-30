@@ -27,7 +27,12 @@ from typing import Callable, ClassVar, List
 
 import numpy as np
 
-from quantark.param.vol.vol_surface import VolatilitySurface
+from quantark.param.vol.vol_surface import (
+    VolatilitySurface,
+    _apply_iv,
+    _iv_repr_suffix,
+    _validated_iv_fields,
+)
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import is_close, safe_divide, safe_sqrt
 
@@ -48,6 +53,8 @@ class TermStructureVannaVolgaVolSurface(VolatilitySurface):
             that the per-strike total variance is non-decreasing across tenors
             (no negative forward variance). Set False to bypass for slightly
             arbitrageable market data.
+        iv_scale, iv_shift: post-interpolation adjustment ``vol = vv_vol * iv_scale + iv_shift`` (spec
+            0.19.0 A1), identity by default; carried through ``reanchor`` / ``with_scaled_quotes``.
     """
 
     is_smile: ClassVar[bool] = True
@@ -60,7 +67,11 @@ class TermStructureVannaVolgaVolSurface(VolatilitySurface):
 
     slices: List[VannaVolgaVolSurface]
     check_calendar_arbitrage: bool = True
+    iv_scale: float = 1.0
+    iv_shift: float = 0.0
     _taus: np.ndarray = field(init=False, repr=False)
+
+    _has_iv_fields: ClassVar[bool] = True
 
     def __post_init__(self) -> None:
         if not self.slices:
@@ -82,6 +93,7 @@ class TermStructureVannaVolgaVolSurface(VolatilitySurface):
                     f"vs {spot0}"
                 )
         self._taus = np.asarray(taus, dtype=float)
+        self.iv_scale, self.iv_shift = _validated_iv_fields(self.iv_scale, self.iv_shift)
 
         if self.check_calendar_arbitrage and len(self.slices) >= 2:
             self._assert_no_calendar_arbitrage()
@@ -131,6 +143,12 @@ class TermStructureVannaVolgaVolSurface(VolatilitySurface):
         Flat-vol extrapolation outside the quoted tenors; linear total-variance
         interpolation inside.
         """
+        vol = self._model_vol(strike, time_to_maturity, spot)
+        if self.iv_scale == 1.0 and self.iv_shift == 0.0:
+            return vol
+        return _apply_iv(vol, self.iv_scale, self.iv_shift)
+
+    def _model_vol(self, strike: float, time_to_maturity: float, spot: float) -> float:
         t = float(time_to_maturity)
         if t <= 0.0:
             raise ValidationError(f"time_to_maturity must be positive, got {t}")
@@ -171,7 +189,13 @@ class TermStructureVannaVolgaVolSurface(VolatilitySurface):
             # Derived from an already-validated surface by a small market bump;
             # skip the (costly) re-check, which the transform preserves.
             check_calendar_arbitrage=False,
+            iv_scale=self.iv_scale,
+            iv_shift=self.iv_shift,
         )
+
+    def parallel_shifted(self, shift: float) -> "TermStructureVannaVolgaVolSurface":
+        """No native form: ``adjusted(shift=shift)`` (the shift wrapper's arithmetic, spec A1)."""
+        return self.adjusted(shift=shift)
 
     def with_scaled_quotes(
         self, factor: float
@@ -190,13 +214,13 @@ class TermStructureVannaVolgaVolSurface(VolatilitySurface):
                 )
             )
         return TermStructureVannaVolgaVolSurface(
-            scaled, check_calendar_arbitrage=False
+            scaled, check_calendar_arbitrage=False, iv_scale=self.iv_scale, iv_shift=self.iv_shift
         )
 
     def __repr__(self) -> str:
         return (
             f"TermStructureVannaVolgaVolSurface(tenors={self.tenors}, "
-            f"atm={[round(s.quotes.sigma_atm, 4) for s in self.slices]})"
+            f"atm={[round(s.quotes.sigma_atm, 4) for s in self.slices]}{_iv_repr_suffix(self)})"
         )
 
 

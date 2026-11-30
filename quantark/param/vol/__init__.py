@@ -6,6 +6,7 @@ from .vol_surface import (
     VolatilitySurface,  # deprecated alias of BlackImpliedVolSurface
     FlatVolSurface,
     TermStructureVolSurface,
+    TermVolSurface,
     GridVolSurface,
     ParallelShiftVolSurface,
 )
@@ -19,6 +20,7 @@ __all__ = [
     "VolatilitySurface",
     "FlatVolSurface",
     "TermStructureVolSurface",
+    "TermVolSurface",
     "GridVolSurface",
     "ParallelShiftVolSurface",
     "SABRVolSurface",
