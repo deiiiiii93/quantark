@@ -20,7 +20,6 @@ from quantark.param.node_roles import NodeRole
 from quantark.param.rrf.key_rate import key_rate_bumped_zero_curve
 from quantark.param.rrf.rate_curve import (
     LinearRateCurve,
-    ParallelShiftRateCurve,
     RateCurve,
 )
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
@@ -163,7 +162,14 @@ def test_parallel_shift_exact_pillar_shift(scheme, extrap):
     assert type(up) is ZeroCurve
     assert up.interpolation is scheme and up.extrapolation is extrap
     assert up.node_roles == roles and up.last_observable_tenor == 10.0 and up.valuation_date == vd
-    assert up.rates == pytest.approx([z + s for z in base.rates], abs=1e-18)
+    if extrap is RateExtrapolation.FLAT_ZERO_RATE and scheme in (
+        CurveInterpolation.LINEAR_ZERO, CurveInterpolation.LOG_LINEAR_DF, CurveInterpolation.CUBIC_ZERO
+    ):
+        # 0.19.0 A1/A4: these configs ARE the legacy Linear/LogLinear/CubicSpline curves, whose inherited
+        # parallel_shifted wrapped in ParallelShiftRateCurve; the shift now lives in zero_shift
+        assert up.rates == base.rates and up.zero_shift == s
+    else:
+        assert up.rates == pytest.approx([z + s for z in base.rates], abs=1e-18)
     for T in np.linspace(0.0, 20.0, 101):
         assert up.get_discount_factor(T) == pytest.approx(
             base.get_discount_factor(T) * np.exp(-s * T), abs=1e-14
@@ -176,7 +182,9 @@ def test_parallel_shift_exact_pillar_shift(scheme, extrap):
 def test_parallel_shift_monotone_convex_wraps():
     base = ZeroCurve(PILLARS, interpolation=CurveInterpolation.MONOTONE_CONVEX)
     up = base.parallel_shifted(0.001)
-    assert isinstance(up, ParallelShiftRateCurve)
+    # 0.19.0 A1/D13: the AnchoredParallelShiftRateCurve wrapper became a zero_shift field (bitwise, see
+    # test_rate_family_redesign.py::test_monotone_convex_parallel_shifted_is_the_anchored_wrapper_bitwise)
+    assert type(up) is ZeroCurve and up.zero_shift == 0.001 and up.rates == base.rates
     for T in [0.1, 0.7, 3.3, 12.0]:
         assert up.get_discount_factor(T) == pytest.approx(
             base.get_discount_factor(T) * np.exp(-0.001 * T), rel=1e-15
