@@ -7,6 +7,38 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-11-30
+
+QUAD V1 speedups, bitwise. No number moves: the equivalence harness's 27,612 numbers (every pv, greek and statistic of
+the 51 configurations, plus `calculate_spot_greeks_curve` at 7 spots per autocallable case) are byte-identical to
+0.18.0 (measured on ARM64). Wall time over the 111 autocallable harness entries (pv, greeks, statistics), base vs
+0.18.1 interleaved in 4 rounds without numba: median ratio 0.783 (Phoenix 0.792, KO-reset 0.781, Snowball 0.783),
+fastest 0.599 (`phoenix_mki_align_ki.pv`), slowest 1.002 (`snowball_cki.pv`, inside the run's noise).
+
+### QUAD V1
+
+#### Performance
+
+- **Projection plans.** The dual-cell event projections (`SnowballQuadEngine._project_event_on_geometry` and
+  `project_piecewise_event` as Snowball and Phoenix call it) replay a cached plan of the lattice geometry: each PL
+  point's cell and weights and each straddled cell's cuts, kept per lattice and event level. The replay forms every
+  product and sum of the original in its order. New module `quad.v1.projection_plans`. The shared PDE helpers in
+  `pde.grid.events` are untouched (PDE and QUAD V2 do not change).
+- **Adjoint probe tables.** `adjoint._BandedEvent` builds its coloured probe surfaces, band-check vectors and gather
+  tables once per lattice size rather than once per event.
+- **One accrual check per payoff sweep.** The per-node maturity payoff sweep checks the product's accrual staleness
+  once, through the new context manager `product.option.accrual.accrual_guard_once`. A stale product still raises
+  `ValidationError` at the first node. Outside the scope every accrual call checks as before.
+
+#### Open items
+
+- The V1 barrier singularity correction (#4 near-barrier delta lobe, #5 early daily-KO probability) stays parked. An
+  optimised, exact implementation was measured in situ (run `.ship/2026-11-30-quad-v1-barrier-correction`) and meets
+  the accuracy bars: near-KI delta within 0.040 hands, observation-2 KO probability within 0.0047 pp, median price
+  error 4.7e-4 → 5.8e-7. Its cost on top of these speedups is 1.071× median and 1.230× max (8 of 110 entries above
+  1.15, mostly continuous-KI and BGK), against a ≤ 1.05× median / ≤ 1.15× per-entry budget. The owner's budget call
+  is pending.
+
 ## [0.18.0] - 2026-11-30
 
 Closes the three QUAD V1 inconsistencies 0.17.0 preserved on purpose (its "R6" open item) and removes the 0.16 module
