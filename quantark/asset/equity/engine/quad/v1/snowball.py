@@ -2296,7 +2296,8 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             n = np.shape(grid)[0]
             v_s, v_b = np.full(n, float(v_s)), np.full(n, float(v_b))
         elif v_s.shape != v_b.shape:
-            v_s, v_b = np.broadcast_arrays(v_s, v_b)  # read only below: no copies needed
+            # copied as 0.18.0 did: the broadcast views would give ``out`` another memory layout (same values)
+            v_s, v_b = (np.array(a, dtype=float) for a in np.broadcast_arrays(v_s, v_b))
         out = v_s + (v_b - v_s) * (frac if v_s.ndim == 1 else frac[:, None])
         if straddle is not None:
             i, e_lo, e_hi = straddle

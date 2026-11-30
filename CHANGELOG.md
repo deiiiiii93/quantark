@@ -33,7 +33,7 @@ fastest 0.599 (`phoenix_mki_align_ki.pv`), slowest 1.002 (`snowball_cki.pv`, ins
 #### Open items
 
 - The V1 barrier singularity correction (#4 near-barrier delta lobe, #5 early daily-KO probability) stays parked. An
-  optimised, exact implementation was measured in situ (run `.ship/2026-11-30-quad-v1-barrier-correction`) and meets
+  optimised, exact implementation was measured in situ and meets
   the accuracy bars: near-KI delta within 0.040 hands, observation-2 KO probability within 0.0047 pp, median price
   error 4.7e-4 → 5.8e-7. Its cost on top of these speedups is 1.071× median and 1.230× max (8 of 110 entries above
   1.15, mostly continuous-KI and BGK), against a ≤ 1.05× median / ≤ 1.15× per-entry budget. The owner's budget call

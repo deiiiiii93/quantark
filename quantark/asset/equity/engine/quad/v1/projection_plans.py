@@ -77,8 +77,9 @@ _PIECEWISE_PLAN_MAX_ENTRIES = 64
 #: lattice arrives, so a previous solve's plans are never kept alive and a concurrent reader holds a coherent pair
 _piecewise_plans: Tuple[Optional[np.ndarray], dict] = (None, {})
 
-#: ``np.choose`` takes at most this many choices on every supported NumPy (NPY_MAXARGS is 32 before NumPy 2)
-_CHOOSE_MAX_BRANCHES = 32
+#: ``np.choose`` takes at most this many choices on every supported NumPy: before NumPy 2 NPY_MAXARGS is 32 and the
+#: selector counts toward it (32 choices raise on NumPy 1.26)
+_CHOOSE_MAX_BRANCHES = 31
 
 
 def project_piecewise_event(x_vec, breaks: Sequence[float], branches) -> np.ndarray:
