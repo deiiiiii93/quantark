@@ -482,8 +482,9 @@ class CarryCurve(Carry):
 
     # ----------------------------------------------------------------- derived curves
 
-    def _rebuilt(self, nodes, *, q_shift: Optional[float] = None, node_roles="keep", interpolation=None,
-                 extrapolation=None) -> "CarryCurve":
+    def _plain_rebuilt(self, nodes, *, q_shift: Optional[float] = None, node_roles="keep", interpolation=None,
+                       extrapolation=None) -> "CarryCurve":
+        """A plain ``CarryCurve`` on ``nodes`` with this curve's configuration (overrides as given)."""
         return CarryCurve(
             nodes,
             interpolation=self.interpolation if interpolation is None else interpolation,
@@ -494,8 +495,33 @@ class CarryCurve(Carry):
             q_shift=self._q_shift if q_shift is None else q_shift,
         )
 
+    def _rebuilt(self, nodes, **overrides) -> "CarryCurve":
+        """``_plain_rebuilt``; a subclass keeps its type and its own attributes: a shallow copy of it takes the
+        rebuilt curve's state (written through ``vars``, so a frozen / setattr-guarded subclass works too)."""
+        plain = self._plain_rebuilt(nodes, **overrides)
+        if type(self) is CarryCurve:
+            return plain
+        new = copy.copy(self)
+        vars(new).update(vars(plain))
+        return new
+
+    def _with_new_nodes(self, nodes, *, node_roles="keep") -> "CarryCurve":
+        """The same curve on ``nodes`` through :meth:`with_nodes` -- the hook a subclass whose state derives from the
+        nodes overrides (the 2Y study's converging tail) -- with ``node_roles`` replaced when given."""
+        if type(self) is CarryCurve:
+            return self._rebuilt(nodes, node_roles=node_roles)
+        new = self.with_nodes(nodes)
+        if node_roles != "keep":
+            vars(new)["node_roles"] = node_roles
+        return new
+
     def with_nodes(self, nodes: Sequence[Tuple[float, float]]) -> "CarryCurve":
-        """A new curve on ``nodes`` with this curve's configuration, metadata and ``q_shift``."""
+        """A new curve on ``nodes`` with this curve's configuration, metadata and ``q_shift``.
+
+        Every node operation (``shifted_yield``, ``pillar_bumped``, ``with_node_values``, ``with_knots``,
+        ``with_pillar_inserted``, ``forward_bucket_bumped``) goes through here, and a subclass keeps its type and
+        attributes by default; a subclass with state DERIVED from the nodes overrides this method to rebuild it.
+        ``extended_with`` returns a plain ``CarryCurve`` (see there)."""
         return self._rebuilt(nodes)
 
     def shifted_yield(self, shift: float) -> "CarryCurve":
@@ -512,7 +538,7 @@ class CarryCurve(Carry):
         # exact np.interp), and a subclass keeps its own type and state (e.g. a study's converging tail beyond the
         # last node) -- the removed 0.18 shift wrapper read the subclass's carry, so the shift field must too
         new = copy.copy(self)
-        new._q_shift = finite(q_shift, "q_shift")
+        object.__setattr__(new, "_q_shift", finite(q_shift, "q_shift"))
         return new
 
     def parallel_shifted(self, shift: float) -> "CarryCurve":
@@ -547,7 +573,7 @@ class CarryCurve(Carry):
         """A new node ``(tenor, B = value)``; an existing tenor raises. ``node_roles`` are dropped."""
         if np.any(np.isclose(self._times, float(tenor), rtol=0.0, atol=1e-12)):
             raise ValidationError(f"{tenor} is already a node of the carry curve (nodes: {self.tenors})")
-        return self._rebuilt(list(self._nodes) + [(float(tenor), float(value))], node_roles=None)
+        return self._with_new_nodes(list(self._nodes) + [(float(tenor), float(value))], node_roles=None)
 
     def with_knots(self, tenors: Sequence[float]) -> "CarryCurve":
         """The same curve re-expressed with extra nodes at ``tenors`` (``B`` read from the curve).
@@ -559,7 +585,7 @@ class CarryCurve(Carry):
         if not added:
             return self
         check_knot_insertion(self.interpolation, self.extrapolation, added, self.tenors, "carry curve")
-        return self._rebuilt(list(self._nodes) + [(t, float(self.carry(t))) for t in added], node_roles=None)
+        return self._with_new_nodes(list(self._nodes) + [(t, float(self.carry(t))) for t in added], node_roles=None)
 
     def forward_bucket_bumped(self, start: float, end: float, bump: float) -> "CarryCurve":
         """Forward DIVIDEND raised by ``bump`` on ``(start, end]``: ``B_i -= bump * (min(T_i, end) - start)^+``
@@ -579,6 +605,10 @@ class CarryCurve(Carry):
         The result continues the last borrowed forward (``FLAT_FORWARD_CARRY``); ``last_observable_tenor``,
         ``node_roles`` and the interpolation stay this curve's. A ``tail`` ending at or before ``T_n`` leaves
         the nodes unchanged.
+
+        The result is a plain ``CarryCurve`` even for a subclass: the borrowed tail REPLACES the long end, which is
+        what a subclass customises (the 2Y study's converging tail) -- keeping its type would let its own rule shadow
+        the borrowed forward.
         """
         t_n, b_n = self._nodes[-1]
         base = tail.carry(t_n)
@@ -586,7 +616,7 @@ class CarryCurve(Carry):
         for t_j, b_j in tail.nodes:
             if t_j > t_n:
                 nodes.append((float(t_j), b_n + float(b_j) - base))
-        return self._rebuilt(nodes, extrapolation=CarryExtrapolation.FLAT_FORWARD_CARRY)
+        return self._plain_rebuilt(nodes, extrapolation=CarryExtrapolation.FLAT_FORWARD_CARRY)
 
     # ----------------------------------------------------------------- capabilities
 

@@ -37,6 +37,10 @@ class PricingEnvironment:
             zero dividend). The other view is derived from THIS environment's ``rate_curve`` at call time
             (``get_div_yield`` / ``get_basis_yield``), so a rate bump holds a dividend-input object's q and a
             carry-input object's forward (params redesign 0.19.0, D5/D6). There is no separate basis field.
+            ``rate_curve`` and ``div_yield`` must sit on one clock anchor (checked on every assignment): to move an
+            environment onto curves anchored elsewhere, swap BOTH together with
+            ``dataclasses.replace(env, rate_curve=..., div_yield=...)`` -- assigning them one at a time fails the
+            check on the first assignment, while the other field still holds the old anchor.
         day_count_convention: Convention for calculating year fractions
             (default: CALENDAR_DAYS). Honored ONLY by date-based product
             resolution (BaseEquityOption.get_maturity,

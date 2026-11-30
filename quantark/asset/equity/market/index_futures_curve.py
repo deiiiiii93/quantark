@@ -12,7 +12,7 @@ extrapolation outside [T_first, T_last] is flat in nodal q (the default
 
 Params redesign 0.19.0 (owner ruling 10, T5 controller ruling): the curve is the
 q ``DividendCurve`` built at ``rate_curve``, wrapped as
-``.carry_invariant(rate_curve)``. Under that rate its dividend view is
+``.carry_invariant(rate_curve, futures_built=True)``. Under that rate its dividend view is
 ``q(T) + 0.0`` -- the pre-0.19.0 curve, bitwise, between pillars and beyond the
 last contract; under any other rate ``q(T) + (r(T) - r_build(T))``, i.e. the
 forwards are held (a rate bump is pure discounting).
@@ -131,12 +131,12 @@ class IndexFuturesCurve:
 
     def to_dividend_yield_curve(self, rate_curve: RateCurve) -> Carry:
         """The futures-implied carry for ``PricingEnvironment.div_yield``: the q ``DividendCurve`` of
-        :meth:`implied_yields` at ``rate_curve``, held as ``.carry_invariant(rate_curve)`` -- bitwise the
-        pre-0.19.0 q curve under ``rate_curve``; the forwards are held under any other rate."""
+        :meth:`implied_yields` at ``rate_curve``, held as ``.carry_invariant(rate_curve, futures_built=True)`` --
+        bitwise the pre-0.19.0 q curve under ``rate_curve``; the forwards are held under any other rate."""
         return DividendCurve(
             times=[q.maturity for q in self.quotes],
             yields=self.implied_yields(rate_curve),
-        ).carry_invariant(rate_curve)
+        ).carry_invariant(rate_curve, futures_built=True)
 
     def bump_contract(self, contract: str, price_bump: float) -> "IndexFuturesCurve":
         quote = self.get_quote(contract)

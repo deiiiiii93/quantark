@@ -892,8 +892,9 @@ def test_trading_clock_carry_input_reads_the_calendar_rate_under_the_same_map():
     with pytest.raises(ValidationError):
         TradingClockDividendYield(ContinuousDividendYield(0.01), m)  # type: ignore[arg-type]  # not a Carry
     wd = TradingClockDividendYield(FlatDividendYield(0.01), m)
-    with pytest.raises(ValidationError, match="trading-clock rate"):
-        wd.carry_yield(0.3, r_cal)
+    # CP2: a dividend-input inner next to a native rate (legal on BUSINESS_DAYS: TRADING_YEAR or exact zero) has
+    # the carry view r(u) - q_td(u); the A2 refusal is for a carry-input inner only
+    assert wd.carry_yield(0.3, r_cal) == r_cal.get_rate(0.3) - wd.dividend_yield(0.3)
     assert wd.carry_yield(0.3, TradingClockRateCurve(r_cal, m)) == pytest.approx(
         TradingClockRateCurve(r_cal, m).get_rate(0.3) - wd.dividend_yield(0.3), abs=1e-15)
 

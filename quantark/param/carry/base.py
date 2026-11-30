@@ -279,11 +279,14 @@ class Carry(ABC):
 
         return DividendHeldCarry(self, base_rate_curve)
 
-    def carry_invariant(self, base_rate_curve) -> "Carry":
-        """The object whose dividend view under rate ``r`` is ``q_base(T) + (r(T) - r_base(T))`` (A5 / D8)."""
+    def carry_invariant(self, base_rate_curve, *, futures_built: bool = False) -> "Carry":
+        """The object whose dividend view under rate ``r`` is ``q_base(T) + (r(T) - r_base(T))`` (A5 / D8).
+
+        ``futures_built=True`` is for the futures builders only: the result keeps declaring this object's law
+        under any rate (see ``CarryInvariantCarry``)."""
         from quantark.param.carry.composites import CarryInvariantCarry
 
-        return CarryInvariantCarry(self, base_rate_curve)
+        return CarryInvariantCarry(self, base_rate_curve, futures_built=futures_built)
 
     def _with_q_shift(self, q_shift: float) -> "Carry":
         import dataclasses

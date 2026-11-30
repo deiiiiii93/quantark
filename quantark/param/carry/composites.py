@@ -12,6 +12,7 @@ The arithmetic is exactly the one of the class each replaces, so the T5 migratio
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass
 from typing import Optional, Tuple
@@ -36,8 +37,27 @@ from quantark.util.exceptions import ValidationError
 def same_rate(a, b) -> bool:
     """``a`` and ``b`` are the same rate curve: the same object, or equal VALUES of the same class (a deep copy of
     the environment keeps its rate's value). Classes with their own ``__eq__`` compare with it; others compare
-    their attributes (arrays element-wise, nested curves recursively). Undecidable -> ``False``."""
+    their attributes (arrays element-wise, nested curves recursively). Two pure rolls of the same curve by the same
+    ``dt`` are the same curve whichever class rolls it (params ``RolledRateCurve`` with no ``zero_shift``, or
+    intraday's ``ShiftedRateCurve`` -- the same arithmetic; T7 replaces the intraday class by ``rolled``).
+    Undecidable -> ``False``."""
+    ka, kb = _roll_key(a), _roll_key(b)
+    if ka is not None and kb is not None:
+        return ka[1] == kb[1] and same_rate(ka[0], kb[0])
     return _same_value(a, b, depth=10)
+
+
+def _roll_key(curve):
+    """``(inner, dt)`` of a pure roll of a rate curve, else ``None``."""
+    from quantark.param.capabilities import _intraday_roll_class
+    from quantark.param.rrf.rolled_curve import RolledRateCurve
+
+    if type(curve) is RolledRateCurve and curve.zero_shift == 0.0:
+        return curve.inner, float(curve.dt)
+    intraday = _intraday_roll_class("ShiftedRateCurve")
+    if intraday is not None and type(curve) is intraday:
+        return curve.inner, float(curve.shift)
+    return None
 
 
 def _same_value(a, b, depth: int) -> bool:
@@ -327,14 +347,22 @@ class CarryInvariantCarry(Carry):
     dividend view is ``q_base(T) + 0.0`` (the 0.18 futures q curve, bitwise), under any other the forward is held.
 
     Capabilities: under the base rate (``same_rate``) the object IS its base's dividend view there, so it answers
-    the base's knots and law; under any other rate it declares no law and no knots of its own (the 0.18 class).
+    the base's knots and law. Under any other rate a generic instance (RATE_KEYRATE) declares no law and no knots
+    of its own (the removed 0.18 class); a ``futures_built`` one declares the base's law combined with both rates'
+    laws -- ``q T = Q_base T + R(T) - R_base(T)``: knots the union, degree the maximum, ``None`` if any is
+    undeclared -- so a rate-bumped leg keeps the method and grid 0.18 gave it (its q curve was dividend input).
     The base's pillar data and node operations are exposed through the wrapper (re-wrapped on the same base rate),
     so node-aligned risk and node stresses act on the q curve the builder made.
+
+    ``futures_built`` marks what the futures builders return (``IndexFuturesCurve.to_dividend_yield_curve``,
+    replay's ``term_dividend_yield``). It also reads ``T <= 0`` from the q curve alone (the 0.18 futures q curve's
+    rule; a pillar rate curve refuses ``T < 0``). Every operation keeps the mark.
     """
 
     base: Carry
     base_rate_curve: object
     q_shift: float = 0.0
+    futures_built: bool = False
 
     def __post_init__(self) -> None:
         _require_carry(self.base)
@@ -350,8 +378,21 @@ class CarryInvariantCarry(Carry):
         bumped = require_rate(rate_curve, "the dividend view of a carry-invariant object")
         t = time_to_maturity
         base_q = self.base.dividend_yield(t, self.base_rate_curve)
+        if self.futures_built and np.any(np.asarray(t, dtype=float) <= 0.0):
+            # T <= 0 is the q curve's alone (the 0.18 futures q curve; pillar rate curves refuse T < 0)
+            if np.ndim(t) == 0:
+                return base_q
+            arr = np.asarray(t, dtype=float)
+            delta = np.zeros(arr.shape)
+            ahead = arr > 0.0
+            if np.any(ahead):
+                delta[ahead] = self._rate_difference(bumped, arr[ahead])
+            return base_q + delta
+        return base_q + self._rate_difference(bumped, t)
+
+    def _rate_difference(self, bumped, t):
         try:
-            return base_q + (bumped.get_rate(t) - self.base_rate_curve.get_rate(t))
+            return bumped.get_rate(t) - self.base_rate_curve.get_rate(t)
         except (TypeError, ValueError):
             # array input on a scalar-only rate curve: evaluate the rate difference pointwise (the 0.18 class
             # caught TypeError only, so scalar-only pillar curves raised ValueError and callers looped per point;
@@ -359,10 +400,9 @@ class CarryInvariantCarry(Carry):
             if np.ndim(t) == 0:
                 raise
             arr = np.asarray(t, dtype=float)
-            delta = np.array(
+            return np.array(
                 [bumped.get_rate(float(x)) - self.base_rate_curve.get_rate(float(x)) for x in arr.ravel()]
             ).reshape(arr.shape)
-            return base_q + delta
 
     def _carry_view(self, time_to_maturity, rate_curve) -> ArrayLike:
         return self.base.carry_yield(time_to_maturity, self.base_rate_curve)
@@ -396,7 +436,17 @@ class CarryInvariantCarry(Carry):
         return self._base_attr("node_values")
 
     def _rewrapped(self, base: Carry) -> "CarryInvariantCarry":
-        return CarryInvariantCarry(base, self.base_rate_curve, self.q_shift)
+        return dataclasses.replace(self, base=base)
+
+    def rolled(self, dt: float) -> "Carry":
+        """The base and the base rate each rolled by ``dt``, held again: under the environment's rolled rate (the
+        base rate rolled, ``same_rate``) the view is the rolled q curve ``+ 0.0`` -- the intraday 0.18 roll of the
+        q curve, bitwise -- and the law is the base's, translated. A base rate without ``rolled`` falls back to
+        the generic cumulative roll."""
+        roll = getattr(self.base_rate_curve, "rolled", None)
+        if not callable(roll):
+            return super().rolled(dt)
+        return dataclasses.replace(self, base=self.base.rolled(dt), base_rate_curve=roll(dt))
 
     def with_node_values(self, values) -> "CarryInvariantCarry":
         """The base's ``with_node_values``, re-wrapped on the same base rate."""
@@ -414,15 +464,30 @@ class CarryInvariantCarry(Carry):
 
     def dividend_knots_under(self, rate_curve) -> Tuple[float, ...]:
         """Knots of the dividend view under ``rate_curve``: the base's (with its base rate) when ``rate_curve`` is
-        the base rate, else the 0.18 answer (no own knots; the rate's, as for any carry input)."""
+        the base rate; else, futures-built, those plus both rates' knots; else the 0.18 answer (no own knots; the
+        rate's, as for any carry input)."""
         from quantark.param.capabilities import dividend_knots, rate_knots
 
         if same_rate(rate_curve, self.base_rate_curve):
             return dividend_knots(self.base, self.base_rate_curve)
-        return tuple(sorted({float(t) for t in rate_knots(rate_curve)}))
+        knots = {float(t) for t in rate_knots(rate_curve)}
+        if self.futures_built:
+            knots.update(float(t) for t in dividend_knots(self.base, self.base_rate_curve))
+            knots.update(float(t) for t in rate_knots(self.base_rate_curve))
+        return tuple(sorted(knots))
 
     def dividend_law(self, rate_curve) -> Optional[CumulativeLaw]:
-        """The base's law under the base rate (the view IS the base's there); none under any other rate."""
+        """The base's law under the base rate (the view IS the base's there). Under any other rate: futures-built,
+        the base's law combined with both rates' ``-ln DF`` laws (``None`` if any is undeclared); else none."""
         if same_rate(rate_curve, self.base_rate_curve):
             return self.base.dividend_law(self.base_rate_curve)
-        return None
+        if not self.futures_built:
+            return None
+        from quantark.param.capabilities import log_discount_law
+
+        laws = (self.base.dividend_law(self.base_rate_curve), log_discount_law(rate_curve),
+                log_discount_law(self.base_rate_curve))
+        if any(law is None for law in laws):
+            return None
+        knots = tuple(sorted({float(t) for law in laws for t in law.knots}))
+        return CumulativeLaw(knots, max(law.degree for law in laws))

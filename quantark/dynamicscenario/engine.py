@@ -747,5 +747,11 @@ def _plain_flat_dividend(div) -> bool:
 
 def _q_node_curve(div) -> bool:
     """A term dividend curve stressed node by node: a ``DividendCurve``, or a futures-built carry-invariant curve over
-    one (its q nodes, re-wrapped on the build rate) -- the pre-0.19.0 term dividend of both."""
-    return getattr(div, "yields", None) is not None and callable(getattr(div, "with_node_values", None))
+    one (its q nodes, re-wrapped on the build rate) -- the pre-0.19.0 term dividend of both.
+
+    Only without a ``q_shift`` (on the object or on the base it wraps): the nodes then ARE the dividend view, so the
+    stress and its ``max(0, .)`` floor act on it. A shifted curve (the 0.18 shift wrapper, which had no nodes) takes
+    the flat rebuild from its dividend view at the stress tenor, as 0.18 did."""
+    return (getattr(div, "yields", None) is not None and callable(getattr(div, "with_node_values", None))
+            and getattr(div, "q_shift", 0.0) == 0.0
+            and getattr(getattr(div, "base", None), "q_shift", 0.0) == 0.0)

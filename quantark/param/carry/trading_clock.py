@@ -15,9 +15,10 @@ Params redesign 0.19.0 (C4, amendment A2): the wrapper takes any params
 
 c = time_map.to_calendar(u), 0 at u <= 0. ``r_cal`` is the calendar curve
 inside the environment's trading-clock RATE wrapper, which must be on the SAME
-time map: a carry-input inner (and any carry view) next to an unwrapped rate,
-or a rate wrapper on another map, raises ``ValidationError``. A dividend-input
-inner's dividend view needs no rate.
+time map: a carry-input inner next to an unwrapped rate, or a rate wrapper on
+another map, raises ``ValidationError``. A dividend-input inner's dividend view
+needs no rate, and next to a native rate its carry view is ``r(u) - q_td(u)``
+(the environment's rate read on the trading axis as it is).
 """
 from __future__ import annotations
 
@@ -101,8 +102,16 @@ class TradingClockDividendYield(Carry):
         return self._over_times(time_to_maturity, lambda c: float(inner.dividend_yield(c, r_cal)))
 
     def carry_yield(self, time_to_maturity, rate_curve=None):
-        """``b_td(u) = inner.carry_yield(c, r_cal) * c / u`` (0 at ``u <= 0``); always needs the env's
-        trading-clock rate wrapper on the same map."""
+        """Carry view on the trading axis.
+
+        With the env's trading-clock rate wrapper on the same map: ``b_td(u) = inner.carry_yield(c, r_cal) * c / u``
+        (0 at ``u <= 0``). A dividend-input inner next to a native rate (a ``BUSINESS_DAYS`` environment may hold a
+        ``TRADING_YEAR`` or exact-zero rate unwrapped next to a wrapped dividend): ``rate_curve.get_rate(u) -
+        q_td(u)``, no calendar rate needed. A carry-input inner always needs the wrapper on the same map (A2)."""
+        from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
+
+        if self.inner.input_kind is CarryInput.DIVIDEND and not isinstance(rate_curve, TradingClockRateCurve):
+            return super().carry_yield(time_to_maturity, rate_curve)
         r_cal = self._calendar_rate(rate_curve, "the carry view")
         inner = self.inner
         return self._over_times(time_to_maturity, lambda c: float(inner.carry_yield(c, r_cal)))

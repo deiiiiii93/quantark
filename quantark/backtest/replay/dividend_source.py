@@ -27,8 +27,8 @@ def term_dividend_yield(
     artifact: Optional[Any] = None,
 ):
     """Carry object for the ``futures_curve`` source from eligible quotes (params redesign 0.19.0: carry input --
-    the q curves built at ``rate_curve`` are held as ``carry_invariant(rate_curve)``, bitwise the 0.18 q curves
-    under that rate; ``flat_forward_carry`` is the log-linear ``CarryCurve`` of the chain).
+    the q curves built at ``rate_curve`` are held as ``carry_invariant(rate_curve, futures_built=True)``, bitwise
+    the 0.18 q curves under that rate; ``flat_forward_carry`` is the log-linear ``CarryCurve`` of the chain).
 
     ``surface_forward_carry``: the chain in log-forward space continued past
     its last node with ``artifact.implied_q_pillars``' forward carry.  One
@@ -59,7 +59,7 @@ def term_dividend_yield(
         q = quotes[0]
         return FlatDividendYield(
             float(rate_curve.get_rate(q.maturity)) - math.log(q.price / float(spot)) / q.maturity
-        ).carry_invariant(rate_curve)
+        ).carry_invariant(rate_curve, futures_built=True)
     curve = IndexFuturesCurve(underlying=underlying or "index", spot=float(spot), quotes=list(quotes))
     if extrapolation == "flat_forward_carry":
         return CarryCurve.from_index_futures(curve, rate_curve)

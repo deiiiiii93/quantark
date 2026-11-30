@@ -150,7 +150,7 @@ def _dividends():
         "carry_invariant": cont.carry_invariant(FLAT_R),
         # T5 ruling: futures builders return the q curve held as carry_invariant(build rate); at that rate it
         # answers what the 0.18 q curve answered
-        "futures_built": tsdy.carry_invariant(FLAT_R),
+        "futures_built": tsdy.carry_invariant(FLAT_R, futures_built=True),
         "tail_stressed": cont.tail_stressed(1.0, 0.01),
         "shape_stressed": tsdy.shape_stressed(0.0, 1.0, 0.001),
         "trading_clock": TradingClockDividendYield(cont, MAP),
