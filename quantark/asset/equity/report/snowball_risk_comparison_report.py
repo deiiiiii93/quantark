@@ -24,7 +24,13 @@ from docx.shared import Inches, Pt
 
 from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
+from quantark.asset.equity.engine.quad.engine_switch import (
+    QuadEngineChoice,
+    quad_v2_refusal_hint,
+    validate_quad_engine_fields,
+)
 from quantark.asset.equity.param import EngineParams, MCParams, PDEParams, QuadParams
+from quantark.asset.equity.param.quad_v2_params import QuadV2Params
 from quantark.asset.equity.product.option.snowball_config import (
     AccrualConfig,
     BarrierConfig,
@@ -84,9 +90,9 @@ class SnowballRiskComparisonConfig:
     mc_use_parallel: bool = True
     mc_num_batches: int = 8
     engine_preference: Sequence[str] = ("quad",)
-    quad_params: Optional[QuadParams] = field(
-        default_factory=lambda: QuadParams(grid_points=1001)
-    )
+    # 0.18.2 (spec D2): QUAD V2 by default; quad_params (QUAD V1) applies only under quad_engine="v1", where None
+    # means the report's V1 grid, QuadParams(grid_points=1001)
+    quad_params: Optional[QuadParams] = None
     pde_params: Optional[PDEParams] = field(default_factory=PDEParams)
     stress_spot_shocks: Sequence[float] = (
         -0.20,
@@ -127,6 +133,13 @@ class SnowballRiskComparisonConfig:
         default_factory=lambda: {"near_ki": 70.0, "near_ko": 103.0}
     )
     generate_plots: bool = True
+    quad_engine: QuadEngineChoice = "v2"
+    quad_v2_params: Optional[QuadV2Params] = None
+
+    def __post_init__(self) -> None:
+        validate_quad_engine_fields(
+            self.quad_engine, self.quad_params, self.quad_v2_params, owner="SnowballRiskComparisonConfig"
+        )
 
 
 @dataclass(frozen=True)
@@ -868,12 +881,22 @@ def _run_deterministic_cases(
     return cases
 
 
+#: the comparison report's QUAD V1 grid under quad_engine="v1" with no quad_params (its default before 0.18.2)
+_V1_QUAD_PARAMS = QuadParams(grid_points=1001)
+
+
 def _select_stress_engine(
     config: SnowballRiskComparisonConfig,
 ) -> tuple[BaseEngine, str]:
+    quad_params = config.quad_params
+    if quad_params is None and config.quad_engine == "v1":
+        quad_params = _V1_QUAD_PARAMS
+    # the structures are plain snowballs: product=None routes to SnowballQuadEngineV2 under v2
     return _select_snowball_pricing_engine(
         preference=config.engine_preference,
-        quad_params=config.quad_params,
+        quad_params=quad_params,
+        quad_engine=config.quad_engine,
+        quad_v2_params=config.quad_v2_params,
         pde_params=config.pde_params,
         mc_params=MCParams(
             num_paths=max(4000, min(config.num_paths, 12000)),
@@ -892,7 +915,8 @@ def _compute_stress_curve(
     kind: str,
 ) -> pd.DataFrame:
     rows = []
-    base_pv = float(engine.price(base_product, pricing_env))
+    with quad_v2_refusal_hint(engine):
+        base_pv = float(engine.price(base_product, pricing_env))
     for shock in shocks:
         if kind == "spot":
             env = _clone_env(pricing_env, spot=pricing_env.spot * (1.0 + float(shock)))
@@ -904,7 +928,8 @@ def _compute_stress_curve(
             env = _clone_env(pricing_env, div_yield=div)
         else:
             raise ValidationError(f"Unknown stress curve kind: {kind}")
-        pv = float(engine.price(base_product, env))
+        with quad_v2_refusal_hint(engine):
+            pv = float(engine.price(base_product, env))
         rows.append({"shock": float(shock), "pv": pv, "pnl": pv - base_pv})
     return pd.DataFrame(rows)
 
@@ -929,7 +954,9 @@ def _compute_skew_smile_heatmap(
                 smile=float(smile),
             )
             env = _clone_env(pricing_env, vol_surface=skew_surface)
-            z[i, j] = float(engine.price(ppp_eki, env) - engine.price(ppp_dki, env))
+            # a true smile (the params ``with_skew_smile`` composite): QUAD V2 refuses it, naming the V1 switch (D4a)
+            with quad_v2_refusal_hint(engine):
+                z[i, j] = float(engine.price(ppp_eki, env) - engine.price(ppp_dki, env))
     return z
 
 
@@ -952,7 +979,8 @@ def _compute_delta_heatmap(
                 pricing_env.vol_surface, 1.0 + float(v_shock)
             )
             env = _clone_env(pricing_env, spot=spot, vol_surface=vol_surface)
-            z[i, j] = float(engine.price(left_product, env) - engine.price(right_product, env))
+            with quad_v2_refusal_hint(engine):
+                z[i, j] = float(engine.price(left_product, env) - engine.price(right_product, env))
     return z
 
 
@@ -1561,15 +1589,16 @@ def _compute_greek_curves(
         return "dividend_rho" if greek_name == "rhoq" else greek_name
 
     def _values_per_label(env: PricingEnvironment) -> dict[str, Dict[str, float]]:
-        return {
-            label: calculator.calculate(
-                products[label],
-                env,
-                engine,
-                greeks=["delta", "gamma", "vega", "dividend_rho"],
-            )
-            for label in labels
-        }
+        values = {}
+        for label in labels:
+            with quad_v2_refusal_hint(engine):
+                values[label] = calculator.calculate(
+                    products[label],
+                    env,
+                    engine,
+                    greeks=["delta", "gamma", "vega", "dividend_rho"],
+                )
+        return values
 
     def _frames_from_points(
         x_col: str, points: Sequence[tuple[float, Mapping[str, Mapping[str, float]]]]
@@ -1621,17 +1650,18 @@ def _compute_greek_curves(
     for spot in config.greek_key_spots:
         env = _clone_env(pricing_env, spot=float(spot))
         for label in labels:
-            values = calculator.calculate(
-                products[label],
-                env,
-                engine,
-                greeks=[
-                    "delta",
-                    "gamma",
-                    "vega",
-                    "dividend_rho",
-                ],
-            )
+            with quad_v2_refusal_hint(engine):
+                values = calculator.calculate(
+                    products[label],
+                    env,
+                    engine,
+                    greeks=[
+                        "delta",
+                        "gamma",
+                        "vega",
+                        "dividend_rho",
+                    ],
+                )
             key_rows.append(
                 {
                     "Spot": float(spot),
@@ -1651,17 +1681,18 @@ def _compute_greek_curves(
             div_yield=FlatDividendYield(div_yield=float(q_val)),
         )
         for label in labels:
-            values = calculator.calculate(
-                products[label],
-                env,
-                engine,
-                greeks=[
-                    "delta",
-                    "gamma",
-                    "vega",
-                    "dividend_rho",
-                ],
-            )
+            with quad_v2_refusal_hint(engine):
+                values = calculator.calculate(
+                    products[label],
+                    env,
+                    engine,
+                    greeks=[
+                        "delta",
+                        "gamma",
+                        "vega",
+                        "dividend_rho",
+                    ],
+                )
             key_q_rows.append(
                 {
                     "QShift": float(q_shift),
@@ -2179,13 +2210,23 @@ def generate_snowball_risk_comparison_report(
     )
 
 
-def main() -> None:
+def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Generate a bilingual DOCX risk comparison report for snowball structures."
     )
     parser.add_argument("--input", type=str, help="Optional Python input module path.")
     parser.add_argument("--out", type=str, help="Override output directory.")
-    args = parser.parse_args()
+    parser.add_argument(
+        "--quad-engine",
+        choices=("v2", "v1"),
+        default=None,
+        help="QUAD family (overrides the config's quad_engine): v2 or v1 (QUAD V1).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> None:
+    args = _parse_args(argv)
 
     if args.input:
         module = _load_input_module(args.input)
@@ -2202,6 +2243,8 @@ def main() -> None:
         config = SnowballRiskComparisonConfig(
             **{**config.__dict__, "output_dir": Path(args.out)}
         )
+    if args.quad_engine is not None:
+        config = SnowballRiskComparisonConfig(**{**config.__dict__, "quad_engine": args.quad_engine})
 
     result = generate_snowball_risk_comparison_report(config)
     print(f"Generated report: {result.report_path}")

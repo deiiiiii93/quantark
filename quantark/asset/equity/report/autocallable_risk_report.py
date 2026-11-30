@@ -30,8 +30,15 @@ from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.engine.event_stats import EventStatistics
 from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
 from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver
+from quantark.asset.equity.engine.quad.engine_switch import (
+    QuadEngineChoice,
+    check_quad_engine_params,
+    create_quad_v2_engine_for_type,
+    quad_v2_refusal_hint,
+)
 from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import MCParams, PDEParams, QuadParams
+from quantark.asset.equity.param.quad_v2_params import QuadV2Params
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.asset.equity.report.plotting import save_heatmap, save_line_plot
 from quantark.asset.equity.report.surfaces import (
@@ -179,7 +186,19 @@ def _select_snowball_pricing_engine(
     quad_params: Optional[QuadParams],
     pde_params: Optional[PDEParams],
     mc_params: Optional[MCParams],
+    quad_engine: QuadEngineChoice = "v2",
+    quad_v2_params: Optional[QuadV2Params] = None,
+    product: Any = None,
 ) -> Tuple[BaseEngine, str]:
+    """The first engine of ``preference`` ("quad", "pde", "mc") that builds.
+
+    "quad" is QUAD V2 by default (0.18.2, spec D2/D3): ``product``'s own V2 engine (Snowball / Phoenix / KO-reset;
+    a plain Snowball when no product is given) from ``quad_v2_params`` (default ``QuadV2Params()``). Under
+    ``quad_engine="v1"`` it is today's ``SnowballQuadEngine`` for every type, from ``quad_params`` (default
+    ``QuadParams(grid_points=301)``). A control of the family the switch does not build raises naming the switch,
+    checked BEFORE the preference loop so it is never swallowed into another engine.
+    """
+    check_quad_engine_params(quad_engine, quad_params, quad_v2_params, owner="the autocallable risk report")
     if quad_params is None:
         # Report surfaces may require hundreds to thousands of reprices; use a smaller
         # quadrature grid by default to keep runtime reasonable.
@@ -193,6 +212,10 @@ def _select_snowball_pricing_engine(
     for name in preference:
         engine_name = name.lower()
         tried.append(engine_name)
+        if engine_name == "quad" and quad_engine == "v2":
+            # outside the try: a product V2 has no engine for refuses naming the switch, never falls to PDE / MC
+            product_type = type(product) if product is not None else SnowballOption
+            return create_quad_v2_engine_for_type(product_type, quad_v2_params), "quad"
         try:
             if engine_name == "quad":
                 return SnowballQuadEngine(params=quad_params), "quad"
@@ -204,6 +227,32 @@ def _select_snowball_pricing_engine(
             continue
 
     raise ValidationError(f"Unable to select a Snowball engine from preference={list(preference)} (tried={tried})")
+
+
+def _skew_smile_pnl(
+    *,
+    product: SnowballOption,
+    pricing_env: PricingEnvironment,
+    engine: BaseEngine,
+    skew_smile_shock: Optional[SkewSmileShock],
+    base_pv: float,
+) -> Optional[float]:
+    """PnL of the skew / smile shock, or ``None`` without one.
+
+    The shocked market is the params composite ``vol_surface.with_skew_smile(skew, smile)`` (0.19.0), a true smile:
+    QUAD V2 refuses it (a coverage limit), and the refusal fails closed naming ``quad_engine='v1'`` (D4a).
+    """
+    if skew_smile_shock is None or (skew_smile_shock.skew == 0.0 and skew_smile_shock.smile == 0.0):
+        return None
+    if pricing_env.vol_surface is None:
+        raise ValidationError("vol_surface is required for skew/smile shocks.")
+    skewed_surface = pricing_env.vol_surface.with_skew_smile(
+        skew=skew_smile_shock.skew,
+        smile=skew_smile_shock.smile,
+    )
+    skewed_env = _clone_env(pricing_env, vol_surface=skewed_surface)
+    with quad_v2_refusal_hint(engine):
+        return float(engine.price(product, skewed_env)) - base_pv
 
 
 def _bumped_maturity(product, time_bump: float, bumped_date, bumped_env) -> float:
@@ -235,10 +284,12 @@ def _compute_pv_surface_sq(
         for i, s in enumerate(spot_grid):
             env = _clone_env(pricing_env, spot=float(s), div_yield=div_yield)
             if theta_step is None:
-                pv[i, j] = float(engine.price(product, env))
+                with quad_v2_refusal_hint(engine):
+                    pv[i, j] = float(engine.price(product, env))
             else:
                 step = shift_for_theta(product, env, *theta_step)
-                pv[i, j] = bumped_value(engine, step)
+                with quad_v2_refusal_hint(engine):
+                    pv[i, j] = bumped_value(engine, step)
     return pv
 
 
@@ -268,9 +319,10 @@ def _compute_point_surfaces_sq(
         div_yield = _shift_dividend_yield(base_div_yield, shift)
         for i, s in enumerate(spot_grid):
             env = _clone_env(pricing_env, spot=float(s), div_yield=div_yield)
-            greeks = greeks_calculator.calculate(
-                product, env, engine, greeks=greek_list
-            )
+            with quad_v2_refusal_hint(engine):
+                greeks = greeks_calculator.calculate(
+                    product, env, engine, greeks=greek_list
+                )
             pv[i, j] = float(greeks["price"])
             delta[i, j] = float(greeks["delta"])
             rhoq[i, j] = float(greeks["dividend_rho"])
@@ -307,7 +359,8 @@ def _compute_pv_surface_sv(
                 vol_surface=vol_surface,
                 div_yield=div_yield,
             )
-            pv[i, j] = float(engine.price(product, env))
+            with quad_v2_refusal_hint(engine):
+                pv[i, j] = float(engine.price(product, env))
     return pv
 
 
@@ -350,9 +403,10 @@ def _compute_point_surfaces_sv(
                 vol_surface=vol_surface,
                 div_yield=div_yield,
             )
-            greeks = greeks_calculator.calculate(
-                product, env, engine, greeks=greek_list
-            )
+            with quad_v2_refusal_hint(engine):
+                greeks = greeks_calculator.calculate(
+                    product, env, engine, greeks=greek_list
+                )
             pv[i, j] = float(greeks["price"])
             rhoq[i, j] = float(greeks["dividend_rho"])
             vanna[i, j] = float(greeks["vanna"])
@@ -387,9 +441,10 @@ def _compute_delta_surface_sq(
                 if step.terminated:
                     continue
                 point_product, env = step.product, step.env
-            greeks = greeks_calculator.calculate(
-                point_product, env, engine, greeks=greek_list
-            )
+            with quad_v2_refusal_hint(engine):
+                greeks = greeks_calculator.calculate(
+                    point_product, env, engine, greeks=greek_list
+                )
             delta[i, j] = float(greeks["delta"])
     return delta
 
@@ -716,7 +771,8 @@ def _compute_scenario_ladder(
     base_spot = pricing_env.spot
     if pricing_env.vol_surface is None:
         raise ValidationError("vol_surface is required for scenario ladder.")
-    base_pv = float(engine.price(product, pricing_env))
+    with quad_v2_refusal_hint(engine):
+        base_pv = float(engine.price(product, pricing_env))
 
     rows = [_format_shock_label(s) for s in spot_shocks]
     cols = [_format_shock_label(v) for v in vol_shocks]
@@ -731,7 +787,8 @@ def _compute_scenario_ladder(
             spot = base_spot * (1.0 + s_shock)
             vol_surface = pricing_env.vol_surface.adjusted(scale=1.0 + float(v_shock))
             env = _clone_env(pricing_env, spot=spot, vol_surface=vol_surface)
-            pv = float(engine.price(product, env))
+            with quad_v2_refusal_hint(engine):
+                pv = float(engine.price(product, env))
             pnl = pv - base_pv
             ladder.loc[_format_shock_label(s_shock), _format_shock_label(v_shock)] = pnl
             if first or pnl < worst_pnl:
@@ -768,7 +825,8 @@ def _compute_stress_scenarios(
     stress_engine = EquityStressEngine(
         config=EquityStressConfig(calculate_greeks=False, export_formats=[])
     )
-    results = stress_engine.run_static_scenarios(portfolio, scenarios)
+    with quad_v2_refusal_hint(engine):
+        results = stress_engine.run_static_scenarios(portfolio, scenarios)
 
     rows = []
     for scenario_result in results.scenario_results:
@@ -822,7 +880,8 @@ def _compute_barrier_zoom_surfaces(
                 vol_surface=vol_surface,
                 div_yield=base_div_yield,
             )
-            pv[i, j] = float(engine.price(product, env))
+            with quad_v2_refusal_hint(engine):
+                pv[i, j] = float(engine.price(product, env))
 
     delta = derivative_1d(pv, spot_grid, axis=0)
     gamma = derivative_1d(delta, spot_grid, axis=0)
@@ -848,27 +907,24 @@ def _compute_bucketed_greeks(
     vol_bump: float = 0.01,
     div_bump: float = 1e-4,
 ) -> pd.DataFrame:
-    result = GreeksCalculator().calculate_bucketed_greeks(
-        product,
-        pricing_env,
-        engine,
-        BucketedGreeksRequest(
-            coordinates=(
-                BucketedGreekCoordinate.VOL_TENOR_VEGA,
-                BucketedGreekCoordinate.CARRY_RHOQ,
-            ),
-            vol_bump=vol_bump,
-            carry_bump=div_bump,
-            difference_mode_overrides={
-                BucketedGreekCoordinate.VOL_TENOR_VEGA: (
-                    BucketedGreekDifferenceMode.ONE_SIDED_UP
-                ),
-                BucketedGreekCoordinate.CARRY_RHOQ: (
-                    BucketedGreekDifferenceMode.ONE_SIDED_UP
-                ),
-            },
+    request = BucketedGreeksRequest(
+        coordinates=(
+            BucketedGreekCoordinate.VOL_TENOR_VEGA,
+            BucketedGreekCoordinate.CARRY_RHOQ,
         ),
+        vol_bump=vol_bump,
+        carry_bump=div_bump,
+        difference_mode_overrides={
+            BucketedGreekCoordinate.VOL_TENOR_VEGA: (
+                BucketedGreekDifferenceMode.ONE_SIDED_UP
+            ),
+            BucketedGreekCoordinate.CARRY_RHOQ: (
+                BucketedGreekDifferenceMode.ONE_SIDED_UP
+            ),
+        },
     )
+    with quad_v2_refusal_hint(engine):
+        result = GreeksCalculator().calculate_bucketed_greeks(product, pricing_env, engine, request)
     # one row per pillar (0.19.0 PILLAR default, spec C7): the two coordinates name their pillars alike
     # (``node_<tenor>y``) whether a market's own nodes or a flat market's bucket ends; a pillar only one coordinate
     # has leaves the other column NaN; the row is labelled with its bucket where one coordinate converted a bucket
@@ -1027,7 +1083,8 @@ def _compute_simple_stress_table(
             vol_surface=vol_surface,
             div_yield=div_yield,
         )
-        pv = float(engine.price(product, env))
+        with quad_v2_refusal_hint(engine):
+            pv = float(engine.price(product, env))
         rows.append(
             {
                 "scenario": scenario.name,
@@ -1164,8 +1221,10 @@ def build_snowball_risk_snapshot(
         bumped_maturity = _bumped_maturity(product, time_bump, bumped_date, bumped_env)
         if bumped_maturity > 0.0:
             theta_step = (time_bump, bumped_date)
-            pv_bumped = bumped_value(engine, shift_for_theta(product, pricing_env, *theta_step))
-            theta_base = (pv_bumped - float(engine.price(product, pricing_env))) / time_bump
+            step = shift_for_theta(product, pricing_env, *theta_step)
+            with quad_v2_refusal_hint(engine):
+                pv_bumped = bumped_value(engine, step)
+                theta_base = (pv_bumped - float(engine.price(product, pricing_env))) / time_bump
             bumped_div_yield = (
                 FlatDividendYield(div_yield=0.0)
                 if bumped_env.div_yield is None
@@ -1200,7 +1259,8 @@ def build_snowball_risk_snapshot(
             charm_sq = (delta_bumped - surfaces.delta_sq) / time_bump
             color_sq = (gamma_bumped - gamma_sq) / time_bump
 
-    base_pv = float(engine.price(product, pricing_env))
+    with quad_v2_refusal_hint(engine):
+        base_pv = float(engine.price(product, pricing_env))
     spot_idx = _nearest_index(spot_grid, base_spot)
     q_idx = _nearest_index(q_grid, base_q)
     vol_idx = _nearest_index(vol_grid, base_vol)
@@ -1430,7 +1490,8 @@ def build_snowball_risk_snapshot(
             ]
         )
 
-    produced = engine.calculate_event_stats(product, pricing_env)
+    with quad_v2_refusal_hint(engine):
+        produced = engine.calculate_event_stats(product, pricing_env)
     conditional_cashflows: list[dict[str, Any]] = []
     if produced is not None:
         engine_stats = checked_event_statistics(produced)
@@ -1485,6 +1546,8 @@ def generate_snowball_risk_report(
     grid_spec: Optional[GridSpec] = None,
     engine_preference: Sequence[str] = ("quad", "pde", "mc"),
     quad_params: Optional[QuadParams] = None,
+    quad_engine: QuadEngineChoice = "v2",
+    quad_v2_params: Optional[QuadV2Params] = None,
     pde_params: Optional[PDEParams] = None,
     mc_params: Optional[MCParams] = None,
     analyzer_mc_params: Optional[MCParams] = None,
@@ -1578,22 +1641,16 @@ def generate_snowball_risk_report(
     engine, engine_used = _select_snowball_pricing_engine(
         preference=engine_preference,
         quad_params=quad_params,
+        quad_engine=quad_engine,
+        quad_v2_params=quad_v2_params,
         pde_params=pde_params,
         mc_params=mc_params,
+        product=product,
     )
-    base_pv = float(engine.price(product, pricing_env))
-    skew_smile_pnl = None
-    if skew_smile_shock is not None and (
-        skew_smile_shock.skew != 0.0 or skew_smile_shock.smile != 0.0
-    ):
-        if pricing_env.vol_surface is None:
-            raise ValidationError("vol_surface is required for skew/smile shocks.")
-        skewed_surface = pricing_env.vol_surface.with_skew_smile(
-            skew=skew_smile_shock.skew,
-            smile=skew_smile_shock.smile,
-        )
-        skewed_env = _clone_env(pricing_env, vol_surface=skewed_surface)
-        skew_smile_pnl = float(engine.price(product, skewed_env)) - base_pv
+    with quad_v2_refusal_hint(engine):
+        base_pv = float(engine.price(product, pricing_env))
+    skew_smile_pnl = _skew_smile_pnl(product=product, pricing_env=pricing_env, engine=engine,
+                                     skew_smile_shock=skew_smile_shock, base_pv=base_pv)
 
     spot_grid = build_spot_grid(base_spot, grid_spec)
     q_grid = build_q_grid(base_q, grid_spec)
@@ -1691,7 +1748,9 @@ def generate_snowball_risk_report(
         bumped_maturity = _bumped_maturity(product, time_bump, bumped_date, bumped_env)
         if bumped_maturity > 0.0:
             theta_step = (time_bump, bumped_date)
-            pv_bumped = bumped_value(engine, shift_for_theta(product, pricing_env, *theta_step))
+            step = shift_for_theta(product, pricing_env, *theta_step)
+            with quad_v2_refusal_hint(engine):
+                pv_bumped = bumped_value(engine, step)
             theta_base = (pv_bumped - base_pv) / time_bump
             if bumped_env.div_yield is None:
                 bumped_div_yield: Carry = FlatDividendYield(div_yield=0.0)
@@ -1735,12 +1794,13 @@ def generate_snowball_risk_report(
         base_gamma = float(gamma_sq[spot_idx, q_idx])
         base_vega = float(vega_sv[spot_idx, vol_idx])
     else:
-        base_greeks = greeks_calculator.calculate(
-            product,
-            pricing_env,
-            engine,
-            greeks=[EquityGreek.DELTA, EquityGreek.GAMMA, EquityGreek.VEGA],
-        )
+        with quad_v2_refusal_hint(engine):
+            base_greeks = greeks_calculator.calculate(
+                product,
+                pricing_env,
+                engine,
+                greeks=[EquityGreek.DELTA, EquityGreek.GAMMA, EquityGreek.VEGA],
+            )
         base_delta = float(base_greeks["delta"])
         base_gamma = float(base_greeks["gamma"])
         base_vega = float(base_greeks["vega"])
@@ -1842,7 +1902,8 @@ def generate_snowball_risk_report(
 
     # Risk-neutral event stats / cashflow attribution: the engine's statistics (read as
     # EventStatistics), else the MC path analyzer's (the same type).
-    produced = engine.calculate_event_stats(product, pricing_env)
+    with quad_v2_refusal_hint(engine):
+        produced = engine.calculate_event_stats(product, pricing_env)
     analyzer: Optional[AutocallablePathAnalyzer] = None
     if produced is not None:
         event_stats = checked_event_statistics(produced)
@@ -1893,7 +1954,8 @@ def generate_snowball_risk_report(
             shocked_env = _clone_env(
                 pricing_env, spot=base_spot * spot_mult, div_yield=div_yield
             )
-            return float(engine.price(product, shocked_env))
+            with quad_v2_refusal_hint(engine):
+                return float(engine.price(product, shocked_env))
 
         dist = analyzer.historical_shock_pnl(
             base_price=base_pv,
@@ -2148,6 +2210,12 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--input", type=str, required=True, help="Path to a python file providing build_product/build_env.")
     p.add_argument("--out", type=str, default=".gemini/tmp/snowball_risk_report", help="Output directory for report artifacts.")
     p.add_argument("--engine", type=str, default="quad,pde,mc", help="Engine preference order, comma-separated.")
+    p.add_argument(
+        "--quad-engine",
+        choices=("v2", "v1"),
+        default="v2",
+        help="QUAD family for the 'quad' engine: v2 (default) or v1 (QUAD V1, QuadParams(grid_points=301)).",
+    )
     p.add_argument("--paths", type=int, default=20000, help="MC paths for event stats.")
     p.add_argument("--steps", type=int, default=252, help="MC time steps for event stats.")
     p.add_argument("--fast", action="store_true", help="Use smaller grids for quicker runs.")
@@ -2203,6 +2271,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         output_dir=out_dir,
         grid_spec=grid,
         engine_preference=[e.strip() for e in str(args.engine).split(",") if e.strip()],
+        quad_engine=args.quad_engine,
         analyzer_mc_params=analyzer_params,
         historical_spot=hist_spot,
         historical_q=hist_q,
