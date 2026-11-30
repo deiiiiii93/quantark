@@ -18,7 +18,10 @@ neither is INADMISSIBLE -- the caller refuses instead of guessing, because a
 wrapper or an interpolation this module has not seen can bend the coefficient
 anywhere between two matching samples.
 
-Admitted families and their laws between breaks:
+The declarations are asked of params (``quantark.param.capabilities``: ``total_variance_law``,
+``log_discount_law``, ``dividend_law``; spec 0.19.0 C6); this module names no market class. It admits a
+total-variance law only when affine between its breaks, and a carry law of degree at most two (the samples
+below prove nothing beyond). What params declares today (A3), with its laws between breaks:
 
 * ``FlatVolSurface``: w(u) = sigma^2 u, one piece, no break.
 * ``TermStructureVolSurface``: total variance is linearly interpolated between
@@ -44,6 +47,9 @@ Admitted families and their laws between breaks:
   C'(t) = C(t + s) - C(s). Each is the inner law restricted to the later window,
   so it keeps the inner degree and the inner breaks moved back by the roll. A
   local theta reprices exactly these (review 2026-09-16 R6).
+* Merged 0.19.0 classes declare what the class they replace declared (``ZeroCurve`` with
+  ``FLAT_ZERO_RATE``: log-linear degree 1, linear-zero degree 2; the ForwardCarryCurve dividend view / legacy
+  ``CarryCurve``: its node breaks with its rate's, degree 1, over a flat or log-linear rate).
 
 Deliberately NOT admitted: ``CubicSplineRateCurve`` (equal pillar values do not
 make a spline flat between them), ``GridVolSurface`` and every smile surface
@@ -82,69 +88,40 @@ def _inside(taus, t_end: float) -> Tuple[float, ...]:
     return tuple(sorted({float(t) for t in taus if 0.0 < float(t) < float(t_end)}))
 
 
-def _translated(pillars: Tuple[float, ...], shift: float) -> Tuple[float, ...]:
-    """The pillars of an inner law seen ``shift`` later: moved back, the ones already behind dropped."""
-    return tuple(float(t) - float(shift) for t in pillars if float(t) - float(shift) > 0.0)
-
-
 def _vol_pillars_in_trading_time(surface) -> Optional[Tuple[float, ...]]:
-    """Maturities (on the surface's own axis) where its total-variance law changes, or None."""
-    from quantark.intraday.roll import ShiftedTradingVolSurface
-    from quantark.param.vol.vol_surface import (FlatVolSurface, ParallelShiftVolSurface, TermStructureVolSurface)
+    """Maturities (on the surface's own axis) where its total-variance law changes, or None.
 
-    kind = type(surface)
-    if kind is FlatVolSurface:
-        return ()
-    if kind is TermStructureVolSurface:
-        return tuple(float(t) for t in surface.times)
-    if kind is ParallelShiftVolSurface:
-        base = _vol_pillars_in_trading_time(surface.base)
-        # (sigma(u) + shift)^2 * u is affine in u only where sigma is already constant.
-        return () if base == () else None
-    if kind is ShiftedTradingVolSurface:
-        base = _vol_pillars_in_trading_time(surface.inner)
-        return None if base is None else _translated(base, surface.delta_u)
-    return None
+    Asked of params (``total_variance_law``). Only an affine law between pillars (degree <= 1) is admitted: the
+    variance rate is compared piece by piece, which proves nothing for a curved total variance.
+    """
+    from quantark.param.capabilities import total_variance_law
+
+    law = total_variance_law(surface)
+    if law is None or law.degree > 1:
+        return None
+    return tuple(float(t) for t in law.knots)
+
+
+def _carry_law(law) -> Optional[Tuple[Tuple[float, ...], int]]:
+    # a cumulative carry is sampled at d + 1 <= 3 points per piece (ends + midpoint): degree 2 at most
+    if law is None or law.degree > 2:
+        return None
+    return tuple(float(t) for t in law.knots), int(law.degree)
 
 
 def _rate_law(curve) -> Optional[Tuple[Tuple[float, ...], int]]:
-    """(breaks, degree of -ln DF between them) of a rate curve, or None when it declares no law."""
-    from quantark.intraday.roll import ShiftedRateCurve
-    from quantark.param.rrf.rate_curve import (FlatRateCurve, LinearRateCurve, LogLinearRateCurve,
-                                               ParallelShiftRateCurve)
+    """(breaks, degree of -ln DF between them) of a rate curve, or None when it declares no law (params)."""
+    from quantark.param.capabilities import log_discount_law
 
-    kind = type(curve)
-    if kind is FlatRateCurve:
-        return (), 1
-    if kind is LogLinearRateCurve:
-        return tuple(float(t) for t, _ in curve.pillars), 1
-    if kind is LinearRateCurve:
-        return tuple(float(t) for t, _ in curve.pillars), 2
-    if kind is ParallelShiftRateCurve:
-        return _rate_law(curve.base_curve)         # + shift * t: a linear term keeps breaks and degree
-    if kind is ShiftedRateCurve:
-        base = _rate_law(curve.inner)
-        return None if base is None else (_translated(base[0], curve.shift), base[1])
-    return None
+    return _carry_law(log_discount_law(curve))
 
 
-def _div_law(div) -> Optional[Tuple[Tuple[float, ...], int]]:
-    """(breaks, degree of q(t) t between them) of a dividend yield, or None when it declares no law."""
-    from quantark.intraday.roll import ShiftedDividendYield
-    from quantark.param.div.dividend_yield import (ContinuousDividendYield, NoDividend,
-                                                   ParallelShiftDividendYield, TermStructureDividendYield)
+def _div_law(div, rate_curve=None) -> Optional[Tuple[Tuple[float, ...], int]]:
+    """(breaks, degree of q(t) t between them) of a dividend yield under ``rate_curve``, or None when it declares
+    no law (params; ``None`` is no dividend)."""
+    from quantark.param.capabilities import dividend_law
 
-    kind = type(div)
-    if div is None or kind in (NoDividend, ContinuousDividendYield):
-        return (), 1
-    if kind is TermStructureDividendYield:
-        return tuple(float(t) for t in div.times), 2
-    if kind is ParallelShiftDividendYield:
-        return _div_law(div.base)
-    if kind is ShiftedDividendYield:
-        base = _div_law(div.inner)
-        return None if base is None else (_translated(base[0], div.shift), base[1])
-    return None
+    return _carry_law(dividend_law(div, rate_curve))
 
 
 def _calendar_of_trading(time_map, u: float) -> Optional[float]:
@@ -173,7 +150,7 @@ def coefficient_breaks(ctx, t_end: float) -> CoefficientBreaks:
     onto the calendar axis. The carry breaks are the rate and dividend pillars,
     which are already quoted on the calendar axis in intraday mode.
     """
-    from quantark.param.vol import TradingClockVolSurface
+    from quantark.priceenv.clock_validation import is_clock_wrapped
 
     env, time_map = ctx.pricing_env, ctx.time_map
     clock = _inside([s.tau_end for s in time_map.segments] + [s.tau_start for s in time_map.segments], t_end)
@@ -184,7 +161,10 @@ def coefficient_breaks(ctx, t_end: float) -> CoefficientBreaks:
         return CoefficientBreaks(clock, clock, (), False, reason)
 
     surface = env.vol_surface
-    inner = surface.inner if isinstance(surface, TradingClockVolSurface) else surface
+    # the trading-quoted inner of the clock wrapper; a calendar-quoted wrapper (it requires the BUSINESS_DAYS axis)
+    # is not unwrapped: its inner pillars are calendar times
+    inner = (surface.inner if is_clock_wrapped(surface) and not getattr(surface, "requires_business_days", False)
+             else surface)
     pillars_u = _vol_pillars_in_trading_time(inner)
     if pillars_u is None:
         return inadmissible(f"{type(inner).__name__} does not declare where its total-variance law changes, "
@@ -193,7 +173,7 @@ def coefficient_breaks(ctx, t_end: float) -> CoefficientBreaks:
     if rate_law is None:
         return inadmissible(f"{type(env.rate_curve).__name__} does not declare where its forward rate changes, "
                            "so a flat forward cannot be established between samples")
-    div_law = _div_law(env.div_yield)
+    div_law = _div_law(env.div_yield, env.rate_curve)
     if div_law is None:
         return inadmissible(f"{type(env.div_yield).__name__} does not declare where its yield changes, "
                            "so a flat carry cannot be established between samples")

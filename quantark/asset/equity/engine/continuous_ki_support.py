@@ -6,42 +6,36 @@ model controls. Exact describes the coefficient model, not numerical accuracy.
 """
 import numpy as np
 
-from quantark.param import FlatRateCurve, FlatVolSurface, ContinuousDividendYield
-from quantark.param.rrf.rate_curve import LogLinearRateCurve, ParallelShiftRateCurve
-from quantark.param.vol.vol_surface import TermStructureVolSurface, ParallelShiftVolSurface
-from quantark.param.div.dividend_yield import NoDividend, ParallelShiftDividendYield
-from quantark.param.div.forward_carry_curve import _CarryImpliedDividendYield
+from quantark.param.capabilities import (
+    dividend_knots,
+    dividend_law,
+    log_discount_law,
+    rate_knots,
+    total_variance_law,
+    vol_knots,
+)
 from quantark.util.exceptions import NumericalError, ValidationError
 
 
+def _degree_at_most_one(law) -> bool:
+    return law is not None and law.degree <= 1
+
+
 def continuous_coefficient_model(env):
+    """``(exact, knots)`` of the env's coefficient model, asked of params (spec C6 / A3).
+
+    Exact iff the rate, dividend and volatility each DECLARE a cumulative law (``-ln DF``, ``q(T) T``,
+    ``sigma(T)^2 T``) of degree at most one between knots, i.e. a piecewise-constant coefficient. The knots are
+    the union of what each declares (raw times; the caller keeps those inside its window). A dividend view that
+    reads a rate is asked under the env's rate (the removed ForwardCarryCurve view answers with its own bound rate).
+    """
     rate, div, vol = env.rate_curve, env.div_yield, env.vol_surface
-    while type(rate) is ParallelShiftRateCurve:
-        rate = rate.base_curve
-    while type(div) is ParallelShiftDividendYield:
-        div = div.base
-    base_vol = vol
-    while type(base_vol) is ParallelShiftVolSurface:
-        base_vol = base_vol.base
-    exact_vol = type(vol) in {FlatVolSurface, TermStructureVolSurface} or type(base_vol) is FlatVolSurface
-    exact_rate = type(rate) in {FlatRateCurve, LogLinearRateCurve}
-    carry = div._carry if type(div) is _CarryImpliedDividendYield else None
-    carry_rate = div._rate if carry is not None else None
-    while type(carry_rate) is ParallelShiftRateCurve:
-        carry_rate = carry_rate.base_curve
-    exact_div = div is None or type(div) in {ContinuousDividendYield, NoDividend} or (
-        carry is not None and type(carry_rate) in {FlatRateCurve, LogLinearRateCurve}
-    )
-    curves = [rate, div, base_vol]
-    if carry is not None:
-        curves.extend([carry, carry_rate])
-    knots = set()
-    for curve in curves:
-        knots.update(float(t) for t in getattr(curve, 'times', ()))
-        knots.update(float(p[0]) for p in getattr(curve, 'pillars', ()))
-        if carry is not None and curve is carry:
-            knots.update(float(p[0]) for p in carry.nodes)
-    return exact_rate and exact_div and exact_vol, knots
+    exact = (_degree_at_most_one(log_discount_law(rate)) and _degree_at_most_one(dividend_law(div, rate))
+             and _degree_at_most_one(total_variance_law(vol)))
+    knots = {float(t) for t in rate_knots(rate)}
+    knots.update(float(t) for t in dividend_knots(div, rate))
+    knots.update(float(t) for t in vol_knots(vol))
+    return exact, knots
 
 
 def continuous_time_grid(env, times, params):

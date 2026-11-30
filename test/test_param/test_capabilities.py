@@ -1,10 +1,10 @@
 """``quantark.param.capabilities`` functions reproduce today's consumers on the old classes (T3, spec A3 / A14).
 
-The engines move to these functions in T4. For every market configuration that
-``continuous_ki_support.continuous_coefficient_model``, intraday's coefficient laws
-(``_rate_law`` / ``_div_law`` / ``_vol_pillars_in_trading_time``) and QUAD V2's ``_validate_market``
-see today, the expected answer is computed by CALLING that consumer code on the same input, so the
-test proves equivalence rather than restating a table.
+For every market configuration that ``continuous_ki_support.continuous_coefficient_model``, intraday's
+coefficient laws (``_rate_law`` / ``_div_law`` / ``_vol_pillars_in_trading_time``) and QUAD V2's
+``_validate_market`` saw before T4, the expected answer is computed by CALLING that consumer code on the same
+input, so the test proves equivalence rather than restating a table. Since T4 those consumers ask these very
+functions, so the consumer code called here is its frozen pre-T4 copy (``test_param/_legacy_consumers.py``).
 
 Where two consumers disagree today, one function cannot match both. Those configurations are listed in
 ``DIVERGENT`` with the side the function follows; the test pins the divergence itself, so it cannot grow
@@ -17,12 +17,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from quantark.asset.equity.engine.continuous_ki_support import continuous_coefficient_model
-from quantark.asset.equity.engine.quad.v2.engine import AutocallableQuadEngineV2
 from quantark.asset.equity.report.term_structure import BucketedDividendYield
 from quantark.asset.equity.report.term_structure import ShiftedDividendYield as ReportShiftedDividendYield
 from quantark.backtest.replay.carry_stress import ShapeStressedDividendYield, TailStressedDividendYield
-from quantark.intraday.coefficients import _div_law, _rate_law, _vol_pillars_in_trading_time
 from quantark.intraday.roll import ShiftedDividendYield, ShiftedRateCurve, ShiftedTradingVolSurface
 from quantark.param import capabilities as cap
 from quantark.param.capabilities import CumulativeLaw
@@ -58,6 +55,11 @@ from quantark.param.vol.vol_surface import (
 )
 from quantark.util.calendar import CalendarType, create_calendar
 from quantark.util.calendar.trading_clock import BusinessTimeMap, TradingClock
+from test_param._legacy_consumers import continuous_coefficient_model
+from test_param._legacy_consumers import div_law as _div_law
+from test_param._legacy_consumers import rate_law as _rate_law
+from test_param._legacy_consumers import v2_deterministic
+from test_param._legacy_consumers import vol_pillars_in_trading_time as _vol_pillars_in_trading_time
 
 P = [(0.25, 0.020), (1.0, 0.022), (2.0, 0.025), (5.0, 0.027), (10.0, 0.028)]
 NODES = [(0.25, -0.0030), (0.5, -0.0050), (1.0, -0.0080), (2.0, -0.0120), (5.0, -0.0150)]
@@ -245,16 +247,8 @@ def test_legacy_carry_view_law_uses_its_own_bound_rate():
 
 
 def _v2_deterministic(surface) -> bool:
-    """QUAD V2's predicate today: whether ``_validate_market`` refuses the surface as non-deterministic."""
-    product = SimpleNamespace(strike=100.0)
-    env = SimpleNamespace(vol_surface=surface, get_vol=lambda strike, t: 0.2)
-    contract = SimpleNamespace(events=[SimpleNamespace(time=1.0)])
-    try:
-        AutocallableQuadEngineV2._validate_market(product, env, contract)
-    except NotImplementedError as err:
-        assert "declared deterministic" in str(err)
-        return False
-    return True
+    """QUAD V2's pre-T4 predicate: whether ``_validate_market`` refused the surface as non-deterministic."""
+    return v2_deterministic(surface)
 
 
 @pytest.mark.parametrize("name", list(_vols()))

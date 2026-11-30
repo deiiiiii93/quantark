@@ -347,20 +347,26 @@ _SWEEP_CACHE: Dict[tuple, Tuple[PLJ, PLJ]] = {}
 
 
 def _time_homogeneous(env) -> bool:
-    """Whether the market means the same absolute schedule from any valuation instant."""
-    from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, NoDividend
-    return (type(env.rate_curve) is FlatRateCurve and type(env.vol_surface) is FlatVolSurface
-            and (env.div_yield is None or type(env.div_yield) in (NoDividend, ContinuousDividendYield)))
+    """Whether the market means the same absolute schedule from any valuation instant.
+
+    Conservative (it keys a cache): every coefficient must be stated directly as one constant level -- a wrapper,
+    composite or adjusted flat keys on the valuation instant even where its law is flat (params decides,
+    ``is_plain_constant``)."""
+    from quantark.param.capabilities import is_plain_constant
+    return (is_plain_constant(env.rate_curve) and is_plain_constant(env.vol_surface)
+            and (env.div_yield is None or is_plain_constant(env.div_yield)))
 
 
 def _unclocked(env):
     """The market inside the intraday clock: the clock's own identity (profile, calendar) is keyed separately, and its
     repr carries the valuation anchor, which would key an anchor-free sweep on every horizon."""
     from types import SimpleNamespace
-    from quantark.param.vol import TradingClockVolSurface
+    from quantark.priceenv.clock_validation import is_clock_wrapped
     surface = env.vol_surface
+    # the intraday clock's trading-quoted wrapper; a calendar-quoted one (BUSINESS_DAYS axis) is not the clock
+    clocked = is_clock_wrapped(surface) and not getattr(surface, "requires_business_days", False)
     return SimpleNamespace(rate_curve=env.rate_curve, div_yield=env.div_yield,
-                           vol_surface=surface.inner if type(surface) is TradingClockVolSurface else surface)
+                           vol_surface=surface.inner if clocked else surface)
 
 
 def _domain(ctx, prod, instants, width_std: float) -> Tuple[float, float, list]:

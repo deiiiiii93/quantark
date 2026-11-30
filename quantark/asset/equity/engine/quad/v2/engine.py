@@ -248,26 +248,10 @@ class AutocallableQuadEngineV2(BaseEngine):
 
     @staticmethod
     def _validate_market(product, env, contract):
-        from quantark.param.vol.vol_surface import (
-            FlatVolSurface,
-            TermStructureVolSurface,
-            ParallelShiftVolSurface,
-        )
-        from quantark.param.vol.trading_clock_surface import (
-            CalendarQuotedVolSurface,
-            TradingClockVolSurface,
-        )
+        # the surface declares it (spec C6): strike-independent and deterministic in time
+        from quantark.param.capabilities import deterministic_variance
 
-        def deterministic(surface):
-            if type(surface) in {FlatVolSurface, TermStructureVolSurface}:
-                return True
-            if type(surface) is ParallelShiftVolSurface:
-                return deterministic(surface.base)
-            if type(surface) in {TradingClockVolSurface, CalendarQuotedVolSurface}:
-                return deterministic(surface.inner)
-            return getattr(surface, "quad_v2_deterministic_variance", False) is True
-
-        if any(e.time > 0 for e in contract.events) and not deterministic(
+        if any(e.time > 0 for e in contract.events) and not deterministic_variance(
             env.vol_surface
         ):
             raise NotImplementedError(

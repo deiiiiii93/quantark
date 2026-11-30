@@ -60,9 +60,8 @@ def _refuse_calendar_quoted_vol_off_business(env) -> None:
     """A ``CalendarQuotedVolSurface`` is read on the BUSINESS_DAYS trading axis; on any other convention the engine
     times are calendar fractions, so it is refused (run 8 D5, R8). A ``vol_surface`` assigned after construction is
     not checked here until the next re-anchor (documented)."""
-    from quantark.param.vol.trading_clock_surface import CalendarQuotedVolSurface
-
-    if (isinstance(env.vol_surface, CalendarQuotedVolSurface)
+    # the surface declares it (``CalendarQuotedVolSurface.requires_business_days``)
+    if (getattr(env.vol_surface, "requires_business_days", False) is True
             and env.day_count_convention != DayCountConvention.BUSINESS_DAYS):
         raise ValidationError(
             f"vol_surface is a CalendarQuotedVolSurface (a calendar quote on the BUSINESS_DAYS trading axis) but the "

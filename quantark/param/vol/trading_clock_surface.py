@@ -146,6 +146,11 @@ class CalendarQuotedVolSurface(BlackImpliedVolSurface):
     #: Same explicit opt-in as TradingClockVolSurface: engines read w = inner(K, c)^2 * c directly.
     exposes_exact_total_variance = True
 
+    #: Read on the BUSINESS_DAYS trading axis only: an environment on any other day count refuses it
+    #: (``priceenv.clock_validation``), and a consumer unwrapping a trading clock leaves it alone (its inner is
+    #: calendar-quoted).
+    requires_business_days = True
+
     def __post_init__(self) -> None:
         if not isinstance(self.inner, BlackImpliedVolSurface):
             raise ValidationError("inner must be a BlackImpliedVolSurface")
