@@ -117,9 +117,16 @@ class BarrierConfig:
         )
         dropped_all = had_any and not has_any
 
+        ko_before = self._side_count(self.ko_observation_schedule, self.ko_observation_dates)
+        ko_after = self._side_count(ko_schedule, ko_dates)
+        ki_before = self._side_count(self.ki_observation_schedule, self.ki_observation_dates)
+        ki_after = self._side_count(ki_schedule, ki_dates)
         return (
             replace(
                 self,
+                ko_barrier=self._trim_to_side(self.ko_barrier, ko_before, ko_after),
+                ko_rate=self._trim_to_side(self.ko_rate, ko_before, ko_after),
+                ki_barrier=self._trim_to_side(self.ki_barrier, ki_before, ki_after),
                 ko_observation_schedule=ko_schedule,
                 ki_observation_schedule=ki_schedule,
                 ko_observation_dates=ko_dates,
@@ -127,6 +134,26 @@ class BarrierConfig:
             ),
             dropped_all,
         )
+
+    @staticmethod
+    def _side_count(schedule, dates) -> int:
+        """How many observations one side carries (its schedule's records, else its legacy dates), as the product's
+        list-length validation counts them."""
+        if schedule is not None:
+            return len(schedule.records)
+        return len(dates or ())
+
+    @staticmethod
+    def _trim_to_side(values, before: int, after: int):
+        """A per-observation list cut to its side's surviving observations: ageing drops observations from the front,
+        so the survivors are the last ``after`` entries. A side whose observations are all spent keeps its last value
+        as a scalar (no observation reads it, and an empty list is refused). Scalars, ``None`` and a list that did not
+        match its side before the shift (left to validation) are returned unchanged."""
+        if not isinstance(values, list) or len(values) != before or after == before:
+            return values
+        if after == 0:
+            return values[-1]
+        return list(values[-after:])
 
     @property
     def ko_observation_count(self) -> int:
