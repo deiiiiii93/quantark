@@ -1,7 +1,9 @@
 """Cash-Greeks report in model-validation conventions (spec WP2.1).
 
-All FD bumps reuse the SAME engine instance (fixed seed -> common random
-numbers). Conventions are pinned by spec: rho/rhoq are derivative-based
+All FD legs (base, bumps, date-rolled theta) reuse ONE engine: the engine's
+bump context (``resolve_bump_engine``, as the Greeks facade uses; e.g. a PDE
+engine's frozen base layout), else the engine itself (fixed seed -> common
+random numbers; 0.18.2). Conventions are pinned by spec: rho/rhoq are derivative-based
 (central ±1bp, scaled ×100 to +1% absolute); theta_1d rolls the valuation
 date one SSE trading day with contractual dates fixed (no schedule
 time_shift); vega is a central ±1 vol pt bump reported per +1 vol pt.
@@ -13,6 +15,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 from quantark.asset.equity.riskmeasures.greeks.bump_envs import (
+    resolve_bump_engine,
     shift_dividend_yield,
     shift_vol_surface,
 )
@@ -112,6 +115,9 @@ def build_cash_greeks_report(
     rate_abs_bump: float = 1e-4,
 ) -> CashGreeksReport:
     s = float(pricing_env.spot)
+    # every leg on the one bump context the Greeks facade would use (``numerical_theta`` included), so no bumped
+    # leg re-grids against the base
+    engine = resolve_bump_engine(product, pricing_env, engine)
     base = engine.price(product, pricing_env)
 
     up = _reprice_spot(product, pricing_env, engine, +spot_rel_bump)

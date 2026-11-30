@@ -21,6 +21,7 @@ from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.product.option.dcn_grid import build_dcn_grid_context
 from quantark.asset.equity.product.option.dcn_schedule import build_dcn_schedule
 from quantark.asset.equity.riskmeasures.greek_conventions_report import build_cash_greeks_report
+from quantark.asset.equity.riskmeasures.greeks.bump_envs import resolve_bump_engine
 from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import DayCountConvention
@@ -110,5 +111,8 @@ def test_closed_day_is_not_a_knock_in_test():
 def test_cash_greeks_theta_rolls_from_a_closed_day():
     p, env = make_dcn(DCN_A, valuation_date=SAT), env_on(SAT)
     report = build_cash_greeks_report(p, env, DCNPDEEngine(PDEParams(accuracy="fast")), calendar=SSE)
-    rolled = DCNPDEEngine(PDEParams(accuracy="fast")).price(make_dcn(DCN_A, valuation_date=TUE), env)
+    # 0.18.2 (#17): every leg, theta included, prices on the engine's bump context (the frozen base layout), as the
+    # Greeks facade's numerical_theta does (2471.405 on a fresh layout before, 2474.300 now)
+    context = resolve_bump_engine(p, env, DCNPDEEngine(PDEParams(accuracy="fast")))
+    rolled = context.price(make_dcn(DCN_A, valuation_date=TUE), env)
     assert report.theta_1d == rolled - report.pv
