@@ -6,19 +6,23 @@ Continuous-compounding inversion of F = S * exp((r - q) * T):
     q(T_i) = r(T_i) - ln(F_i / S) / T_i
 
 Observed basis is intentionally folded into implied carry (tradable futures
-risk). Params redesign 0.19.0 (A16, owner ruling 10): the curve the futures
-build is CARRY input -- a ``CarryCurve`` quoted in the carry yields
-``b_i = ln(F_i / S) / T_i``, linear in nodal b between nodes and flat in nodal
-b outside [T_first, T_last] -- so a rate bump holds the forwards, and q between
-pillars on a non-flat rate curve is ``r(T) - b(T)`` (sanctioned move 2; the
-``"linear_q"`` label names the v1 interpolation slot).
+risk). Interpolation between nodes is linear in nodal q ("linear_q");
+extrapolation outside [T_first, T_last] is flat in nodal q (the default
+``DividendCurve`` menu).
+
+Params redesign 0.19.0 (owner ruling 10, T5 controller ruling): the curve is the
+q ``DividendCurve`` built at ``rate_curve``, wrapped as
+``.carry_invariant(rate_curve)``. Under that rate its dividend view is
+``q(T) + 0.0`` -- the pre-0.19.0 curve, bitwise, between pillars and beyond the
+last contract; under any other rate ``q(T) + (r(T) - r_build(T))``, i.e. the
+forwards are held (a rate bump is pure discounting).
 """
 import math
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Optional, Sequence
 
-from quantark.param.carry import CarryCurve, DividendCurve
+from quantark.param.carry import Carry, DividendCurve
 from quantark.param.rrf.rate_curve import RateCurve
 from quantark.util.enum import FuturesCarryRiskMode
 from quantark.util.exceptions import ValidationError
@@ -57,16 +61,15 @@ def hedge_hands(delta_bucket: float, delta_per_hand: float) -> float:
 
 
 def bump_term_yield_node(term_div, node_index: int, bump: float):
-    """A copy of a term carry curve with the DIVIDEND yield at one pillar raised by ``bump``: the params pillar
-    operation (``DividendCurve``: the node yield; ``CarryCurve``: ``B_i - bump * T_i`` in its input space)."""
-    if isinstance(term_div, DividendCurve):
+    """A copy of a term dividend curve with the q node ``node_index`` raised by ``bump``: the params pillar
+    operation on a ``DividendCurve`` (the node yield) or on a futures-built carry-invariant curve (the q node of
+    its inner curve, re-wrapped on the same build rate) -- bitwise the pre-0.19.0 node bump either way."""
+    try:
         pillars = list(term_div.times)
-    elif isinstance(term_div, CarryCurve):
-        pillars = list(term_div.tenors)
-    else:
+    except AttributeError:
         raise ValidationError(
-            f"bump_term_yield_node needs a DividendCurve or a CarryCurve, got {type(term_div).__name__}"
-        )
+            f"bump_term_yield_node needs a term dividend curve with pillar times, got {type(term_div).__name__}"
+        ) from None
     if not 0 <= node_index < len(pillars):
         raise ValidationError(
             f"node_index {node_index} out of range for {len(pillars)} nodes"
@@ -126,19 +129,14 @@ class IndexFuturesCurve:
             for q in self.quotes
         ]
 
-    def carry_yields(self) -> list:
-        """b(T_i) = ln(F_i / S) / T_i for each quote, in order (the market carry the futures quote)."""
-        return [math.log(q.price / self.spot) / q.maturity for q in self.quotes]
-
-    def to_dividend_yield_curve(self, rate_curve: Optional[RateCurve] = None) -> CarryCurve:
-        """The futures-implied carry curve for ``PricingEnvironment.div_yield`` (carry input, A16):
-        ``CarryCurve.from_yields`` on :meth:`carry_yields` (linear in b, flat b beyond the nodes). The dividend
-        view ``q(T) = r(T) - b(T)`` is derived from the environment's rate curve at pricing time, so
-        ``rate_curve`` is not read (kept for call-site compatibility)."""
-        return CarryCurve.from_yields(
+    def to_dividend_yield_curve(self, rate_curve: RateCurve) -> Carry:
+        """The futures-implied carry for ``PricingEnvironment.div_yield``: the q ``DividendCurve`` of
+        :meth:`implied_yields` at ``rate_curve``, held as ``.carry_invariant(rate_curve)`` -- bitwise the
+        pre-0.19.0 q curve under ``rate_curve``; the forwards are held under any other rate."""
+        return DividendCurve(
             times=[q.maturity for q in self.quotes],
-            yields=self.carry_yields(),
-        )
+            yields=self.implied_yields(rate_curve),
+        ).carry_invariant(rate_curve)
 
     def bump_contract(self, contract: str, price_bump: float) -> "IndexFuturesCurve":
         quote = self.get_quote(contract)

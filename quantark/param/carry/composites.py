@@ -3,11 +3,12 @@
 Returned only by the ``Carry`` operations; each declares its own capabilities and carries the A1 ``q_shift``.
 The arithmetic is exactly the one of the class each replaces, so the T5 migration is bitwise:
 
-* :class:`RolledCarry` -- intraday's the 0.18 intraday shifted dividend (``quantark/intraday/roll.py``);
-* :class:`TailStressedCarry` / :class:`ShapeStressedCarry` -- replay's the 0.18 replay displaced-dividend family
+* :class:`RolledCarry` -- intraday's 0.18 shifted dividend (``quantark/intraday/roll.py``);
+* :class:`TailStressedCarry` / :class:`ShapeStressedCarry` -- replay's 0.18 displaced-dividend family
   (``quantark/backtest/replay/carry_stress.py``), on the dividend view of ANY carry base;
 * :class:`DividendHeldCarry` / :class:`CarryInvariantCarry` -- RATE_KEYRATE's two conventions; the second is the
-  removed 0.18 carry-invariant dividend class expression.
+  removed 0.18 carry-invariant dividend class expression, and also what the futures builders return (a q curve
+  built at a rate, holding the forward under any other rate).
 """
 from __future__ import annotations
 
@@ -32,6 +33,40 @@ from quantark.param.carry.base import (
 from quantark.util.exceptions import ValidationError
 
 
+def same_rate(a, b) -> bool:
+    """``a`` and ``b`` are the same rate curve: the same object, or equal VALUES of the same class (a deep copy of
+    the environment keeps its rate's value). Classes with their own ``__eq__`` compare with it; others compare
+    their attributes (arrays element-wise, nested curves recursively). Undecidable -> ``False``."""
+    return _same_value(a, b, depth=10)
+
+
+def _same_value(a, b, depth: int) -> bool:
+    if a is b:
+        return True
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, (int, float, str, bool, bytes, type(None))):
+        return a == b
+    if isinstance(a, np.ndarray):
+        return a.shape == b.shape and bool(np.array_equal(a, b))
+    if isinstance(a, (list, tuple)):
+        return len(a) == len(b) and depth > 0 and all(_same_value(x, y, depth - 1) for x, y in zip(a, b))
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and depth > 0 and all(_same_value(a[k], b[k], depth - 1) for k in a)
+    if type(a).__eq__ is not object.__eq__:
+        try:
+            return bool(a == b)
+        except Exception:  # noqa: BLE001 - an undecidable comparison is "not the same curve"
+            return False
+    if depth <= 0:
+        return False
+    try:
+        va, vb = vars(a), vars(b)
+    except TypeError:
+        return False
+    return _same_value(va, vb, depth - 1)
+
+
 def _require_carry(base, name: str = "base") -> None:
     if not isinstance(base, Carry):
         raise ValidationError(f"{name} must be a params Carry object, got {type(base).__name__}")
@@ -44,7 +79,7 @@ def _require_carry(base, name: str = "base") -> None:
 class RolledCarry(Carry):
     """``base`` seen ``dt`` years later, cumulative preserving.
 
-    Dividend-input base -- exactly intraday's the 0.18 intraday shifted dividend::
+    Dividend-input base -- exactly intraday's 0.18 shifted dividend::
 
         q'(t) = (C(t + dt) - C(dt)) / t,   C(x) = q(x) x for x > 0 else 0,   t <= 0 read at one second.
 
@@ -287,6 +322,14 @@ class CarryInvariantCarry(Carry):
     """Dividend view under rate ``r``: ``q_base(T) + (r(T) - r_base(T))`` with ``q_base`` the base's view under
     ``base_rate_curve`` -- exactly the removed 0.18 carry-invariant dividend class (incl. its array fallback). The
     carry ``r - q`` is held (carry input): a rate bump is pure discounting (RATE_KEYRATE ``CARRY_INVARIANT``).
+
+    The futures builders return it over the q curve they build at their rate (T5 ruling): under that rate the
+    dividend view is ``q_base(T) + 0.0`` (the 0.18 futures q curve, bitwise), under any other the forward is held.
+
+    Capabilities: under the base rate (``same_rate``) the object IS its base's dividend view there, so it answers
+    the base's knots and law; under any other rate it declares no law and no knots of its own (the 0.18 class).
+    The base's pillar data and node operations are exposed through the wrapper (re-wrapped on the same base rate),
+    so node-aligned risk and node stresses act on the q curve the builder made.
     """
 
     base: Carry
@@ -309,8 +352,12 @@ class CarryInvariantCarry(Carry):
         base_q = self.base.dividend_yield(t, self.base_rate_curve)
         try:
             return base_q + (bumped.get_rate(t) - self.base_rate_curve.get_rate(t))
-        except TypeError:
-            # array input: evaluate pointwise (RateCurve API is scalar)
+        except (TypeError, ValueError):
+            # array input on a scalar-only rate curve: evaluate the rate difference pointwise (the 0.18 class
+            # caught TypeError only, so scalar-only pillar curves raised ValueError and callers looped per point;
+            # the values are the same, T5 ruling: the futures builders' arrays must work)
+            if np.ndim(t) == 0:
+                raise
             arr = np.asarray(t, dtype=float)
             delta = np.array(
                 [bumped.get_rate(float(x)) - self.base_rate_curve.get_rate(float(x)) for x in arr.ravel()]
@@ -320,9 +367,62 @@ class CarryInvariantCarry(Carry):
     def _carry_view(self, time_to_maturity, rate_curve) -> ArrayLike:
         return self.base.carry_yield(time_to_maturity, self.base_rate_curve)
 
-    # capabilities (A3): the removed 0.18 carry-invariant dividend class declared no law and exposed no knots
+    # ----------------------------------------------------------------- the base's pillar data and node ops
+
+    def _base_attr(self, name: str):
+        try:
+            return getattr(self.base, name)
+        except AttributeError:
+            raise AttributeError(f"the base of this carry-invariant object has no {name!r}") from None
+
+    @property
+    def times(self):
+        return self._base_attr("times")
+
+    @property
+    def yields(self):
+        return self._base_attr("yields")
+
+    @property
+    def node_roles(self):
+        return self._base_attr("node_roles")
+
+    @property
+    def last_observable_tenor(self):
+        return self._base_attr("last_observable_tenor")
+
+    @property
+    def node_values(self):
+        return self._base_attr("node_values")
+
+    def _rewrapped(self, base: Carry) -> "CarryInvariantCarry":
+        return CarryInvariantCarry(base, self.base_rate_curve, self.q_shift)
+
+    def with_node_values(self, values) -> "CarryInvariantCarry":
+        """The base's ``with_node_values``, re-wrapped on the same base rate."""
+        return self._rewrapped(self._base_attr("with_node_values")(values))
+
+    def pillar_bumped(self, tenor: float, bump: float) -> "CarryInvariantCarry":
+        """The base's ``pillar_bumped`` (the q node under the base rate), re-wrapped on the same base rate."""
+        return self._rewrapped(self._base_attr("pillar_bumped")(tenor, bump))
+
+    # ----------------------------------------------------------------- capabilities (A3)
+
     def knots(self) -> Tuple[float, ...]:
+        # the removed 0.18 carry-invariant dividend class exposed none; under the base rate see dividend_knots_under
         return ()
 
+    def dividend_knots_under(self, rate_curve) -> Tuple[float, ...]:
+        """Knots of the dividend view under ``rate_curve``: the base's (with its base rate) when ``rate_curve`` is
+        the base rate, else the 0.18 answer (no own knots; the rate's, as for any carry input)."""
+        from quantark.param.capabilities import dividend_knots, rate_knots
+
+        if same_rate(rate_curve, self.base_rate_curve):
+            return dividend_knots(self.base, self.base_rate_curve)
+        return tuple(sorted({float(t) for t in rate_knots(rate_curve)}))
+
     def dividend_law(self, rate_curve) -> Optional[CumulativeLaw]:
+        """The base's law under the base rate (the view IS the base's there); none under any other rate."""
+        if same_rate(rate_curve, self.base_rate_curve):
+            return self.base.dividend_law(self.base_rate_curve)
         return None

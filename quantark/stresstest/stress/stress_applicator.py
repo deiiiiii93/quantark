@@ -16,7 +16,7 @@ from quantark.param import (
     FlatVolSurface,
     TermStructureVolSurface,
 )
-from quantark.param.carry import DividendCurve, FlatDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.param.rrf.rate_curve import FlatRateCurve, is_pillar_curve
 from quantark.portfolio import Portfolio, Position
 from quantark.stresstest.stress.stress_types import (
@@ -345,7 +345,7 @@ class StressApplicator:
         """Stress the dividend yield (the carry object's dividend view; floored at zero as before)."""
         time_to_maturity = StressApplicator._stress_tenor(stress)
 
-        if isinstance(env.div_yield, DividendCurve):
+        if _q_node_curve(env.div_yield):
             new_yields = [
                 stress.stress_type.apply(float(y), stress.stress_value)
                 for y in env.div_yield.yields
@@ -378,7 +378,7 @@ class StressApplicator:
         current_basis = float(env.get_basis_yield(time_to_maturity))
         shock = basis_carry_shock(stress.stress_type, stress.stress_value, current_basis)
 
-        if isinstance(env.div_yield, DividendCurve):
+        if _q_node_curve(env.div_yield):
             new_yields = [max(0.0, float(y) - shock) for y in env.div_yield.yields]
             env.div_yield = env.div_yield.with_node_values(new_yields)
         else:
@@ -497,3 +497,9 @@ StressApplicator.register_adapter("dividend_yield", StressApplicator._stress_div
 StressApplicator.register_adapter("div_yield", StressApplicator._stress_dividend)
 StressApplicator.register_adapter("dividend", StressApplicator._stress_dividend)
 StressApplicator.register_adapter("basis", StressApplicator._stress_basis)
+
+
+def _q_node_curve(div) -> bool:
+    """A term dividend curve stressed node by node: a ``DividendCurve``, or a futures-built carry-invariant curve over
+    one (its q nodes, re-wrapped on the build rate) -- the pre-0.19.0 term dividend of both."""
+    return getattr(div, "yields", None) is not None and callable(getattr(div, "with_node_values", None))

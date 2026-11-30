@@ -49,6 +49,7 @@ from test_param._legacy_carry import (
     _CarryImpliedDividendYield,
     bump_term_yield_node,
     carry_curve_view,
+    futures_dividend_curve,
 )
 from quantark.param.extrapolation import CarryExtrapolation, RateExtrapolation
 from quantark.param.rrf.rate_curve import (
@@ -819,10 +820,11 @@ def test_dividend_held_and_carry_invariant():
                     assert inv.dividend_yield(t, rb) == ref.get_yield(t)
                 arr = np.array(POS)
                 if isinstance(rb, LinearRateCurve):
-                    # the legacy pillar class is scalar-only: both raise on an array (ValueError, not TypeError)
-                    for obj in (inv, ref):
-                        with pytest.raises(ValueError):
-                            obj.dividend_yield(arr, rb) if obj is inv else obj.get_yield(arr)
+                    # the legacy pillar class is scalar-only: the 0.18 class raised ValueError on an array (callers
+                    # then looped per point); since the T5 ruling the composite loops itself -- the same values
+                    with pytest.raises(ValueError):
+                        ref.get_yield(arr)
+                    assert _same(inv.dividend_yield(arr, rb), np.array([ref.get_yield(t) for t in POS]))
                 else:
                     assert _same(inv.dividend_yield(arr, rb), ref.get_yield(arr))
     with pytest.raises(ValidationError):
@@ -952,7 +954,9 @@ def test_capabilities_per_class():
     assert held.dividend_law(lin) == CarryCurve(NODES).dividend_law(ll)
     assert FlatDividendYield(0.01).dividend_held(ll).dividend_law(None) == CumulativeLaw((), 1)
     inv = FlatDividendYield(0.01).carry_invariant(ll)
-    assert inv.dividend_law(ll) is None and inv.knots() == ()
+    # T5 ruling: under its base rate it IS the base's view (the base's law); under any other rate none (0.18)
+    assert inv.dividend_law(ll) == CumulativeLaw((), 1) and inv.knots() == ()
+    assert inv.dividend_law(lin) is None
     m, _, _ = _maps()
     w = TradingClockDividendYield(FlatDividendYield(0.01), m)
     assert w.dividend_law(None) is None and w.knots() == ()
@@ -970,3 +974,81 @@ def test_operations_return_params_carry_objects():
             for t in (0.5, 2.0):
                 assert math.isfinite(out.dividend_yield(t, r)) and math.isfinite(out.carry_yield(t, r))
         assert dataclasses.is_dataclass(obj) or isinstance(obj, (CarryCurve, FlatCarryYield))
+
+
+# =========================================================================== T5 ruling: futures builders
+
+
+def _futures_rates():
+    return [FlatRateCurve(0.03), ZeroCurve(RATE_PILLARS), LogLinearRateCurve(RATE_PILLARS)]
+
+
+def test_futures_builder_is_the_0_18_q_curve_bitwise_at_its_build_rate():
+    # between pillars, at pillars, before the first and beyond the last contract; scalar and array
+    grid = [0.01, 0.08, 0.1, 0.25, 0.3, 0.5, 0.6, 0.75, 1.0, 2.5]
+    for r in _futures_rates():
+        new = _futures_curve().to_dividend_yield_curve(r)
+        old = futures_dividend_curve(_futures_curve(), r)
+        assert new.input_kind is CarryInput.CARRY
+        for t in grid:
+            assert new.dividend_yield(t, r) == old.get_yield(t)
+        assert _same(new.dividend_yield(np.array(grid), r), old.get_yield(np.array(grid)))
+
+
+def test_futures_builder_holds_the_forward_under_a_rate_bump():
+    for r in _futures_rates():
+        new = _futures_curve().to_dividend_yield_curve(r)
+        bumped = r.parallel_shifted(1e-4)
+        for t in (0.08, 0.3, 0.75, 2.5):
+            # q(T) moves by r'(T) - r(T): (r - q) T, the log-forward, is held
+            assert new.dividend_yield(t, bumped) == new.dividend_yield(t, r) + (bumped.get_rate(t) - r.get_rate(t))
+            assert new.carry_yield(t, bumped) == new.carry_yield(t, r)
+
+
+def test_futures_node_bump_is_the_0_18_node_bump_bitwise():
+    from quantark.asset.equity.market.index_futures_curve import bump_term_yield_node as live_bump
+
+    for r in _futures_rates():
+        new = _futures_curve().to_dividend_yield_curve(r)
+        old = futures_dividend_curve(_futures_curve(), r)
+        for i in range(4):
+            for h in (1e-3, -1e-3):
+                b_new, b_old = live_bump(new, i, h), bump_term_yield_node(old, i, h)
+                assert b_new.base_rate_curve is r and b_new.input_kind is CarryInput.CARRY
+                for t in (0.05, 0.08, 0.2, 0.5, 0.75, 1.5):
+                    assert b_new.dividend_yield(t, r) == b_old.get_yield(t)
+
+
+def test_futures_built_curve_exposes_its_q_nodes_and_rewraps_node_edits():
+    r = ZeroCurve(RATE_PILLARS)
+    new = _futures_curve().to_dividend_yield_curve(r)
+    old = futures_dividend_curve(_futures_curve(), r)
+    assert list(new.times) == list(old.times) and list(new.yields) == list(old.yields)
+    moved = new.with_node_values([max(0.0, y - 0.01) for y in new.yields])
+    ref = TermStructureDividendYield(list(old.times), [max(0.0, y - 0.01) for y in old.yields])
+    assert moved.base_rate_curve is r
+    for t in (0.05, 0.3, 0.9):
+        assert moved.dividend_yield(t, r) == ref.get_yield(t)
+    with pytest.raises(AttributeError):
+        FlatDividendYield(0.01).carry_invariant(r).times  # a flat base has no pillars to expose
+
+
+def test_carry_invariant_capabilities_follow_the_base_at_the_build_rate_only():
+    import copy
+
+    from quantark.param import capabilities as cap
+
+    r = ZeroCurve(RATE_PILLARS)
+    q = DividendCurve(Q_TIMES, Q_YIELDS)
+    held = q.carry_invariant(r)
+    # at the build rate (the same object, or a deep copy of it): the q curve's own answers
+    for rate in (r, copy.deepcopy(r)):
+        assert cap.dividend_law(held, rate) == q.dividend_law(r) == CumulativeLaw(tuple(Q_TIMES), 2)
+        assert cap.dividend_knots(held, rate) == tuple(Q_TIMES)
+    flat_held = FlatDividendYield(0.02).carry_invariant(FlatRateCurve(0.03))
+    assert cap.dividend_law(flat_held, FlatRateCurve(0.03)) == CumulativeLaw((), 1)
+    # under any other rate: the 0.18 carry-invariant answer (no law, no own knots; the rate's knots)
+    bumped = r.parallel_shifted(1e-4)
+    assert cap.dividend_law(held, bumped) is None
+    assert cap.dividend_knots(held, bumped) == tuple(sorted(cap.rate_knots(bumped)))
+    assert held.knots() == ()

@@ -115,6 +115,8 @@ DIV_RATE = {
     "legacy_view_cubic": CubicSplineRateCurve(P),
     "legacy_view_trading_clock": TradingClockRateCurve(FLAT_R, MAP),
     "ps_legacy_view_loglinear": LogLinearRateCurve(P),
+    # the old class carried the bumped rate bound inside; the new object reads it from the env
+    "carry_invariant": FlatRateCurve(0.03),
 }
 
 
@@ -146,6 +148,9 @@ def _dividends():
         "carry_curve_view": CarryCurve(NODES, CurveInterpolation.LINEAR_ZERO),
         "carry_curve_view_default": CarryCurve(NODES),
         "carry_invariant": cont.carry_invariant(FLAT_R),
+        # T5 ruling: futures builders return the q curve held as carry_invariant(build rate); at that rate it
+        # answers what the 0.18 q curve answered
+        "futures_built": tsdy.carry_invariant(FLAT_R),
         "tail_stressed": cont.tail_stressed(1.0, 0.01),
         "shape_stressed": tsdy.shape_stressed(0.0, 1.0, 0.001),
         "trading_clock": TradingClockDividendYield(cont, MAP),
@@ -178,7 +183,8 @@ def _legacy_dividends():
         "ps_legacy_view_loglinear": old.ParallelShiftDividendYield(_legacy_view(LogLinearRateCurve(P)), 0.001),
         "carry_curve_view": old.CarryImpliedDividendYield(CarryCurve(NODES, CurveInterpolation.LINEAR_ZERO), FLAT_R),
         "carry_curve_view_default": old.carry_curve_view(CarryCurve(NODES), FLAT_R),
-        "carry_invariant": old.CarryInvariantDividendYield(cont, FLAT_R, FLAT_R),
+        "carry_invariant": old.CarryInvariantDividendYield(cont, FLAT_R, FlatRateCurve(0.03)),
+        "futures_built": tsdy,  # the 0.18 futures q curve (IndexFuturesCurve.to_dividend_yield_curve)
         "tail_stressed": old.TailStressedDividendYield(cont, 1.0, 0.01),
         "shape_stressed": old.ShapeStressedDividendYield(tsdy, 0.0, 1.0, 0.001),
         "trading_clock": None,  # the old wrapper over an old inner is gone; its answer was the wrapper's own

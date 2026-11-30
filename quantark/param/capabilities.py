@@ -142,6 +142,9 @@ def dividend_knots(div, rate_curve=None) -> Tuple[float, ...]:
     if type(div) is TradingClockDividendYield:
         return ()
     if isinstance(div, Carry):
+        under = getattr(div, "dividend_knots_under", None)
+        if callable(under):
+            return tuple(sorted(float(t) for t in under(rate_curve)))
         knots = {float(t) for t in div.knots()}
         if div.input_kind is CarryInput.CARRY:
             knots.update(float(t) for t in rate_knots(rate_curve))

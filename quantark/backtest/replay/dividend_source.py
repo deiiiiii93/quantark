@@ -11,7 +11,7 @@ import math
 from typing import Any, Optional, Sequence
 
 from quantark.asset.equity.market import IndexFuturesCurve, IndexFuturesQuote
-from quantark.param.carry import CarryCurve
+from quantark.param.carry import CarryCurve, FlatDividendYield
 from quantark.util.exceptions import ValidationError
 
 EXTRAPOLATIONS = ("flat_q", "flat_forward_carry", "surface_forward_carry")
@@ -26,8 +26,9 @@ def term_dividend_yield(
     underlying: str = "index",
     artifact: Optional[Any] = None,
 ):
-    """Carry object for the ``futures_curve`` source from eligible quotes (carry input: a ``CarryCurve`` the
-    environment derives q from with its own rate curve, params redesign 0.19.0 A16).
+    """Carry object for the ``futures_curve`` source from eligible quotes (params redesign 0.19.0: carry input --
+    the q curves built at ``rate_curve`` are held as ``carry_invariant(rate_curve)``, bitwise the 0.18 q curves
+    under that rate; ``flat_forward_carry`` is the log-linear ``CarryCurve`` of the chain).
 
     ``surface_forward_carry``: the chain in log-forward space continued past
     its last node with ``artifact.implied_q_pillars``' forward carry.  One
@@ -54,9 +55,11 @@ def term_dividend_yield(
             rate_curve=rate_curve,
         )
     if len(quotes) == 1:
-        # the one-node limit of both conventions: the flat carry ln(F/S)/T at every tenor
+        # the one-node limit of both conventions: the flat q at that node, held as carry at the build rate
         q = quotes[0]
-        return CarryCurve([(float(q.maturity), math.log(q.price / float(spot)))])
+        return FlatDividendYield(
+            float(rate_curve.get_rate(q.maturity)) - math.log(q.price / float(spot)) / q.maturity
+        ).carry_invariant(rate_curve)
     curve = IndexFuturesCurve(underlying=underlying or "index", spot=float(spot), quotes=list(quotes))
     if extrapolation == "flat_forward_carry":
         return CarryCurve.from_index_futures(curve, rate_curve)

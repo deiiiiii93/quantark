@@ -20,7 +20,7 @@ from quantark.param import (
     FlatVolSurface,
     FlatRateCurve,
 )
-from quantark.param.carry import DividendCurve, FlatDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.asset.equity.product.deltaone import SpotInstrument, Futures
 from quantark.asset.equity.engine.analytical import DeltaOneEngine
@@ -515,7 +515,7 @@ class DynamicScenarioEngine:
                 )
             current = float(env.get_basis_yield(time_to_maturity))
             shock = basis_carry_shock(change.stress_type, change.stress_value, current)
-            if isinstance(env.div_yield, DividendCurve):
+            if _q_node_curve(env.div_yield):
                 new_yields = [max(0.0, float(y) - shock) for y in env.div_yield.yields]
                 env.div_yield = env.div_yield.with_node_values(new_yields)
             else:
@@ -743,3 +743,9 @@ class DynamicScenarioEngine:
 def _plain_flat_dividend(div) -> bool:
     """A flat dividend yield whose stored constant IS its dividend view (no ``q_shift``)."""
     return isinstance(div, FlatDividendYield) and div.q_shift == 0.0
+
+
+def _q_node_curve(div) -> bool:
+    """A term dividend curve stressed node by node: a ``DividendCurve``, or a futures-built carry-invariant curve over
+    one (its q nodes, re-wrapped on the build rate) -- the pre-0.19.0 term dividend of both."""
+    return getattr(div, "yields", None) is not None and callable(getattr(div, "with_node_values", None))
