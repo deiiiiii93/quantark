@@ -33,6 +33,7 @@ from quantark.asset.equity.engine.pde.snowball_vol_pde_solvers import (
     LocalVolSnowballPDESolver,
 )
 from quantark.asset.equity.engine.pde_engine import PDEEngine
+from quantark.asset.equity.engine.quad.engine_switch import check_quad_engine_params, create_quad_v2_engine
 from quantark.asset.equity.engine.quad.v1.european import EuropeanQuadEngine
 from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
 from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
@@ -177,8 +178,17 @@ def create_autocallable_engine(
     if engine_type == EngineType.QUADRATURE:
         quad_params = config.quad_params or QuadParams()
         if isinstance(product, EuropeanVanillaOption):
+            # V2 has no European engine: QUAD V1 European from quad_params under either switch (D3)
             selected_method = method if method is not None else config.method
             return EuropeanQuadEngine(params=quad_params, method=selected_method)
+        if not isinstance(product, (PhoenixOption, SnowballOption)):
+            raise ValidationError(f"Unsupported Quad product type: {type(product).__name__}")
+        # checked here, where the engine is built, so a config mutated after construction is checked too (D2)
+        check_quad_engine_params(config.quad_engine, config.quad_params, config.quad_v2_params,
+                                 owner="AutocallableEngineConfig")
+        if config.quad_engine == "v2":
+            # Snowball / Phoenix / KO-reset on their own QUAD V2 engine, default QuadV2Params() (D3)
+            return create_quad_v2_engine(product, config.quad_v2_params)
         if isinstance(product, PhoenixOption):
             return PhoenixQuadEngine(params=quad_params)
         if isinstance(product, KnockOutResetSnowballOption):

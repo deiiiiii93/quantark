@@ -8,7 +8,9 @@ from datetime import datetime
 import math
 from typing import Any, Literal, Optional
 
+from quantark.asset.equity.engine.quad.engine_switch import QuadEngineChoice, validate_quad_engine_fields
 from quantark.asset.equity.param import MCParams, PDEParams, QuadParams
+from quantark.asset.equity.param.quad_v2_params import QuadV2Params
 from quantark.backtest.transaction_costs import TransactionCostModel, ZeroCostModel
 from quantark.util.enum.engine_enums import EngineType
 from quantark.util.exceptions import ValidationError
@@ -195,6 +197,20 @@ class AutocallableEngineConfig:
     The two term sources are incompatible with ``fixed_dividend_yield`` and
     with the flat-q surface grid (``calculate_surfaces``); both are rejected
     at config time rather than silently swapping the model.
+
+    ``quad_engine`` (0.18.2) picks the autocallable QUAD family wherever a
+    QUADRATURE engine is built (pricing, surfaces -- including the QUADRATURE
+    surface engine of an MC run --, event stats, the dashboard snapshots and
+    the simulation pricers): ``"v2"`` (default) builds QUAD V2 per product
+    (``SnowballQuadEngineV2`` / ``PhoenixQuadEngineV2`` /
+    ``KOResetSnowballQuadEngineV2``) from ``quad_v2_params`` (default
+    ``QuadV2Params()``); ``"v1"`` builds QUAD V1 from ``quad_params``.
+    ``quad_params`` also configures European QUAD (``EuropeanQuadEngine``; V2
+    has no European engine) under either switch. Building an autocallable
+    QUAD engine with the other family's controls set raises
+    ``ValidationError`` naming the switch. A ``ValidationError`` raised inside
+    a QUAD V2 call stops the replay with a hint naming ``quad_engine='v1'``;
+    the replay never retries on V1.
     """
 
     pricing_engine_type: EngineType = EngineType.PDE
@@ -224,6 +240,9 @@ class AutocallableEngineConfig:
     futures_curve_min_tenor_days: int = 7
     # Run 7 (replay on a business-day clock, D1): None keeps today's calendar-day envs, byte-identical.
     trading_clock: Optional[TradingClockConfig] = None
+    # 0.18.2 (#4 option B): the autocallable QUAD family; appended so positional construction is unchanged.
+    quad_engine: QuadEngineChoice = "v2"
+    quad_v2_params: Optional[QuadV2Params] = None
 
     def uses_term_dividend_source(self) -> bool:
         """True when the day's dividend object is a term structure chosen by
@@ -259,6 +278,9 @@ class AutocallableEngineConfig:
             raise ValidationError(
                 "event_stats_engine_type must be PDE, MONTE_CARLO, or QUADRATURE"
             )
+        validate_quad_engine_fields(
+            self.quad_engine, self.quad_params, self.quad_v2_params, owner="AutocallableEngineConfig"
+        )
         if self.vol_source not in ("scalar", "surface"):
             raise ValidationError("vol_source must be 'scalar' or 'surface'")
         if self.surface_vol_mode not in (

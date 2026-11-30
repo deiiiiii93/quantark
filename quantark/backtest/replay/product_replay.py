@@ -30,6 +30,7 @@ import pandas as pd
 from quantark.asset.equity.engine.event_stats import checked_event_statistics
 from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.engine.event_stats import EventStatistics, StatisticsRefused
+from quantark.asset.equity.engine.quad.engine_switch import is_quad_v2_refusal, quad_v2_refusal_hint
 from quantark.asset.equity.lifecycle import DCNLifecycleState, ValuationPoint, tracker_for
 from quantark.asset.equity.market import IndexFuturesQuote
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
@@ -773,7 +774,8 @@ class ProductReplay:
         silent ``delta=0.0`` fallback is deliberately gone — a zero-delta day
         from a failed price manufactured phantom unwind trades.
         """
-        return dict(engine.calculate_greeks(product, env))
+        with quad_v2_refusal_hint(engine):
+            return dict(engine.calculate_greeks(product, env))
 
     # ------------------------------------------------------------------
     # Carry risk adapter
@@ -806,22 +808,16 @@ class ProductReplay:
 
             def price_trade(spot: float, dividend: Any) -> float:
                 scenario = _env_with(env, spot=float(spot), div_yield=dividend, underlying=self.underlying)
-                return float(trade.get_trade_value(scenario)) / float(quantity)
+                with quad_v2_refusal_hint(engine):
+                    value = float(trade.get_trade_value(scenario))
+                return value / float(quantity)
 
             return price_trade
 
         def price_at(spot: float, dividend: Any) -> float:
-            return float(
-                engine.price(
-                    product,
-                    _env_with(
-                        env,
-                        spot=float(spot),
-                        div_yield=dividend,
-                        underlying=self.underlying,
-                    ),
-                )
-            )
+            scenario = _env_with(env, spot=float(spot), div_yield=dividend, underlying=self.underlying)
+            with quad_v2_refusal_hint(engine):
+                return float(engine.price(product, scenario))
 
         return price_at
 
@@ -891,7 +887,8 @@ class ProductReplay:
                     underlying=self.underlying,
                 )
                 try:
-                    greeks = self.surface_engine.calculate_greeks(product, surf_env)
+                    with quad_v2_refusal_hint(self.surface_engine):
+                        greeks = self.surface_engine.calculate_greeks(product, surf_env)
                     delta = float(greeks.get("delta", np.nan))
                     gamma = float(greeks.get("gamma", np.nan))
                     spot_node = float(s)
@@ -907,7 +904,10 @@ class ProductReplay:
                         "delta_cash_1pct": delta * one_percent_node_move,
                         "gamma_cash_1pct": gamma * spot_node**2 / 100.0,
                     }
-                except Exception:
+                except Exception as exc:
+                    if is_quad_v2_refusal(exc):
+                        # a contract outside QUAD V2's coverage fails closed with the V1 hint, never NaN rows (D4)
+                        raise
                     logger.warning(
                         "surface node failed (spot=%s, q=%s)", s, q, exc_info=True
                     )
@@ -1050,7 +1050,8 @@ class ProductReplay:
             signal = "has no calculate_event_stats"
         else:
             try:
-                stats = calculate(product, env)
+                with quad_v2_refusal_hint(engine):
+                    stats = calculate(product, env)
             except StatisticsRefused as refusal:
                 signal = f"refused event statistics: {refusal}"
             else:

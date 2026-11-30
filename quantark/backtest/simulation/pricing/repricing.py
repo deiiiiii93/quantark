@@ -21,6 +21,7 @@ import pandas as pd
 from quantark.asset.equity.lifecycle import AutocallableLifecycleTracker, snap_contract, tracker_for
 from quantark.asset.equity.lifecycle.state import AutocallableLifecycleState
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
+from quantark.asset.equity.engine.quad.engine_switch import is_quad_v2_refusal, quad_v2_refusal_hint
 from quantark.backtest.replay.engine_factory import create_pricing_engine
 from quantark.param.carry import FlatDividendYield
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
@@ -41,6 +42,8 @@ _ENGINE_FIELDS = (
     "quad_params", "vol_source", "surface_vol_mode", "vol_model", "vol_model_solver",
     "vol_model_engine_options", "dividend_source", "futures_curve_extrapolation",
     "futures_curve_min_tenor_days",
+    # 0.18.2: the QUAD family switch and its V2 controls (a V1 and a V2 config price differently)
+    "quad_engine", "quad_v2_params",
 )
 
 #: Attributes a product carries that are lifecycle STATE, not contract terms.
@@ -448,7 +451,8 @@ class RepricingPricer:
         )
         try:
             if self._greeks_carry_price:
-                greeks = self._engine.calculate_greeks(product, env)
+                with quad_v2_refusal_hint(self._engine):
+                    greeks = self._engine.calculate_greeks(product, env)
                 if "price" not in greeks:
                     raise ValidationError(
                         f"{type(self._engine).__name__}.calculate_greeks returned no price; "
@@ -456,12 +460,16 @@ class RepricingPricer:
                     )
                 price = float(greeks["price"])
             else:
-                price = float(self._engine.price(product, env))
-                greeks = self._engine.calculate_greeks(product, env)
+                with quad_v2_refusal_hint(self._engine):
+                    price = float(self._engine.price(product, env))
+                    greeks = self._engine.calculate_greeks(product, env)
         except Exception as exc:  # fail closed with the state in the message
-            raise ValidationError(
+            failure = ValidationError(
                 f"pricing failed at {label}: spot={spot!r}, vol={vol!r}, knocked_in={knocked_in}: {exc}"
-            ) from exc
+            )
+            if is_quad_v2_refusal(exc):
+                failure.quad_v2_refusal = True   # the message keeps the V1-switch hint; so does the marker
+            raise failure from exc
         self._engine_calls += 1
         return price, float(greeks["delta"]), float(greeks["gamma"])
 

@@ -16,6 +16,7 @@ from typing import Any, Sequence
 import numpy as np
 import pandas as pd
 
+from quantark.asset.equity.engine.quad.engine_switch import is_quad_v2_refusal
 from quantark.asset.equity.lifecycle.autocallable import lifecycle_clock_origin
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.asset.equity.report.autocallable_risk_report import (
@@ -159,6 +160,9 @@ class AutocallableBacktestDashboard:
                 self._add_cash_snapshot_surfaces(snapshot)
                 snapshots.append(snapshot)
             except Exception as exc:
+                if is_quad_v2_refusal(exc):
+                    # a contract / market outside QUAD V2's coverage fails closed naming the V1 switch (D4 / D4a)
+                    raise
                 errors.append({"date": str(date.date()), "message": str(exc)})
         return snapshots, errors
 

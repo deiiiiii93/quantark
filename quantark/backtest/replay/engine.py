@@ -39,6 +39,7 @@ from .engine_factory import (
     create_vol_model_engine,
 )
 from quantark.volcalibration.calibrate import VolModelCalibrator
+from quantark.asset.equity.engine.quad.engine_switch import quad_v2_refusal_hint
 from .product_replay import ProductReplay, _env_with, trading_clock_horizon
 from quantark.priceenv.clock_validation import apply_declared_quoting
 from .results import BookBacktestResults
@@ -66,9 +67,11 @@ def _book_price_callback(alive_specs, env):
                 # a trade with cash legs is its trade value (product x quantity + legs; spec 2026-10-23 D9)
                 trade = copy.copy(position)
                 trade.product, trade.engine = product, engine
-                total += float(trade.get_trade_value(scenario))
+                with quad_v2_refusal_hint(engine):
+                    total += float(trade.get_trade_value(scenario))
             else:
-                total += quantity * float(engine.price(product, scenario))
+                with quad_v2_refusal_hint(engine):
+                    total += quantity * float(engine.price(product, scenario))
         return total
 
     return price_at
@@ -449,7 +452,8 @@ class ReplayBacktestEngine:
                     else:
                         # before the first close: a record due today is still pending (spec 2026-10-08 4a)
                         product = replay.product_for_date(date, env, initial=True)
-                        initial_price = float(engine.price(product, env))
+                        with quad_v2_refusal_hint(engine):
+                            initial_price = float(engine.price(product, env))
                     initial_book_value += float(bp.quantity) * initial_price
                 self._initial_book_value = initial_book_value
 
@@ -498,7 +502,8 @@ class ReplayBacktestEngine:
                 greeks: dict[str, float] = {"price": 0.0, "delta": 0.0, "gamma": 0.0}
                 if replay.lifecycle.alive:
                     product = run_fixed if run_fixed is not None else replay.product_for_date(date, env)
-                    price = float(engine.price(product, env))
+                    with quad_v2_refusal_hint(engine):
+                        price = float(engine.price(product, env))
                     greeks = replay.calculate_greeks(product, env, engine=engine)
                     if self.config.calculate_event_probabilities:
                         replay.record_event_probabilities(date, product, env, price=price)
@@ -519,7 +524,8 @@ class ReplayBacktestEngine:
                         position = self._leg_positions[index]
                         position.product = product
                         position.engine = engine
-                        trade_value = float(position.get_trade_value(env))
+                        with quad_v2_refusal_hint(engine):
+                            trade_value = float(position.get_trade_value(env))
                         book_product_mtm += trade_value
                         # the legs' part of the mark, against the price the explain values the product at
                         self.leg_live_pv += trade_value - quantity * price
@@ -826,10 +832,12 @@ class ReplayBacktestEngine:
         product's, from one frozen-grid bump loop per bump size."""
         delta_gc, gamma_gc = self._leg_greeks_calculators(pricing_engine)
         if delta_gc._bump_config.spot_bump == gamma_gc._bump_config.spot_bump:
-            risk = position.get_trade_risk(env, delta_gc, greeks=["delta", "gamma"])
+            with quad_v2_refusal_hint(pricing_engine):
+                risk = position.get_trade_risk(env, delta_gc, greeks=["delta", "gamma"])
             return (risk.total["delta"] - risk.product["delta"], risk.total["gamma"] - risk.product["gamma"])
-        d = position.get_trade_risk(env, delta_gc, greeks=["delta"])
-        g = position.get_trade_risk(env, gamma_gc, greeks=["gamma"])
+        with quad_v2_refusal_hint(pricing_engine):
+            d = position.get_trade_risk(env, delta_gc, greeks=["delta"])
+            g = position.get_trade_risk(env, gamma_gc, greeks=["gamma"])
         return d.total["delta"] - d.product["delta"], g.total["gamma"] - g.product["gamma"]
 
     def _register_leg_books(self, env) -> None:
@@ -880,7 +888,8 @@ class ReplayBacktestEngine:
         # before the first close: a record due today is still pending (spec 2026-10-08 4a)
         position.product = replay.product_for_date(date, env, initial=True)
         position.engine = engine
-        return float(position.get_trade_value(env))
+        with quad_v2_refusal_hint(engine):
+            return float(position.get_trade_value(env))
 
     def _book_legs(self, index, replay, date, env) -> None:
         """Book the day's leg cash after the product's lifecycle step (the lifecycle manager's rule, D12/D15).
