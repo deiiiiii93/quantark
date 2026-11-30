@@ -5,15 +5,15 @@
   "end_date": "2024-01-06 00:00:00",
   "final_portfolio_value": -27579.28767123288,
   "hedge_pnl": 2423.9999999999995,
-  "initial_portfolio_value": -29924.962133370063,
+  "initial_portfolio_value": -29924.99533904687,
   "num_days": 5,
   "num_lifecycle_events": 4,
   "num_products": 2,
   "num_trades": 2,
   "outstanding_receivable": 0.0,
-  "product_pnl": -78.32553786281642,
+  "product_pnl": -78.29233218601075,
   "start_date": "2024-01-02 00:00:00",
   "termination_reason": "ko",
-  "total_pnl": 2345.674462137183,
+  "total_pnl": 2345.707667813989,
   "transaction_costs": 0.0
 }

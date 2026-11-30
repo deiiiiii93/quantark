@@ -18,7 +18,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.backtest.replay import (
@@ -120,7 +119,7 @@ def _config(kind="snowball", *, legs=None, trade_value=True, days=PATH, terminat
         products=[replay_product],
         market_data=_market(days),
         hedge=HedgeSpec(kind="spot"),
-        engine_config=AutocallableEngineConfig(pricing_engine_type=EngineType.QUADRATURE, quad_params=QuadParams()),
+        engine_config=AutocallableEngineConfig(pricing_engine_type=EngineType.QUADRATURE),
         fixed_dividend_yield=0.01,
         calculate_surfaces=False,
         calculate_event_probabilities=False,

@@ -40,6 +40,7 @@ from quantark.backtest.replay import (
     derive_implied_dividend_yield,
 )
 from quantark.param import FlatDividendYield
+from quantark.asset.equity.engine.quad.v2 import PhoenixQuadEngineV2, SnowballQuadEngineV2
 from quantark.backtest.replay.engine_factory import create_pricing_engine, create_surface_engine
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
@@ -184,11 +185,15 @@ def test_engine_factory_selects_snowball_and_phoenix_engines():
         pricing_engine_type=EngineType.MONTE_CARLO,
         mc_params=MCParams(num_paths=64, time_steps=8, seed=11),
         quad_params=QuadParams(grid_points=101, num_std_devs=4.0),
+        quad_engine="v1",
     )
     quad_config = AutocallableEngineConfig(
         pricing_engine_type=EngineType.QUADRATURE,
         quad_params=QuadParams(grid_points=101, num_std_devs=4.0),
+        quad_engine="v1",
     )
+    quad_default = AutocallableEngineConfig(pricing_engine_type=EngineType.QUADRATURE)
+    mc_default = AutocallableEngineConfig(pricing_engine_type=EngineType.MONTE_CARLO)
 
     assert isinstance(create_pricing_engine(snowball, pde_config), PDEEngine)
     assert isinstance(create_pricing_engine(snowball, mc_config), SnowballMCEngine)
@@ -196,6 +201,10 @@ def test_engine_factory_selects_snowball_and_phoenix_engines():
     assert isinstance(create_pricing_engine(snowball, quad_config), SnowballQuadEngine)
     assert isinstance(create_pricing_engine(phoenix, quad_config), PhoenixQuadEngine)
     assert isinstance(create_surface_engine(snowball, mc_config), SnowballQuadEngine)
+    # QUAD V2 by default (0.18.2)
+    assert type(create_pricing_engine(snowball, quad_default)) is SnowballQuadEngineV2
+    assert type(create_pricing_engine(phoenix, quad_default)) is PhoenixQuadEngineV2
+    assert type(create_surface_engine(snowball, mc_default)) is SnowballQuadEngineV2
 
 
 def test_gamma_bump_config_is_independent_from_delta_bump():
@@ -205,7 +214,6 @@ def test_gamma_bump_config_is_independent_from_delta_bump():
         market_data=_market_data(),
         engine_config=AutocallableEngineConfig(
             pricing_engine_type=EngineType.QUADRATURE,
-            quad_params=QuadParams(grid_points=101),
         ),
         gamma_bump_size=0.01,
         calculate_surfaces=False,
@@ -298,7 +306,6 @@ def test_synthetic_snowball_backtest_outputs_daily_records_and_events():
         engine_config=AutocallableEngineConfig(
             pricing_engine_type=EngineType.MONTE_CARLO,
             mc_params=MCParams(num_paths=128, time_steps=8, seed=7),
-            quad_params=QuadParams(grid_points=101, num_std_devs=4.0),
         ),
         strategy=AutocallableDeltaHedgeStrategy(
             delta_threshold=0.0,
@@ -388,7 +395,6 @@ def test_delayed_ko_is_pending_before_otc_backtest_books_cash():
         market_data=_market_data(),
         engine_config=AutocallableEngineConfig(
             pricing_engine_type=EngineType.QUADRATURE,
-            quad_params=QuadParams(grid_points=101, num_std_devs=4.0),
         ),
         strategy=AutocallableDeltaHedgeStrategy(delta_threshold=1e12),
         calculate_surfaces=False,

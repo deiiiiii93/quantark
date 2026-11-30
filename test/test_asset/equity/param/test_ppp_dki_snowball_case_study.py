@@ -108,6 +108,7 @@ def _config(product: SnowballOption, market_data: AutocallableMarketDataSet, **k
         engine_config=AutocallableEngineConfig(
             pricing_engine_type=EngineType.QUADRATURE,
             quad_params=QuadParams(grid_points=101),
+        quad_engine="v1",  # the case study's coarse QUAD V1 grid
         ),
         strategy=AutocallableDeltaHedgeStrategy(
             delta_threshold=0.0,
@@ -332,6 +333,7 @@ def test_fair_coupon_solver_returns_coupon_with_small_initial_pv():
     engine_config = AutocallableEngineConfig(
         pricing_engine_type=EngineType.QUADRATURE,
         quad_params=QuadParams(grid_points=101),
+        quad_engine="v1",  # the case study's coarse QUAD V1 grid
     )
     env = case_study.pricing_environment(100.0, pd.Timestamp("2024-01-02"), terms)
 

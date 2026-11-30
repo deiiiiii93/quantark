@@ -82,6 +82,9 @@ def _backtest_config() -> AutocallableBacktestConfig:
             pricing_engine_type=EngineType.MONTE_CARLO,
             mc_params=MCParams(num_paths=64, time_steps=8, seed=7),
             quad_params=QuadParams(grid_points=101, num_std_devs=4.0),
+            # the full risk-suite snapshots reprice the report's bucketed tenor bumps, which QUAD V2 refuses
+            # (no exact quantark.param form); the coarse V1 grid keeps the dashboard path and its speed
+            quad_engine="v1",
         ),
         strategy=AutocallableDeltaHedgeStrategy(
             delta_threshold=0.0,

@@ -127,6 +127,7 @@ def test_cli_engine_config_selection():
 
     assert quad_config.pricing_engine_type == EngineType.QUADRATURE
     assert isinstance(quad_config.quad_params, QuadParams)
+    assert quad_config.quad_engine == mc_config.quad_engine == pde_config.quad_engine == "v1"
     assert pde_config.pricing_engine_type == EngineType.PDE
     assert isinstance(pde_config.pde_params, PDEParams)
     assert mc_config.pricing_engine_type == EngineType.MONTE_CARLO

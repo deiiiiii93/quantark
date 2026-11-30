@@ -210,7 +210,7 @@ def engine_config(
                           max_points=SURFACE_MAX_POINTS)
         kwargs: Dict[str, Any] = dict(pricing_engine_type=EngineType.PDE, pde_params=PDEParams(grid=grid))
     elif engine == "quad":
-        kwargs = dict(pricing_engine_type=EngineType.QUADRATURE,
+        kwargs = dict(pricing_engine_type=EngineType.QUADRATURE, quad_engine="v1",  # QUAD V1 grid controls
                       quad_params=QuadParams(grid_points=int(quad_grid), align_priority=str(quad_align)))
     else:
         raise ValidationError("engine must be 'pde' or 'quad'")

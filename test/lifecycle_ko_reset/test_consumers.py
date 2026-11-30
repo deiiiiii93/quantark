@@ -12,8 +12,9 @@ from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
 from quantark.asset.equity.engine.pde.ko_reset_snowball_pde_solver import KOResetSnowballPDESolver
 from quantark.asset.equity.engine.pde_engine import PDEEngine
 from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
+from quantark.asset.equity.engine.quad.v2 import KOResetSnowballQuadEngineV2
 from quantark.asset.equity.lifecycle import KOResetLifecycleTracker, PortfolioLifecycleManager
-from quantark.asset.equity.param import MCParams, PDEParams, QuadParams
+from quantark.asset.equity.param import MCParams, PDEParams
 from quantark.backtest.replay import (AutocallableEngineConfig, HedgeSpec, ReplayBacktestConfig,
                                       ReplayBacktestEngine, ReplayProduct)
 from quantark.backtest.replay.engine_factory import create_autocallable_engine
@@ -84,10 +85,15 @@ def test_the_manager_refuses_an_unknocked_rebased_contract_off_mc():
 
 
 def test_replay_quad_prices_a_ko_reset_on_its_own_engine():
-    """SnowballQuadEngine ignored schedule 2: a knocked-in contract priced 4.195 where its own engine prices -1.744."""
+    """SnowballQuadEngine ignored schedule 2: a knocked-in contract priced 4.195 where its own engine prices -1.744.
+    QUAD V2 by default (0.18.2), the KO-reset QUAD V1 under quad_engine='v1'."""
     engine = create_autocallable_engine(product=kr(), engine_type=EngineType.QUADRATURE,
                                         config=AutocallableEngineConfig(pricing_engine_type=EngineType.QUADRATURE))
-    assert isinstance(engine, KOResetSnowballQuadEngine)
+    assert type(engine) is KOResetSnowballQuadEngineV2
+    engine = create_autocallable_engine(product=kr(), engine_type=EngineType.QUADRATURE,
+                                        config=AutocallableEngineConfig(pricing_engine_type=EngineType.QUADRATURE,
+                                                                        quad_engine="v1"))
+    assert type(engine) is KOResetSnowballQuadEngine
 
 
 def _day_scale_ko_reset(mode=M.ABSOLUTE):
@@ -104,8 +110,7 @@ def _replay_config(product, engine_type, **overrides):
         products=[ReplayProduct(product=product, quantity=-1.0, position_id=1, has_lifecycle=True)],
         market_data=fixtures._market_data(), hedge=HedgeSpec(kind="futures", multiplier=300.0),
         engine_config=AutocallableEngineConfig(pricing_engine_type=engine_type,
-                                               mc_params=MCParams(seed=3, num_paths=2048),
-                                               quad_params=QuadParams(grid_points=801)),
+                                               mc_params=MCParams(seed=3, num_paths=2048)),
         transaction_cost_model=ZeroCostModel(), calculate_surfaces=False, calculate_event_probabilities=False,
     )
     kwargs.update(overrides)

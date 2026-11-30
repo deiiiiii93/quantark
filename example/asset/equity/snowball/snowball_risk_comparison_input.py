@@ -20,5 +20,7 @@ def build_config() -> SnowballRiskComparisonConfig:
         mc_num_batches=8,
         engine_preference=("quad",),
         quad_params=QuadParams(grid_points=1001),
+        # QUAD V1: the skew / smile heatmap (generate_plots) reprices a true smile, which QUAD V2 refuses
+        quad_engine="v1",
         generate_plots=True,
     )

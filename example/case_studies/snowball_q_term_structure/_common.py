@@ -252,6 +252,7 @@ def engine_config_for(
                 None if align_cell_stretch is None else float(align_cell_stretch)
             ),
         ),
+        quad_engine="v1",  # readout / align_cell_stretch are QUAD V1 controls (0.18.2 switch)
         dividend_source=model.dividend_source,
         futures_curve_extrapolation=model.extrapolation,
         futures_curve_min_tenor_days=int(model.min_tenor_days),

@@ -24,7 +24,7 @@ import pytest
 
 from quantark.asset.equity.lifecycle.snapping import snap_time
 
-from quantark.asset.equity.param import MCParams, QuadParams
+from quantark.asset.equity.param import MCParams
 from quantark.asset.equity.product.option import create_standard_snowball
 from quantark.backtest.replay import (
     AutocallableBacktestConfig,
@@ -519,7 +519,6 @@ class TestEngineSurfaceSmoke:
         return AutocallableEngineConfig(
             pricing_engine_type=EngineType.MONTE_CARLO,
             mc_params=MCParams(num_paths=64, time_steps=8, seed=7),
-            quad_params=QuadParams(grid_points=101, num_std_devs=4.0),
             **overrides,
         )
 
