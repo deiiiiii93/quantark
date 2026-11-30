@@ -98,7 +98,7 @@ def main(argv=None) -> int:
         return float(engine.price(product, env(s, div)))
 
     def forward(s: float, div: Any, t: float) -> float:
-        return s * float(np.exp((rate - div.get_yield(t)) * t))
+        return s * float(np.exp((rate - div.dividend_yield(t, FlatRateCurve(rate=float(rate)))) * t))
 
     h = SPOT_BUMP_REL * spot
     print(
@@ -136,7 +136,7 @@ def main(argv=None) -> int:
             buckets.append({
                 "contract": q.contract, "maturity": q.maturity, "price": q.price,
                 "price_over_spot": q.price / spot,
-                "implied_q": float(d0.get_yield(q.maturity)),
+                "implied_q": float(d0.dividend_yield(q.maturity, FlatRateCurve(rate=float(rate)))),
                 "delta_bucket": b, "hands": b / mult, "scaled_hands": b * q.price / spot / mult,
                 "extrapolated_tail": bool(q is quotes[-1] and terms.maturity_years > q.maturity),
             })
@@ -149,7 +149,7 @@ def main(argv=None) -> int:
         for t in [q.maturity for q in quotes] + list(TAIL_TENORS) + [terms.maturity_years]:
             f0, f1 = forward(spot, d0, t), forward(spot * 1.01, d_up, t)
             curve_rows.append({
-                "maturity": t, "q_before": float(d0.get_yield(t)), "q_after": float(d_up.get_yield(t)),
+                "maturity": t, "q_before": float(d0.dividend_yield(t, FlatRateCurve(rate=float(rate)))), "q_after": float(d_up.dividend_yield(t, FlatRateCurve(rate=float(rate)))),
                 "forward_before": f0, "forward_after": f1, "forward_change": f1 / f0 - 1.0,
                 "listed": t <= quotes[-1].maturity + 1e-12,
             })

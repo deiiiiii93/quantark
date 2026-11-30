@@ -197,16 +197,16 @@ def test_forward_interval_bumps_partition_to_parallel(common):
     snap = common.load_snapshot()
     T = common.build_terms().maturity_years
     curve = common.build_curve(snap, "hold_forward")
-    view = curve.to_dividend_yield(common.rate_curve())
+    view = curve.dividend_held(common.rate_curve())   # 0.19.0: q read under the study's rate
     edges = common.interval_edges(curve, T) + [math.inf]
     ts = np.array([0.0, 0.01, 0.2, 0.7, 0.9, 1.5, T, 3.0])
     total = np.zeros_like(ts)
     for a, b in zip(edges, edges[1:]):
         wrapped = common.ForwardIntervalBumpDividendYield(view, a, b, 0.01)
-        bumped = wrapped.get_yield(ts)
-        total += bumped - view.get_yield(ts)
+        bumped = wrapped.dividend_yield(ts)
+        total += bumped - view.dividend_yield(ts)
         for t, v in zip(ts[1:], bumped[1:]):                       # scalar path == array path
-            assert wrapped.get_yield(float(t)) == pytest.approx(v, abs=1e-15)
+            assert wrapped.dividend_yield(float(t)) == pytest.approx(v, abs=1e-15)
     np.testing.assert_allclose(total[1:], 0.01, atol=1e-15)
     assert total[0] == 0.0
     with pytest.raises(common.ValidationError):
@@ -217,10 +217,10 @@ def test_node_yield_bump_moves_only_that_node(common):
     snap = common.load_snapshot()
     curve = common.build_curve(snap, "hold_forward")
     bumped = common.node_yield_bumped(curve, {2: 0.01})
-    view, view_b = (x.to_dividend_yield(common.rate_curve()) for x in (curve, bumped))
+    view, view_b = (x.dividend_held(common.rate_curve()) for x in (curve, bumped))
     for i, t in enumerate(curve.tenors):
         expect = 0.01 if i == 2 else 0.0
-        assert float(view_b.get_yield(t)) - float(view.get_yield(t)) == pytest.approx(expect, abs=1e-15)
+        assert float(view_b.dividend_yield(t)) - float(view.dividend_yield(t)) == pytest.approx(expect, abs=1e-15)
 
 
 def test_greeks_results_meet_acceptance(common):

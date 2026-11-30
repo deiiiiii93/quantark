@@ -25,7 +25,7 @@ from quantark.asset.equity.engine.quad import DiscreteQuadEngine
 from quantark.asset.equity.param import PDEParams, QuadParams
 from quantark.asset.equity.product.option import DoubleBarrierOption, DoubleOneTouchOption
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord, ObservationSchedule
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import DoubleBarrierType, ObservationType, OptionType, TouchType
 
@@ -41,7 +41,7 @@ CELLS = {"inception_100": (0.0, 100.0), "aged_0.30_129": (0.30, 129.0), "aged_0.
 
 def env(spot: float) -> PricingEnvironment:
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=0.20),
-                              rate_curve=FlatRateCurve(rate=RATE), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(rate=RATE), div_yield=FlatDividendYield(0.01),
                               valuation_date=VALUATION)
 
 

@@ -151,7 +151,7 @@ def _snowball_setup():
     from quantark.asset.equity.product.option import SnowballOption
     from quantark.asset.equity.product.option.snowball_config import BarrierConfig
     from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-    from quantark.param.div import ContinuousDividendYield
+    from quantark.param.carry import FlatDividendYield
     from quantark.priceenv import PricingEnvironment
 
     barrier_config = BarrierConfig(
@@ -168,7 +168,7 @@ def _snowball_setup():
         valuation_date=datetime(2026, 1, 1),
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(0.25),
-        div_yield=ContinuousDividendYield(0.0),
+        div_yield=FlatDividendYield(0.0),
     )
     return product, env
 

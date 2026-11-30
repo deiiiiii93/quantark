@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from datetime import datetime
 from quantark.param import GridVolSurface, FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment, FxPricingEnvironment
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
@@ -37,7 +37,7 @@ def _lev(spot, rate_curve, div, rd_carry=0.0):
 def test_equity_slv_pde_reprices_flat_vanilla():
     env = PricingEnvironment(rate_curve=FlatRateCurve(0.0), valuation_date=datetime(2026, 1, 1),
                              spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(0.2),
-                             div_yield=ContinuousDividendYield(0.0))
+                             div_yield=FlatDividendYield(0.0))
     lev = _lev(100.0, FlatRateCurve(0.0), lambda t: 0.0)
     opt = EuropeanVanillaOption(strike=100.0, option_type=OptionType.CALL, maturity=1.0)
     bs = BlackScholesEngine().price(opt, env)
@@ -48,7 +48,7 @@ def test_equity_slv_pde_reprices_flat_vanilla():
 def test_equity_slv_pde_greeks_no_vega():
     env = PricingEnvironment(rate_curve=FlatRateCurve(0.0), valuation_date=datetime(2026, 1, 1),
                              spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(0.2),
-                             div_yield=ContinuousDividendYield(0.0))
+                             div_yield=FlatDividendYield(0.0))
     lev = _lev(100.0, FlatRateCurve(0.0), lambda t: 0.0)
     opt = EuropeanVanillaOption(strike=100.0, option_type=OptionType.CALL, maturity=1.0)
     g = HestonSLVPDESolver(P, lev, eta=1.0, n_x=160, n_v=70, n_t=60).calculate_greeks(opt, env)

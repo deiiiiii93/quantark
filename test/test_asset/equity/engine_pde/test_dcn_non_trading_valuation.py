@@ -21,7 +21,7 @@ from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.product.option.dcn_grid import build_dcn_grid_context
 from quantark.asset.equity.product.option.dcn_schedule import build_dcn_schedule
 from quantark.asset.equity.riskmeasures.greek_conventions_report import build_cash_greeks_report
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import DayCountConvention
 from quantark.volmodels.heston import HestonParams
@@ -37,7 +37,7 @@ HESTON = HestonParams(v0=0.04, kappa=1.0, theta=0.04, sigma=0.5, rho=-0.5)
 def env_on(d, spot=5500.0):
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=FLAT["sigma"]),
-        rate_curve=FlatRateCurve(rate=FLAT["r"]), div_yield=ContinuousDividendYield(div_yield=FLAT["q"]),
+        rate_curve=FlatRateCurve(rate=FLAT["r"]), div_yield=FlatDividendYield(div_yield=FLAT["q"]),
         valuation_date=d, day_count_convention=DayCountConvention.ACT_365)
 
 

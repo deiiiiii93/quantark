@@ -89,7 +89,7 @@ def _gbm(cls, method=MonteCarloMethod.PSEUDO, **kw):
 
 
 def _skewed_env(spot=100.0, r=0.03, q=0.01, valuation=datetime(2026, 1, 1)):
-    from quantark.param import ContinuousDividendYield, FlatRateCurve, GridVolSurface, SpotQuote
+    from quantark.param import FlatDividendYield, FlatRateCurve, GridVolSurface, SpotQuote
     from quantark.priceenv import PricingEnvironment
 
     strikes = list(100.0 * np.exp(np.linspace(-0.6, 0.4, 11)))
@@ -97,7 +97,7 @@ def _skewed_env(spot=100.0, r=0.03, q=0.01, valuation=datetime(2026, 1, 1)):
     grid = np.array([[0.34 - 0.22 * (np.log(k / 100.0) + 0.6) for k in strikes] for _ in maturities])
     return PricingEnvironment(
         rate_curve=FlatRateCurve(r), valuation_date=valuation, spot_quote=SpotQuote(spot=spot),
-        vol_surface=GridVolSurface(strikes, maturities, grid), div_yield=ContinuousDividendYield(q),
+        vol_surface=GridVolSurface(strikes, maturities, grid), div_yield=FlatDividendYield(q),
     )
 
 

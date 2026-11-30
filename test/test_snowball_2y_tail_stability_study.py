@@ -220,7 +220,6 @@ import importlib.util  # noqa: E402
 import numpy as np  # noqa: E402
 
 from quantark.param.curve.carry_curve import CarryCurve  # noqa: E402
-from quantark.param.div.dividend_yield import ParallelShiftDividendYield  # noqa: E402
 from quantark.param.extrapolation import CarryExtrapolation  # noqa: E402
 from quantark.util.exceptions import ValidationError  # noqa: E402
 
@@ -304,9 +303,13 @@ def test_with_nodes_keeps_type_and_params():
     assert moved.extrapolation is CarryExtrapolation.ZERO_FORWARD_CARRY
     assert moved.interpolation is conv.interpolation
     assert moved.carry(TN) == pytest.approx(BN + 0.001, rel=1e-14)
-    # the base is ZERO_FORWARD_CARRY, so a parallel q shift takes the exact wrapper path
-    view = conv.to_dividend_yield(_flat_rate())
-    assert isinstance(view.parallel_shifted(1e-3), ParallelShiftDividendYield)
+    # the base is ZERO_FORWARD_CARRY, so a parallel q shift takes the exact shift-field path (0.19.0: q_shift, the
+    # removed wrapper's arithmetic) and keeps the converging tail
+    shifted = conv.parallel_shifted(1e-3)
+    assert type(shifted) is ConvergingCarryCurve and shifted.q_shift == 1e-3 and shifted.nodes == conv.nodes
+    for t in (0.5 * TN, TN, 1.5 * TN, 3.0 * TN):
+        assert shifted.dividend_yield(t, _flat_rate()) == pytest.approx(
+            conv.dividend_yield(t, _flat_rate()) + 1e-3, abs=1e-15)
 
 
 def test_converging_validates_inputs():
@@ -469,7 +472,7 @@ def test_bucket_report_runs_and_delta_identity_holds():
     b_inf = math.log(far["price"] / s0) / c.year_fraction(date.fromisoformat(far["expiry"]))
     curve = ConvergingCarryCurve(base.nodes, b_inf=b_inf, half_life=0.5)
     product = c.build_product(pricing["coupon"]["value"], s0, c.build_terms())
-    env = c.make_env(snap, curve.to_dividend_yield(c.rate_curve()))
+    env = c.make_env(snap, curve)
     rep = calculate_carry_curve_buckets(
         product, env, SnowballQuadEngineV2(params=QuadV2Params()), curve,
         labels=c.pillar_labels(snap), lot_multipliers=c.lot_multipliers(snap),
@@ -549,7 +552,7 @@ def _sse_days(start: date, end: date) -> list:
 
 
 def _env(dc):
-    return make_env(dc, build_curve(dc, "hold_forward", None).to_dividend_yield(_flat_rate()))
+    return make_env(dc, build_curve(dc, "hold_forward", None))
 
 
 def _run(path, coupon=0.2, inception=INCEPTION, stop_when_dead=True):
@@ -696,7 +699,7 @@ def test_daily_greeks_match_bucket_report(tail):
     b_inf = math.log(far["price"] / s0) / c.year_fraction(date.fromisoformat(far["expiry"]))
     curve = base if tail == "hold_forward" else ConvergingCarryCurve(base.nodes, b_inf=b_inf, half_life=0.5)
     product = c.build_product(pricing["coupon"]["value"], s0, c.build_terms())
-    env = c.make_env(snap, curve.to_dividend_yield(c.rate_curve()))
+    env = c.make_env(snap, curve)
     mults = c.lot_multipliers(snap)
     rep = calculate_carry_curve_buckets(product, env, _v2(), curve, lot_multipliers=mults,
                                         spot_bump_rel=0.01, forward_bump_rel=1e-3)
@@ -934,7 +937,7 @@ def test_daily_vega_sign_and_order_invariance():
     a long snowball holder is short vol."""
     dc = synth_chain(INCEPTION, spot=S0)
     curve = build_curve(dc, "converge_hl050", -0.05)
-    env = make_env(dc, curve.to_dividend_yield(_flat_rate()))
+    env = make_env(dc, curve)
     note = build_note(0.2, S0, build_terms(INCEPTION))
     _, mults = pillar_inputs(dc)
     with_vega = daily_greeks(note, env, curve, _v2(), None, mults)
@@ -947,7 +950,7 @@ def test_daily_vega_sign_and_order_invariance():
     from quantark.param import FlatVolSurface
 
     def pv_at(vol):
-        e = make_env(dc, curve.to_dividend_yield(_flat_rate()))
+        e = make_env(dc, curve)
         e.vol_surface = FlatVolSurface(volatility=vol)
         return _v2().price(note, e)
 

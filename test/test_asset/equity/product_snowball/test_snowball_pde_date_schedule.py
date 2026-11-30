@@ -21,7 +21,7 @@ from quantark.asset.equity.product.option.observation_schedule import (
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig, PayoffConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.priceenv import CurveQuotingBasis
 from quantark.util.calendar import CalendarType, DayCountConvention, create_calendar
@@ -41,7 +41,7 @@ INITIAL, STRIKE, KI = 100.0, 100.0, 75.0
 def _env(day_count=None):
     kw = dict(spot_quote=SpotQuote(spot=98.0), vol_surface=FlatVolSurface(volatility=0.22),
               rate_curve=FlatRateCurve(rate=0.02),
-              div_yield=ContinuousDividendYield(div_yield=0.01),
+              div_yield=FlatDividendYield(div_yield=0.01),
               valuation_date=T0, calendar=CAL, bus_days_in_year=244)
     if day_count is not None:
         kw["day_count_convention"] = day_count

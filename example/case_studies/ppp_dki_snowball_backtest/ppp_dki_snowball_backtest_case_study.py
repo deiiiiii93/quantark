@@ -48,9 +48,9 @@ from quantark.backtest.replay import (
     AutocallableEngineConfig,
     AutocallableMarketDataSet,
     FuturesRollPolicy,
-    SignedDividendYield,
     SurfaceGridConfig,
 )
+from quantark.param import FlatDividendYield
 from quantark.backtest.replay.engine_factory import create_pricing_engine
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
@@ -750,7 +750,7 @@ def pricing_environment(
         spot_quote=SpotQuote(spot=float(spot), asset_name=UNDERLYING_NAME),
         vol_surface=FlatVolSurface(volatility=float(terms.volatility)),
         rate_curve=FlatRateCurve(rate=float(terms.rate)),
-        div_yield=SignedDividendYield(float(terms.dividend_yield)),
+        div_yield=FlatDividendYield(float(terms.dividend_yield), bound=None),
         valuation_date=pd.Timestamp(valuation_date).to_pydatetime(),
     )
 

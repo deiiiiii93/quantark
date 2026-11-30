@@ -120,7 +120,7 @@ class TestVarBacktestDemo:
         from quantark.var import VaRConfig, VaRMethod, HistoricalVaREngine
         from quantark.asset.equity.product.option import EuropeanVanillaOption
         from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackScholesEngine
-        from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+        from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
         from quantark.priceenv import PricingEnvironment
         from quantark.util.enum.option_enums import OptionType
 
@@ -129,7 +129,7 @@ class TestVarBacktestDemo:
         spot = SpotQuote(spot=100.0)
         vol = FlatVolSurface(volatility=0.2)
         rate = FlatRateCurve(rate=0.05)
-        div_yield = ContinuousDividendYield(div_yield=0.0)
+        div_yield = FlatDividendYield(div_yield=0.0)
 
         pricing_env = PricingEnvironment(
             spot_quote=spot,
@@ -196,7 +196,7 @@ class TestVarBacktestDemo:
         from quantark.var import VaRConfig, VaRMethod, HistoricalVaREngine
         from quantark.asset.equity.product.option import EuropeanVanillaOption
         from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackScholesEngine
-        from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+        from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
         from quantark.priceenv import PricingEnvironment
         from quantark.util.enum.option_enums import OptionType
 
@@ -205,7 +205,7 @@ class TestVarBacktestDemo:
         spot = SpotQuote(spot=100.0)
         vol = FlatVolSurface(volatility=0.2)
         rate = FlatRateCurve(rate=0.05)
-        div_yield = ContinuousDividendYield(div_yield=0.0)
+        div_yield = FlatDividendYield(div_yield=0.0)
 
         pricing_env = PricingEnvironment(
             spot_quote=spot,

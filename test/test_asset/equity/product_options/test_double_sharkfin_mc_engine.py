@@ -5,7 +5,7 @@ import pytest
 from quantark.asset.equity.engine.mc import DoubleSharkfinOptionMCEngine
 from quantark.asset.equity.param import MCParams
 from quantark.asset.equity.product.option import DoubleSharkfinOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationFrequency, ObservationType, OptionType
 from quantark.util.enum.engine_enums import EngineType, MonteCarloMethod
@@ -22,7 +22,7 @@ def _pricing_env(
         spot_quote=SpotQuote(spot=spot),
         rate_curve=FlatRateCurve(rate=rate),
         vol_surface=FlatVolSurface(volatility=vol),
-        div_yield=ContinuousDividendYield(div_yield=div),
+        div_yield=FlatDividendYield(div_yield=div),
         valuation_date=datetime(2024, 1, 1),
     )
 

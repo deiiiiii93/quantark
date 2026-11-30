@@ -9,7 +9,7 @@ from golden_compare import GOLDEN_ABS_TOL, GOLDEN_REL_TOL
 
 from quantark.asset.equity.param import QuadParams
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -27,7 +27,7 @@ def _collapsed_flat_env(env_term, maturity, ref_strike=100.0):
         valuation_date=datetime(2026, 7, 3),
         spot_quote=SpotQuote(100.0),
         vol_surface=FlatVolSurface(env_term.get_vol(ref_strike, T)),
-        div_yield=ContinuousDividendYield(
+        div_yield=FlatDividendYield(
             max(-0.20, min(0.20, env_term.get_div_yield(T)))
         ),
     )

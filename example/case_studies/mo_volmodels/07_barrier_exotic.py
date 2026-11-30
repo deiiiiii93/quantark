@@ -20,7 +20,7 @@ sys.path.insert(0, str(HERE))
 import _mo_common as mc  # noqa: E402
 
 from quantark.param import GridVolSurface, FlatRateCurve, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.asset.equity.engine.pde import GridConfig
 from quantark.asset.equity.param import MCParams, PDEParams
@@ -49,7 +49,7 @@ def _flat_env(s0, r, q, vol, valdate):
     surf = GridVolSurface(strikes, list(np.linspace(0.05, 2.0, 7)), np.full((7, 9), vol))
     return PricingEnvironment(rate_curve=FlatRateCurve(r), valuation_date=valdate,
                               spot_quote=SpotQuote(spot=s0), vol_surface=surf,
-                              div_yield=ContinuousDividendYield(q))
+                              div_yield=FlatDividendYield(q))
 
 
 def main():

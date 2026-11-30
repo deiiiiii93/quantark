@@ -30,7 +30,7 @@ from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.cashleg import EventDistribution, EventType, FixedPayoffLeg, LegDirection, PaymentTrigger
 from quantark.cashleg.leg_valuator import value_leg
 from quantark.execution.contracts import OutputKind, PricingOperation, PricingRequest
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
 from quantark.util.exceptions import ValidationError
@@ -48,7 +48,7 @@ KI_P = (0.01, 0.02, 0.03, 0.02, 0.01, 0.01)
 def _env() -> PricingEnvironment:
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(volatility=0.2),
-        rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.0),
+        rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.0),
         valuation_date=datetime(2024, 1, 1),
     )
 

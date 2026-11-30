@@ -11,7 +11,7 @@ import pytest
 from quantark.cashleg.base import LegDirection
 from quantark.cashleg.deterministic_leg import DeterministicLeg
 from quantark.cashleg.event_distribution import EventDistribution
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 
 
@@ -20,7 +20,7 @@ def _env(rate: float = 0.05):
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=0.0),
+        div_yield=FlatDividendYield(div_yield=0.0),
         valuation_date=datetime(2026, 1, 1),
     )
 

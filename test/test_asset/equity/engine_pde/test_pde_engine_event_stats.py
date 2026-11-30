@@ -26,7 +26,7 @@ from quantark.asset.equity.engine.pde_engine import PDEEngine
 from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.product.option import AsianOption, SnowballOption
 from quantark.asset.equity.product.option.snowball_helpers import create_standard_snowball
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
 from quantark.util.exceptions import ValidationError
@@ -73,7 +73,7 @@ def snowball_env() -> PricingEnvironment:
         spot_quote=SpotQuote(spot=SPOT),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=ContinuousDividendYield(div_yield=0.0),
+        div_yield=FlatDividendYield(div_yield=0.0),
         valuation_date=datetime(2026, 1, 5),
     )
 

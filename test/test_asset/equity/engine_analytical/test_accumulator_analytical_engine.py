@@ -23,7 +23,7 @@ from quantark.asset.equity.product.option import (
     EuropeanVanillaOption,
 )
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -44,7 +44,7 @@ def _pricing_env(spot=100.0, rate=0.03, div=0.01, vol=0.25) -> PricingEnvironmen
         spot_quote=SpotQuote(spot=spot),
         rate_curve=FlatRateCurve(rate=rate),
         vol_surface=FlatVolSurface(volatility=vol),
-        div_yield=ContinuousDividendYield(div_yield=div),
+        div_yield=FlatDividendYield(div_yield=div),
         valuation_date=datetime(2024, 1, 1),
     )
 
@@ -309,7 +309,7 @@ def test_settlement_at_expiry_uses_curve_discount_factors():
         spot_quote=SpotQuote(spot=100.0),
         rate_curve=LinearRateCurve([(0.25, 0.02), (1.0, 0.06)]),
         vol_surface=FlatVolSurface(volatility=0.25),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2024, 1, 1),
     )
     obs = [0.25, 0.5, 0.75, 1.0]

@@ -9,6 +9,7 @@ primitive is ``parallel_shifted``: a flat object stays flat (legacy floats,
 bitwise), a term structure shifts every node, a grid shifts every cell and
 stays a GridVolSurface, anything else is wrapped.
 """
+from dataclasses import dataclass
 from datetime import datetime
 
 import numpy as np
@@ -16,10 +17,8 @@ import pytest
 
 from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.asset.equity.riskmeasures.greeks import bump_envs
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div.dividend_yield import (
-    DividendYield, NoDividend, TermStructureDividendYield,
-)
+from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param.carry import Carry, CarryInput, DividendCurve, FlatDividendYield
 from quantark.param.vol.vol_surface import (
     BlackImpliedVolSurface, GridVolSurface, TermStructureVolSurface,
 )
@@ -44,7 +43,7 @@ def _env(vol_surface=None, div_yield=None):
     return PricingEnvironment(
         spot_quote=SpotQuote(100.0), vol_surface=vol_surface or _grid(),
         rate_curve=FlatRateCurve(0.03),
-        div_yield=div_yield if div_yield is not None else ContinuousDividendYield(0.01),
+        div_yield=div_yield if div_yield is not None else FlatDividendYield(0.01),
         valuation_date=VD,
     )
 
@@ -150,7 +149,7 @@ def _short_clock_env(sigma_td=0.10):
     m = _clock_map(datetime(2026, 2, 13))
     return PricingEnvironment(
         spot_quote=SpotQuote(100.0), vol_surface=TradingClockVolSurface(FlatVolSurface(sigma_td), m),
-        rate_curve=FlatRateCurve(0.03), div_yield=ContinuousDividendYield(0.01),
+        rate_curve=FlatRateCurve(0.03), div_yield=FlatDividendYield(0.01),
         valuation_date=datetime(2026, 2, 13),
     ), 7 / 365.0
 
@@ -188,25 +187,34 @@ def test_vol_bumped_env_on_a_clock_surface_gates_in_the_trading_unit():
 # --- div primitive ------------------------------------------------------------------
 
 def test_div_parallel_shifted_continuous_stays_continuous_bitwise():
-    q = ContinuousDividendYield(0.015)
+    q = FlatDividendYield(0.015)
     up = q.parallel_shifted(BUMP)
-    assert type(up) is ContinuousDividendYield and up.div_yield == 0.015 + BUMP
+    assert type(up) is FlatDividendYield and up.div_yield == 0.015 + BUMP
 
 
 def test_div_parallel_shifted_term_structure_shifts_every_node_bitwise():
-    q = TermStructureDividendYield(times=[0.5, 1.0, 2.0], yields=[0.01, 0.015, 0.02])
+    q = DividendCurve(times=[0.5, 1.0, 2.0], yields=[0.01, 0.015, 0.02])
     up = q.parallel_shifted(-BUMP)
-    assert type(up) is TermStructureDividendYield and list(up.times) == [0.5, 1.0, 2.0]
+    assert type(up) is DividendCurve and list(up.times) == [0.5, 1.0, 2.0]
     assert list(up.yields) == [float(y) + (-BUMP) for y in q.yields]
 
 
 def test_div_parallel_shifted_no_dividend_is_the_legacy_constant():
-    up = NoDividend().parallel_shifted(BUMP)
-    assert type(up) is ContinuousDividendYield and up.div_yield == 0.0 + BUMP
+    up = FlatDividendYield(0.0).parallel_shifted(BUMP)
+    assert type(up) is FlatDividendYield and up.div_yield == 0.0 + BUMP
 
 
-class _MysteryYield(DividendYield):
-    def get_yield(self, t):
+@dataclass
+class _MysteryYield(Carry):
+    """A dividend-input yield of no known family; 0.19.0: a test double subclasses the params base (D18)."""
+
+    q_shift: float = 0.0
+
+    @property
+    def input_kind(self):
+        return CarryInput.DIVIDEND
+
+    def _dividend_view(self, t, rate_curve):
         return 0.01 + 0.005 * t
 
 
@@ -214,11 +222,11 @@ def test_div_parallel_shifted_unknown_family_is_wrapped():
     q = _MysteryYield()
     up = q.parallel_shifted(BUMP)
     for t in (0.1, 1.0, 2.5):
-        assert up.get_yield(t) == pytest.approx(q.get_yield(t) + BUMP, abs=1e-12)
+        assert up.dividend_yield(t) == pytest.approx(q.dividend_yield(t) + BUMP, abs=1e-12)
 
 
 def test_div_parallel_shifted_trading_clock_shifts_the_calendar_quoted_inner():
-    from quantark.param.div.trading_clock_yield import TradingClockDividendYield
+    from quantark.param.carry import TradingClockDividendYield
 
     cal = create_calendar(CalendarType.CHINA_SSE, year_range=(2026, 2028))
     m = BusinessTimeMap(TradingClock(cal, 244), datetime(2026, 2, 9), datetime(2028, 2, 9))
@@ -227,7 +235,7 @@ def test_div_parallel_shifted_trading_clock_shifts_the_calendar_quoted_inner():
     assert type(up) is TradingClockDividendYield and up.time_map is m
     for u in (0.1, 0.5, 1.0, 1.7):
         c = float(m.to_calendar(u))
-        assert up.get_yield(u) == pytest.approx((0.01 + 0.005 * c + BUMP) * c / u, rel=1e-12)
+        assert up.dividend_yield(u) == pytest.approx((0.01 + 0.005 * c + BUMP) * c / u, rel=1e-12)
 
 
 # --- the helpers and their consumers ----------------------------------------------------

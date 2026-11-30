@@ -28,7 +28,7 @@ from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockO
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord, ObservationSchedule
 from quantark.asset.equity.product.option.snowball_config import AccrualConfig, BarrierConfig, PayoffConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum.option_enums import ObservationType
 from quantark.util.exceptions import ValidationError
@@ -47,7 +47,7 @@ ENGINES = {
 
 def env(spot=90.0):
     return PricingEnvironment(rate_curve=FlatRateCurve(0.03), valuation_date=datetime(2026, 3, 16), spot_quote=SpotQuote(spot),
-                              vol_surface=FlatVolSurface(0.25), div_yield=ContinuousDividendYield(0.01))
+                              vol_surface=FlatVolSurface(0.25), div_yield=FlatDividendYield(0.01))
 
 
 def _derive_accrual(product):

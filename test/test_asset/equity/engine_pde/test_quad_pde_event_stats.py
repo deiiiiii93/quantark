@@ -7,7 +7,7 @@ from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import PDEParams, QuadParams
 from quantark.asset.equity.product.option.snowball_helpers import create_standard_snowball
 from quantark.param import FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.param.rrf import FlatRateCurve
 from quantark.priceenv import PricingEnvironment
 
@@ -17,7 +17,7 @@ def _make_env():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.22),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=ContinuousDividendYield(div_yield=0.03),
+        div_yield=FlatDividendYield(div_yield=0.03),
         valuation_date=datetime.now(),
     )
 

@@ -2,7 +2,7 @@ import numpy as np
 from datetime import datetime
 
 from quantark.param import GridVolSurface, FlatRateCurve, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.volmodels.heston import HestonParams
 from quantark.volmodels.localvol import build_dupire_local_vol
@@ -17,7 +17,7 @@ def _flat_lv(vol=0.20, s0=100., r=0.03, q=0.01):
     strikes = list(s0 * np.exp(np.linspace(-0.6, 0.6, 9)))
     surf = GridVolSurface(strikes, list(np.linspace(0.1, 2.0, 6)), np.full((6, 9), vol))
     env = PricingEnvironment(rate_curve=FlatRateCurve(r), valuation_date=datetime(2026, 1, 1),
-                             spot_quote=SpotQuote(spot=s0), vol_surface=surf, div_yield=ContinuousDividendYield(q))
+                             spot_quote=SpotQuote(spot=s0), vol_surface=surf, div_yield=FlatDividendYield(q))
     lv = build_dupire_local_vol(surf, spot=s0, rate_curve=env.rate_curve, div_yield=env.get_div_yield)
     return lv, env, surf
 

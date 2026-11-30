@@ -8,19 +8,17 @@
   and keeps the shape everywhere else.
 - ``autocallable_risk_report._shift_dividend_yield``: kept a ``max(0.0, .)`` zero
   floor on continuous/term yields that b410a30f removed library-wide (signed
-  carry), while its own fallback and the report's three direct
-  ``ShiftedDividendYield`` uses never floored. One bounded, signed path now.
+  carry), while its own fallback and the report's three direct shifted-yield
+  wrapper uses never floored. One bounded, signed path now (0.19.0: ``_shifted_div``,
+  the params ``adjusted`` operation under the report's |q| <= 1 policy).
 """
 from datetime import datetime
 
 import pytest
 
-from quantark.asset.equity.report.autocallable_risk_report import _shift_dividend_yield
-from quantark.asset.equity.report.term_structure import ShiftedDividendYield
+from quantark.asset.equity.report.autocallable_risk_report import _shift_dividend_yield, _shifted_div
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import (
-    ContinuousDividendYield, ParallelShiftDividendYield, TermStructureDividendYield,
-)
+from quantark.param.carry import DividendCurve, FlatDividendYield
 from quantark.param.rrf.rate_curve import LinearRateCurve
 from quantark.priceenv import PricingEnvironment
 from quantark.priceenv import CurveQuotingBasis
@@ -34,30 +32,31 @@ from dcn_fixtures import DCN_A, FLAT, SSE, flat_env, make_dcn, term_env
 # --- autocallable risk report -------------------------------------------------------------
 
 def test_risk_report_shift_is_signed_for_a_continuous_yield():
-    q = _shift_dividend_yield(ContinuousDividendYield(0.01), -0.03)
-    assert q.get_yield(1.0) == pytest.approx(-0.02)          # no zero floor (b410a30f)
+    q = _shift_dividend_yield(FlatDividendYield(0.01), -0.03)
+    assert q.dividend_yield(1.0) == pytest.approx(-0.02)          # no zero floor (b410a30f)
 
 
 def test_risk_report_shift_is_signed_for_a_term_yield():
-    base = TermStructureDividendYield(times=[0.5, 1.0, 2.0], yields=[0.01, 0.015, 0.02])
+    base = DividendCurve(times=[0.5, 1.0, 2.0], yields=[0.01, 0.015, 0.02])
     q = _shift_dividend_yield(base, -0.03)
-    assert q.get_yield(1.0) == pytest.approx(-0.015)
-    assert q.get_yield(0.5) == pytest.approx(-0.02)
+    assert q.dividend_yield(1.0) == pytest.approx(-0.015)
+    assert q.dividend_yield(0.5) == pytest.approx(-0.02)
 
 
 def test_risk_report_zero_shift_returns_the_base_object():
-    base = ContinuousDividendYield(0.01)
+    base = FlatDividendYield(0.01)
     assert _shift_dividend_yield(base, 0.0) is base
 
 
 def test_report_shifted_yield_is_the_primitive_with_the_carry_bound():
-    q = ShiftedDividendYield(base=ContinuousDividendYield(0.01), shift=0.02)
-    assert isinstance(q, ParallelShiftDividendYield)
-    assert q.get_yield(1.0) == pytest.approx(0.03)
-    with pytest.raises(ValidationError):                      # |q| <= 1 policy kept
-        ShiftedDividendYield(base=ContinuousDividendYield(0.99), shift=0.05).get_yield(1.0)
+    base = FlatDividendYield(0.01)
+    q = _shifted_div(base, 0.02)
+    assert q == base.adjusted(0.02)                           # the params operation (0.19.0)
+    assert q.dividend_yield(1.0) == pytest.approx(0.03)
+    with pytest.raises(ValidationError):                      # |q| <= 1 policy kept (checked when the shift is built)
+        _shifted_div(FlatDividendYield(0.99), 0.05)
     with pytest.raises(ValidationError):                      # shift validation kept
-        ShiftedDividendYield(base=ContinuousDividendYield(0.0), shift=-1.5)
+        _shifted_div(FlatDividendYield(0.0), -1.5)
 
 
 # --- greek conventions report ------------------------------------------------------------
@@ -76,7 +75,7 @@ def test_cash_greeks_vega_on_a_clock_wrapped_surface_bumps_the_trading_vol():
     env = PricingEnvironment(
         rate_curve=FlatRateCurve(FLAT["r"]), valuation_date=datetime(2023, 1, 3),
         spot_quote=SpotQuote(6000.0), vol_surface=TradingClockVolSurface(FlatVolSurface(0.2), m),
-        div_yield=ContinuousDividendYield(FLAT["q"]),
+        div_yield=FlatDividendYield(FLAT["q"]),
         day_count_convention=DayCountConvention.BUSINESS_DAYS, bus_days_in_year=244, calendar=cal,
         rate_curve_quoting=CurveQuotingBasis.TRADING_YEAR, div_yield_quoting=CurveQuotingBasis.TRADING_YEAR,
     )

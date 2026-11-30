@@ -93,7 +93,7 @@ from quantark.cashleg import (
     SurvivalBasis,
 )
 from quantark.cashleg.folding import FoldMode, folded_trade_value
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import CalendarType, create_calendar
 from quantark.util.calendar.day_counter import DayCountConvention
@@ -114,7 +114,7 @@ KO_DATES = (0.25, 0.5, 0.75, 1.0)
 def flat_env(spot: float = 100.0) -> PricingEnvironment:
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=0.22),
-        rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+        rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=VALUATION,
     )
 
@@ -126,7 +126,7 @@ def skewed_env(spot: float = 100.0) -> PricingEnvironment:
     grid = np.array([[0.34 - 0.22 * (np.log(k / 100.0) + 0.6) for k in strikes] for _ in maturities])
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=GridVolSurface(strikes, maturities, grid),
-        rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+        rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=VALUATION,
     )
 
@@ -145,7 +145,7 @@ def dcn_env(grid: bool = False, spot: float = 6000.0, valuation: datetime = DCN_
         vol = FlatVolSurface(volatility=DCN_SIGMA)
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=vol, rate_curve=FlatRateCurve(rate=DCN_R),
-        div_yield=ContinuousDividendYield(div_yield=DCN_Q), valuation_date=valuation,
+        div_yield=FlatDividendYield(div_yield=DCN_Q), valuation_date=valuation,
         day_count_convention=DayCountConvention.ACT_365,
     )
 

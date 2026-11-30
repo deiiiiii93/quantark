@@ -18,7 +18,7 @@ from quantark.asset.equity.param.quad_v2_params import QuadV2Params
 from quantark.asset.equity.product.option import phoenix_helpers
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import NumericalError, ValidationError
 from quantark.cashleg.event_distribution import EventType
@@ -30,7 +30,7 @@ RANGE = (75.0, 115.0)
 
 def _env(spot=100.0, vol=0.25, rate=0.03):
     return PricingEnvironment(spot_quote=SpotQuote(spot), vol_surface=FlatVolSurface(vol),
-                              rate_curve=FlatRateCurve(rate), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(rate), div_yield=FlatDividendYield(0.01),
                               valuation_date=VAL)
 
 

@@ -11,7 +11,7 @@ from typing import List, Optional
 
 # QuantArk imports
 from quantark.priceenv import PricingEnvironment
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig, PayoffConfig
 from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
@@ -126,7 +126,7 @@ def run_snowball(
         spot_quote=SpotQuote(100.0),
         vol_surface=FlatVolSurface(vol),
         rate_curve=FlatRateCurve(r),
-        div_yield=ContinuousDividendYield(q),
+        div_yield=FlatDividendYield(q),
     )
 
     engine = SnowballMCEngine(params=MCParams(seed=seed, num_paths=num_paths, time_steps=252))

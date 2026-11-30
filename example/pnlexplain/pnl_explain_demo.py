@@ -42,8 +42,7 @@ from quantark.asset.equity.product.option.european_vanilla_option import Europea
 from quantark.asset.equity.product.option.snowball_config import AccrualConfig, BarrierConfig, PayoffConfig  # noqa: E402
 from quantark.asset.equity.product.option.snowball_option import SnowballOption  # noqa: E402
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote  # noqa: E402
-from quantark.param.basis.basis_yield import FlatBasisYield  # noqa: E402
-from quantark.param.div import ContinuousDividendYield  # noqa: E402
+from quantark.param.carry import FlatDividendYield  # noqa: E402
 from quantark.pnlexplain import (  # noqa: E402
     MARKET_FACTORS, BookSnapshot, ExplainMethod, Factor, LifecycleTransition, PnLExplainConfig,
     PnLExplainResult, PortfolioExplainResult, PositionSnapshot, RowKind, ValuationSnapshot,
@@ -93,8 +92,7 @@ def env(spot, vol, rate, div, basis, date):
     the futures hedge both price off `div`, which is r - b by construction."""
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=vol),
-        rate_curve=FlatRateCurve(rate=rate), div_yield=ContinuousDividendYield(div_yield=div),
-        basis_yield=FlatBasisYield(basis_yield=basis), valuation_date=date)
+        rate_curve=FlatRateCurve(rate=rate), div_yield=FlatDividendYield(div_yield=div), valuation_date=date)
 
 
 def snowball():
@@ -269,7 +267,7 @@ def build_cases(*, with_orders: bool) -> Cases:
     # --- 4. Waterfall order, for the lecture page only (six cheap analytical repricings) -----
     if with_orders:
         spot_first = (Factor.SPOT, Factor.VOL, Factor.TIME, Factor.RATE,
-                      Factor.DIVIDEND, Factor.BASIS, Factor.MODEL)
+                      Factor.DIVIDEND, Factor.MODEL)
         recipes = {
             "time first (default)": PnLExplainConfig(methods=(ExplainMethod.WATERFALL,),
                                                      waterfall_order=MARKET_FACTORS),
@@ -780,7 +778,7 @@ def render_lecture(cases: Cases) -> str:
     # --- 2. two methods, one day ------------------------------------------------------------
     wf_v = cases.american.by_factor(ExplainMethod.WATERFALL)
     ty_v = cases.american.by_factor(ExplainMethod.TAYLOR)
-    factors = ["time", "spot", "vol", "rate", "dividend", "model", "basis", "unexplained"]
+    factors = ["time", "spot", "vol", "rate", "dividend", "model", "unexplained"]
     rows = [[f"<td>{escape(f)}</td>", cell(wf_v.get(f, 0.0)), cell(ty_v.get(f, 0.0)),
              cell(ty_v.get(f, 0.0) - wf_v.get(f, 0.0))] for f in factors]
     rows.append(["<td><b>total</b></td>", cell(cases.american.total_pnl),
@@ -809,12 +807,12 @@ def render_lecture(cases: Cases) -> str:
           f'the futures discount from {B0:.2%} to {B1:.2%} while the rate firms '
           f'{(R1 - R0) * 1e4:.0f}bp, so implied q rises from {Q0:.2%} to {Q1:.2%}. That is why q is '
           f'never moved on its own in this demo: move the rate and the basis, and q follows.</p>'
-          f'<p>The basis row itself stays zero, and structurally so. With q implied that way the '
-          f'delta-one forward already reproduces the discounted future, '
-          f'<code>F = S&middot;e<sup>(r&minus;q)T</sup> = S&middot;e<sup>bT</sup></code>, so no '
-          f'equity engine needs to read the environment&rsquo;s basis yield and none does. The '
-          f'factor is still declared and checked on every run; only the stress-test and '
-          f'dynamic-scenario engines read that field today.</p></div></div>')
+          f'<p>There is no separate basis row. The environment holds one carry object and the '
+          f'basis is its carry view, <code>b = r &minus; q</code>, so a basis move is a carry move '
+          f'and lands in the dividend row. With q implied that way the delta-one forward already '
+          f'reproduces the discounted future, '
+          f'<code>F = S&middot;e<sup>(r&minus;q)T</sup> = S&middot;e<sup>bT</sup></code>.</p>'
+          f'</div></div>')
 
     # --- 3. where Taylor breaks -------------------------------------------------------------
     breaks = "".join(

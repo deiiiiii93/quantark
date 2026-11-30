@@ -26,7 +26,7 @@ import pytest
 from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackScholesEngine
 from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.pnlexplain import ExplainMethod, PnLExplainConfig, RowKind, ValuationSnapshot, explain
 from quantark.pnlexplain.equity.taylor import TERM_SPEC
 from quantark.priceenv import PricingEnvironment
@@ -52,7 +52,7 @@ QP = (Q1 - Q0) * 100.0
 def _env(spot, vol, rate, div, date):
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=vol),
-        rate_curve=FlatRateCurve(rate=rate), div_yield=ContinuousDividendYield(div_yield=div),
+        rate_curve=FlatRateCurve(rate=rate), div_yield=FlatDividendYield(div_yield=div),
         valuation_date=date, calendar=CAL, bus_days_in_year=244)
 
 

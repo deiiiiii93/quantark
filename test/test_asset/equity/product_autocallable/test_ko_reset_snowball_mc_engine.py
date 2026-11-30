@@ -15,7 +15,7 @@ from quantark.asset.equity.engine.event_stats import EventStatistics
 from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
 from quantark.asset.equity.param import MCParams
 from quantark.asset.equity.product.option import create_ko_reset_snowball
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.priceenv import CurveQuotingBasis
 from quantark.util.enum import PostKOScheduleMode
@@ -32,7 +32,7 @@ def create_pricing_env(
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=div_yield),
+        div_yield=FlatDividendYield(div_yield=div_yield),
         valuation_date=datetime(2024, 1, 1),
     )
 
@@ -148,7 +148,7 @@ def _dated_ko_reset_on_business_day_clock():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=ContinuousDividendYield(div_yield=0.04),
+        div_yield=FlatDividendYield(div_yield=0.04),
         valuation_date=valuation_date,
         bus_days_in_year=244,
         day_count_convention=DayCountConvention.BUSINESS_DAYS,

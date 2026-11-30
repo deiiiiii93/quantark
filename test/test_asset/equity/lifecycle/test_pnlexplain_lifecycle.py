@@ -9,7 +9,7 @@ from quantark.asset.equity.lifecycle.events import LifecycleEvent, LifecycleEven
 from quantark.asset.equity.lifecycle.state import AutocallableLifecycleState
 from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.pnlexplain.base import ExplainMethod, Factor, RowKind, ValueBreakdown
 from quantark.pnlexplain.equity.lifecycle import (
     LifecycleTransition, event_row, event_summary, resolve_transition,
@@ -27,7 +27,7 @@ ENG = BlackScholesEngine()
 def _env(date, spot=100.0):
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(0.2),
-        rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+        rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=date)
 
 

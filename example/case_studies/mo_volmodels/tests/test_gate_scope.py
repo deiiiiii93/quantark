@@ -452,7 +452,7 @@ def test_dividend_curve_is_independent_of_the_vol_mode():
     qs = [
         gate.build_pricing_env(
             artifact, surface_vol_mode=m, remaining_maturity_years=3.0
-        ).div_yield.get_yield(1.0)
+        ).div_yield.dividend_yield(1.0)
         for m in ("flat_atm_remaining", "term_structure", "full_grid")
     ]
     assert qs[0] == qs[1] == qs[2]

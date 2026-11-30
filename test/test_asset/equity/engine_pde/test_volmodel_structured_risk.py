@@ -16,7 +16,7 @@ from quantark.asset.fx.engine.pde import FxLocalVolPDESolver
 from quantark.asset.fx.product.option.fx_vanilla_option import FxVanillaOption
 from quantark.asset.fx.riskmeasures import FxVolModelRiskCalculator
 from quantark.param import FlatRateCurve, GridVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import FxPricingEnvironment, PricingEnvironment
 from quantark.util.enum import OptionType
 from quantark.util.exceptions import ValidationError
@@ -49,7 +49,7 @@ def _eq_env(surface=None):
         valuation_date=datetime(2026, 1, 1),
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=surface or _grid(),
-        div_yield=ContinuousDividendYield(0.01),
+        div_yield=FlatDividendYield(0.01),
     )
 
 

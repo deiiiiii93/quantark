@@ -4,7 +4,8 @@ from datetime import datetime
 from quantark.asset.equity.engine.pde import SnowballPDESolver
 from quantark.asset.equity.param import PDEParams
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
+from quantark.param.vol.vol_surface import BlackImpliedVolSurface
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import CalendarType, create_calendar
 from quantark.modelvalidation.builders.equity_snowball import make_snowball
@@ -15,7 +16,7 @@ SB = dict(initial_price=100.0, strike=100.0, ko_barrier=103.0, ki_barrier=85.0, 
 
 def _env(rate=0.03):
     return PricingEnvironment(spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(volatility=0.2),
-                              rate_curve=FlatRateCurve(rate=rate), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(rate=rate), div_yield=FlatDividendYield(0.01),
                               valuation_date=datetime(2026, 1, 5))
 
 
@@ -74,12 +75,30 @@ def test_discount_memo_follows_the_live_rate():
     assert s._df_between_times(env, 0.0, 1.0) == SnowballPDESolver(PDEParams())._df_between_times(_env(0.07), 0.0, 1.0)
 
 
-class _Opaque:
-    """A market object with no value fingerprint: never memoized."""
+class _Opaque(BlackImpliedVolSurface):
+    """A market object with no value fingerprint: never memoized.
+
+    0.19.0: it subclasses the params vol base (D18 refuses ducks) and forwards the vol and the capability answers
+    to the inner, as its attribute delegation did before.
+    """
     def __init__(self, inner):
         self._inner = inner
 
+    def get_vol(self, strike, time_to_maturity, spot=None):
+        return self._inner.get_vol(strike, time_to_maturity, spot)
+
+    def deterministic_variance(self):
+        return self._inner.deterministic_variance()
+
+    def knots(self):
+        return self._inner.knots()
+
+    def total_variance_law(self):
+        return self._inner.total_variance_law()
+
     def __getattr__(self, name):
+        if name == "_inner":
+            raise AttributeError(name)
         return getattr(self._inner, name)
 
 

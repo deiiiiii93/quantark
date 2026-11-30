@@ -66,12 +66,12 @@ from quantark.asset.equity.riskmeasures import (  # noqa: E402
     GreeksCalculator,
 )
 from quantark.param import (  # noqa: E402
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     GridVolSurface,
     SpotQuote,
-    TermStructureDividendYield,
+    DividendCurve,
 )
 from quantark.param.rrf import LinearRateCurve  # noqa: E402
 from quantark.priceenv import PricingEnvironment  # noqa: E402
@@ -93,7 +93,7 @@ def make_env(spot: float = 100.0, vol: float = 0.22, q: float = 0.01):
         valuation_date=datetime(2026, 7, 8),
         spot_quote=SpotQuote(spot),
         vol_surface=FlatVolSurface(vol),
-        div_yield=ContinuousDividendYield(q),
+        div_yield=FlatDividendYield(q),
     )
 
 
@@ -162,7 +162,7 @@ def make_mo_market_env(surface: dict) -> PricingEnvironment:
             surface["maturities"],
             np.array(surface["iv_grid"]),
         ),
-        div_yield=TermStructureDividendYield(
+        div_yield=DividendCurve(
             times=[p["T"] for p in per_expiry],
             yields=[p["q"] for p in per_expiry],
         ),

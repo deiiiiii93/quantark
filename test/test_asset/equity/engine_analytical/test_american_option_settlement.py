@@ -26,7 +26,7 @@ from quantark.asset.equity.settlement import (
 from quantark.execution import PricingRequest, PricingSession
 from quantark.execution.errors import CapabilityError
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -53,7 +53,7 @@ def _env(
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=VALUATION_DATE,
         calendar=calendar,
         bus_days_in_year=365,  # the PDE grid day (0.7.0: GridConfig(day_count=365); spec 3A §5.5)

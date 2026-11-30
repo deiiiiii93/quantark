@@ -1,27 +1,28 @@
-"""ForwardCarryCurve tests (spec WP3.1)."""
+"""Forward carry curve tests (spec WP3.1); 0.19.0: the default CarryCurve (LOG_LINEAR_DF + FLAT_FORWARD_CARRY) is
+the former forward carry curve, placed in ``div_yield`` itself (no dividend view object)."""
 import numpy as np
 import pytest
 
-from quantark.param.div.forward_carry_curve import ForwardCarryCurve
+from quantark.param.carry import CarryCurve
 from quantark.util.exceptions import ValidationError
 
 NODES = [(0.25, -0.02), (0.5, -0.045), (1.0, -0.10)]  # B(T), q >> r style
 
 
 def test_carry_interpolation_linear_in_B():
-    c = ForwardCarryCurve(NODES)
+    c = CarryCurve(NODES)
     assert c.carry(0.25) == pytest.approx(-0.02)
     assert c.carry(0.375) == pytest.approx((-0.02 + -0.045) / 2.0)
     assert c.carry(0.0) == 0.0
 
 
 def test_forward():
-    c = ForwardCarryCurve(NODES)
+    c = CarryCurve(NODES)
     assert c.forward(6000.0, 1.0) == pytest.approx(6000.0 * np.exp(-0.10))
 
 
 def test_interval_carry_and_degenerate_point():
-    c = ForwardCarryCurve(NODES)
+    c = CarryCurve(NODES)
     assert c.interval_carry(0.25, 0.5) == pytest.approx((-0.045 + 0.02) / 0.25)
     # t1 == t0 -> right-segment slope dB/dt+ (spec convention)
     assert c.interval_carry(0.25, 0.25) == pytest.approx((-0.045 + 0.02) / 0.25)
@@ -31,16 +32,15 @@ def test_to_dividend_yield_node_exact():
     # invariant: q(T)*T = r(T)*T - B(T) at every node
     from quantark.param import FlatRateCurve
     r = 0.0356
-    c = ForwardCarryCurve(NODES)
-    dy = c.to_dividend_yield(FlatRateCurve(rate=r))
+    c = CarryCurve(NODES)
     for T, B in NODES:
-        assert dy.get_yield(T) * T == pytest.approx(r * T - B, abs=1e-12)
+        assert c.dividend_yield(T, FlatRateCurve(rate=r)) * T == pytest.approx(r * T - B, abs=1e-12)
 
 
 def test_from_forward_nodes_round_trip():
     s0 = 6000.0
     fwd_nodes = [(0.5, 5800.0), (1.0, 5500.0)]
-    c = ForwardCarryCurve.from_forward_nodes(s0, fwd_nodes)
+    c = CarryCurve.from_forward_nodes(s0, fwd_nodes)
     for T, F in fwd_nodes:
         assert c.forward(s0, T) == pytest.approx(F)
 
@@ -62,17 +62,19 @@ def test_from_index_futures_consistent_with_implied_yields():
                               price=5700.0, multiplier=200.0),
         ],
     )
-    carry = ForwardCarryCurve.from_index_futures(curve, rate)
+    carry = CarryCurve.from_index_futures(curve, rate)
     # B(T) = ln(F/S0) exactly (implied-yield algebra round-trips)
     assert carry.carry(0.25) == pytest.approx(np.log(5850.0 / 6000.0))
     assert carry.carry(0.5) == pytest.approx(np.log(5700.0 / 6000.0))
 
 
-def test_rejects_unsorted_or_nonpositive_tenors():
+def test_rejects_duplicate_or_nonpositive_tenors():
+    # 0.19.0: CarryCurve takes nodes in any order (it sorts them); a repeated tenor is refused instead
+    assert CarryCurve([(0.5, -0.01), (0.25, -0.02)]).nodes == [(0.25, -0.02), (0.5, -0.01)]
     with pytest.raises(ValidationError):
-        ForwardCarryCurve([(0.5, -0.01), (0.25, -0.02)])
+        CarryCurve([(0.5, -0.01), (0.5, -0.02)])
     with pytest.raises(ValidationError):
-        ForwardCarryCurve([(0.0, 0.0), (0.5, -0.01)])
+        CarryCurve([(0.0, 0.0), (0.5, -0.01)])
 
 
 def test_to_dividend_yield_pointwise_between_and_beyond_nodes():
@@ -81,14 +83,14 @@ def test_to_dividend_yield_pointwise_between_and_beyond_nodes():
     from quantark.param import FlatRateCurve
 
     r = 0.03
-    c = ForwardCarryCurve([(0.5, -0.01), (1.0, -0.08), (2.0, -0.10)])
-    dy = c.to_dividend_yield(FlatRateCurve(rate=r))
+    c = CarryCurve([(0.5, -0.01), (1.0, -0.08), (2.0, -0.10)])
+    dy = c                                   # 0.19.0: the curve is the carry object; the rate is passed in
     for T in (0.25, 0.75, 1.4, 2.0, 3.0):  # interpolated + extrapolated
-        assert dy.get_yield(T) * T == pytest.approx(
+        assert dy.dividend_yield(T, FlatRateCurve(rate=r)) * T == pytest.approx(
             r * T - c.carry(T), abs=1e-14
         )
     # array path (grid samplers): T=0 entry is a discarded placeholder
-    arr = dy.get_yield(np.array([0.0, 0.75, 3.0]))
+    arr = dy.dividend_yield(np.array([0.0, 0.75, 3.0]), FlatRateCurve(rate=r))
     assert arr[0] == 0.0
     assert arr[1] * 0.75 == pytest.approx(r * 0.75 - c.carry(0.75), abs=1e-14)
     # metadata carried through
@@ -100,8 +102,8 @@ def test_to_dividend_yield_pointwise_between_and_beyond_nodes():
 # FORWARD carry (calendar-spread slope), level-matched at the join
 # ---------------------------------------------------------------------------
 def test_extended_with_appends_the_tail_curve_forward_carry_level_matched():
-    im = ForwardCarryCurve([(0.1, -0.01), (0.5, -0.06)])
-    opt = ForwardCarryCurve([(0.25, -0.005), (1.0, -0.035), (2.0, -0.075)])  # a different level
+    im = CarryCurve([(0.1, -0.01), (0.5, -0.06)])
+    opt = CarryCurve([(0.25, -0.005), (1.0, -0.035), (2.0, -0.075)])  # a different level
     out = im.extended_with(opt)
     # own nodes untouched
     assert out.carry(0.1) == pytest.approx(-0.01)
@@ -118,16 +120,16 @@ def test_extended_with_appends_the_tail_curve_forward_carry_level_matched():
 
 
 def test_extended_with_is_a_no_op_when_the_tail_curve_ends_first():
-    im = ForwardCarryCurve([(0.1, -0.01), (0.5, -0.06)])
-    opt = ForwardCarryCurve([(0.25, -0.005)])
+    im = CarryCurve([(0.1, -0.01), (0.5, -0.06)])
+    opt = CarryCurve([(0.25, -0.005)])
     out = im.extended_with(opt)
     assert out.nodes == im.nodes
     assert out.interval_carry(0.5, 1.0) == pytest.approx(im.interval_carry(0.1, 0.5))
 
 
 def test_extended_with_from_a_one_node_curve():
-    im = ForwardCarryCurve([(0.03, -0.028)])  # a delivery-week front contract alone
-    opt = ForwardCarryCurve([(0.25, -0.02), (1.0, -0.09)])
+    im = CarryCurve([(0.03, -0.028)])  # a delivery-week front contract alone
+    opt = CarryCurve([(0.25, -0.02), (1.0, -0.09)])
     out = im.extended_with(opt)
     assert out.carry(0.03) == pytest.approx(-0.028)
     assert out.carry(1.0) == pytest.approx(-0.028 + (opt.carry(1.0) - opt.carry(0.03)))

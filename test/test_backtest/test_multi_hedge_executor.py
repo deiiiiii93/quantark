@@ -13,7 +13,7 @@ from quantark.backtest.strategy.hedge_instruments import (
 )
 from quantark.backtest.transaction_costs import ProportionalCostModel, ZeroCostModel
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -31,7 +31,7 @@ def make_env(spot=100.0, valuation_date=T0):
         spot_quote=SpotQuote(spot=spot, asset_name=UNDERLYING),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.03),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=valuation_date,
     )
 

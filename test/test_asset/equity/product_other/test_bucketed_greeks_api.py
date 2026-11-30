@@ -21,7 +21,7 @@ from quantark.asset.equity.riskmeasures import (
     VolModelRiskCalculator,
 )
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     GridVolSurface,
@@ -105,7 +105,7 @@ def _basic_env(spot=100.0):
         valuation_date=datetime(2026, 7, 8),
         spot_quote=SpotQuote(spot),
         vol_surface=FlatVolSurface(0.20),
-        div_yield=ContinuousDividendYield(0.01),
+        div_yield=FlatDividendYield(0.01),
     )
 
 

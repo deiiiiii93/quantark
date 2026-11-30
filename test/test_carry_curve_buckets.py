@@ -41,7 +41,7 @@ def _env(curve=None):
         valuation_date=VD,
         spot_quote=SpotQuote(spot=S0),
         vol_surface=FlatVolSurface(volatility=SIGMA),
-        div_yield=curve.to_dividend_yield(rate),
+        div_yield=curve,
     )
 
 

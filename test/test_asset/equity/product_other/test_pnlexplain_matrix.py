@@ -15,7 +15,7 @@ from quantark.asset.equity.product.deltaone import Futures, SpotInstrument
 from quantark.asset.equity.product.option.american_option import AmericanOption
 from quantark.asset.equity.product.option.digital_option import CashOrNothingDigitalOption
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 import quantark.pnlexplain as pnlexplain_pkg
 from quantark.pnlexplain import (
     BookSnapshot, ExplainMethod, ExplainRow, ExplainTrade, Factor, FactorCoordinate, FactorMoves,
@@ -43,7 +43,7 @@ _USED = (BookSnapshot, ExplainRow, ExplainTrade, FactorCoordinate, FactorMoves, 
 
 def _env(spot, date, vol=0.2):
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=vol),
-                              rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+                              rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
                               valuation_date=date)
 
 
@@ -113,13 +113,13 @@ def test_frame_order_is_hash_seed_independent(tmp_path):
         "from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackScholesEngine\n"
         "from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption\n"
         "from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote\n"
-        "from quantark.param.div import ContinuousDividendYield\n"
+        "from quantark.param.carry import FlatDividendYield\n"
         "from quantark.pnlexplain import ValuationSnapshot, explain\n"
         "from quantark.priceenv import PricingEnvironment\n"
         "from quantark.util.enum import OptionType\n"
         "def env(s, d, v=0.2):\n"
         "    return PricingEnvironment(spot_quote=SpotQuote(spot=s), vol_surface=FlatVolSurface(volatility=v),\n"
-        "        rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01), valuation_date=d)\n"
+        "        rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01), valuation_date=d)\n"
         "eng = BlackScholesEngine()\n"
         "s0 = ValuationSnapshot(EuropeanVanillaOption(strike=100.0, option_type=OptionType.CALL, maturity=1.0), eng, env(100.0, datetime(2026,6,26)), date=datetime(2026,6,26))\n"
         "s1 = ValuationSnapshot(EuropeanVanillaOption(strike=100.0, option_type=OptionType.CALL, maturity=1.0-3/365), eng, env(103.0, datetime(2026,6,29), 0.22), date=datetime(2026,6,29))\n"

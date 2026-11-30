@@ -74,7 +74,7 @@ from quantark.asset.equity.product.option.phoenix_config import CouponBarrierCon
 from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.asset.equity.product.option.snowball_config import AccrualConfig, BarrierConfig, PayoffConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import DayCountConvention
 from quantark.util.enum import CouponPayType, ObservationType
@@ -244,7 +244,7 @@ def _dcn_env(day, spot=6000.0, grid=False, vol=None):
     else:
         surface = FlatVolSurface(volatility=sigma)
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=surface,
-                              rate_curve=FlatRateCurve(rate=FLAT["r"]), div_yield=ContinuousDividendYield(FLAT["q"]),
+                              rate_curve=FlatRateCurve(rate=FLAT["r"]), div_yield=FlatDividendYield(FLAT["q"]),
                               valuation_date=day, day_count_convention=DayCountConvention.ACT_365)
 
 
@@ -257,7 +257,7 @@ def _env(engine: Engine, spot: float = None, vol: float = None, day=DCN_DAY):
             return routes.flat_env(spot)
         return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=vol),
                                   rate_curve=FlatRateCurve(rate=0.03),
-                                  div_yield=ContinuousDividendYield(div_yield=0.01), valuation_date=routes.VALUATION)
+                                  div_yield=FlatDividendYield(div_yield=0.01), valuation_date=routes.VALUATION)
     if engine.market == "grid":
         return routes.grid_env(spot)
     return routes.grid_env(spot, skew=False)
@@ -543,7 +543,7 @@ def test_the_mc_discrete_knock_in_row_at_valuation_carries_the_valuation_date():
     product = dated_snowball(calendar, datetime(2026, 3, 16))
     first = product.barrier_config.ki_observation_schedule.records[0].observation_date
     env = PricingEnvironment(spot_quote=SpotQuote(spot=70.0), vol_surface=FlatVolSurface(volatility=0.22),
-                             rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+                             rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
                              valuation_date=first, calendar=calendar)
     stats = SnowballMCEngine(params=_mc()).calculate_event_stats(product, env)
     _assert_knock_in_at_zero(stats)

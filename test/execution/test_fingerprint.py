@@ -13,7 +13,7 @@ from quantark.execution.cache.fingerprint import (
 
 def test_equal_valued_dataclasses_share_fingerprint():
     from quantark.param import FlatRateCurve
-    from quantark.param.div import ContinuousDividendYield
+    from quantark.param.carry import FlatDividendYield
 
     assert fingerprint(FlatRateCurve(rate=0.05)) == fingerprint(
         FlatRateCurve(rate=0.05)
@@ -23,7 +23,7 @@ def test_equal_valued_dataclasses_share_fingerprint():
     )
     # class identity participates: same single-float field value, different type
     assert fingerprint(FlatRateCurve(rate=0.05)) != fingerprint(
-        ContinuousDividendYield(div_yield=0.05)
+        FlatDividendYield(div_yield=0.05)
     )
 
 

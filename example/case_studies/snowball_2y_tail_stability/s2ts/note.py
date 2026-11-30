@@ -176,7 +176,7 @@ def solve_coupon(dc: DayChain, engine) -> float:
     re-price check against ``COUPON_PV_TOL_FRACTION·NOTIONAL`` (fails closed).
     """
     terms = build_terms(dc.day)
-    env = make_env(dc, build_curve(dc, COUPON_TAIL, None).to_dividend_yield(FlatRateCurve(RATE)))
+    env = make_env(dc, build_curve(dc, COUPON_TAIL, None))
 
     def pv_at(c: float) -> float:
         return float(engine.price(build_note(c, dc.spot, terms), env))
@@ -313,7 +313,7 @@ def daily_greeks(product, env: PricingEnvironment, curve: CarryCurve, engine, li
         e.spot_quote.spot = spot_value
         return e
 
-    base_div = curve.to_dividend_yield(rate_curve)
+    base_div = curve
     base_env = env_for(base_div)
     bump_engine = resolve_bump_engine(product, base_env, engine)
 
@@ -327,7 +327,7 @@ def daily_greeks(product, env: PricingEnvironment, curve: CarryCurve, engine, li
 
     def pinned(s_new: float):
         shift = float(safe_log(s_new / spot))
-        return curve.with_nodes([(t, b - shift) for t, b in nodes]).to_dividend_yield(rate_curve)
+        return curve.with_nodes([(t, b - shift) for t, b in nodes])
 
     pinned_delta = (pv(pinned(s_up), s_up) - pv(pinned(s_dn), s_dn)) / (s_up - s_dn)
 
@@ -340,7 +340,7 @@ def daily_greeks(product, env: PricingEnvironment, curve: CarryCurve, engine, li
         def moved(new_b: float):
             m = list(nodes)
             m[i] = (t_i, new_b)
-            return curve.with_nodes(m).to_dividend_yield(rate_curve)
+            return curve.with_nodes(m)
 
         delta = (pv(moved(b_i + up_log)) - pv(moved(b_i + dn_log))) / (2.0 * FORWARD_BUMP_REL * f_i)
         deltas.append(delta)

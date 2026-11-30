@@ -22,9 +22,8 @@ from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.param import SpotQuote
-from quantark.param.basis import FlatBasisYield, TradingClockBasisYield
-from quantark.param.div import TradingClockDividendYield
-from quantark.param.div.dividend_yield import ContinuousDividendYield
+from quantark.param.carry import TradingClockDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.param.rrf import TradingClockRateCurve
 from quantark.param.rrf.rate_curve import FlatRateCurve
 from quantark.param.vol.vol_surface import FlatVolSurface
@@ -46,13 +45,10 @@ def _pair(calendar=CAL, anchor=ANCHOR, horizon=HORIZON, spot=SPOT):
     """(auto, hand): the same market, wrapped by the environment and by hand."""
     common = dict(valuation_date=anchor, spot_quote=SpotQuote(spot), vol_surface=FlatVolSurface(SIGMA),
                   day_count_convention=DayCountConvention.BUSINESS_DAYS, bus_days_in_year=D, calendar=calendar)
-    auto = PricingEnvironment(rate_curve=FlatRateCurve(R), div_yield=ContinuousDividendYield(Q),
-                              basis_yield=FlatBasisYield(B), rate_curve_quoting=CAL_Q, div_yield_quoting=CAL_Q,
-                              basis_yield_quoting=CAL_Q, trading_clock_horizon=horizon, **common)
+    auto = PricingEnvironment(rate_curve=FlatRateCurve(R), div_yield=FlatDividendYield(Q), rate_curve_quoting=CAL_Q, div_yield_quoting=CAL_Q, trading_clock_horizon=horizon, **common)
     m = DateKnotTimeMap(TradingClock(calendar, D), anchor, horizon)   # run 8 D6: the env's recipe
     hand = PricingEnvironment(rate_curve=TradingClockRateCurve(FlatRateCurve(R), m),
-                              div_yield=TradingClockDividendYield(ContinuousDividendYield(Q), m),
-                              basis_yield=TradingClockBasisYield(FlatBasisYield(B), m), **common)
+                              div_yield=TradingClockDividendYield(FlatDividendYield(Q), m), **common)
     return auto, hand
 
 

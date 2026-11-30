@@ -41,7 +41,7 @@ from pathlib import Path
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackScholesEngine
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -65,7 +65,7 @@ def create_options_portfolio():
     spot_quote = SpotQuote(spot=100.0, timestamp=valuation_date)
     vol_surface = FlatVolSurface(volatility=0.30)
     rate_curve = FlatRateCurve(rate=0.05)
-    div_yield = ContinuousDividendYield(div_yield=0.02)
+    div_yield = FlatDividendYield(div_yield=0.02)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot_quote,

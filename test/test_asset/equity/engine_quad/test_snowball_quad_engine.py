@@ -26,7 +26,7 @@ from quantark.asset.equity.product.option.snowball_config import (
 )
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -47,7 +47,7 @@ def create_pricing_env(
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=div_yield),
+        div_yield=FlatDividendYield(div_yield=div_yield),
         valuation_date=datetime(2024, 1, 1),
     )
 
@@ -730,7 +730,7 @@ def test_bgk_mode_rejects_unstable_volatility():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=TermStructureVolSurface(times=[0.1, 1.0], vols=[0.40, 0.20]),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
         valuation_date=datetime(2024, 1, 1),
     )
     product = create_daily_ki_snowball()

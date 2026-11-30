@@ -37,6 +37,7 @@ from quantark.param import FlatRateCurve
 from quantark.util.exceptions import ValidationError
 
 RATE = 0.02
+_R = FlatRateCurve(rate=RATE)  # 0.19.0: a carry object derives q from the rate it is read under
 SPOT = 4700.0
 VALUATION = datetime(2025, 3, 3)
 POINTS = 1.0
@@ -103,7 +104,7 @@ def forward_claim_pricer(maturity: float, notional: float = 1.0):
     """PV of ``notional * S_T``: a claim whose carry exposure is exact."""
 
     def price(spot, dividend):
-        q = float(dividend.get_yield(maturity))
+        q = float(dividend.dividend_yield(maturity, _R))
         return (
             notional
             * math.exp(-RATE * maturity)
@@ -269,7 +270,7 @@ def digital_case_context(extrapolation: str = "flat_forward_carry"):
 def digital_pricer(case: EarlyDigitalCase):
     def price(spot, dividend):
         t = case.observation
-        q = float(dividend.get_yield(t))
+        q = float(dividend.dividend_yield(t, FlatRateCurve(rate=case.rate)))
         forward = spot * math.exp((case.rate - q) * t)
         return early_digital_price(
             forward, case.barrier, case.vol, t, case.discount, case.notional
@@ -422,10 +423,10 @@ def test_every_scenario_reaches_the_pricer_through_the_shared_builder():
     seen = []
 
     def price(spot, dividend):
-        seen.append(float(dividend.get_yield(0.3)))
+        seen.append(float(dividend.dividend_yield(0.3, _R)))
         return 1.0
 
-    base = float(ctx.dividend().get_yield(0.3))
+    base = float(ctx.dividend().dividend_yield(0.3, _R))
     sample_buckets(CountingPricer(price), ctx, POINTS)
     # Six curves, two per node, all rebuilt by the same builder.  At t = 0.3
     # only the two bracketing nodes move the yield; the third node's pair

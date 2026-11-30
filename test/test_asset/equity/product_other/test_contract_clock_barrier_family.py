@@ -18,7 +18,7 @@ from quantark.asset.equity.product.option.one_touch_option import OneTouchOption
 from quantark.asset.equity.product.option.range_accrual_config import RangeAccrualConfig, RangeAccrualObservationRecord
 from quantark.asset.equity.product.option.range_accrual_option import RangeAccrualOption
 from quantark.asset.equity.product.option.single_sharkfin_option import SingleSharkfinOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import BarrierDirection, BarrierType, ObservationType, OptionType
 from quantark.util.enum.option_enums import DoubleBarrierType
@@ -31,7 +31,7 @@ OBS_ULP = [0.25, 0.5, 0.75, DOWN(1.0)]             # the last fixing one ulp bef
 def env():
     return PricingEnvironment(
         spot_quote=SpotQuote(100.0), vol_surface=FlatVolSurface(0.2), rate_curve=FlatRateCurve(0.03),
-        div_yield=ContinuousDividendYield(0.01), valuation_date=datetime(2026, 9, 11),
+        div_yield=FlatDividendYield(0.01), valuation_date=datetime(2026, 9, 11),
     )
 
 

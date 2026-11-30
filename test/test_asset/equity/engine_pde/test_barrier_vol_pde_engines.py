@@ -4,7 +4,7 @@ from datetime import datetime
 
 from quantark.param import GridVolSurface, FlatRateCurve, SpotQuote
 from quantark.asset.equity.engine.pde.core.components import CrankNicolson
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.product.option import BarrierOption
@@ -23,7 +23,7 @@ def _env(vol=0.20, s0=100., r=0.03, q=0.01):
     strikes = list(s0 * np.exp(np.linspace(-0.6, 0.6, 9)))
     surf = GridVolSurface(strikes, list(np.linspace(0.1, 2.0, 6)), np.full((6, 9), vol))
     return PricingEnvironment(rate_curve=FlatRateCurve(r), valuation_date=datetime(2026, 1, 1),
-                              spot_quote=SpotQuote(spot=s0), vol_surface=surf, div_yield=ContinuousDividendYield(q))
+                              spot_quote=SpotQuote(spot=s0), vol_surface=surf, div_yield=FlatDividendYield(q))
 
 
 def _uo_call():

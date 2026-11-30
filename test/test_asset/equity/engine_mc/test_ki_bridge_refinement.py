@@ -37,7 +37,7 @@ from quantark.asset.equity.product.option.phoenix_helpers import create_standard
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.param import FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType
 from quantark.util.enum.engine_enums import HestonMCScheme, MonteCarloMethod
@@ -56,7 +56,7 @@ HESTON = HestonParams(v0=0.06, kappa=2.0, theta=0.06, sigma=0.5, rho=-0.7)
 def _env():
     return PricingEnvironment(rate_curve=FlatRateCurve(0.02), valuation_date=datetime(2026, 1, 1),
                               spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(0.2),
-                              div_yield=ContinuousDividendYield(0.01))
+                              div_yield=FlatDividendYield(0.01))
 
 
 def _snowball(continuous=True):
@@ -293,7 +293,7 @@ def _skew_env():
     surface = GridVolSurface(strikes, [0.1, 0.25, 0.5, 1.0], np.tile(skew, (4, 1)))
     return PricingEnvironment(rate_curve=FlatRateCurve(0.02), valuation_date=datetime(2026, 1, 1),
                               spot_quote=SpotQuote(spot=100.0), vol_surface=surface,
-                              div_yield=ContinuousDividendYield(0.01))
+                              div_yield=FlatDividendYield(0.01))
 
 
 def _mixin_engines(env, **kw):

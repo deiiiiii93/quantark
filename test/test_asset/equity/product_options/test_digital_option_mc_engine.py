@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).parents[4]))
 
 from quantark.asset.equity.product.option.digital_option import CashOrNothingDigitalOption
 from quantark.asset.equity.engine.mc.digital_option_mc_engine import DigitalOptionMCEngine
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.asset.equity.param import MCParams
 from quantark.util.enum import OptionType
@@ -59,7 +59,7 @@ def test_mc_call_pricing():
     spot = SpotQuote(spot=S)
     vol = FlatVolSurface(volatility=sigma)
     rate = FlatRateCurve(rate=r)
-    div = ContinuousDividendYield(div_yield=q)
+    div = FlatDividendYield(div_yield=q)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot,
@@ -105,7 +105,7 @@ def test_qmc_call_pricing():
     spot = SpotQuote(spot=S)
     vol = FlatVolSurface(volatility=sigma)
     rate = FlatRateCurve(rate=r)
-    div = ContinuousDividendYield(div_yield=q)
+    div = FlatDividendYield(div_yield=q)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot,
@@ -151,7 +151,7 @@ def test_mc_put_pricing():
     spot = SpotQuote(spot=S)
     vol = FlatVolSurface(volatility=sigma)
     rate = FlatRateCurve(rate=r)
-    div = ContinuousDividendYield(div_yield=q)
+    div = FlatDividendYield(div_yield=q)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot,
@@ -197,7 +197,7 @@ def test_digital_call_put_parity():
     spot = SpotQuote(spot=S)
     vol = FlatVolSurface(volatility=sigma)
     rate = FlatRateCurve(rate=r)
-    div = ContinuousDividendYield(div_yield=q)
+    div = FlatDividendYield(div_yield=q)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot,
@@ -251,7 +251,7 @@ def test_deep_itm_call():
     spot = SpotQuote(spot=S)
     vol = FlatVolSurface(volatility=sigma)
     rate = FlatRateCurve(rate=r)
-    div = ContinuousDividendYield(div_yield=q)
+    div = FlatDividendYield(div_yield=q)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot,
@@ -297,7 +297,7 @@ def test_deep_otm_call():
     spot = SpotQuote(spot=S)
     vol = FlatVolSurface(volatility=sigma)
     rate = FlatRateCurve(rate=r)
-    div = ContinuousDividendYield(div_yield=q)
+    div = FlatDividendYield(div_yield=q)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot,
@@ -343,7 +343,7 @@ def test_atm_call():
     spot = SpotQuote(spot=S)
     vol = FlatVolSurface(volatility=sigma)
     rate = FlatRateCurve(rate=r)
-    div = ContinuousDividendYield(div_yield=q)
+    div = FlatDividendYield(div_yield=q)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot,
@@ -462,7 +462,7 @@ def test_rqmc_call_pricing():
     spot = SpotQuote(spot=S)
     vol = FlatVolSurface(volatility=sigma)
     rate = FlatRateCurve(rate=r)
-    div = ContinuousDividendYield(div_yield=q)
+    div = FlatDividendYield(div_yield=q)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot,
@@ -516,7 +516,7 @@ def test_qmc_vs_mc_convergence():
     spot = SpotQuote(spot=S)
     vol = FlatVolSurface(volatility=sigma)
     rate = FlatRateCurve(rate=r)
-    div = ContinuousDividendYield(div_yield=q)
+    div = FlatDividendYield(div_yield=q)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot,

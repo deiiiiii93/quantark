@@ -84,7 +84,7 @@ class TestGarmanKohlhagenPrice:
     def test_matches_equity_bsm_with_foreign_rate_as_dividend(self):
         from quantark.asset.equity.engine.analytical import BlackScholesEngine
         from quantark.asset.equity.product.option import EuropeanVanillaOption
-        from quantark.param import ContinuousDividendYield
+        from quantark.param import FlatDividendYield
         from quantark.priceenv import PricingEnvironment
 
         eq_env = PricingEnvironment(
@@ -92,7 +92,7 @@ class TestGarmanKohlhagenPrice:
             valuation_date=datetime(2026, 6, 12),
             spot_quote=SpotQuote(spot=SPOT),
             vol_surface=FlatVolSurface(volatility=VOL),
-            div_yield=ContinuousDividendYield(div_yield=R_FOR),
+            div_yield=FlatDividendYield(div_yield=R_FOR),
         )
         eq_price = BlackScholesEngine().price(
             EuropeanVanillaOption(

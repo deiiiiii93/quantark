@@ -12,7 +12,11 @@ from quantark.backtest.simulation.carry import carry_at, day_chain
 from quantark.backtest.simulation.dividends import CurveTailPillars, dividend_yield_for_day, legacy_implied_q
 from quantark.util.exceptions import ValidationError
 
+from quantark.param import FlatRateCurve
+
 from .conftest import RATE, SPOT, make_market_path
+
+_R = FlatRateCurve(RATE)  # 0.19.0: a carry object derives q from the rate it is read under (the day's flat rate)
 
 
 def _chain_and_path():
@@ -32,8 +36,8 @@ def test_flat_active_source_returns_the_active_contract_yield():
                                  active_contract="IM2402", curve_tenors=mp.tenor_grid, curve_carry=mp.carry[1, 0])
     j = chain.contracts.index("IM2402")
     expected = legacy_implied_q(mp.spot[1, 0], chain.prices[1, j], chain.tenors[j], RATE)
-    assert div.get_yield(0.5) == pytest.approx(expected)
-    assert div.get_yield(2.0) == pytest.approx(expected)
+    assert div.dividend_yield(0.5, _R) == pytest.approx(expected)
+    assert div.dividend_yield(2.0, _R) == pytest.approx(expected)
 
 
 def test_term_sources_reprice_the_listed_contracts_beyond_the_minimum_tenor():
@@ -45,7 +49,7 @@ def test_term_sources_reprice_the_listed_contracts_beyond_the_minimum_tenor():
                                      active_contract="IM2401", curve_tenors=mp.tenor_grid, curve_carry=mp.carry[0, 0])
         for j, t in enumerate(chain.tenors):
             if t * 365.0 >= 7:
-                model_forward = mp.spot[0, 0] * np.exp((RATE - div.get_yield(t)) * t)
+                model_forward = mp.spot[0, 0] * np.exp((RATE - div.dividend_yield(t, _R)) * t)
                 assert model_forward == pytest.approx(chain.prices[0, j], rel=1e-12)
 
 
@@ -58,7 +62,7 @@ def test_surface_forward_carry_tail_follows_the_simulated_curve():
     # the fixture curve is flat -10% carry: beyond the last contract the yield is r + 10%
     t_last = float(chain.tenors[-1])
     for t in (1.0, 1.5, 2.5):
-        b_model = (RATE - div.get_yield(t)) * t
+        b_model = (RATE - div.dividend_yield(t, _R)) * t
         b_curve = carry_at(mp.carry[0, 0], mp.tenor_grid, np.array([t]))[0]
         assert b_model == pytest.approx(b_curve, abs=1e-12)
     assert t_last < 1.0

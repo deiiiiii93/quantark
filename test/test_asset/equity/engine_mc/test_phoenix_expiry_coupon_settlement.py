@@ -35,7 +35,7 @@ from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
 from quantark.asset.equity.param import MCParams, PDEParams, QuadParams
 from quantark.asset.equity.product.option.phoenix_helpers import create_standard_phoenix
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -56,7 +56,7 @@ def environment(rate: float) -> PricingEnvironment:
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.22),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=rate),
+        div_yield=FlatDividendYield(div_yield=rate),
         valuation_date=datetime(2024, 1, 1),
     )
 

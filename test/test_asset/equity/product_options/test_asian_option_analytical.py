@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parents[4]))
 
 from quantark.asset.equity.product.option import AsianOption, AsianObservationRecord, EuropeanVanillaOption
 from quantark.asset.equity.engine.analytical import AsianOptionAnalyticalEngine, BlackScholesEngine
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType, AveragingType, AsianStrikeType
 from quantark.util.enum.engine_enums import AsianAnalyticalMethod
@@ -30,7 +30,7 @@ def create_pricing_env(spot=100.0, vol=0.20, rate=0.05, div=0.0):
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=div),
+        div_yield=FlatDividendYield(div_yield=div),
         valuation_date=datetime(2024, 1, 1),
     )
 
@@ -54,7 +54,7 @@ class TestKemnaVorstGeometric:
             spot_quote=SpotQuote(spot=80.0),
             vol_surface=FlatVolSurface(volatility=0.20),
             rate_curve=FlatRateCurve(rate=0.05),
-            div_yield=ContinuousDividendYield(div_yield=0.0),  # b = r - q = 0.05
+            div_yield=FlatDividendYield(div_yield=0.0),  # b = r - q = 0.05
             valuation_date=datetime(2024, 1, 1),
         )
         
@@ -204,7 +204,7 @@ class TestTurnbullWakeman:
             spot_quote=SpotQuote(spot=90.0),
             vol_surface=FlatVolSurface(volatility=0.25),
             rate_curve=FlatRateCurve(rate=0.07),
-            div_yield=ContinuousDividendYield(div_yield=0.05),  # b = r - q = 0.07 - 0.05 = 0.02
+            div_yield=FlatDividendYield(div_yield=0.05),  # b = r - q = 0.07 - 0.05 = 0.02
             valuation_date=datetime(2024, 1, 1),
         )
         
@@ -238,7 +238,7 @@ class TestTurnbullWakeman:
             spot_quote=SpotQuote(spot=100.0),
             vol_surface=FlatVolSurface(volatility=0.15),
             rate_curve=FlatRateCurve(rate=0.10),
-            div_yield=ContinuousDividendYield(div_yield=0.05),  # b = r - q = 0.10 - 0.05 = 0.05
+            div_yield=FlatDividendYield(div_yield=0.05),  # b = r - q = 0.10 - 0.05 = 0.05
             valuation_date=datetime(2024, 1, 1),
         )
         
@@ -275,7 +275,7 @@ class TestTurnbullWakeman:
             spot_quote=SpotQuote(spot=100.0),
             vol_surface=FlatVolSurface(volatility=0.35),
             rate_curve=FlatRateCurve(rate=0.10),
-            div_yield=ContinuousDividendYield(div_yield=0.05),
+            div_yield=FlatDividendYield(div_yield=0.05),
             valuation_date=datetime(2024, 1, 1),
         )
         
@@ -319,7 +319,7 @@ class TestLevy:
             spot_quote=SpotQuote(spot=6.80),
             vol_surface=FlatVolSurface(volatility=0.14),
             rate_curve=FlatRateCurve(rate=0.07),
-            div_yield=ContinuousDividendYield(div_yield=0.09),  # b = r - q = 0.07 - 0.09 = -0.02
+            div_yield=FlatDividendYield(div_yield=0.09),  # b = r - q = 0.07 - 0.09 = -0.02
             valuation_date=datetime(2024, 1, 1),
         )
         
@@ -361,7 +361,7 @@ class TestLevy:
             spot_quote=SpotQuote(spot=100.0),
             vol_surface=FlatVolSurface(volatility=0.15),
             rate_curve=FlatRateCurve(rate=0.10),
-            div_yield=ContinuousDividendYield(div_yield=0.05),
+            div_yield=FlatDividendYield(div_yield=0.05),
             valuation_date=datetime(2024, 1, 1),
         )
         
@@ -460,7 +460,7 @@ class TestCurran:
                 spot_quote=SpotQuote(spot=spot),
                 vol_surface=FlatVolSurface(volatility=vol),
                 rate_curve=FlatRateCurve(rate=0.08),
-                div_yield=ContinuousDividendYield(div_yield=0.05),  # b = r - q = 0.08 - 0.05 = 0.03
+                div_yield=FlatDividendYield(div_yield=0.05),  # b = r - q = 0.08 - 0.05 = 0.03
                 valuation_date=datetime(2024, 1, 1),
             )
             
@@ -507,7 +507,7 @@ class TestDiscreteHHM:
             spot_quote=SpotQuote(spot=100.0),
             vol_surface=FlatVolSurface(volatility=0.25),
             rate_curve=FlatRateCurve(rate=0.07),
-            div_yield=ContinuousDividendYield(div_yield=0.05),  # b = r - q = 0.07 - 0.05 = 0.02
+            div_yield=FlatDividendYield(div_yield=0.05),  # b = r - q = 0.07 - 0.05 = 0.02
             valuation_date=datetime(2024, 1, 1),
         )
         
@@ -552,7 +552,7 @@ class TestDiscreteHHM:
                 spot_quote=SpotQuote(spot=spot),
                 vol_surface=FlatVolSurface(volatility=vol),
                 rate_curve=FlatRateCurve(rate=0.08),
-                div_yield=ContinuousDividendYield(div_yield=0.05),  # b = 0.03
+                div_yield=FlatDividendYield(div_yield=0.05),  # b = 0.03
                 valuation_date=datetime(2024, 1, 1),
             )
             
@@ -696,7 +696,7 @@ class TestMethodComparison:
             spot_quote=SpotQuote(spot=100.0),
             vol_surface=FlatVolSurface(volatility=0.20),
             rate_curve=FlatRateCurve(rate=0.08),
-            div_yield=ContinuousDividendYield(div_yield=0.05),
+            div_yield=FlatDividendYield(div_yield=0.05),
             valuation_date=datetime(2024, 1, 1),
         )
         
@@ -865,7 +865,7 @@ class TestEdgeCases:
             spot_quote=SpotQuote(spot=100.0),
             vol_surface=FlatVolSurface(volatility=0.20),
             rate_curve=FlatRateCurve(rate=0.05),
-            div_yield=ContinuousDividendYield(div_yield=0.05),  # b = r - q = 0
+            div_yield=FlatDividendYield(div_yield=0.05),  # b = r - q = 0
             valuation_date=datetime(2024, 1, 1),
         )
         

@@ -8,7 +8,7 @@ from quantark.asset.equity.engine.analytical.deltaone_engine import DeltaOneEngi
 from quantark.asset.equity.market import IndexFuturesCurve, IndexFuturesQuote
 from quantark.asset.equity.product.deltaone.futures import Futures
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -23,7 +23,7 @@ def _env(spot=5000.0, r=0.03, q=0.01, vol=0.20):
         valuation_date=datetime(2026, 7, 3),
         spot_quote=SpotQuote(spot),
         vol_surface=FlatVolSurface(vol),
-        div_yield=ContinuousDividendYield(q),
+        div_yield=FlatDividendYield(q),
     )
 
 

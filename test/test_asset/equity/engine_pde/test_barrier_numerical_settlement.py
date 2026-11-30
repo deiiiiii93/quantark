@@ -26,7 +26,7 @@ from quantark.asset.equity.settlement import (
     SettlementLagUnit,
 )
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatVolSurface,
     SpotQuote,
 )
@@ -54,7 +54,7 @@ def env():
         rate_curve=LinearRateCurve(
             [(0.25, 0.01), (0.50, 0.025), (1.0, 0.06), (1.2, 0.07)]
         ),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2026, 1, 1),
     )
 

@@ -35,7 +35,7 @@ from quantark.asset.fx.product.option import (
     FxRangeAccrualObservationRecord,
     FxRangeAccrualOption,
 )
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import FxPricingEnvironment, PricingEnvironment
 from quantark.util.enum import AsianStrikeType, AveragingType, OptionType
 from quantark.util.exceptions import ValidationError
@@ -57,7 +57,7 @@ def _eq_env(spot, date=VAL):
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
     )
 
 
@@ -327,7 +327,7 @@ def test_surface_shock_pipeline_warns_once(mode):
     def builder(surface):
         env = PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=surface, rate_curve=rate_curve,
                                  div_yield=None, valuation_date=val, day_count_convention=DayCountConvention.ACT_365)
-        env.div_yield = carry_curve.to_dividend_yield(rate_curve)
+        env.div_yield = carry_curve           # 0.19.0: the curve is the carry object (read under env.rate_curve)
         return env
 
     class Analytic:

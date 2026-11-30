@@ -119,7 +119,7 @@ def main() -> int:
         # For FX the 'dividend yield' slot carries the foreign rate, so this
         # is the covered-interest-parity forward.
         rebuilt = spot * math.exp(
-            (env.rate_curve.get_rate(T) - env.div_yield.get_yield(T)) * T
+            (env.rate_curve.get_rate(T) - env.get_div_yield(T)) * T
         )
         print(
             f"    T={T:.4f}  published={published:.6f}  "

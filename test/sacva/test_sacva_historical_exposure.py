@@ -17,7 +17,7 @@ from datetime import datetime
 
 # real quant-ark objects for engine tests
 from quantark.param import (
-    ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote,
+    FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote,
 )
 from quantark.priceenv.pricing_environment import PricingEnvironment
 from quantark.asset.equity.product.option.european_vanilla_option import (
@@ -351,7 +351,7 @@ def _env(spot=100.0, vol=0.2, rate=0.0, asset="ACME"):
     return PricingEnvironment(
         rate_curve=FlatRateCurve(rate), valuation_date=VAL,
         spot_quote=SpotQuote(spot=spot, asset_name=asset),
-        vol_surface=FlatVolSurface(vol), div_yield=ContinuousDividendYield(0.0),
+        vol_surface=FlatVolSurface(vol), div_yield=FlatDividendYield(0.0),
         day_count_convention=DayCountConvention.CALENDAR_DAYS)
 
 

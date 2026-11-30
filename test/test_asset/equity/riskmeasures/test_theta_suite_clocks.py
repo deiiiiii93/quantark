@@ -14,7 +14,7 @@ from quantark.asset.equity.product.option.european_vanilla_option import (
 )
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.priceenv import CurveQuotingBasis
 from quantark.util.calendar import CalendarType, DayCountConvention, create_calendar
@@ -31,7 +31,7 @@ def _calendar_env_with_trading_calendar() -> PricingEnvironment:
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.03),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
         valuation_date=FRIDAY,
         calendar=create_calendar(CalendarType.CHINA_SSE),
     )
@@ -42,7 +42,7 @@ def _business_env() -> PricingEnvironment:
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.03),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
         valuation_date=FRIDAY,
         day_count_convention=DayCountConvention.BUSINESS_DAYS,
         bus_days_in_year=244,
@@ -225,7 +225,7 @@ def test_charm_matches_manual_delta_diff():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.03),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
         valuation_date=datetime(2026, 6, 27),
         calendar=create_calendar(CalendarType.CHINA_SSE),
     )
@@ -255,7 +255,7 @@ def test_color_and_vega_theta_match_manual_diffs():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.03),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
         valuation_date=datetime(2026, 6, 27),
         calendar=create_calendar(CalendarType.CHINA_SSE),
     )
@@ -322,10 +322,10 @@ def test_exact_mode_components_match_zeroed_env_definition():
     env_no_r = _calendar_env_with_trading_calendar()
     env_no_r.rate_curve = FlatRateCurve(0.0)
     env_no_q = _calendar_env_with_trading_calendar()
-    env_no_q.div_yield = ContinuousDividendYield(0.0)
+    env_no_q.div_yield = FlatDividendYield(0.0)
     env_no_rq = _calendar_env_with_trading_calendar()
     env_no_rq.rate_curve = FlatRateCurve(0.0)
-    env_no_rq.div_yield = ContinuousDividendYield(0.0)
+    env_no_rq.div_yield = FlatDividendYield(0.0)
     theta_no_rq = calc.calculate_numerical_theta(product, env_no_rq, engine)
     theta_no_q = calc.calculate_numerical_theta(product, env_no_q, engine)
     theta_no_r = calc.calculate_numerical_theta(product, env_no_r, engine)
@@ -398,7 +398,7 @@ def test_gamma_theta_rejects_unknown_clock_and_requires_calendar():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.03),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
         valuation_date=FRIDAY,
     )
     with pytest.raises(ValidationError):

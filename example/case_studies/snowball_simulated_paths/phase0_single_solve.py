@@ -65,7 +65,7 @@ import quantark.backtest.simulation.pricing.repricing as repricing  # noqa: E402
 from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver  # noqa: E402
 from quantark.backtest.futures_ledger import FuturesRollPolicy  # noqa: E402
 from quantark.backtest.replay.engine_factory import create_pricing_engine  # noqa: E402
-from quantark.backtest.replay.market import SignedDividendYield  # noqa: E402
+from quantark.param import FlatDividendYield  # noqa: E402
 from quantark.backtest.simulation import CacheConfig, day_chain, dividend_yield_for_day, run_ensemble  # noqa: E402
 from quantark.backtest.simulation.hedge import day_active_contract  # noqa: E402
 from quantark.backtest.simulation.pricing.cache import StateCache  # noqa: E402
@@ -198,7 +198,7 @@ def greeks_only_price_env(self, date, *, knocked_in, key, spot, vol, rate, div_y
     env = PricingEnvironment(
         spot_quote=SpotQuote(spot=spot, asset_name=self.underlying),
         vol_surface=FlatVolSurface(volatility=vol), rate_curve=FlatRateCurve(rate=rate),
-        div_yield=div_yield, basis_yield=basis_yield, valuation_date=pd.Timestamp(date).to_pydatetime(),
+        div_yield=div_yield, valuation_date=pd.Timestamp(date).to_pydatetime(),
     )
     try:
         greeks = self._engine.calculate_greeks(product, env)
@@ -300,7 +300,7 @@ def memo_probes(one, product, pde, s0) -> Dict[str, Any]:
         "spot": (alive, env_on_day(one, d, spot=float(one.spot[0, d]) * 1.001), True),
         "vol": (alive, env_on_day(one, d, vol=float(one.atm_vol[0, d]) + 0.001), True),
         "rate": (alive, env_on_day(one, d, rate=float(one.rate[0, d]) + 0.0001), True),
-        "dividend object": (alive, env_on_day(one, d, div=SignedDividendYield(0.10)), True),
+        "dividend object": (alive, env_on_day(one, d, div=FlatDividendYield(0.10, bound=None)), True),
         "valuation date": (alive, env_on_day(one, d, when=date + pd.Timedelta(days=1)), True),
         "knocked in (_otc_ attribute only)": (ki, base, True),
         "product aged one more day": (older, base, True),

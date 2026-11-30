@@ -5,8 +5,8 @@ from datetime import datetime, timedelta
 import numpy as np
 import pytest
 
-from quantark.param.div.dividend_yield import ContinuousDividendYield
-from quantark.param.div.trading_clock_yield import TradingClockDividendYield
+from quantark.param.carry import FlatDividendYield
+from quantark.param.carry import TradingClockDividendYield
 from quantark.param.rrf.rate_curve import FlatRateCurve
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
 from quantark.util.calendar import CalendarType, create_calendar
@@ -50,10 +50,10 @@ def test_df_is_continuous_in_trading_time():
 def test_dividend_wrapper_preserves_cumulative_yield():
     """Review iter-1 P1: q_td(u)*u == q_cal(c)*c, NOT q_cal(c)*u."""
     m, _ = _map()
-    y = TradingClockDividendYield(inner=ContinuousDividendYield(Q), time_map=m)
+    y = TradingClockDividendYield(inner=FlatDividendYield(Q), time_map=m)
     for u in (5 / 244.0, 30 / 244.0, 130 / 244.0):
         c = m.to_calendar(u)
-        assert y.get_yield(u) * u == pytest.approx(Q * c, rel=1e-14)
+        assert y.dividend_yield(u) * u == pytest.approx(Q * c, rel=1e-14)
 
 
 def test_forward_rates_telescope_exactly():

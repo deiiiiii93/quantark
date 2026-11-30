@@ -2,6 +2,8 @@
 
 A BUSINESS_DAYS environment integrates r, q and the futures basis over trading-year time. A curve quoted per
 calendar year must be wrapped onto the trading clock; the environment now knows which curves are which.
+0.19.0 (C4 / D5): the futures basis is the carry view of the one carry object in ``div_yield``; the separate basis
+field and its quoting are gone, so the cash curves are the rate curve and the carry object.
 """
 import dataclasses
 from copy import deepcopy
@@ -10,9 +12,8 @@ from datetime import datetime
 import pytest
 
 from quantark.param import SpotQuote
-from quantark.param.basis import FlatBasisYield, TradingClockBasisYield, ZeroBasis
-from quantark.param.div import TradingClockDividendYield
-from quantark.param.div.dividend_yield import ContinuousDividendYield, NoDividend, TermStructureDividendYield
+from quantark.param.carry import TradingClockDividendYield
+from quantark.param.carry import FlatDividendYield, DividendCurve
 from quantark.param.rrf import TradingClockRateCurve
 from quantark.param.rrf.rate_curve import FlatRateCurve, LinearRateCurve
 from quantark.param.vol import FlatVolSurface
@@ -25,12 +26,11 @@ CAL = create_calendar(CalendarType.CHINA_SSE, year_range=(2025, 2029))
 VAL = datetime(2026, 2, 9)
 HORIZON = datetime(2027, 6, 9)
 CAL_Q, TRD_Q = CurveQuotingBasis.CALENDAR_YEAR, CurveQuotingBasis.TRADING_YEAR
-FIELDS = ("rate_curve", "div_yield", "basis_yield")
+FIELDS = ("rate_curve", "div_yield")
 
 
 def _natives():
-    return {"rate_curve": FlatRateCurve(0.02), "div_yield": ContinuousDividendYield(0.01),
-            "basis_yield": FlatBasisYield(0.013)}
+    return {"rate_curve": FlatRateCurve(0.02), "div_yield": FlatDividendYield(0.01)}
 
 
 def _env(convention=DayCountConvention.BUSINESS_DAYS, calendar=CAL, **kw):
@@ -42,7 +42,7 @@ def _env(convention=DayCountConvention.BUSINESS_DAYS, calendar=CAL, **kw):
 
 
 def _declared(q, **kw):
-    return dict(rate_curve_quoting=q, div_yield_quoting=q, basis_yield_quoting=q, **kw)
+    return dict(rate_curve_quoting=q, div_yield_quoting=q, **kw)
 
 
 def _map(anchor=VAL, horizon=HORIZON):
@@ -54,8 +54,7 @@ def _env_map(anchor=VAL, horizon=HORIZON):
     return DateKnotTimeMap(TradingClock(CAL, 244), anchor, horizon)
 
 
-WRAPPERS = {"rate_curve": TradingClockRateCurve, "div_yield": TradingClockDividendYield,
-            "basis_yield": TradingClockBasisYield}
+WRAPPERS = {"rate_curve": TradingClockRateCurve, "div_yield": TradingClockDividendYield}
 
 
 # --- AC1: undeclared non-zero native refuses ---------------------------------------------------------------------
@@ -73,36 +72,37 @@ def test_undeclared_nonzero_native_refuses(field):
 def test_undeclared_term_structure_refuses():
     with pytest.raises(ValidationError):
         _env(rate_curve=FlatRateCurve(0.0),
-             div_yield=TermStructureDividendYield(times=[0.5, 1.0], yields=[0.0, 0.0]), basis_yield=None)
+             div_yield=DividendCurve(times=[0.5, 1.0], yields=[0.0, 0.0]))
 
 
 # --- AC2: exact zero is exempt -----------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("rate,div,basis", [
-    (FlatRateCurve(0.0), ContinuousDividendYield(0.0), FlatBasisYield(0.0)),
-    (FlatRateCurve(0.0), NoDividend(), ZeroBasis()),
-    (FlatRateCurve(0.0), None, None),
+@pytest.mark.parametrize("rate,div", [
+    (FlatRateCurve(0.0), FlatDividendYield(0.0)),
+    (FlatRateCurve(0.0), None),
 ])
-def test_exact_zero_curves_need_no_declaration(rate, div, basis):
-    env = _env(rate_curve=rate, div_yield=div, basis_yield=basis)
-    assert env.rate_curve is rate and env.div_yield is div and env.basis_yield is basis
+def test_exact_zero_curves_need_no_declaration(rate, div):
+    env = _env(rate_curve=rate, div_yield=div)
+    assert env.rate_curve is rate and env.div_yield is div
 
 
 def test_zero_flags_are_exact():
     assert FlatRateCurve(0.0).is_identically_zero() and not FlatRateCurve(1e-300).is_identically_zero()
-    assert ContinuousDividendYield(0.0).is_identically_zero() and NoDividend().is_identically_zero()
-    assert not ContinuousDividendYield(1e-300).is_identically_zero()
+    assert FlatDividendYield(0.0).is_identically_zero()
+    assert not FlatDividendYield(1e-300).is_identically_zero()
     assert not LinearRateCurve(pillars=[(0.5, 0.0), (1.0, 0.0)]).is_identically_zero()
 
 
-def test_duck_typed_curve_counts_as_non_zero():
+def test_duck_typed_curve_is_refused():
+    # 0.19.0 (D18): a market field must be a params family object -- a duck-typed yield is refused outright,
+    # declared or not (0.18 refused it only undeclared, as a non-zero curve)
     class Duck:
         def get_yield(self, t):
             return 0.0
     with pytest.raises(ValidationError):
-        _env(rate_curve=FlatRateCurve(0.0), div_yield=Duck(), basis_yield=None)
-    env = _env(rate_curve=FlatRateCurve(0.0), div_yield=Duck(), basis_yield=None, div_yield_quoting=TRD_Q)
-    assert isinstance(env.div_yield, Duck)
+        _env(rate_curve=FlatRateCurve(0.0), div_yield=Duck())
+    with pytest.raises(ValidationError):
+        _env(rate_curve=FlatRateCurve(0.0), div_yield=Duck(), div_yield_quoting=TRD_Q)
 
 
 # --- AC3: TRADING_YEAR ---------------------------------------------------------------------------------------------
@@ -117,7 +117,7 @@ def test_trading_year_keeps_native_objects():
 def test_trading_year_on_wrapped_curve_refuses():
     with pytest.raises(ValidationError):
         _env(rate_curve=TradingClockRateCurve(FlatRateCurve(0.02), _map()), rate_curve_quoting=TRD_Q,
-             div_yield_quoting=TRD_Q, basis_yield_quoting=TRD_Q)
+             div_yield_quoting=TRD_Q)
 
 
 # --- AC4: CALENDAR_YEAR wraps --------------------------------------------------------------------------------------
@@ -136,12 +136,12 @@ def test_calendar_year_wraps_on_env_map():
         assert w.time_map.anchor_date == VAL and w.time_map.horizon_date == HORIZON
         assert w.clock.calendar is CAL and w.clock.days_per_year == 244
     # one map shared by every wrapper
-    assert env.rate_curve.time_map is env.div_yield.time_map is env.basis_yield.time_map
+    assert env.rate_curve.time_map is env.div_yield.time_map
 
 
 def test_calendar_year_on_none_leaves_none():
-    env = _env(div_yield=None, basis_yield=None, **_declared(CAL_Q, trading_clock_horizon=HORIZON))
-    assert env.div_yield is None and env.basis_yield is None
+    env = _env(div_yield=None, **_declared(CAL_Q, trading_clock_horizon=HORIZON))
+    assert env.div_yield is None
 
 
 # --- AC5: CALENDAR_YEAR on an existing wrapper ---------------------------------------------------------------------
@@ -182,14 +182,14 @@ def test_mismatched_clock_still_refuses():
 
 def test_undeclared_hand_wrapper_on_anchor_is_kept():
     w = TradingClockRateCurve(FlatRateCurve(0.02), _map())
-    env = _env(rate_curve=w, div_yield=None, basis_yield=None)
+    env = _env(rate_curve=w, div_yield=None)
     assert env.rate_curve is w
 
 
 def test_undeclared_hand_wrapper_off_anchor_re_anchors_at_construction():
     own_horizon = datetime(2027, 3, 1)
     w = TradingClockRateCurve(FlatRateCurve(0.02), _map(anchor=datetime(2026, 1, 5), horizon=own_horizon))
-    env = _env(rate_curve=w, div_yield=None, basis_yield=None)
+    env = _env(rate_curve=w, div_yield=None)
     assert env.rate_curve.inner is w.inner
     assert env.rate_curve.time_map.anchor_date == VAL and env.rate_curve.time_map.horizon_date == own_horizon
     hand = TradingClockRateCurve(FlatRateCurve(0.02), _map(horizon=own_horizon))
@@ -199,8 +199,8 @@ def test_undeclared_hand_wrapper_off_anchor_re_anchors_at_construction():
 
 @pytest.mark.parametrize("convention", [DayCountConvention.BUSINESS_DAYS, DayCountConvention.CALENDAR_DAYS])
 def test_undeclared_hand_wrapper_re_anchors_on_assignment(convention):
-    w = TradingClockDividendYield(ContinuousDividendYield(0.01), _map())
-    env = _env(convention=convention, calendar=CAL, rate_curve=FlatRateCurve(0.0), div_yield=w, basis_yield=None)
+    w = TradingClockDividendYield(FlatDividendYield(0.01), _map())
+    env = _env(convention=convention, calendar=CAL, rate_curve=FlatRateCurve(0.0), div_yield=w)
     d2 = datetime(2026, 3, 2)
     env.valuation_date = d2
     assert env.div_yield.time_map.anchor_date == d2 and env.div_yield.time_map.horizon_date == HORIZON
@@ -209,7 +209,7 @@ def test_undeclared_hand_wrapper_re_anchors_on_assignment(convention):
 
 def test_undeclared_hand_wrapper_past_its_horizon_refuses():
     w = TradingClockRateCurve(FlatRateCurve(0.02), _map(horizon=datetime(2026, 6, 1)))
-    env = _env(rate_curve=w, div_yield=None, basis_yield=None)
+    env = _env(rate_curve=w, div_yield=None)
     with pytest.raises(ValidationError, match="rate_curve"):
         env.valuation_date = datetime(2026, 7, 1)
     assert env.rate_curve is w and env.valuation_date == VAL
@@ -217,7 +217,7 @@ def test_undeclared_hand_wrapper_past_its_horizon_refuses():
 
 def test_off_business_horizon_refusal_does_not_advise_declaring():
     w = TradingClockRateCurve(FlatRateCurve(0.02), _map(horizon=datetime(2026, 6, 1)))
-    env = _env(convention=DayCountConvention.CALENDAR_DAYS, rate_curve=w, div_yield=None, basis_yield=None)
+    env = _env(convention=DayCountConvention.CALENDAR_DAYS, rate_curve=w, div_yield=None)
     with pytest.raises(ValidationError) as err:
         env.valuation_date = datetime(2026, 7, 1)
     assert "later horizon" in str(err.value) and "trading_clock_horizon" not in str(err.value)
@@ -226,7 +226,7 @@ def test_off_business_horizon_refusal_does_not_advise_declaring():
 # --- AC7d (owner D19): the vol wrapper re-anchors too -------------------------------------------------------------
 
 def _vol_env(surface, convention=DayCountConvention.CALENDAR_DAYS, **kw):
-    return _env(convention=convention, rate_curve=FlatRateCurve(0.0), div_yield=None, basis_yield=None,
+    return _env(convention=convention, rate_curve=FlatRateCurve(0.0), div_yield=None,
                 vol_surface=surface, **kw)
 
 
@@ -339,13 +339,9 @@ def test_flat_subclass_is_not_assumed_zero():
             return 0.05
     assert not Overridden(0.0).is_identically_zero()
 
-    class OverriddenQ(ContinuousDividendYield):
-        pass
-
-    class OverriddenB(FlatBasisYield):
+    class OverriddenQ(FlatDividendYield):
         pass
     assert not OverriddenQ(0.0).is_identically_zero()
-    assert not OverriddenB(0.0).is_identically_zero()
 
 
 def test_valuation_at_or_past_horizon_refuses_naming_field():
@@ -380,7 +376,6 @@ def test_assignment_re_anchors_declared_wrappers():
     for u in (1 / 244.0, 0.3, 1.0):
         assert moved.get_discount_factor(u) == ref.get_discount_factor(u)
         assert moved.get_div_yield(u) == ref.get_div_yield(u)
-        assert moved.get_basis_yield(u) == ref.get_basis_yield(u)
 
 
 def test_assignment_on_trading_year_env_changes_nothing():

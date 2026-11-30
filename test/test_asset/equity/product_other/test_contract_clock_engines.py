@@ -25,7 +25,7 @@ from quantark.asset.equity.param import MCParams, PDEParams, QuadParams
 from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType, PostKOScheduleMode
 from quantark.util.exceptions import NumericalError
@@ -40,7 +40,7 @@ def env(vol=0.2, r=0.03, q=0.01, spot=100.0):
     surface = FlatVolSurface(max(vol, 1e-8))
     surface.volatility = vol
     return PricingEnvironment(spot_quote=SpotQuote(spot), vol_surface=surface, rate_curve=FlatRateCurve(r),
-                              div_yield=ContinuousDividendYield(q), valuation_date=START.to_pydatetime())
+                              div_yield=FlatDividendYield(q), valuation_date=START.to_pydatetime())
 
 
 def snowball(ko_times, ki_times, ki_barrier=75.0, **barrier):

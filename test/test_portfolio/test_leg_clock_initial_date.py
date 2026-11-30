@@ -36,7 +36,7 @@ from quantark.cashleg.autocallable_leg import AccrualBasis, AutocallableCashLeg,
 from quantark.cashleg.booking import LegCashBook
 from quantark.cashleg.fixed_payoff_leg import FixedPayoffLeg, PaymentTrigger
 from quantark.dynamicscenario import DynamicScenarioConfig, DynamicScenarioEngine
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.portfolio import EquityPosition, Portfolio
 from quantark.priceenv import PricingEnvironment
 from quantark.stresstest import ScenarioBuilder, StressTestConfig, StressTestEngine
@@ -90,7 +90,7 @@ def _legs():
 def _env(valuation_date=START, underlying=runs.UNDERLYING, spot=100.0):
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot, asset_name=underlying),
                               vol_surface=FlatVolSurface(runs.VOL), rate_curve=FlatRateCurve(runs.RATE),
-                              div_yield=ContinuousDividendYield(runs.DIV), valuation_date=valuation_date)
+                              div_yield=FlatDividendYield(runs.DIV), valuation_date=valuation_date)
 
 
 def _position(legs=None, product=None, underlying=runs.UNDERLYING, **kwargs):

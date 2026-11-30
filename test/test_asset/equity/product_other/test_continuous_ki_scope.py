@@ -35,7 +35,7 @@ from quantark.asset.equity.param import MCParams, PDEParams
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.param import FlatRateCurve, GridVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType
 from quantark.volmodels.heston import HestonParams
@@ -54,7 +54,7 @@ def _env():
         vol_surface=GridVolSurface(
             strikes, maturities, np.full((len(maturities), len(strikes)), 0.20)
         ),
-        div_yield=ContinuousDividendYield(0.01),
+        div_yield=FlatDividendYield(0.01),
     )
 
 

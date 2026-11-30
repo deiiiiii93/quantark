@@ -15,7 +15,7 @@ from quantark.asset.equity.product.option.european_vanilla_option import (
 )
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import DeltaOneType, EquityGreek, OptionType
 
@@ -25,7 +25,7 @@ def _build_env(div_yield: float = 0.01, vol: float = 0.2) -> PricingEnvironment:
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=ContinuousDividendYield(div_yield=div_yield),
+        div_yield=FlatDividendYield(div_yield=div_yield),
         valuation_date=datetime(2024, 1, 1),
     )
 

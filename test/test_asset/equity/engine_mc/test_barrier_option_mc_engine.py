@@ -20,7 +20,7 @@ from quantark.asset.equity.product.option.observation_schedule import (
     ObservationSchedule,
     ObservationRecord,
 )
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import BarrierType, ObservationType, OptionType, ObservationAggregation
 from quantark.util.enum.engine_enums import MonteCarloMethod
@@ -31,7 +31,7 @@ def _pricing_env(spot: float = 100.0) -> PricingEnvironment:
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(0.2),
         rate_curve=FlatRateCurve(0.01),
-        div_yield=ContinuousDividendYield(0.0),
+        div_yield=FlatDividendYield(0.0),
         valuation_date=datetime(2024, 1, 1),
     )
 

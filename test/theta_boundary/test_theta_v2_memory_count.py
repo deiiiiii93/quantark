@@ -29,7 +29,7 @@ from quantark.asset.equity.product.option.snowball_config import BarrierConfig, 
 from quantark.asset.equity.riskmeasures.greeks import bump_envs
 from quantark.asset.equity.riskmeasures.greeks.theta_shift import bumped_value, shift_for_theta
 from quantark.asset.equity.settlement import SettlementConvention, SettlementLagUnit
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import CouponPayType, ObservationType
 from quantark.util.exceptions import ValidationError
@@ -53,7 +53,7 @@ PAID_NOW, MISSED_NOW = 100.0, 90.0
 
 def _env(spot=PAID_NOW):
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=0.25),
-                              rate_curve=FlatRateCurve(rate=0.05), div_yield=ContinuousDividendYield(div_yield=0.01),
+                              rate_curve=FlatRateCurve(rate=0.05), div_yield=FlatDividendYield(div_yield=0.01),
                               valuation_date=datetime(2026, 1, 1))
 
 

@@ -38,7 +38,7 @@ from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.cashleg import EventType
 from quantark.cashleg.folding import _event_structure, fold_cash_legs
 from quantark.execution.errors import CapabilityError
-from quantark.param import ContinuousDividendYield, FlatRateCurve, GridVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, GridVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import CalendarType, create_calendar
 from quantark.util.enum import CouponPayType, ObservationType
@@ -516,7 +516,7 @@ def _ac6_env(spot=100.0):
     return PricingEnvironment(
         rate_curve=FlatRateCurve(0.03), valuation_date=datetime(2024, 1, 1), spot_quote=SpotQuote(spot=spot),
         vol_surface=GridVolSurface(strikes, maturities, np.full((4, 11), 0.20)),
-        div_yield=ContinuousDividendYield(0.0),
+        div_yield=FlatDividendYield(0.0),
     )
 
 

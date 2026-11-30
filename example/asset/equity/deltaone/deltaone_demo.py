@@ -18,7 +18,7 @@ from quantark.portfolio import Portfolio
 from quantark.asset.equity.product.deltaone import SpotInstrument, Futures
 from quantark.asset.equity.engine.analytical import DeltaOneEngine
 from quantark.asset.equity.riskmeasures import GreeksCalculator
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import DeltaOneType
 
@@ -62,7 +62,7 @@ def main():
     spot_spx = SpotQuote(spot=4500.0, timestamp=valuation_date)
     vol_surface_spx = FlatVolSurface(volatility=0.18)
     rate_curve = FlatRateCurve(rate=0.045)  # 4.5% risk-free rate
-    div_yield = ContinuousDividendYield(div_yield=0.015)  # 1.5% dividend yield
+    div_yield = FlatDividendYield(div_yield=0.015)  # 1.5% dividend yield
     
     pricing_env_spx = PricingEnvironment(
         spot_quote=spot_spx,
@@ -86,7 +86,7 @@ def main():
     # Market data for AAPL
     spot_aapl = SpotQuote(spot=185.50, timestamp=valuation_date)
     vol_surface_aapl = FlatVolSurface(volatility=0.25)
-    div_yield_aapl = ContinuousDividendYield(div_yield=0.005)  # 0.5% dividend yield
+    div_yield_aapl = FlatDividendYield(div_yield=0.005)  # 0.5% dividend yield
     
     pricing_env_aapl = PricingEnvironment(
         spot_quote=spot_aapl,

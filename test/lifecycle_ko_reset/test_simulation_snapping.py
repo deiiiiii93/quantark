@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from quantark.asset.equity.lifecycle.snapping import snap_contract
-from quantark.backtest.replay.market import SignedDividendYield
+from quantark.param import FlatDividendYield
 from quantark.backtest.simulation.config import CacheConfig
 from quantark.backtest.simulation.paths.market_path import trading_calendar
 from quantark.backtest.simulation.pricing.base import DayStates, StateKey, float_key
@@ -39,7 +39,7 @@ def _pricers(product):
 def _row(day_index, spot, **extra):
     return DayStates(day_index=day_index, date=DATES[day_index], path_index=np.array([0]), spot=np.array([spot]),
                      vol=np.array([0.22]), rate=np.array([RATE]), q_T=np.array([0.05]),
-                     div_yield=(SignedDividendYield(0.05),), basis_yield=np.array([-0.03]),
+                     div_yield=(FlatDividendYield(0.05, bound=None),), basis_yield=np.array([-0.03]),
                      env_key=float_key(np.array([RATE])), knocked_in=np.array([False]), **extra)
 
 

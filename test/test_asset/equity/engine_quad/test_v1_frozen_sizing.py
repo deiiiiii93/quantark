@@ -31,7 +31,7 @@ from quantark.asset.equity.product.option.phoenix_config import CouponBarrierCon
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig, PayoffConfig
 from quantark.asset.equity.riskmeasures.greeks.theta_shift import bumped_value, shift_for_theta
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.param.vol.vol_surface import BlackImpliedVolSurface, TermStructureVolSurface
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType
@@ -59,7 +59,7 @@ class SpotSmile(BlackImpliedVolSurface):
 
 def env(vol=0.2, spot=100.0, surface=None, val=VAL):
     return PricingEnvironment(spot_quote=SpotQuote(spot), vol_surface=surface or FlatVolSurface(vol),
-                              rate_curve=FlatRateCurve(0.03), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(0.03), div_yield=FlatDividendYield(0.01),
                               valuation_date=val)
 
 

@@ -13,7 +13,7 @@ import textwrap
 from quantark.backtest.replay.product_replay import ProductReplay
 
 CLOCK_KEYWORDS = {"day_count_convention", "calendar", "bus_days_in_year", "holiday_time_adjustment",
-                  "trading_clock_horizon", "rate_curve_quoting", "div_yield_quoting", "basis_yield_quoting"}
+                  "trading_clock_horizon", "rate_curve_quoting", "div_yield_quoting"}
 
 
 def _env_clock_keywords(method):
@@ -50,7 +50,7 @@ def test_env_with_keeps_every_clock_field_of_a_business_day_env():
 
     from quantark.backtest.replay.product_replay import _env_with
     from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-    from quantark.param.div.dividend_yield import ContinuousDividendYield
+    from quantark.param.carry import FlatDividendYield
     from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
     from quantark.util.calendar import BusinessDayConvention, CalendarType, DayCountConvention, create_calendar
 
@@ -58,11 +58,10 @@ def test_env_with_keeps_every_clock_field_of_a_business_day_env():
     cq = CurveQuotingBasis.CALENDAR_YEAR
     env = PricingEnvironment(
         spot_quote=SpotQuote(100.0), vol_surface=FlatVolSurface(0.2), rate_curve=FlatRateCurve(0.02),
-        div_yield=ContinuousDividendYield(0.01), valuation_date=datetime(2026, 1, 5),
+        div_yield=FlatDividendYield(0.01), valuation_date=datetime(2026, 1, 5),
         day_count_convention=DayCountConvention.BUSINESS_DAYS, bus_days_in_year=244, calendar=cal,
-        holiday_time_adjustment=BusinessDayConvention.FOLLOWING, rate_curve_quoting=cq, div_yield_quoting=cq,
-        basis_yield_quoting=cq, trading_clock_horizon=datetime(2027, 6, 1))
-    bumped = _env_with(env, spot=101.0, div_yield=ContinuousDividendYield(0.02), underlying="X")
+        holiday_time_adjustment=BusinessDayConvention.FOLLOWING, rate_curve_quoting=cq, div_yield_quoting=cq, trading_clock_horizon=datetime(2027, 6, 1))
+    bumped = _env_with(env, spot=101.0, div_yield=FlatDividendYield(0.02), underlying="X")
     for name in CLOCK_KEYWORDS:
         assert getattr(bumped, name) == getattr(env, name), name
     assert bumped.calendar is cal

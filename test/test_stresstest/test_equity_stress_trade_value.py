@@ -18,7 +18,7 @@ from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.cashleg.autocallable_leg import AccrualBasis, AutocallableCashLeg, AutocallableLegType
 from quantark.cashleg.base import LegDirection
 from quantark.cashleg.event_distribution import EventType
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.portfolio import EquityPosition, Portfolio
 from quantark.priceenv import PricingEnvironment
 from quantark.stresstest import ScenarioBuilder, StressTestConfig, StressTestEngine, StressType
@@ -33,7 +33,7 @@ FAST_V2 = QuadV2Params(order=4, cells_per_sd=0.5)
 
 def _env(spot=100.0):
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot, asset_name="IDX"), vol_surface=FlatVolSurface(0.2),
-                              rate_curve=FlatRateCurve(0.03), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(0.03), div_yield=FlatDividendYield(0.01),
                               valuation_date=VAL)
 
 

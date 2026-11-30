@@ -54,7 +54,7 @@ def _run(model, mode, **kw):
 
     def builder(surface):
         env = base_builder(surface)
-        env.div_yield = carry_curve.to_dividend_yield(rate_curve)
+        env.div_yield = carry_curve           # 0.19.0: the curve is the carry object (read under env.rate_curve)
         return env
 
     return run_surface_shock_pipeline(

@@ -38,7 +38,7 @@ from quantark.asset.equity.param import PDEParams, QuadParams
 from quantark.asset.equity.product.option.snowball_helpers import create_standard_snowball
 from quantark.param import (
     CarryCurve,
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     FuturesQuote,
@@ -46,7 +46,7 @@ from quantark.param import (
     SpotQuote,
     build_carry_curve,
 )
-from quantark.param.div.dividend_yield import DividendYield
+from quantark.param.carry import Carry, CarryInput
 from quantark.param.extrapolation import CarryExtrapolation
 from quantark.param.vol.marketquotes import implied_vol_black
 from quantark.priceenv.pricing_environment import PricingEnvironment
@@ -423,10 +423,10 @@ def build_curve(snap: Dict[str, Any], tail: str, mark: str = "base") -> CarryCur
 
 def flat_q(curve: CarryCurve, maturity: float) -> float:
     """The flat model's yield: the curve's own q at the trade maturity (decision 7)."""
-    return float(curve.to_dividend_yield(rate_curve()).get_yield(maturity))
+    return float(curve.dividend_yield(maturity, rate_curve()))
 
 
-def make_env(snap: Dict[str, Any], div_yield: DividendYield, spot: Optional[float] = None) -> PricingEnvironment:
+def make_env(snap: Dict[str, Any], div_yield: Carry, spot: Optional[float] = None) -> PricingEnvironment:
     return PricingEnvironment(
         rate_curve=rate_curve(),
         valuation_date=datetime(VALUATION_DATE.year, VALUATION_DATE.month, VALUATION_DATE.day),
@@ -437,11 +437,12 @@ def make_env(snap: Dict[str, Any], div_yield: DividendYield, spot: Optional[floa
 
 
 def curve_env(snap: Dict[str, Any], tail: str, mark: str = "base") -> PricingEnvironment:
-    return make_env(snap, build_curve(snap, tail, mark).to_dividend_yield(rate_curve()))
+    # 0.19.0: the curve itself is the carry object (its q is derived from the environment's rate)
+    return make_env(snap, build_curve(snap, tail, mark))
 
 
 def flat_env(snap: Dict[str, Any], tail: str, maturity: float, mark: str = "base") -> PricingEnvironment:
-    return make_env(snap, ContinuousDividendYield(flat_q(build_curve(snap, tail, mark), maturity)))
+    return make_env(snap, FlatDividendYield(flat_q(build_curve(snap, tail, mark), maturity)))
 
 
 def quad_engine(grid_points: Optional[int] = None) -> SnowballQuadEngine:
@@ -550,30 +551,44 @@ STEEPENER_SHOCK = 0.02
 
 
 @dataclass(frozen=True)
-class ForwardIntervalBumpDividendYield(DividendYield):
+class ForwardIntervalBumpDividendYield(Carry):
     """``q'(T)·T = q(T)·T + bump·|(0, T] ∩ (start, end]|``: the instantaneous
     forward yield moved by ``bump`` on ``(start, end]`` only (decision 13).
 
     A partition of ``(0, ∞)`` into intervals gives bumps that sum exactly to
     the parallel bump. Array-safe; entries at ``T <= 0`` pass through the base.
+    0.19.0: a params ``Carry`` over any base (its input kind is the base's: a carry
+    curve's q is read under the rate passed in, as the environment does).
     """
 
-    base: DividendYield
+    base: Carry
     start: float
     end: float  # math.inf allowed
     bump: float
+    q_shift: float = 0.0
 
     def __post_init__(self) -> None:
         if not (0.0 <= self.start < self.end):
             raise ValidationError(f"need 0 <= start < end, got ({self.start}, {self.end})")
 
-    def get_yield(self, time_to_maturity):  # type: ignore[override]
+    @property
+    def input_kind(self) -> CarryInput:
+        return self.base.input_kind
+
+    def _extra(self, time_to_maturity) -> np.ndarray:
         t = np.asarray(time_to_maturity, dtype=float)
-        base = np.asarray(self.base.get_yield(time_to_maturity), dtype=float)
         overlap = np.clip(np.minimum(t, self.end) - self.start, 0.0, None)
         with np.errstate(divide="ignore", invalid="ignore"):
-            extra = np.where(t > 0.0, self.bump * overlap / np.where(t > 0.0, t, 1.0), 0.0)
-        out = base + extra
+            return np.where(t > 0.0, self.bump * overlap / np.where(t > 0.0, t, 1.0), 0.0)
+
+    def _dividend_view(self, time_to_maturity, rate_curve):
+        base = np.asarray(self.base.dividend_yield(time_to_maturity, rate_curve), dtype=float)
+        out = base + self._extra(time_to_maturity)
+        return float(out) if out.ndim == 0 else out
+
+    def _carry_view(self, time_to_maturity, rate_curve):
+        base = np.asarray(self.base.carry_yield(time_to_maturity, rate_curve), dtype=float)
+        out = base - self._extra(time_to_maturity)
         return float(out) if out.ndim == 0 else out
 
 

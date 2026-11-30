@@ -7,7 +7,7 @@ from quantark.asset.equity.product.option.snowball_helpers import create_standar
 from quantark.asset.equity.report.autocallable_risk_report import build_snowball_risk_snapshot
 from quantark.asset.equity.report.surfaces import GridSpec, compute_surfaces_from_pv
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 
 
@@ -68,7 +68,7 @@ def test_snowball_risk_snapshot_serializes_full_surface_suite():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2024, 1, 1),
     )
 

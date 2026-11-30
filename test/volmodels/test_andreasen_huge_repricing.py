@@ -19,8 +19,8 @@ from quantark.asset.equity.engine.pde.grid.config import GridConfig as PDEGrid
 from quantark.asset.equity.engine.pde.local_vol_pde_solver import LocalVolPDESolver
 from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, GridVolSurface, SpotQuote
-from quantark.param.div.dividend_yield import TermStructureDividendYield
+from quantark.param import FlatDividendYield, FlatRateCurve, GridVolSurface, SpotQuote
+from quantark.param.carry import DividendCurve
 from quantark.param.rrf.rate_curve import LinearRateCurve
 from quantark.param.vol.surface_history import IvSurfaceArtifact
 from quantark.priceenv import PricingEnvironment
@@ -74,7 +74,7 @@ def _gaps_vol_points(surface, env, quotes, spot, r_of, q_of):
 
 def _flat_env(spot, q, vol_surface):
     return PricingEnvironment(rate_curve=FlatRateCurve(R), valuation_date=VALUATION, spot_quote=SpotQuote(spot),
-                              vol_surface=vol_surface, div_yield=ContinuousDividendYield(div_yield=q))
+                              vol_surface=vol_surface, div_yield=FlatDividendYield(div_yield=q))
 
 
 @lru_cache(maxsize=1)
@@ -130,7 +130,7 @@ def test_quote_rule_surface_reprices_its_included_quotes():
 def _term_curves():
     pillars = [0.02, 0.25, 0.5, 1.0]
     rate = LinearRateCurve(list(zip(pillars, [0.01, 0.02, 0.025, 0.03])))
-    div = TermStructureDividendYield(times=pillars, yields=[0.09, 0.07, 0.06, 0.05])
+    div = DividendCurve(times=pillars, yields=[0.09, 0.07, 0.06, 0.05])
     return rate, div
 
 
@@ -138,7 +138,7 @@ def _term_curves():
 def test_term_structure_carry_reprices_with_interpolated_zero_curves():
     grid, spot, _ = _fixture()
     rate, div = _term_curves()
-    ah = calibrate_andreasen_huge(grid, spot, rate, div.get_yield)
+    ah = calibrate_andreasen_huge(grid, spot, rate, div.dividend_yield)
     surface = ah.to_local_vol_surface()
     env = PricingEnvironment(rate_curve=rate, valuation_date=VALUATION, spot_quote=SpotQuote(spot),
                              vol_surface=grid, div_yield=div)
@@ -146,19 +146,19 @@ def test_term_structure_carry_reprices_with_interpolated_zero_curves():
     iv = np.asarray(grid.iv_grid, dtype=float)
     quotes = [(float(t), strikes[j], iv[i, j]) for i, t in enumerate(grid.maturities)
               for j in range(0, strikes.size, 4)]
-    gaps = _gaps_vol_points(surface, env, quotes, spot, rate.get_rate, div.get_yield)
+    gaps = _gaps_vol_points(surface, env, quotes, spot, rate.get_rate, div.dividend_yield)
     assert np.max(np.abs(gaps)) <= BAR_VOL_POINTS, gaps.round(4).tolist()
 
 
 def test_term_structure_sampled_rows_carry_the_forward_moneyness_map():
     grid, spot, _ = _fixture()
     rate, div = _term_curves()
-    ah = calibrate_andreasen_huge(grid, spot, rate, div.get_yield)
+    ah = calibrate_andreasen_huge(grid, spot, rate, div.dividend_yield)
     surface = ah.to_local_vol_surface()
     t0, t1 = float(grid.maturities[2]), float(grid.maturities[3])
     k = int(np.argmin(np.abs(surface.time_grid - 0.5 * (t0 + t1))))
     t = float(surface.time_grid[k])
-    f_env = spot * math.exp((rate.get_rate(t) - div.get_yield(t)) * t)
+    f_env = spot * math.exp((rate.get_rate(t) - div.dividend_yield(t)) * t)
     mapped = ah._calibration_local_vol(surface.strike_grid * ah.forward(t) / f_env, t)
     assert np.allclose(surface.lv_grid[k], mapped, rtol=1e-14, atol=0.0)
     assert not np.allclose(surface.lv_grid[k], ah._calibration_local_vol(surface.strike_grid, t), rtol=1e-6)

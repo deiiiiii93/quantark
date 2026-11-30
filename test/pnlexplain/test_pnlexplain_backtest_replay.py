@@ -52,7 +52,7 @@ def test_replay_book_explain_off_identical_and_on_reconciles():
     assert _states_gap_within_the_frozen_lattice(port, on.states_df())
     ex = on.explain_df()
     hedge_rows = ex[ex["position_id"].str.startswith("hedge:")]
-    assert set(hedge_rows["term"]) >= {"spot", "basis"}
+    assert set(hedge_rows["term"]) >= {"spot", "carry"}      # 0.19.0 move 4: the quoted leg's "basis" term is "carry"
     pos = ex[ex["level"] == "position"]
     assert (pos["position_id"].str.startswith("hedge:") | pos["position_id"].isin(["1", "2"])).all()
 
@@ -173,14 +173,14 @@ def test_replay_first_day_intraday_leg_is_not_carried():
     from datetime import timedelta
     from types import SimpleNamespace
     from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-    from quantark.param.div import ContinuousDividendYield
+    from quantark.param.carry import FlatDividendYield
     from quantark.pnlexplain.equity.recorder import ReplayPnLExplainRecorder
     from quantark.priceenv import PricingEnvironment
 
     def env(d):
         return PricingEnvironment(spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(0.2),
                                   rate_curve=FlatRateCurve(rate=0.03),
-                                  div_yield=ContinuousDividendYield(div_yield=0.01), valuation_date=d)
+                                  div_yield=FlatDividendYield(div_yield=0.01), valuation_date=d)
 
     engine = SimpleNamespace(_replays=[], _pricing_engines=[], _quantities=[], _start_date=pd.Timestamp(D),
                              config=SimpleNamespace(underlying="IDX"),

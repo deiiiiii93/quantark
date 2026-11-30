@@ -10,7 +10,7 @@ from quantark.asset.equity.lifecycle.events import LifecycleEventType
 from quantark.asset.equity.lifecycle.state import AutocallableLifecycleState, BarrierLifecycleState
 from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.pnlexplain.equity.fingerprints import (
     calendars_equal, check_contract_roll, contract_fingerprint, lifecycle_fingerprint,
 )
@@ -26,7 +26,7 @@ D0 = datetime(2026, 6, 26)
 def _env(spot=100.0, date=D0, calendar=None):
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=0.2),
-        rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+        rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=date, calendar=calendar,
     )
 

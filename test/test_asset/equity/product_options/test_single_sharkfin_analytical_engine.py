@@ -7,7 +7,7 @@ from scipy import stats
 from quantark.asset.equity.engine.analytical import SingleSharkfinOptionAnalyticalEngine
 from quantark.asset.equity.product.option import SingleSharkfinOption
 from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.barrier_shift import apply_barrier_shift
 from quantark.util.enum import ObservationFrequency, ObservationType, OptionType
@@ -24,7 +24,7 @@ def _pricing_env(
         spot_quote=SpotQuote(spot=spot),
         rate_curve=FlatRateCurve(rate=rate),
         vol_surface=FlatVolSurface(volatility=vol),
-        div_yield=ContinuousDividendYield(div_yield=div),
+        div_yield=FlatDividendYield(div_yield=div),
         valuation_date=datetime(2024, 1, 1),
     )
 

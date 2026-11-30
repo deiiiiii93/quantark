@@ -37,7 +37,7 @@ from quantark.backtest.replay import (
 )
 from quantark.asset.equity.market import IndexFuturesQuote
 from quantark.backtest.replay.dividend_source import term_dividend_yield
-from quantark.backtest.replay.market import SignedDividendYield
+from quantark.param import FlatDividendYield
 from quantark.backtest.replay.product_replay import ProductReplay
 from quantark.param import FlatRateCurve, FlatVolSurface
 from quantark.param.vol.surface_history import VolSurfaceHistory
@@ -289,14 +289,14 @@ class TestBuildEnv:
         for source in (None, "active_contract"):
             replay = _replay(dataset, AutocallableEngineConfig(dividend_source=source))
             env, basis_yield, implied_q, _ = _build_env(replay, dataset, DATES[0])
-            assert isinstance(env.div_yield, SignedDividendYield)
+            assert type(env.div_yield) is FlatDividendYield and env.div_yield.bound is None
             # simple-compounded, floored: q = max(0, r - (F - S)/S/T)
             contract, expiry, _ = CHAIN[0]
             t = _ttm(expiry, DATES[0])
             f = SPOT * math.exp((RATE - 0.03) * t)
             expected = max(0.0, RATE - (f - SPOT) / SPOT / t)
             assert implied_q == pytest.approx(expected)
-            assert env.div_yield.get_yield(0.5) == pytest.approx(expected)
+            assert env.get_div_yield(0.5) == pytest.approx(expected)
 
     def test_futures_curve_reprices_every_listed_contract(self):
         dataset = _market_data()
@@ -304,8 +304,8 @@ class TestBuildEnv:
         env, basis_yield, implied_q, _ = _build_env(replay, dataset, DATES[0])
         for contract, expiry, q in CHAIN:
             t = _ttm(expiry, DATES[0])
-            assert env.div_yield.get_yield(t) == pytest.approx(q, abs=1e-12)
-            model_forward = SPOT * math.exp((RATE - env.div_yield.get_yield(t)) * t)
+            assert env.get_div_yield(t) == pytest.approx(q, abs=1e-12)
+            model_forward = SPOT * math.exp((RATE - env.get_div_yield(t)) * t)
             market_forward = SPOT * math.exp((RATE - q) * t)
             assert model_forward == pytest.approx(market_forward, rel=1e-12)
         # the legacy active-contract record is still produced for the state row
@@ -316,8 +316,8 @@ class TestBuildEnv:
         dataset = _market_data()
         replay = _replay(dataset, AutocallableEngineConfig(dividend_source="futures_curve"))
         env, *_ = _build_env(replay, dataset, DATES[0])
-        assert env.div_yield.get_yield(2.0) == pytest.approx(CHAIN[-1][2], abs=1e-12)
-        assert env.div_yield.get_yield(1e-4) == pytest.approx(CHAIN[0][2], abs=1e-12)
+        assert env.get_div_yield(2.0) == pytest.approx(CHAIN[-1][2], abs=1e-12)
+        assert env.get_div_yield(1e-4) == pytest.approx(CHAIN[0][2], abs=1e-12)
 
     def test_futures_curve_flat_forward_carry_continues_the_last_segment(self):
         dataset = _market_data()
@@ -336,10 +336,10 @@ class TestBuildEnv:
         horizon = 2.0
         b_h = b3 + slope * (horizon - t3)
         expected_q = RATE - b_h / horizon
-        assert env.div_yield.get_yield(horizon) == pytest.approx(expected_q, abs=1e-12)
+        assert env.get_div_yield(horizon) == pytest.approx(expected_q, abs=1e-12)
         assert expected_q != pytest.approx(CHAIN[-1][2], abs=1e-6)
         # array evaluation must agree with the scalar path (grid samplers)
-        arr = env.div_yield.get_yield(np.array([t2, t3, horizon]))
+        arr = env.get_div_yield(np.array([t2, t3, horizon]))
         assert arr[0] == pytest.approx(CHAIN[1][2], abs=1e-12)
         assert arr[2] == pytest.approx(expected_q, abs=1e-12)
 
@@ -355,7 +355,7 @@ class TestBuildEnv:
             )
             env, *_ = _build_env(replay, dataset, DATES[0])
             for t in (0.01, 0.5, 2.0):
-                assert env.div_yield.get_yield(t) == pytest.approx(CHAIN[0][2], abs=1e-12)
+                assert env.get_div_yield(t) == pytest.approx(CHAIN[0][2], abs=1e-12)
 
     def test_no_eligible_contract_fails_closed(self):
         near = ("IM2312", pd.Timestamp("2024-01-04"), 0.5)
@@ -370,7 +370,7 @@ class TestBuildEnv:
         replay = _replay(dataset, AutocallableEngineConfig(dividend_source="futures_curve"))
         env, *_ = _build_env(replay, dataset, DATES[0])
         t1 = _ttm(CHAIN[0][1], DATES[0])
-        assert env.div_yield.get_yield(t1) == pytest.approx(CHAIN[0][2], abs=1e-12)
+        assert env.get_div_yield(t1) == pytest.approx(CHAIN[0][2], abs=1e-12)
 
     def test_surface_forwards_in_scalar_vol_mode(self, history_dir):
         dataset = _market_data(surface_history=VolSurfaceHistory(history_dir))
@@ -379,7 +379,7 @@ class TestBuildEnv:
         assert isinstance(env.vol_surface, FlatVolSurface)
         assert env.vol_surface.get_vol(0.0, 0.5, 0.0) == pytest.approx(VOL)
         for t, q in zip(MATURITIES, Q_PILLARS):
-            assert env.div_yield.get_yield(t) == pytest.approx(q, abs=1e-9)
+            assert env.get_div_yield(t) == pytest.approx(q, abs=1e-9)
         assert replay.last_surface_provenance is not None
 
     def test_surface_forwards_requires_a_surface_history(self):
@@ -464,8 +464,8 @@ class TestMinimumTenor:
         replay = _replay(dataset, AutocallableEngineConfig(dividend_source="futures_curve"))
         env, *_ = _build_env(replay, dataset, DATES[0])
         t1 = _ttm(CHAIN[0][1], DATES[0])
-        assert env.div_yield.get_yield(t1) == pytest.approx(CHAIN[0][2], abs=1e-12)
-        assert env.div_yield.get_yield(1e-3) == pytest.approx(CHAIN[0][2], abs=1e-12)
+        assert env.get_div_yield(t1) == pytest.approx(CHAIN[0][2], abs=1e-12)
+        assert env.get_div_yield(1e-3) == pytest.approx(CHAIN[0][2], abs=1e-12)
 
     def test_minimum_tenor_of_one_day_keeps_a_one_day_contract(self):
         # 1 day out: dropped by the default (7) and kept by min tenor 1
@@ -473,7 +473,7 @@ class TestMinimumTenor:
         dataset = _market_data(chain=(near,) + CHAIN)
         default = _replay(dataset, AutocallableEngineConfig(dividend_source="futures_curve"))
         env_default, *_ = _build_env(default, dataset, DATES[0])
-        assert env_default.div_yield.get_yield(1.0 / 365.0) == pytest.approx(CHAIN[0][2], abs=1e-12)
+        assert env_default.get_div_yield(1.0 / 365.0) == pytest.approx(CHAIN[0][2], abs=1e-12)
         one_day = _replay(
             dataset,
             AutocallableEngineConfig(
@@ -481,7 +481,7 @@ class TestMinimumTenor:
             ),
         )
         env_one, *_ = _build_env(one_day, dataset, DATES[0])
-        assert env_one.div_yield.get_yield(1.0 / 365.0) == pytest.approx(0.5, abs=1e-12)
+        assert env_one.get_div_yield(1.0 / 365.0) == pytest.approx(0.5, abs=1e-12)
 
 
 # ---------------------------------------------------------------------------
@@ -509,14 +509,14 @@ class TestSurfaceForwardCarryTail:
         # is linear in log-forward (identical to the flat_forward_carry interior)
         for contract, expiry, q in CHAIN:
             t = _ttm(expiry, d)
-            assert env.div_yield.get_yield(t) == pytest.approx(q, abs=1e-12)
+            assert env.get_div_yield(t) == pytest.approx(q, abs=1e-12)
         ref = _replay(
             dataset,
             AutocallableEngineConfig(dividend_source="futures_curve", futures_curve_extrapolation="flat_forward_carry"),
         )
         ref_env, *_ = _build_env(ref, dataset, d)
         t_mid = 0.5 * (_ttm(CHAIN[0][1], d) + _ttm(CHAIN[1][1], d))
-        assert env.div_yield.get_yield(t_mid) == pytest.approx(ref_env.div_yield.get_yield(t_mid), abs=1e-12)
+        assert env.get_div_yield(t_mid) == pytest.approx(ref_env.get_div_yield(t_mid), abs=1e-12)
         assert replay.last_surface_provenance is not None
 
     def test_tail_carries_the_option_forward_carry_not_its_level(self, history_dir):
@@ -533,7 +533,7 @@ class TestSurfaceForwardCarryTail:
         q_last = CHAIN[-1][2]
 
         def carry(t):
-            return (RATE - env.div_yield.get_yield(t)) * t
+            return (RATE - env.get_div_yield(t)) * t
 
         def opt_carry(t):
             return float(np.interp(t, [0.0] + MATURITIES, [0.0] + [(RATE - q) * t_ for t_, q in zip(MATURITIES, Q_PILLARS)]))
@@ -545,7 +545,7 @@ class TestSurfaceForwardCarryTail:
         slope = (opt_carry(1.0) - opt_carry(0.5)) / 0.5
         assert carry(2.0) == pytest.approx(carry(1.0) + slope * 1.0, abs=1e-12)
         # the option surface's LEVEL (q = 1%..2%) never enters: the chain's 9% node is kept
-        assert env.div_yield.get_yield(t_last) == pytest.approx(q_last, abs=1e-12)
+        assert env.get_div_yield(t_last) == pytest.approx(q_last, abs=1e-12)
 
     def test_requires_a_surface_history(self):
         dataset = _market_data()
@@ -574,9 +574,9 @@ class TestSurfaceForwardCarryTail:
         env, *_ = _build_env(replay, dataset, DATES[0])
         d = DATES[0]
         t3, q3 = _ttm(CHAIN[2][1], d), CHAIN[2][2]
-        assert env.div_yield.get_yield(t3) == pytest.approx(q3, abs=1e-12)
+        assert env.get_div_yield(t3) == pytest.approx(q3, abs=1e-12)
         # not a flat yield: the tail follows the option forward carry
-        assert env.div_yield.get_yield(1.0) != pytest.approx(q3, abs=1e-6)
+        assert env.get_div_yield(1.0) != pytest.approx(q3, abs=1e-6)
 
 
 class TestSharedDividendRule:
@@ -599,7 +599,7 @@ class TestSharedDividendRule:
             shared = term_dividend_yield(quotes, spot=SPOT, rate_curve=FlatRateCurve(rate=RATE),
                                          extrapolation=extrapolation, underlying="CSI1000", artifact=artifact)
             for t in (0.05, 0.1, 0.2, 0.5, 1.0, 2.0):
-                assert shared.get_yield(t) == pytest.approx(env.div_yield.get_yield(t), abs=1e-15)
+                assert shared.dividend_yield(t, env.rate_curve) == pytest.approx(env.get_div_yield(t), abs=1e-15)
 
     def test_surface_forward_carry_without_an_artifact_fails_closed(self):
         quotes = [IndexFuturesQuote(contract="IM2403", maturity=0.2, price=SPOT * 0.99, multiplier=200.0)]
@@ -637,8 +637,8 @@ class TestCarryContextAttachment:
         assert context.contracts == tuple(c for c, _, _ in CHAIN)
         # The pricing dividend IS the context's dividend, not a second build.
         for t in (0.05, 0.1, 0.2, 0.5, 1.0, 2.0):
-            assert context.dividend().get_yield(t) == pytest.approx(
-                env.div_yield.get_yield(t), abs=1e-15
+            assert context.dividend().dividend_yield(t, env.rate_curve) == pytest.approx(
+                env.get_div_yield(t), abs=1e-15
             )
 
     def test_the_context_carries_the_eligible_quotes_only(self):

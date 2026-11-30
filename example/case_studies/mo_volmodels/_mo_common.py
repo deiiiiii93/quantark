@@ -121,7 +121,7 @@ def build_env(surface_json: dict):
 
     from quantark.param import GridVolSurface, SpotQuote
     from quantark.param.rrf.rate_curve import LinearRateCurve
-    from quantark.param.div import TermStructureDividendYield
+    from quantark.param.carry import DividendCurve
     from quantark.priceenv import PricingEnvironment
 
     s0 = float(surface_json["s0"])
@@ -130,7 +130,7 @@ def build_env(surface_json: dict):
     pe = surface_json["per_expiry"]
     ts = [p["T"] for p in pe]
     rate = LinearRateCurve([(p["T"], p["r"]) for p in pe])
-    div = TermStructureDividendYield(times=ts, yields=[p["q"] for p in pe])
+    div = DividendCurve(times=ts, yields=[p["q"] for p in pe])
     env = PricingEnvironment(rate_curve=rate, valuation_date=datetime(2026, 7, 6),
                              spot_quote=SpotQuote(spot=s0), vol_surface=surf, div_yield=div)
     return env, surf, s0

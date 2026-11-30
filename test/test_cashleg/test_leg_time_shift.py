@@ -27,7 +27,7 @@ from quantark.cashleg import (
 )
 from quantark.cashleg.accrual_leg import PaymentConvention, SurvivalBasis
 from quantark.cashleg.fixed_payoff_leg import FixedPayoffLeg, PaymentTrigger
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.portfolio import EquityPosition
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
@@ -38,7 +38,7 @@ RATE = 0.03
 
 def _env():
     return PricingEnvironment(spot_quote=SpotQuote(spot=100.0, asset_name="X"), vol_surface=FlatVolSurface(0.2),
-                              rate_curve=FlatRateCurve(RATE), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(RATE), div_yield=FlatDividendYield(0.01),
                               valuation_date=VAL)
 
 

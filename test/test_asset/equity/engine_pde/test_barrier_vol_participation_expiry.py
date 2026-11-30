@@ -5,7 +5,7 @@ import numpy as np
 from datetime import datetime
 
 from quantark.param import GridVolSurface, FlatRateCurve, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.asset.equity.param import MCParams, PDEParams
 from quantark.asset.equity.engine.pde.grid.config import GridConfig
@@ -20,7 +20,7 @@ def _env(vol=0.20, s0=100., r=0.03, q=0.01):
     strikes = list(s0 * np.exp(np.linspace(-0.7, 0.7, 11)))
     surf = GridVolSurface(strikes, list(np.linspace(0.05, 2.0, 7)), np.full((7, 11), vol))
     return PricingEnvironment(rate_curve=FlatRateCurve(r), valuation_date=datetime(2026, 1, 1),
-                              spot_quote=SpotQuote(spot=s0), vol_surface=surf, div_yield=ContinuousDividendYield(q))
+                              spot_quote=SpotQuote(spot=s0), vol_surface=surf, div_yield=FlatDividendYield(q))
 
 
 def test_participation_scales_option_leg_only():

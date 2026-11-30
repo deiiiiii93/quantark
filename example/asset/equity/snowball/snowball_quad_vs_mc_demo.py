@@ -20,7 +20,7 @@ from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
 from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import MCParams, QuadParams
 from quantark.asset.equity.product.option.snowball_helpers import create_standard_snowball
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType
 from quantark.util.enum.engine_enums import MonteCarloMethod, EngineType
@@ -45,7 +45,7 @@ def create_pricing_env(
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=div_yield),
+        div_yield=FlatDividendYield(div_yield=div_yield),
         valuation_date=datetime(2024, 1, 1),
     )
 

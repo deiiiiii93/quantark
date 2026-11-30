@@ -52,7 +52,7 @@ from quantark.asset.equity.product.option.phoenix_config import CouponBarrierCon
 from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.asset.equity.product.option.snowball_config import AccrualConfig, BarrierConfig, PayoffConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import CalendarType, create_calendar
 from quantark.util.calendar.day_counter import DayCountConvention
@@ -76,7 +76,7 @@ HESTON = HestonParams(v0=0.04, kappa=2.0, theta=0.04, sigma=0.3, rho=-0.5)
 def flat_env(spot: float = 100.0) -> PricingEnvironment:
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=0.22),
-        rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+        rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=VALUATION,
     )
 
@@ -91,7 +91,7 @@ def grid_env(spot: float = 100.0, skew: bool = True) -> PricingEnvironment:
         grid = np.full((len(maturities), len(strikes)), 0.20)
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=GridVolSurface(strikes, maturities, grid),
-        rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+        rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=VALUATION,
     )
 
@@ -109,7 +109,7 @@ def dcn_env(grid: bool = False, valuation: datetime = DCN_START) -> PricingEnvir
         vol = FlatVolSurface(volatility=0.184)
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=6000.0), vol_surface=vol, rate_curve=FlatRateCurve(rate=0.0356),
-        div_yield=ContinuousDividendYield(div_yield=0.1406), valuation_date=valuation,
+        div_yield=FlatDividendYield(div_yield=0.1406), valuation_date=valuation,
         day_count_convention=DayCountConvention.ACT_365,
     )
 

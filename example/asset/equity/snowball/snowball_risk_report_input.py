@@ -9,7 +9,7 @@ from datetime import datetime
 
 from quantark.asset.equity.product.option.snowball_helpers import create_standard_snowball
 from quantark.param import SpotQuote, TermStructureVolSurface
-from quantark.param.div import TermStructureDividendYield
+from quantark.param.carry import DividendCurve
 from quantark.param.rrf import FlatRateCurve
 from quantark.priceenv import PricingEnvironment
 
@@ -36,7 +36,7 @@ def build_pricing_env():
             vols=[0.23, 0.22, 0.215, 0.21],
         ),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=TermStructureDividendYield(
+        div_yield=DividendCurve(
             times=[1.0 / 12.0, 0.25, 0.5, 1.0],
             yields=[0.031, 0.030, 0.029, 0.028],
         ),

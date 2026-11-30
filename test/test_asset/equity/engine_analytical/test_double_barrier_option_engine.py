@@ -15,7 +15,7 @@ from quantark.asset.equity.product.option import DoubleBarrierOption
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
 from quantark.util.enum.option_enums import DoubleBarrierType, ObservationType
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 
 
 def make_env(spot: float, vol: float, rate: float, div: float = 0.0) -> PricingEnvironment:
@@ -24,7 +24,7 @@ def make_env(spot: float, vol: float, rate: float, div: float = 0.0) -> PricingE
         spot_quote=SpotQuote(spot),
         vol_surface=FlatVolSurface(vol),
         rate_curve=FlatRateCurve(rate),
-        div_yield=ContinuousDividendYield(div),
+        div_yield=FlatDividendYield(div),
         valuation_date=datetime(2024, 1, 1),
     )
 

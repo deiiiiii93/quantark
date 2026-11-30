@@ -93,10 +93,10 @@ def test_phoenix_solver_deep_copies_and_pickles_after_pricing(cls, env):
 
 # --- Review Focus 3 (Task 9) ---------------------------------------------------------
 def _flat(vol):
-    from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+    from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
     from quantark.priceenv import PricingEnvironment
     return PricingEnvironment(spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(volatility=vol),
-                              rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(0.01),
                               valuation_date=datetime(2026, 1, 5))
 
 

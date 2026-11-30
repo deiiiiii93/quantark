@@ -202,9 +202,9 @@ def test_carry_curve_from_futures_matches_implied_yields():
     assert isinstance(carry, CarryCurve)
     assert carry.tenors == [0.12, 0.37, 0.62, 0.87]
     assert carry.node_roles == (NodeRole.CALIBRATED,) * 4 and carry.last_observable_tenor == 0.87
-    view = carry.to_dividend_yield(rc)
+    view = carry                          # 0.19.0: the curve is the carry object
     for T, q in zip(carry.tenors, fut_curve.implied_yields(rc)):
-        assert view.get_yield(T) == pytest.approx(q, abs=1e-14)
+        assert view.dividend_yield(T, rc) == pytest.approx(q, abs=1e-14)
     for T, F in zip(carry.tenors, [5940.0, 5880.0, 5820.0, 5770.0]):
         assert carry.forward(6000.0, T) == pytest.approx(F, rel=1e-15)
     assert carry.interpolation is CurveInterpolation.LOG_LINEAR_DF

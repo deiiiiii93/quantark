@@ -49,7 +49,7 @@ def test_environment_for_carries_the_parity_term_structure(history):
     )
     for pillar in artifact.per_expiry:
         assert env.rate_curve.get_rate(pillar["T"]) == pytest.approx(pillar["r"])
-        assert env.div_yield.get_yield(pillar["T"]) == pytest.approx(pillar["q"])
+        assert env.get_div_yield(pillar["T"]) == pytest.approx(pillar["q"])
     assert list(surface.strikes) == list(artifact.strikes)
     assert env.spot_quote.spot == pytest.approx(artifact.s0)
 

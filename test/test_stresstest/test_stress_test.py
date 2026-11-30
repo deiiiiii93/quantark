@@ -16,7 +16,7 @@ except ImportError:
 from quantark.portfolio import Portfolio
 from quantark.portfolio.fi import FIPortfolio
 from quantark.priceenv import PricingEnvironment
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.asset.equity.product import EuropeanVanillaOption
 from quantark.asset.equity.engine import BlackScholesEngine
 from quantark.asset.bond.product.couponbond.fixed_bond import FixedBond
@@ -293,7 +293,7 @@ class TestStressTestEngine(unittest.TestCase):
             spot_quote=SpotQuote(spot=100.0, asset_name="TEST"),
             vol_surface=FlatVolSurface(volatility=0.25),
             rate_curve=FlatRateCurve(rate=0.05),
-            div_yield=ContinuousDividendYield(div_yield=0.01),
+            div_yield=FlatDividendYield(div_yield=0.01),
             valuation_date=self.valuation_date
         )
         

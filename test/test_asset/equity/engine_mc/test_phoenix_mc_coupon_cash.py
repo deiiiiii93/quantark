@@ -27,7 +27,7 @@ from quantark.asset.equity.product.option.snowball_config import (
     PayoffConfig,
 )
 from quantark.asset.equity.settlement import SettlementConvention, SettlementLagUnit
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar.day_counter import DayCountConvention
 from quantark.util.enum import CouponPayType, ObservationType
@@ -45,7 +45,7 @@ def _env() -> PricingEnvironment:
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.25),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2026, 1, 1),
     )
 

@@ -9,7 +9,7 @@ from datetime import datetime
 import pytest
 
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -47,7 +47,7 @@ def _env():
     return PricingEnvironment(
         rate_curve=FlatRateCurve(0.03), valuation_date=VAL,
         spot_quote=SpotQuote(spot=100.0, asset_name="ACME"),
-        vol_surface=FlatVolSurface(0.25), div_yield=ContinuousDividendYield(0.0),
+        vol_surface=FlatVolSurface(0.25), div_yield=FlatDividendYield(0.0),
         day_count_convention=DayCountConvention.CALENDAR_DAYS)
 
 

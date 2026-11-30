@@ -47,7 +47,7 @@ from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig, PayoffConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.cashleg import EventType
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import CalendarType, create_calendar
 from quantark.util.enum import CouponPayType, ObservationType
@@ -88,7 +88,7 @@ def _monthly(t0, months):
 
 def dated_env(valuation=T0, spot=100.0, calendar=None):
     return PricingEnvironment(rate_curve=FlatRateCurve(0.03), valuation_date=valuation, spot_quote=SpotQuote(spot),
-                              vol_surface=FlatVolSurface(0.22), div_yield=ContinuousDividendYield(0.01),
+                              vol_surface=FlatVolSurface(0.22), div_yield=FlatDividendYield(0.01),
                               calendar=calendar)
 
 

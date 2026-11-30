@@ -9,7 +9,7 @@ from quantark.asset.equity.engine.pde.grid import GridRequest, MarketSnapshot
 from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -24,7 +24,7 @@ def create_pricing_env(spot=100.0, vol=0.20, rate=0.05, div_yield=0.02):
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=div_yield),
+        div_yield=FlatDividendYield(div_yield=div_yield),
         valuation_date=datetime(2024, 1, 1),
     )
 

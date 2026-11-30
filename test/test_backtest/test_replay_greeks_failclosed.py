@@ -52,14 +52,14 @@ def test_gamma_spot_bump_drives_second_difference():
 
     from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
     from quantark.priceenv import PricingEnvironment
-    from quantark.backtest.replay.market import SignedDividendYield
+    from quantark.param import FlatDividendYield
     from datetime import datetime
 
     env = PricingEnvironment(
         spot_quote=SpotQuote(spot=100.0, asset_name="X"),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=SignedDividendYield(0.0),
+        div_yield=FlatDividendYield(0.0, bound=None),
         valuation_date=datetime(2024, 1, 2),
     )
     greeks = engine.calculate_greeks(None, env)
@@ -73,14 +73,14 @@ def test_gamma_bump_defaults_to_spot_bump_no_extra_prices():
 
     from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
     from quantark.priceenv import PricingEnvironment
-    from quantark.backtest.replay.market import SignedDividendYield
+    from quantark.param import FlatDividendYield
     from datetime import datetime
 
     env = PricingEnvironment(
         spot_quote=SpotQuote(spot=100.0, asset_name="X"),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=SignedDividendYield(0.0),
+        div_yield=FlatDividendYield(0.0, bound=None),
         valuation_date=datetime(2024, 1, 2),
     )
     engine.calculate_greeks(None, env)

@@ -8,7 +8,7 @@ trading-day pillars, r/q calendar ACT/365):
 
   A  NAIVE      calendar axis, surface used UNWRAPPED (axis misread)
   B  CORRECT    calendar axis + TradingClockVolSurface (the new default)
-  C  CORRECT    trading axis + TradingClockRateCurve/DividendYield (opt-in)
+  C  CORRECT    trading axis + TradingClockRateCurve/TradingClockDividendYield (opt-in)
 
 Sections:
   A  the two clocks around the CNY 2026 closure (Feb 14-23)
@@ -32,8 +32,8 @@ from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.param import SpotQuote
-from quantark.param.div.dividend_yield import ContinuousDividendYield
-from quantark.param.div.trading_clock_yield import TradingClockDividendYield
+from quantark.param.carry import FlatDividendYield
+from quantark.param.carry import TradingClockDividendYield
 from quantark.param.rrf.rate_curve import FlatRateCurve
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
 from quantark.param.vol.vol_surface import TermStructureVolSurface
@@ -61,19 +61,19 @@ inner = TermStructureVolSurface(
 env_naive = PricingEnvironment(
     rate_curve=FlatRateCurve(R), valuation_date=ANCHOR,
     spot_quote=SpotQuote(SPOT), vol_surface=inner,          # axis misread!
-    div_yield=ContinuousDividendYield(Q),
+    div_yield=FlatDividendYield(Q),
 )
 env_cal = PricingEnvironment(
     rate_curve=FlatRateCurve(R), valuation_date=ANCHOR,
     spot_quote=SpotQuote(SPOT),
     vol_surface=TradingClockVolSurface(inner, tmap),        # correct, default
-    div_yield=ContinuousDividendYield(Q),
+    div_yield=FlatDividendYield(Q),
 )
 env_td = PricingEnvironment(
     rate_curve=TradingClockRateCurve(FlatRateCurve(R), tmap),
     valuation_date=ANCHOR, spot_quote=SpotQuote(SPOT),
     vol_surface=inner,                                      # native on this axis
-    div_yield=TradingClockDividendYield(ContinuousDividendYield(Q), tmap),
+    div_yield=TradingClockDividendYield(FlatDividendYield(Q), tmap),
 )
 
 # ---------------------------------------------------------------- section A

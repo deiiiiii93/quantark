@@ -22,8 +22,8 @@ from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.param import SpotQuote
-from quantark.param.div.dividend_yield import ContinuousDividendYield
-from quantark.param.div.trading_clock_yield import TradingClockDividendYield
+from quantark.param.carry import FlatDividendYield
+from quantark.param.carry import TradingClockDividendYield
 from quantark.param.rrf.rate_curve import FlatRateCurve
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
 from quantark.param.vol.vol_surface import FlatVolSurface
@@ -83,7 +83,7 @@ def _env_calendar_axis(cal, horizon_days=400):
         valuation_date=ANCHOR,
         spot_quote=SpotQuote(SPOT),
         vol_surface=TradingClockVolSurface(FlatVolSurface(SIGMA_TD), m),
-        div_yield=ContinuousDividendYield(Q),
+        div_yield=FlatDividendYield(Q),
     ), m
 
 
@@ -96,7 +96,7 @@ def _env_trading_axis(cal, horizon_days=400):
         valuation_date=ANCHOR,
         spot_quote=SpotQuote(SPOT),
         vol_surface=FlatVolSurface(SIGMA_TD),
-        div_yield=TradingClockDividendYield(ContinuousDividendYield(Q), m),
+        div_yield=TradingClockDividendYield(FlatDividendYield(Q), m),
     ), m
 
 

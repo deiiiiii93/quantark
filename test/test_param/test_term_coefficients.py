@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 
 from quantark.param import SpotQuote
-from quantark.param.div.dividend_yield import (
-    ContinuousDividendYield,
-    TermStructureDividendYield,
+from quantark.param.carry import (
+    FlatDividendYield,
+    DividendCurve,
 )
 from quantark.param.rrf.rate_curve import FlatRateCurve
 from quantark.param.vol.vol_surface import FlatVolSurface
@@ -20,7 +20,7 @@ def make_flat_env(r=0.03, q=0.01, vol=0.20, spot=100.0):
         valuation_date=datetime(2026, 7, 3),
         spot_quote=SpotQuote(spot),
         vol_surface=FlatVolSurface(vol),
-        div_yield=ContinuousDividendYield(q),
+        div_yield=FlatDividendYield(q),
     )
 
 
@@ -39,7 +39,7 @@ def test_flat_identity_every_entry_equals_the_scalar():
 
 def test_term_carry_hand_computed():
     env = make_flat_env()
-    env.div_yield = TermStructureDividendYield(
+    env.div_yield = DividendCurve(
         times=[0.5, 1.0], yields=[0.01, 0.02]
     )
     tc = TermCoefficients.from_env(

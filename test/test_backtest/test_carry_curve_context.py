@@ -28,6 +28,7 @@ from quantark.param import FlatRateCurve
 from quantark.util.exceptions import ValidationError
 
 RATE = 0.02
+_R = FlatRateCurve(rate=RATE)  # 0.19.0: a carry object derives q from the rate it is read under
 SPOT = 4700.0
 VALUATION = datetime(2025, 3, 3)
 
@@ -81,7 +82,7 @@ def analytic_quotes(quotes=QUOTES):
 
 def forward_of(context: CarryCurveContext, time: float) -> float:
     """``F(t) = S exp((r - q(t)) t)`` read back from the built dividend."""
-    q = float(context.dividend().get_yield(time))
+    q = float(context.dividend().dividend_yield(time, _R))
     return context.spot * math.exp((RATE - q) * time)
 
 
@@ -101,8 +102,8 @@ def test_base_dividend_matches_the_shared_builder(extrapolation, time):
         extrapolation=extrapolation,
         underlying="index",
     )
-    assert context.dividend().get_yield(time) == pytest.approx(
-        expected.get_yield(time), rel=0, abs=0
+    assert context.dividend().dividend_yield(time, _R) == pytest.approx(
+        expected.dividend_yield(time, _R), rel=0, abs=0
     )
 
 
@@ -159,8 +160,8 @@ def test_proportional_spot_and_quote_scaling_preserves_the_zero_curve(
         valuation_date=base.valuation_date,
     )
     for time in SAMPLE_TIMES:
-        assert scaled.dividend().get_yield(time) == pytest.approx(
-            base.dividend().get_yield(time), abs=1e-13
+        assert scaled.dividend().dividend_yield(time, _R) == pytest.approx(
+            base.dividend().dividend_yield(time, _R), abs=1e-13
         )
 
 
@@ -178,9 +179,8 @@ def test_parallel_yield_shift_moves_every_pricing_time_by_the_shift(
     base = make_context(extrapolation=extrapolation, quotes=QUOTES[:node_count])
     shifted = base.parallel_yield_shift(shift)
     for time in SAMPLE_TIMES:
-        assert shifted.dividend().get_yield(time) - base.dividend().get_yield(
-            time
-        ) == pytest.approx(shift, abs=1e-12)
+        assert shifted.dividend().dividend_yield(time, _R) - base.dividend().dividend_yield(
+            time, _R) == pytest.approx(shift, abs=1e-12)
 
 
 @pytest.mark.parametrize("extrapolation", SUPPORTED_EXTRAPOLATIONS)
@@ -230,8 +230,8 @@ def test_spot_bump_pins_every_listed_price():
     assert moved.prices == base.prices
     assert moved.spot == pytest.approx(SPOT * 1.01)
     # Pinning the quotes is exactly what makes the zero curve move.
-    assert moved.dividend().get_yield(0.25) != pytest.approx(
-        base.dividend().get_yield(0.25), abs=1e-9
+    assert moved.dividend().dividend_yield(0.25, _R) != pytest.approx(
+        base.dividend().dividend_yield(0.25, _R), abs=1e-9
     )
 
 

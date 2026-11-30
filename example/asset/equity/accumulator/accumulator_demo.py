@@ -19,7 +19,7 @@ from quantark.asset.equity.engine.mc import AccumulatorMCEngine
 from quantark.asset.equity.param import MCParams
 from quantark.asset.equity.product.option import AccumulatorOption
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -40,7 +40,7 @@ def make_pricing_env() -> PricingEnvironment:
         spot_quote=SpotQuote(spot=100.0, asset_name="XYZ"),
         vol_surface=FlatVolSurface(volatility=0.22),
         rate_curve=FlatRateCurve(rate=0.03),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2024, 1, 1),
     )
 

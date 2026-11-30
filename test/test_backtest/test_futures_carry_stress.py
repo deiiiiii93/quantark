@@ -24,8 +24,6 @@ from quantark.backtest.replay.carry_context import CarryCurveContext
 from quantark.backtest.replay.carry_stress import (
     SCENARIO_FAMILIES,
     CarryScenario,
-    ShapeStressedDividendYield,
-    TailStressedDividendYield,
     run_scenario,
     shape_scenario,
     stressed_dividend,
@@ -40,6 +38,7 @@ TENORS = (0.25, 0.50)
 PRICES = (100.0, 100.0)
 CONTRACTS = ("IF2503", "IF2506")
 LAST_TENOR = TENORS[-1]
+_R = FlatRateCurve(rate=RATE)  # 0.19.0: the carry object derives q from the rate passed in
 
 
 def context(extrapolation: str = "flat_forward_carry"):
@@ -57,7 +56,7 @@ def context(extrapolation: str = "flat_forward_carry"):
 
 
 def forward_of(dividend, time: float, spot: float = SPOT) -> float:
-    return spot * math.exp((RATE - float(dividend.get_yield(time))) * time)
+    return spot * math.exp((RATE - float(dividend.dividend_yield(time, _R))) * time)
 
 
 def forward_claim_pricer(maturity: float, notional: float = 1.0):
@@ -68,7 +67,7 @@ def forward_claim_pricer(maturity: float, notional: float = 1.0):
             notional
             * math.exp(-RATE * maturity)
             * float(spot)
-            * math.exp((RATE - float(dividend.get_yield(maturity))) * maturity)
+            * math.exp((RATE - float(dividend.dividend_yield(maturity, _R))) * maturity)
         )
 
     return price_at
@@ -129,10 +128,10 @@ def test_no_futures_hedge_can_respond_to_the_tail_stress():
 
 def test_the_tail_extra_yield_is_zero_at_the_origin_and_at_every_anchor():
     base = context().dividend()
-    stressed = TailStressedDividendYield(base, last_tenor=LAST_TENOR, rate_shift=0.01)
+    stressed = base.tail_stressed(last_tenor=LAST_TENOR, rate_shift=0.01)
     for t in (1e-9, 0.1, 0.25, 0.5):
-        assert stressed.get_yield(t) == pytest.approx(base.get_yield(t), abs=1e-12)
-    assert stressed.get_yield(1.0) - base.get_yield(1.0) == pytest.approx(
+        assert stressed.dividend_yield(t, _R) == pytest.approx(base.dividend_yield(t, _R), abs=1e-12)
+    assert stressed.dividend_yield(1.0, _R) - base.dividend_yield(1.0, _R) == pytest.approx(
         0.01 * 0.5 / 1.0
     )
 
@@ -166,33 +165,29 @@ def test_the_first_interval_shape_stress_has_a_finite_yield_at_zero():
     """``L(t)/t`` would divide by zero; its limit ``4 eps / B`` does not."""
     base = context().dividend()
     epsilon = 0.01
-    stressed = ShapeStressedDividendYield(
-        base, start=0.0, end=0.25, log_forward_shift=epsilon
-    )
+    stressed = base.shape_stressed(start=0.0, end=0.25, log_forward_shift=epsilon)
     # The array path is the one grid samplers use, and it must not produce a
     # warning, an inf or a NaN at the origin.
     with np.errstate(divide="raise", invalid="raise"):
-        values = stressed.get_yield(np.array([0.0, 1e-12, 1e-8, 0.1]))
+        values = stressed.dividend_yield(np.array([0.0, 1e-12, 1e-8, 0.1]), _R)
     assert np.all(np.isfinite(values))
     limit = -4.0 * epsilon / 0.25
     assert values[0] == pytest.approx(limit, rel=1e-12)
     for t in (1e-8, 1e-6, 1e-4):
-        assert stressed.get_yield(t) - base.get_yield(t) == pytest.approx(
+        assert stressed.dividend_yield(t, _R) - base.dividend_yield(t, _R) == pytest.approx(
             limit, rel=1e-3
         )
     # A scalar call at the origin keeps the BASE curve's own contract; the
     # carry-implied view has always rejected T <= 0 there.
     with pytest.raises(ValidationError):
-        stressed.get_yield(0.0)
+        stressed.dividend_yield(0.0, _R)
 
 
 def test_the_shape_stress_is_zero_outside_its_interval():
     base = context().dividend()
-    stressed = ShapeStressedDividendYield(
-        base, start=0.25, end=0.5, log_forward_shift=0.01
-    )
+    stressed = base.shape_stressed(start=0.25, end=0.5, log_forward_shift=0.01)
     for t in (0.1, 0.25, 0.5, 0.9):
-        assert stressed.get_yield(t) == pytest.approx(base.get_yield(t), abs=1e-14)
+        assert stressed.dividend_yield(t, _R) == pytest.approx(base.dividend_yield(t, _R), abs=1e-14)
 
 
 def test_a_shape_stress_a_resampling_builder_would_erase_still_moves_the_price():
@@ -214,27 +209,27 @@ def test_a_shape_stress_a_resampling_builder_would_erase_still_moves_the_price()
 @pytest.mark.parametrize(
     "stress",
     [
-        lambda base: TailStressedDividendYield(base, LAST_TENOR, 0.01),
-        lambda base: ShapeStressedDividendYield(base, 0.0, 0.25, 0.01),
-        lambda base: ShapeStressedDividendYield(base, 0.25, 0.5, -0.01),
+        lambda base: base.tail_stressed(LAST_TENOR, 0.01),
+        lambda base: base.shape_stressed(0.0, 0.25, 0.01),
+        lambda base: base.shape_stressed(0.25, 0.5, -0.01),
     ],
 )
 def test_scalar_and_vector_calls_agree_including_at_zero(stress):
     stressed = stress(context().dividend())
     times = np.array([0.0, 1e-6, 0.1, 0.25, 0.375, 0.5, 1.0, 2.0])
-    vector = stressed.get_yield(times)
+    vector = stressed.dividend_yield(times, _R)
     assert np.all(np.isfinite(vector))
     for index, t in enumerate(times):
         if t == 0.0:
             continue
-        assert vector[index] == pytest.approx(stressed.get_yield(float(t)), abs=1e-12)
+        assert vector[index] == pytest.approx(stressed.dividend_yield(float(t), _R), abs=1e-12)
 
 
 def test_a_stressed_curve_still_supports_a_parallel_shift():
-    stressed = TailStressedDividendYield(context().dividend(), LAST_TENOR, 0.01)
+    stressed = (context().dividend()).tail_stressed(LAST_TENOR, 0.01)
     shifted = stressed.parallel_shifted(1e-4)
     for t in (0.1, 0.5, 1.0):
-        assert shifted.get_yield(t) - stressed.get_yield(t) == pytest.approx(1e-4)
+        assert shifted.dividend_yield(t, _R) - stressed.dividend_yield(t, _R) == pytest.approx(1e-4)
 
 
 # ---------------------------------------------------------------------------
@@ -405,13 +400,9 @@ def test_invalid_scenario_definitions_are_rejected():
             shape_interval=(0.5, 0.25),
         )
     with pytest.raises(ValidationError):
-        ShapeStressedDividendYield(
-            context().dividend(), start=0.5, end=0.5, log_forward_shift=0.01
-        )
+        (context().dividend()).shape_stressed(start=0.5, end=0.5, log_forward_shift=0.01)
     with pytest.raises(ValidationError):
-        TailStressedDividendYield(
-            context().dividend(), last_tenor=0.0, rate_shift=0.01
-        )
+        (context().dividend()).tail_stressed(last_tenor=0.0, rate_shift=0.01)
     with pytest.raises(ValidationError):
         run_scenario(
             forward_claim_pricer(1.0),

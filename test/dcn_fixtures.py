@@ -125,7 +125,7 @@ def term_env(r, q, sigma, spot=6000.0, tenors=(0.5, 1.0, 2.0)):
     from datetime import datetime as _dt
 
     from quantark.param import SpotQuote
-    from quantark.param.div.dividend_yield import TermStructureDividendYield
+    from quantark.param.carry import DividendCurve
     from quantark.param.rrf.rate_curve import LinearRateCurve
     from quantark.param.vol.vol_surface import TermStructureVolSurface
     from quantark.priceenv import PricingEnvironment
@@ -138,7 +138,7 @@ def term_env(r, q, sigma, spot=6000.0, tenors=(0.5, 1.0, 2.0)):
             times=tenors, vols=[sigma] * len(tenors)
         ),
         rate_curve=LinearRateCurve([(t, r) for t in tenors]),
-        div_yield=TermStructureDividendYield(
+        div_yield=DividendCurve(
             times=tenors, yields=[q] * len(tenors)
         ),
         valuation_date=_dt(2023, 1, 3),
@@ -154,7 +154,7 @@ def synthetic_quote_book(sigma=0.20, spot=6000.0, r=0.0356, f_target=5800.0):
     from datetime import datetime as _dt, timedelta as _td
 
     from quantark.param import FlatRateCurve
-    from quantark.param.div.forward_carry_curve import ForwardCarryCurve
+    from quantark.param.carry import CarryCurve
     from quantark.param.vol.marketquotes import OptionQuote, black_price
 
     import numpy as np
@@ -164,7 +164,7 @@ def synthetic_quote_book(sigma=0.20, spot=6000.0, r=0.0356, f_target=5800.0):
     t = 91 / 365.0
     rate_curve = FlatRateCurve(rate=r)
     b0 = float(np.log(f_target / spot))
-    carry_curve = ForwardCarryCurve([(t, b0), (2 * t, 2 * b0)])
+    carry_curve = CarryCurve([(t, b0), (2 * t, 2 * b0)])
     df = float(np.exp(-r * t))
     liquid = dict(volume=100.0, open_interest=500.0)
 
@@ -197,7 +197,7 @@ def calendar_env(product, spot=6000.0):
     """A CALENDAR_DAYS environment dated at ``product``'s schedule valuation date: the pre-0.14 DCN axis
     (``num_days / 365.0``), for grid-context tests that only need the contract's own times."""
     from quantark.param import (
-        ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote,
+        FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote,
     )
     from quantark.priceenv import PricingEnvironment
 
@@ -205,7 +205,7 @@ def calendar_env(product, spot=6000.0):
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=FLAT["sigma"]),
         rate_curve=FlatRateCurve(rate=FLAT["r"]),
-        div_yield=ContinuousDividendYield(div_yield=FLAT["q"]),
+        div_yield=FlatDividendYield(div_yield=FLAT["q"]),
         valuation_date=product.schedule.valuation_date,
     )
 
@@ -214,7 +214,7 @@ def flat_env(r, q, sigma, spot=6000.0):
     from datetime import datetime as _dt
 
     from quantark.param import (
-        ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote,
+        FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote,
     )
     from quantark.priceenv import PricingEnvironment
     from quantark.util.calendar import DayCountConvention
@@ -223,7 +223,7 @@ def flat_env(r, q, sigma, spot=6000.0):
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=sigma),
         rate_curve=FlatRateCurve(rate=r),
-        div_yield=ContinuousDividendYield(div_yield=q),
+        div_yield=FlatDividendYield(div_yield=q),
         valuation_date=_dt(2023, 1, 3),
         day_count_convention=DayCountConvention.ACT_365,
     )
@@ -253,7 +253,7 @@ def synthetic_cleaned_set(heston_params=None):
     import numpy as np
 
     from quantark.param import FlatRateCurve
-    from quantark.param.div.forward_carry_curve import ForwardCarryCurve
+    from quantark.param.carry import CarryCurve
     from quantark.param.vol.marketquotes import OptionQuote, clean_and_imply
     from quantark.volmodels.heston import HestonParams
     from quantark.volmodels.heston.analytical_kernel import heston_call_price
@@ -266,7 +266,7 @@ def synthetic_cleaned_set(heston_params=None):
     rate_curve = FlatRateCurve(rate=r)
     day_counts = (91, 182)
     ts = [d / 365.0 for d in day_counts]
-    carry_curve = ForwardCarryCurve([(t, (r - q) * t) for t in ts])
+    carry_curve = CarryCurve([(t, (r - q) * t) for t in ts])
     liquid = dict(volume=100.0, open_interest=500.0)
 
     quotes = []

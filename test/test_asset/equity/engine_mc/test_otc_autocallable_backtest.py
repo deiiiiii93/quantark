@@ -36,10 +36,10 @@ from quantark.backtest.replay import (
     AutocallableEngineConfig,
     AutocallableMarketDataSet,
     FuturesRollPolicy,
-    SignedDividendYield,
     SurfaceGridConfig,
     derive_implied_dividend_yield,
 )
+from quantark.param import FlatDividendYield
 from quantark.backtest.replay.engine_factory import create_pricing_engine, create_surface_engine
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
@@ -143,7 +143,7 @@ def test_basis_implied_q_uses_simple_basis_and_q_floor():
 
     assert basis_yield == pytest.approx(0.04 / 0.25)
     assert implied_q == 0.0
-    assert SignedDividendYield(implied_q).get_yield(1.0) == pytest.approx(0.0)
+    assert FlatDividendYield(implied_q, bound=None).dividend_yield(1.0) == pytest.approx(0.0)
 
 
 def test_futures_roll_policy_selects_next_valid_contract():
@@ -223,7 +223,7 @@ def test_gamma_bump_config_is_independent_from_delta_bump():
         spot_quote=SpotQuote(spot=100.0, asset_name="CSI500"),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=SignedDividendYield(0.0),
+        div_yield=FlatDividendYield(0.0, bound=None),
         valuation_date=datetime(2024, 1, 2),
     )
 
@@ -281,7 +281,7 @@ def test_mc_engine_accepts_negative_signed_dividend_yield():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=SignedDividendYield(-0.01),
+        div_yield=FlatDividendYield(-0.01, bound=None),
         valuation_date=datetime(2024, 1, 2),
     )
     engine = SnowballMCEngine(params=MCParams(num_paths=64, time_steps=8, seed=3))

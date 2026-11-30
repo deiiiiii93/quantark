@@ -18,7 +18,7 @@ from quantark.cashleg.event_distribution import EventType
 from quantark.cashleg.leg_valuator import value_leg
 from quantark.execution.greeks import (TradeState, assemble_product_greeks, assemble_trade_greeks,
                                        greek_bump_cells, greek_bump_transform, run_greek_bump)
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.portfolio.equity.position import EquityPosition
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType, OptionType
@@ -28,7 +28,7 @@ DISC = ObservationType.DISCRETE
 
 def _env(spot=100.0):
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=0.2),
-                              rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+                              rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
                               valuation_date=datetime(2024, 1, 1))
 
 

@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from datetime import datetime
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment, FxPricingEnvironment
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.engine.analytical import HestonAnalyticalEngine
@@ -22,7 +22,7 @@ def _eq_env(r=0.03, q=0.01):
     return PricingEnvironment(
         rate_curve=FlatRateCurve(r), valuation_date=datetime(2026, 1, 1),
         spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(0.2),
-        div_yield=ContinuousDividendYield(q),
+        div_yield=FlatDividendYield(q),
     )
 
 

@@ -70,10 +70,10 @@ def _mc_stats(post_ko_mode):
     from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
     from quantark.asset.equity.param import MCParams
     from quantark.asset.equity.product.option import create_ko_reset_snowball
-    from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+    from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
     from quantark.priceenv import PricingEnvironment
     mc_env = PricingEnvironment(spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(volatility=0.2),
-                                rate_curve=FlatRateCurve(rate=0.05), div_yield=ContinuousDividendYield(div_yield=0.02),
+                                rate_curve=FlatRateCurve(rate=0.05), div_yield=FlatDividendYield(div_yield=0.02),
                                 valuation_date=datetime(2024, 1, 1))
     product = create_ko_reset_snowball(initial_price=100.0, strike=100.0, maturity_pre=1.0, maturity_post=2.0,
                                        post_ko_mode=post_ko_mode, ki_continuous=False)

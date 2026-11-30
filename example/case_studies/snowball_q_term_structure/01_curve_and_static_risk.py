@@ -76,7 +76,7 @@ import _common as C  # noqa: E402
 from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine  # noqa: E402
 from quantark.asset.equity.param import QuadParams  # noqa: E402
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator  # noqa: E402
-from quantark.backtest.replay.market import SignedDividendYield  # noqa: E402
+from quantark.param import FlatDividendYield  # noqa: E402
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote  # noqa: E402
 from quantark.priceenv import PricingEnvironment  # noqa: E402
 
@@ -151,8 +151,8 @@ def curve_anatomy(
         # q(1Y) each model would hand a fresh 1Y product
         term_q = C.dividend_for(C.Q_MODELS["term_flat_q"], valuation=d, spot=spot, rate=rate, chain_slice=chain)
         term_fwd = C.dividend_for(C.Q_MODELS["term_flat_fwd"], valuation=d, spot=spot, rate=rate, chain_slice=chain)
-        row["q1y_term_flat_q"] = float(term_q.get_yield(1.0))
-        row["q1y_term_flat_fwd"] = float(term_fwd.get_yield(1.0))
+        row["q1y_term_flat_q"] = float(term_q.dividend_yield(1.0, FlatRateCurve(rate=float(rate))))
+        row["q1y_term_flat_fwd"] = float(term_fwd.dividend_yield(1.0, FlatRateCurve(rate=float(rate))))
 
         for tag, walk, prev in (("front", front_walk, prev_front), ("far", far_walk, prev_far)):
             active = walk.get(d)
@@ -180,11 +180,11 @@ def curve_anatomy(
             artifact = history.surface_for(d.date())
             surf = C.dividend_for(C.Q_MODELS["surface_fwd"], valuation=d, spot=spot, rate=rate, chain_slice=chain, artifact=artifact)
             errors = C.forward_pricing_error_bp(surf, valuation=d, spot=spot, rate=rate, chain_slice=chain)
-            row["q1y_surface_fwd"] = float(surf.get_yield(1.0))
+            row["q1y_surface_fwd"] = float(surf.dividend_yield(1.0, FlatRateCurve(rate=float(rate))))
             row["fwd_err_rms_surface"] = C.rms(errors.values())
             row["surface_max_listed_T"] = float(artifact.max_listed_T)
             opt_tail = C.dividend_for(C.Q_MODELS["term_opt_tail"], valuation=d, spot=spot, rate=rate, chain_slice=chain, artifact=artifact)
-            row["q1y_term_opt_tail"] = float(opt_tail.get_yield(1.0))
+            row["q1y_term_opt_tail"] = float(opt_tail.dividend_yield(1.0, FlatRateCurve(rate=float(rate))))
         rows.append(row)
     return pd.DataFrame(rows)
 
@@ -250,8 +250,8 @@ def anatomy_summary(anatomy: pd.DataFrame) -> Dict[str, Any]:
 
 
 def _shifted(div: Any, bump: float):
-    if isinstance(div, SignedDividendYield):
-        return SignedDividendYield(div.div_yield + bump)
+    if isinstance(div, FlatDividendYield):
+        return FlatDividendYield(div.div_yield + bump, bound=None)
     return div.parallel_shifted(bump)
 
 
@@ -347,7 +347,7 @@ def ki_probe(
                     "model": name,
                     "ttm_front": float(anatomy.loc[ts, "ttm_active_front"]),
                     "roll_front": bool(anatomy.loc[ts, "roll_front"]),
-                    "q_T": float(div.get_yield(terms.maturity_years)),
+                    "q_T": float(div.dividend_yield(terms.maturity_years, FlatRateCurve(rate=float(rate)))),
                     **_event_probabilities(engine, product, _env(spot, vol, rate, div, inception)),
                 }
             )
@@ -443,7 +443,7 @@ def static_risk(
                     "t_last": t_last,
                     "tail_time_share": tail_share,
                     "ko_obs_beyond_last": ko_beyond,
-                    "q_at_maturity": float(divs[name].get_yield(terms.maturity_years)),
+                    "q_at_maturity": float(divs[name].dividend_yield(terms.maturity_years, FlatRateCurve(rate=float(rate)))),
                     "pv_bp": price / C.NOTIONAL * 1e4,
                     "delta": float(greeks["delta"]),
                     "delta_hands": float(greeks["delta"]) / C.FUTURES_MULTIPLIER,

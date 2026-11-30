@@ -13,7 +13,7 @@ from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.param import EngineParams, BumpConfig
 from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
 from quantark.util.exceptions import ValidationError
@@ -26,7 +26,7 @@ def pricing_env():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
         valuation_date=datetime(2024, 1, 1),
     )
 
@@ -304,7 +304,7 @@ class TestEdgeCases:
             spot_quote=SpotQuote(spot=100.0),
             vol_surface=FlatVolSurface(volatility=0.20),
             rate_curve=FlatRateCurve(rate=0.05),
-            div_yield=ContinuousDividendYield(div_yield=0.0),
+            div_yield=FlatDividendYield(div_yield=0.0),
             valuation_date=datetime(2024, 1, 1),
         )
 
@@ -334,7 +334,7 @@ class TestEdgeCases:
             spot_quote=SpotQuote(spot=100.0),
             vol_surface=FlatVolSurface(volatility=0.01),  # 1% vol
             rate_curve=FlatRateCurve(rate=0.05),
-            div_yield=ContinuousDividendYield(div_yield=0.02),
+            div_yield=FlatDividendYield(div_yield=0.02),
             valuation_date=datetime(2024, 1, 1),
         )
 

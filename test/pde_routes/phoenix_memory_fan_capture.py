@@ -36,8 +36,8 @@ from quantark.asset.equity.product.option.snowball_config import (  # noqa: E402
     AccrualConfig, BarrierConfig, PayoffConfig,
 )
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator  # noqa: E402
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote  # noqa: E402
-from quantark.param.div.dividend_yield import TermStructureDividendYield  # noqa: E402
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote  # noqa: E402
+from quantark.param.carry import DividendCurve  # noqa: E402
 from quantark.param.rrf.rate_curve import LinearRateCurve  # noqa: E402
 from quantark.param.vol.vol_surface import TermStructureVolSurface  # noqa: E402
 from quantark.priceenv import PricingEnvironment  # noqa: E402
@@ -53,7 +53,7 @@ GREEKS = ("delta", "gamma", "vega", "theta", "rho", "rhoq")
 
 def env_flat(spot=100.0):
     return PricingEnvironment(spot_quote=SpotQuote(spot), rate_curve=FlatRateCurve(0.03),
-                              div_yield=ContinuousDividendYield(0.01), vol_surface=FlatVolSurface(0.20),
+                              div_yield=FlatDividendYield(0.01), vol_surface=FlatVolSurface(0.20),
                               valuation_date=VAL_DATE)
 
 
@@ -62,7 +62,7 @@ def env_term():
     return PricingEnvironment(
         spot_quote=SpotQuote(100.0),
         rate_curve=LinearRateCurve(list(zip(times, [0.02, 0.035, 0.025, 0.03, 0.032]))),
-        div_yield=TermStructureDividendYield(times, [0.005, 0.015, 0.01, 0.012, 0.011]),
+        div_yield=DividendCurve(times, [0.005, 0.015, 0.01, 0.012, 0.011]),
         vol_surface=TermStructureVolSurface(times, [0.22, 0.19, 0.21, 0.2, 0.195]),
         valuation_date=VAL_DATE)
 

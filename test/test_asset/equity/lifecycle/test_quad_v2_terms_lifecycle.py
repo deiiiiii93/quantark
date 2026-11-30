@@ -19,6 +19,7 @@ from quantark.asset.equity.product.option.snowball_config import (
     AccrualConfig,
 )
 from quantark.param.vol.vol_surface import (
+    BlackImpliedVolSurface,
     TermStructureVolSurface,
     ParallelShiftVolSurface,
 )
@@ -27,7 +28,9 @@ from quantark.util.enum import ProtectionType
 from quantark.util.exceptions import NumericalError
 
 
-class PlateauVariance:
+class PlateauVariance(BlackImpliedVolSurface):
+    """A deterministic-variance test double; 0.19.0: it subclasses the params vol base (D18 refuses ducks)."""
+
     quad_v2_deterministic_variance = True
     exposes_exact_total_variance = True
 

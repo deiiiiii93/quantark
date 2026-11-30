@@ -26,7 +26,7 @@ from quantark.cashleg.autocallable_leg import AccrualBasis, AutocallableCashLeg,
 from quantark.cashleg.base import LegDirection
 from quantark.cashleg.event_distribution import EventType
 from quantark.cashleg import FoldMode
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.portfolio import EquityPosition
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
@@ -42,7 +42,7 @@ LAG = SettlementConvention(lag=0.02, lag_unit=SettlementLagUnit.YEAR_FRACTION)
 
 def _env(spot=100.0, vol=0.25, rate=0.03):
     return PricingEnvironment(spot_quote=SpotQuote(spot), vol_surface=FlatVolSurface(vol), rate_curve=FlatRateCurve(rate),
-                              div_yield=ContinuousDividendYield(0.01), valuation_date=VAL)
+                              div_yield=FlatDividendYield(0.01), valuation_date=VAL)
 
 
 def _schedule(level, times=TIMES):

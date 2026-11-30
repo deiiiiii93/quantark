@@ -39,7 +39,7 @@ from quantark.asset.equity.engine.cashflow.trs_cva_repricer import (
     build_trs_cva_components,
 )
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -105,7 +105,7 @@ def _env(spot: float = S0, vol: float = 0.25) -> PricingEnvironment:
         spot_quote=SpotQuote(spot=spot, asset_name="IDX"),
         vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(0.0),
+        div_yield=FlatDividendYield(0.0),
         valuation_date=datetime(2024, 1, 2),
         day_count_convention=DayCountConvention.CALENDAR_DAYS,
     )
@@ -231,7 +231,7 @@ def test_env_valuation_after_maturity_raises():
         spot_quote=SpotQuote(spot=S0, asset_name="IDX"),
         vol_surface=FlatVolSurface(volatility=0.25),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(0.0),
+        div_yield=FlatDividendYield(0.0),
         valuation_date=datetime(2025, 6, 1),  # past END 2024-12-31
         day_count_convention=DayCountConvention.CALENDAR_DAYS,
     )
@@ -247,7 +247,7 @@ def test_forward_starting_swap_deferred():
         spot_quote=SpotQuote(spot=S0, asset_name="IDX"),
         vol_surface=FlatVolSurface(volatility=0.25),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(0.0),
+        div_yield=FlatDividendYield(0.0),
         valuation_date=datetime(2023, 12, 1),  # before START 2024-01-02
         day_count_convention=DayCountConvention.CALENDAR_DAYS,
     )

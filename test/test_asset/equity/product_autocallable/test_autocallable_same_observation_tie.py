@@ -36,7 +36,7 @@ from quantark.asset.equity.product.option.phoenix_config import CouponBarrierCon
 from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.asset.equity.product.option.snowball_config import AccrualConfig, BarrierConfig, PayoffConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum.option_enums import ObservationType
 
@@ -48,7 +48,7 @@ KO_CASH, POST_CASH, COUPON, STRIKE = 15.0, 3.0, 1.0, 100.0
 
 def env():
     return PricingEnvironment(rate_curve=FlatRateCurve(RATE), valuation_date=datetime(2026, 3, 16), spot_quote=SpotQuote(SPOT),
-                              vol_surface=FlatVolSurface(VOL), div_yield=ContinuousDividendYield(DIV))
+                              vol_surface=FlatVolSurface(VOL), div_yield=FlatDividendYield(DIV))
 
 
 def _schedule(level, times):

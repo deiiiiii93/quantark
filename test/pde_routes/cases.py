@@ -16,8 +16,8 @@ from scipy.special import ndtr
 from quantark.asset.equity.product.option import BarrierOption, EuropeanVanillaOption
 from quantark.asset.equity.product.option.observation_schedule import ObservationSchedule
 from quantark.param import FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
-from quantark.param.div.dividend_yield import TermStructureDividendYield
+from quantark.param.carry import FlatDividendYield
+from quantark.param.carry import DividendCurve
 from quantark.param.rrf.rate_curve import LinearRateCurve
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import BarrierType, ObservationType, OptionType
@@ -35,7 +35,7 @@ def env_const(spot=100.0, **over):
     m = dict(CONST, **over)
     return PricingEnvironment(rate_curve=FlatRateCurve(m["rate"]), valuation_date=VAL_DATE,
                               spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=m["vol"]),
-                              div_yield=ContinuousDividendYield(m["div"]))
+                              div_yield=FlatDividendYield(m["div"]))
 
 
 def surface_const(vol=CONST["vol"]):
@@ -50,7 +50,7 @@ def env_book(spot=100.0):
     surf = GridVolSurface(strikes, list(np.linspace(0.1, 2.0, 6)), np.array([smile] * 6))
     return PricingEnvironment(rate_curve=FlatRateCurve(0.03), valuation_date=datetime(2026, 1, 1),
                               spot_quote=SpotQuote(spot=spot), vol_surface=surf,
-                              div_yield=ContinuousDividendYield(0.01))
+                              div_yield=FlatDividendYield(0.01))
 
 
 def env_steep(spot=100.0):
@@ -62,7 +62,7 @@ def env_steep(spot=100.0):
     surf = GridVolSurface(list(100.0 * np.exp(k)), list(times), iv)
     return PricingEnvironment(rate_curve=FlatRateCurve(0.03), valuation_date=datetime(2026, 1, 1),
                               spot_quote=SpotQuote(spot=spot), vol_surface=surf,
-                              div_yield=ContinuousDividendYield(0.01))
+                              div_yield=FlatDividendYield(0.01))
 
 
 def dupire(env):
@@ -196,7 +196,7 @@ D_YIELDS = [0.120, 0.155, 0.135, 0.145]
 def kinked(spot, vol=VOL, rates=RATES, yields=YIELDS, valuation_date=VAL_DATE):
     return PricingEnvironment(rate_curve=LinearRateCurve(list(zip(TIMES, rates))), valuation_date=valuation_date,
                               spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=vol),
-                              div_yield=TermStructureDividendYield(times=list(TIMES), yields=list(yields)))
+                              div_yield=DividendCurve(times=list(TIMES), yields=list(yields)))
 
 
 # --- the valuation-date record product of test_valuation_decision.py (spec 3C §4.11) --------------------------

@@ -17,7 +17,7 @@ from quantark.montecarlo.conditional_snowball import (
     conditional_standard_snowball_moments,
 )
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType
 from quantark.util.exceptions import ValidationError
@@ -29,7 +29,7 @@ def _environment() -> PricingEnvironment:
         valuation_date=datetime(2026, 8, 3),
         spot_quote=SpotQuote(100.0),
         vol_surface=FlatVolSurface(0.20),
-        div_yield=ContinuousDividendYield(0.01),
+        div_yield=FlatDividendYield(0.01),
     )
 
 

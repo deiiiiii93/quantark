@@ -4,7 +4,7 @@ from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
 from quantark.asset.equity.param import MCParams
 from quantark.asset.equity.product.option.snowball_helpers import create_standard_snowball
 from quantark.param import FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.param.rrf import FlatRateCurve
 from quantark.priceenv import PricingEnvironment
 
@@ -24,7 +24,7 @@ def test_snowball_mc_engine_event_stats_shapes():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=ContinuousDividendYield(div_yield=0.03),
+        div_yield=FlatDividendYield(div_yield=0.03),
         valuation_date=datetime.now(),
     )
 

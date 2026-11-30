@@ -41,7 +41,7 @@ from quantark.asset.fx.product.option import (
     FxRangeAccrualOption,
 )
 from quantark.asset.fx.riskmeasures import FxGreeksCalculator
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.portfolio.equity.position import EquityPosition
 from quantark.priceenv import FxPricingEnvironment, PricingEnvironment
 from quantark.priceenv.fx_pricing_environment import FxQuantoMarketData, QuantoConversionOrientation
@@ -78,7 +78,7 @@ def _eq_env(spot=EQ_SPOT):
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
     )
 
 

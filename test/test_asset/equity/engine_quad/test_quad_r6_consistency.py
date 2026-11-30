@@ -24,7 +24,7 @@ from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockO
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord, ObservationSchedule
 from quantark.asset.equity.product.option.phoenix_config import CouponBarrierConfig
 from quantark.asset.equity.product.option.snowball_config import AccrualConfig, BarrierConfig, PayoffConfig
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import DayCountConvention
 from quantark.util.enum import CouponPayType, ObservationType
@@ -41,7 +41,7 @@ IDENTITY_TOL = 1e-12
 
 def env(spot=100.0, vol=0.22, r=0.03, q=0.01):
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=vol),
-                              rate_curve=FlatRateCurve(rate=r), div_yield=ContinuousDividendYield(div_yield=q),
+                              rate_curve=FlatRateCurve(rate=r), div_yield=FlatDividendYield(div_yield=q),
                               valuation_date=datetime(2024, 1, 1))
 
 

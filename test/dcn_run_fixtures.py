@@ -50,14 +50,14 @@ def nyse_like_days(start=BOOKED, end=RUN_END, missing=(COUPON_ROW,)):
 
 
 def flat_env_on(d, spot=None):
-    from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+    from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
     from quantark.priceenv import PricingEnvironment
     from quantark.util.calendar import DayCountConvention
 
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot_on(d) if spot is None else spot, asset_name=UNDERLYING),
         vol_surface=FlatVolSurface(volatility=FLAT["sigma"]), rate_curve=FlatRateCurve(rate=FLAT["r"]),
-        div_yield=ContinuousDividendYield(div_yield=FLAT["q"]), valuation_date=d,
+        div_yield=FlatDividendYield(div_yield=FLAT["q"]), valuation_date=d,
         day_count_convention=DayCountConvention.ACT_365)
 
 

@@ -285,7 +285,7 @@ def solve_book_coupon(dc, engine, book: str) -> float:
     of its booking day: that is the number returned (it is not solved again for the seasoned contract)."""
     source = PRODUCT_BOOK if BOOKS[book].elapsed_months else book
     terms = book_terms(source, dc.day)
-    env = make_env(dc, build_curve(dc, COUPON_TAIL, None).to_dividend_yield(FlatRateCurve(RATE)))
+    env = make_env(dc, build_curve(dc, COUPON_TAIL, None))
 
     def pv_at(c: float) -> float:
         return float(engine.price(book_note(c, dc.spot, terms, book=source), env))
@@ -431,7 +431,7 @@ def price_note(inception: date, coupon: float, chains: Sequence, anchors: Mappin
     for dc in path:
         day = dc.day
         curve = build_curve(dc, TAIL, anchors.get(day))
-        env = make_env(dc, curve.to_dividend_yield(rate_curve))
+        env = make_env(dc, curve)
         nd = life.step(dc, env)
         if nd.knocked_in and ki_date is None:
             ki_date = day

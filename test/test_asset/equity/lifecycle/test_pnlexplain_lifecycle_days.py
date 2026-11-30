@@ -21,7 +21,7 @@ from quantark.asset.equity.product.option.phoenix_helpers import create_standard
 from quantark.asset.equity.product.option.snowball_config import AccrualConfig, BarrierConfig, PayoffConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.pnlexplain import explain
 from quantark.pnlexplain.base import ExplainMethod, Factor
 from quantark.pnlexplain.config import PnLExplainConfig
@@ -42,7 +42,7 @@ WF = PnLExplainConfig(methods=(ExplainMethod.WATERFALL,))
 def _env(date, spot):
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=0.22),
-        rate_curve=FlatRateCurve(rate=0.02), div_yield=ContinuousDividendYield(div_yield=0.03),
+        rate_curve=FlatRateCurve(rate=0.02), div_yield=FlatDividendYield(div_yield=0.03),
         valuation_date=date)
 
 

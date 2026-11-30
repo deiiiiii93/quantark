@@ -46,7 +46,7 @@ def trading_clock_env(vol=0.22, rate=0.025, div_yield=0.03, spot=100.0, days_per
     from datetime import datetime
 
     from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-    from quantark.param.div import ContinuousDividendYield
+    from quantark.param.carry import FlatDividendYield
     from quantark.param.vol.trading_clock_surface import TradingClockVolSurface
     from quantark.priceenv import PricingEnvironment
     from quantark.util.calendar import CalendarType, create_calendar
@@ -58,7 +58,7 @@ def trading_clock_env(vol=0.22, rate=0.025, div_yield=0.03, spot=100.0, days_per
     e = PricingEnvironment(
         rate_curve=FlatRateCurve(rate), valuation_date=anchor, spot_quote=SpotQuote(spot),
         vol_surface=TradingClockVolSurface(FlatVolSurface(vol), tmap),
-        div_yield=ContinuousDividendYield(div_yield), bus_days_in_year=days_per_year,
+        div_yield=FlatDividendYield(div_yield), bus_days_in_year=days_per_year,
     )
     is_td = tmap._is_td
     breaks = [i / 365.0 for i in range(1, len(is_td)) if is_td[i] != is_td[i - 1]]

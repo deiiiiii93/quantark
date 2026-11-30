@@ -7,7 +7,7 @@ import pytest
 from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackScholesEngine
 from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.param.vol.vol_surface import BlackImpliedVolSurface
 from quantark.pnlexplain.base import ExplainMethod, Factor
 from quantark.pnlexplain.config import PnLExplainConfig
@@ -39,7 +39,7 @@ class SkewSurface(BlackImpliedVolSurface):
 def _env(spot, vol, rate, div, date):
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=vol, rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=div), valuation_date=date)
+        div_yield=FlatDividendYield(div_yield=div), valuation_date=date)
 
 
 def _call(m):
@@ -109,7 +109,7 @@ def test_equivalent_fresh_engine_adds_no_model_state(monkeypatch):
 def test_effective_is_changed_and_applicable_and_normalize_drops_the_rest():
     c = _cache(*_pair())
     assert c.effective == frozenset({Factor.TIME, Factor.SPOT, Factor.VOL, Factor.RATE, Factor.DIVIDEND})
-    assert c.normalize((Factor.BASIS, Factor.SPOT, Factor.MODEL)) == frozenset({Factor.SPOT})
+    assert c.normalize((Factor.SPOT, Factor.MODEL)) == frozenset({Factor.SPOT})          # 0.19.0: no BASIS factor
     assert c.bump_engine_t0 is c.bump_engine_alive is c.bump_engine_t1
 
 
@@ -168,7 +168,6 @@ def test_values_are_memoised_per_normalised_set(monkeypatch):
     monkeypatch.setattr(BlackScholesEngine, "price", counting)
     c = _cache(s0, s1)
     c.value_for(())
-    c.value_for((Factor.BASIS,))
     c.value_for((Factor.MODEL, Factor.VOL))
     assert len(calls) == 1                                    # all normalise to the empty set
     c.all_market()

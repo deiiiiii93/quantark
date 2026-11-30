@@ -10,7 +10,7 @@ and prints the regulatory CVA and capital. Run:
 from datetime import datetime
 
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -46,7 +46,7 @@ def _env(spot, vol, rate, asset, div=0.0):
     return PricingEnvironment(
         rate_curve=FlatRateCurve(rate), valuation_date=VAL,
         spot_quote=SpotQuote(spot=spot, asset_name=asset),
-        vol_surface=FlatVolSurface(vol), div_yield=ContinuousDividendYield(div),
+        vol_surface=FlatVolSurface(vol), div_yield=FlatDividendYield(div),
         day_count_convention=DayCountConvention.CALENDAR_DAYS)
 
 

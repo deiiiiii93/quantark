@@ -21,12 +21,12 @@ from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     GridVolSurface,
     SpotQuote,
 )
-from quantark.param.div import TermStructureDividendYield
+from quantark.param.carry import DividendCurve
 from quantark.param.rrf.rate_curve import LinearRateCurve
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import BarrierType, ObservationType, OptionType
@@ -53,7 +53,7 @@ def _term_env(spot=100.0):
         valuation_date=datetime(2026, 7, 7),
         spot_quote=SpotQuote(float(spot)),
         vol_surface=_grid_vol_surface(spot),
-        div_yield=TermStructureDividendYield(
+        div_yield=DividendCurve(
             times=[0.25, 0.5, 1.0, 2.0],
             yields=[-0.015, 0.020, -0.005, 0.010],
         ),
@@ -66,7 +66,7 @@ def _collapsed_flat_env(env_term, maturity, ref_strike=100.0):
         valuation_date=env_term.valuation_date,
         spot_quote=SpotQuote(float(env_term.spot)),
         vol_surface=_grid_vol_surface(env_term.spot, env_term.get_vol(ref_strike, maturity)),
-        div_yield=ContinuousDividendYield(env_term.get_div_yield(float(maturity))),
+        div_yield=FlatDividendYield(env_term.get_div_yield(float(maturity))),
     )
 
 

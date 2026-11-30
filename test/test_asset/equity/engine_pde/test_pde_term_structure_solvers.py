@@ -10,7 +10,7 @@ from golden_compare import GOLDEN_REL_TOL
 from quantark.asset.equity.engine.pde.european_pde_solver import EuropeanPDESolver
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -28,7 +28,7 @@ def _collapsed_flat_env(env_term, maturity, ref_strike=100.0):
         valuation_date=datetime(2026, 7, 3),
         spot_quote=SpotQuote(100.0),
         vol_surface=FlatVolSurface(env_term.get_vol(ref_strike, T)),
-        div_yield=ContinuousDividendYield(
+        div_yield=FlatDividendYield(
             max(-0.20, min(0.20, env_term.get_div_yield(T)))
         ),
     )
@@ -273,7 +273,7 @@ def test_df_memo_invalidates_when_market_data_replaced():
     carry_before = solver._carry_df_between_times(env, 0.5, 1.0)
 
     env.rate_curve = FlatRateCurve(0.10)          # attribute replacement
-    env.div_yield = ContinuousDividendYield(0.05)
+    env.div_yield = FlatDividendYield(0.05)
 
     df_after = solver._df_between_times(env, 0.5, 1.0)
     carry_after = solver._carry_df_between_times(env, 0.5, 1.0)
@@ -287,7 +287,7 @@ def test_step_coefficients_invalidate_when_div_or_vol_replaced():
     from quantark.asset.equity.engine.pde.european_pde_solver import (
         EuropeanPDESolver,
     )
-    from quantark.param.div.dividend_yield import TermStructureDividendYield
+    from quantark.param.carry import DividendCurve
 
     from quantark.param import FlatRateCurve
 
@@ -304,7 +304,7 @@ def test_step_coefficients_invalidate_when_div_or_vol_replaced():
     sc_cached = solver._build_step_coefficients(env, 100.0, t_vec, dx_vec, 11)
     assert sc_cached is sc1  # warm hit while market objects unchanged
 
-    env.div_yield = TermStructureDividendYield(
+    env.div_yield = DividendCurve(
         times=[0.5, 1.0], yields=[0.05, 0.08]
     )
     sc2 = solver._build_step_coefficients(env, 100.0, t_vec, dx_vec, 11)

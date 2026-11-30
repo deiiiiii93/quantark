@@ -30,7 +30,7 @@ from quantark.asset.equity.param import MCParams, PDEParams
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord, ObservationSchedule
 from quantark.asset.equity.product.option.snowball_helpers import create_standard_snowball
 from quantark.cashleg.folding import FoldedEventCash, FoldOverlay
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.param.vol.vol_surface import GridVolSurface
 from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
 from quantark.util.calendar import CalendarType, DayCountConvention, create_calendar
@@ -56,7 +56,7 @@ def env(valuation=INITIAL, spot=100.0, grid=False):
         strikes, mats = [50.0, 75.0, 100.0, 125.0, 150.0], [0.25, 0.5, 1.0, 1.5, 2.0]
         vol = GridVolSurface(strikes=strikes, maturities=mats, iv_grid=np.full((len(mats), len(strikes)), SIG))
     return PricingEnvironment(spot_quote=SpotQuote(spot), vol_surface=vol, rate_curve=FlatRateCurve(R),
-                              div_yield=ContinuousDividendYield(Q), valuation_date=valuation,
+                              div_yield=FlatDividendYield(Q), valuation_date=valuation,
                               day_count_convention=DayCountConvention.BUSINESS_DAYS, calendar=US,
                               rate_curve_quoting=TQ, div_yield_quoting=TQ)
 

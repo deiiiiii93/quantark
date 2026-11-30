@@ -1,7 +1,7 @@
 """A dividend created from ``None`` by a bump follows the environment's declaration (0.16.0, trading-clock run D1).
 
 On a ``BUSINESS_DAYS`` environment whose ``div_yield`` is ``None`` and declared ``CALENDAR_YEAR``, a dividend bump
-used to assign a native ``ContinuousDividendYield(shift)``, read per TRADING year. The shift is a calendar-year quote
+used to assign a native ``FlatDividendYield(shift)``, read per TRADING year. The shift is a calendar-year quote
 like every other cash curve the environment holds, so the bumped curve is wrapped on the environment's map.
 """
 from copy import deepcopy
@@ -16,8 +16,8 @@ from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.asset.equity.riskmeasures.greek_conventions_report import _reprice_div
 from quantark.asset.equity.riskmeasures.greeks.bump_envs import build_div_bumped_env
 from quantark.param import SpotQuote
-from quantark.param.div import TradingClockDividendYield
-from quantark.param.div.dividend_yield import ContinuousDividendYield
+from quantark.param.carry import TradingClockDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.param.rrf import TradingClockRateCurve
 from quantark.param.rrf.rate_curve import FlatRateCurve
 from quantark.param.vol import FlatVolSurface
@@ -52,11 +52,11 @@ def fresh_price(curve):
 def test_div_rho_bump_of_none_is_calendar_quoted():
     bumped = build_div_bumped_env(env(), CALL, 0.0, SHIFT, direction=1.0)
     assert isinstance(bumped.div_yield, TradingClockDividendYield)
-    assert ENG.price(CALL, bumped) == fresh_price(ContinuousDividendYield(SHIFT))
+    assert ENG.price(CALL, bumped) == fresh_price(FlatDividendYield(SHIFT))
 
 
 def test_greek_conventions_report_div_bump_of_none_is_calendar_quoted():
-    assert _reprice_div(CALL, env(), ENG, SHIFT) == fresh_price(ContinuousDividendYield(SHIFT))
+    assert _reprice_div(CALL, env(), ENG, SHIFT) == fresh_price(FlatDividendYield(SHIFT))
 
 
 def test_carry_rhoq_bucket_bump_of_none_is_calendar_quoted(monkeypatch):
@@ -77,7 +77,7 @@ def test_carry_rhoq_bucket_bump_of_none_is_calendar_quoted(monkeypatch):
     assert all(isinstance(d.inner, BucketedDividendYield) for d in bumped)
 
 
-@pytest.mark.parametrize("div", [None, ContinuousDividendYield(0.0), ContinuousDividendYield(0.03)],
+@pytest.mark.parametrize("div", [None, FlatDividendYield(0.0), FlatDividendYield(0.03)],
                          ids=["none", "zero", "nonzero"])
 def test_carry_rhoq_buckets_sum_to_the_parallel_rho_q(div):
     """Checkpoint finding: bucket windows on the env axis read through the wrapper's calendar time missed every
@@ -104,7 +104,7 @@ def test_carry_rhoq_buckets_sum_to_the_parallel_rho_q(div):
     assert bucket_pnl == pytest.approx(parallel_pnl, rel=1e-9)
 
 
-@pytest.mark.parametrize("div", [None, ContinuousDividendYield(0.03)], ids=["none", "nonzero"])
+@pytest.mark.parametrize("div", [None, FlatDividendYield(0.03)], ids=["none", "nonzero"])
 def test_carry_rhoq_custom_buckets_tile_and_survive_an_edge_past_the_horizon(div):
     """A bucket edge past the trading-clock horizon used to raise in to_calendar (re-review finding); the bumped
     windows tile the calendar axis: at every readable time exactly one bucket adds the bump."""
@@ -114,10 +114,10 @@ def test_carry_rhoq_custom_buckets_tile_and_survive_an_edge_past_the_horizon(div
     base = env(div=div)
     edges = [0.0, 0.25, 0.5, 5.0]
     curves = [_bucket_bump(base, a, b, SHIFT) for a, b in zip(edges[:-1], edges[1:])]
-    q0 = base.div_yield.inner.get_yield if base.div_yield is not None else (lambda t: 0.0)
+    q0 = base.div_yield.inner.dividend_yield if base.div_yield is not None else (lambda t: 0.0)
     for u in (0.01, 0.2, 0.25, 0.3, 0.5, 0.7, 1.2):
         c_time = curves[0].to_inner_time(u)          # the calendar time the wrapper reads its inner at
-        moved = [c.inner.get_yield(c_time) - q0(c_time) for c in curves]
+        moved = [c.inner.dividend_yield(c_time) - q0(c_time) for c in curves]
         assert sum(abs(m) > 0.0 for m in moved) == 1
         assert sum(moved) == pytest.approx(SHIFT, abs=1e-15)
     from quantark.asset.equity.riskmeasures.bucketed_greeks import BucketedGreekCoordinate, BucketedGreeksRequest
@@ -134,11 +134,11 @@ def test_carry_rhoq_custom_buckets_tile_and_survive_an_edge_past_the_horizon(div
 def test_other_environments_assign_as_before(quoting, convention):
     base = env(quoting=quoting, convention=convention)
     bumped = build_div_bumped_env(base, CALL, 0.0, SHIFT, direction=1.0)
-    assert type(bumped.div_yield) is ContinuousDividendYield and bumped.div_yield.div_yield == SHIFT
+    assert type(bumped.div_yield) is FlatDividendYield and bumped.div_yield.div_yield == SHIFT
 
 
 def test_existing_dividend_bump_is_unchanged():
-    base = env(div=ContinuousDividendYield(0.03))
+    base = env(div=FlatDividendYield(0.03))
     assert isinstance(base.div_yield, TradingClockDividendYield)
     bumped = build_div_bumped_env(base, CALL, 0.0, SHIFT, direction=1.0)
     assert isinstance(bumped.div_yield, TradingClockDividendYield)
@@ -148,7 +148,7 @@ def test_existing_dividend_bump_is_unchanged():
 
 def test_helper_refuses_a_curve_built_over_a_wrapper():
     base = env()
-    composite = BucketedDividendYield(base=TradingClockDividendYield(ContinuousDividendYield(0.0),
+    composite = BucketedDividendYield(base=TradingClockDividendYield(FlatDividendYield(0.0),
                                                                      base.rate_curve.time_map),
                                       bucket_start=0.0, bucket_end=1.0, bump=SHIFT)
     with pytest.raises(ValidationError, match="wrapper"):

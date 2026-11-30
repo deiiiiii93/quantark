@@ -44,7 +44,7 @@ from quantark.asset.equity.product.option.snowball_option import (  # noqa: E402
     SnowballOption,
 )
 from quantark.param import FlatRateCurve, GridVolSurface, SpotQuote  # noqa: E402
-from quantark.param.div import TermStructureDividendYield  # noqa: E402
+from quantark.param.carry import DividendCurve  # noqa: E402
 from quantark.priceenv import PricingEnvironment  # noqa: E402
 from quantark.util.enum import ObservationType  # noqa: E402
 from quantark.util.enum.engine_enums import MonteCarloMethod  # noqa: E402
@@ -72,7 +72,7 @@ def _flat_env(s0: float, r: float, q: float, vol: float, valdate) -> PricingEnvi
         valuation_date=valdate,
         spot_quote=SpotQuote(spot=s0),
         vol_surface=surface,
-        div_yield=TermStructureDividendYield(times=[0.05, 2.0], yields=[q, q]),
+        div_yield=DividendCurve(times=[0.05, 2.0], yields=[q, q]),
     )
 
 

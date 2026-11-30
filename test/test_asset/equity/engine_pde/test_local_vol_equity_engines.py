@@ -3,7 +3,7 @@ import pytest
 from datetime import datetime
 from quantark.param import GridVolSurface, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.asset.equity.engine.pde.core.components import CrankNicolson
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
@@ -24,7 +24,7 @@ def _env(vol=0.2, r=0.03, q=0.01):
     return PricingEnvironment(
         rate_curve=FlatRateCurve(r), valuation_date=datetime(2026, 1, 1),
         spot_quote=SpotQuote(spot=100.0), vol_surface=surf,
-        div_yield=ContinuousDividendYield(q),
+        div_yield=FlatDividendYield(q),
     )
 
 

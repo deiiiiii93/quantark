@@ -24,7 +24,7 @@ from quantark.asset.equity.product.option.phoenix_config import CouponBarrierCon
 from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig, PayoffConfig
 from quantark.param import FlatRateCurve, GridVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar.day_counter import DayCountConvention
 from quantark.util.enum import CouponPayType, ObservationType, OptionType
@@ -48,7 +48,7 @@ def _env(vol=0.20, s0=100.0, r=0.03, q=0.01):
         valuation_date=datetime(2026, 1, 1),
         spot_quote=SpotQuote(spot=s0),
         vol_surface=surface,
-        div_yield=ContinuousDividendYield(q),
+        div_yield=FlatDividendYield(q),
     )
 
 

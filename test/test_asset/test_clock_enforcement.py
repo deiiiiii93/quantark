@@ -38,7 +38,7 @@ from quantark.asset.fx.product.option.fx_quanto_range_accrual_option import FxQu
 from quantark.asset.fx.product.option.fx_quanto_vanilla_option import FxQuantoVanillaOption
 from quantark.asset.fx.product.option.fx_range_accrual_config import FxRangeAccrualConfig
 from quantark.asset.fx.product.option.fx_range_accrual_option import FxRangeAccrualOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import FxPricingEnvironment, PricingEnvironment
 from quantark.util.enum import (
     AccumulatorKnockOutType, AsianStrikeType, AveragingType, BarrierDirection, BarrierType, DoubleBarrierType,
@@ -284,7 +284,7 @@ def test_ac2_a_dated_product_needing_a_numeric_time_is_refused(case):
 def _eq_env():
     return PricingEnvironment(spot_quote=SpotQuote(spot=100.0), rate_curve=FlatRateCurve(rate=0.03),
                               vol_surface=FlatVolSurface(volatility=0.2),
-                              div_yield=ContinuousDividendYield(div_yield=0.01), valuation_date=T0)
+                              div_yield=FlatDividendYield(div_yield=0.01), valuation_date=T0)
 
 
 def _fx_env():

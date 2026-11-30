@@ -21,7 +21,7 @@ from quantark.asset.equity.product.option.observation_schedule import (
     ObservationSchedule,
 )
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.param.quote.spot_quote import SpotQuote
 from quantark.param.rrf.rate_curve import FlatRateCurve
 from quantark.param.vol.vol_surface import FlatVolSurface
@@ -226,7 +226,7 @@ def _business_day_pricing_env():
         valuation_date=datetime(2026, 6, 26),
         spot_quote=SpotQuote(100.0),
         vol_surface=FlatVolSurface(0.2),
-        div_yield=ContinuousDividendYield(0.01),
+        div_yield=FlatDividendYield(0.01),
         day_count_convention=DayCountConvention.BUSINESS_DAYS,
         bus_days_in_year=244,
         calendar=create_calendar(CalendarType.CHINA_SSE),

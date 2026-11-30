@@ -15,7 +15,7 @@ from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator
 from quantark.asset.equity.settlement import SettlementConvention, SettlementLagUnit
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
 
@@ -28,7 +28,7 @@ REQUESTS = (None, ["price", "delta", "gamma", "vega", "rho", "speed", "zomma", "
 def _env(spot):
     return PricingEnvironment(rate_curve=FlatRateCurve(0.03), valuation_date=datetime(2026, 1, 2),
                               spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=0.22),
-                              div_yield=ContinuousDividendYield(0.01))
+                              div_yield=FlatDividendYield(0.01))
 
 
 def _option(opt, lag, maturity=1.0):

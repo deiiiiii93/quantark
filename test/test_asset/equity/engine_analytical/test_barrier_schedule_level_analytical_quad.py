@@ -44,7 +44,7 @@ from quantark.asset.equity.product.option import (
     SingleSharkfinOption,
 )
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord, ObservationSchedule
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import (
     BarrierDirection,
@@ -67,7 +67,7 @@ MIXED = "differ across the remaining observation records"
 
 def env(spot: float) -> PricingEnvironment:
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=0.20),
-                              rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(0.01),
                               valuation_date=VALUATION)
 
 

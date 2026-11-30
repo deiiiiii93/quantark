@@ -15,7 +15,7 @@ from quantark.asset.equity.product.option.observation_schedule import Observatio
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig, PayoffConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.execution.cache.fingerprint import Uncanonicalizable, canonical_tree
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import CalendarType, create_calendar
 from quantark.util.enum.option_enums import ObservationType, OptionType
@@ -41,7 +41,7 @@ def flat_env(valuation, spot=100.0, vol=0.20, r=0.03, q=0.01, spot_ts=None):
         valuation_date=valuation,
         spot_quote=SpotQuote(spot, timestamp=spot_ts if spot_ts is not None else valuation),
         vol_surface=FlatVolSurface(vol),
-        div_yield=ContinuousDividendYield(q),
+        div_yield=FlatDividendYield(q),
     )
 
 

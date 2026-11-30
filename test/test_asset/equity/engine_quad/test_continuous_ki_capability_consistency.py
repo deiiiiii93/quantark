@@ -84,10 +84,10 @@ def test_price_context_has_no_statistics_companion():
 
 
 def term_market():
-    from quantark.param.div import ForwardCarryCurve
+    from quantark.param.carry import CarryCurve
     from quantark.param.vol.vol_surface import TermStructureVolSurface
     market = env()
-    market.div_yield = ForwardCarryCurve([(0.12, .012), (.29, -.004), (.5, .008), (1., .016)]).to_dividend_yield(market.rate_curve)
+    market.div_yield = CarryCurve([(0.12, .012), (.29, -.004), (.5, .008), (1., .016)])
     market.vol_surface = TermStructureVolSurface(times=[.12, .29, .5, 1.], vols=[.18, .24, .22, .22])
     return market
 
@@ -113,12 +113,12 @@ def test_v2_piecewise_coefficients_support_continuous_monitoring(family):
 @pytest.mark.parametrize('params_cls_name', ['MCParams', 'PDEParams', 'QuadParams', 'QuadV2Params'])
 def test_shared_exact_model_guard_and_smooth_curve_opt_in(params_cls_name):
     import quantark.asset.equity.param as parameters
-    from quantark.param.div import TermStructureDividendYield
+    from quantark.param.carry import DividendCurve
     from quantark.asset.equity.engine.continuous_ki_support import continuous_time_grid
 
     cls = getattr(parameters, params_cls_name)
     market = env()
-    market.div_yield = TermStructureDividendYield(times=[.1, .3, .5], yields=[.01, .05, .02])
+    market.div_yield = DividendCurve(times=[.1, .3, .5], yields=[.01, .05, .02])
     with pytest.raises(NotImplementedError, match='piecewise_constant'):
         continuous_time_grid(market, [.5], cls(continuous_term_structure='exact'))
     times, model = continuous_time_grid(market, [.5], cls(continuous_term_structure='piecewise_constant', continuous_steps_per_year=48))

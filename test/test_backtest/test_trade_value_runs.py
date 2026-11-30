@@ -35,7 +35,7 @@ from quantark.cashleg.autocallable_leg import AccrualBasis, AutocallableCashLeg,
 from quantark.cashleg.fixed_payoff_leg import FixedPayoffLeg, PaymentTrigger
 from quantark.dynamicscenario import DynamicScenarioConfig, DynamicScenarioEngine, PathLibrary
 from quantark.execution.errors import CapabilityError
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.portfolio import EquityPosition, Portfolio
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
@@ -117,7 +117,7 @@ def _config(trade_value=True, positions=None, adapter=None):
 
 def _static_value(trade_value, spot=100.0, valuation_date=START, underlying=UNDERLYING):
     env = PricingEnvironment(spot_quote=SpotQuote(spot=spot, asset_name=underlying), vol_surface=FlatVolSurface(VOL),
-                             rate_curve=FlatRateCurve(RATE), div_yield=ContinuousDividendYield(DIV),
+                             rate_curve=FlatRateCurve(RATE), div_yield=FlatDividendYield(DIV),
                              valuation_date=valuation_date)
     pf = Portfolio(portfolio_name="static", pricing_environments={underlying: env}, creation_date=START,
                    trade_value=trade_value)
@@ -167,7 +167,7 @@ def test_backtest_refuses_legs_on_a_barrier_position():
 
 def _dynamic_portfolio(trade_value):
     env = PricingEnvironment(spot_quote=SpotQuote(spot=100.0, asset_name="IDX"), vol_surface=FlatVolSurface(VOL),
-                             rate_curve=FlatRateCurve(RATE), div_yield=ContinuousDividendYield(DIV),
+                             rate_curve=FlatRateCurve(RATE), div_yield=FlatDividendYield(DIV),
                              valuation_date=START)
     pf = Portfolio(portfolio_name="dyn", pricing_environments={"IDX": env}, creation_date=START,
                    trade_value=trade_value)

@@ -14,7 +14,7 @@ from quantark.asset.equity.engine.pde import SnowballPDESolver
 from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.engine.quad.v2 import PhoenixQuadEngineV2, SnowballQuadEngineV2
 from quantark.asset.equity.param import PDEParams, QuadParams
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.portfolio import Portfolio
 from quantark.priceenv import PricingEnvironment
 from quantark.stresstest import ScenarioBuilder, StressTestConfig, StressTestEngine, StressType
@@ -27,7 +27,7 @@ VAL = datetime(2026, 3, 16)
 
 def _env():
     return PricingEnvironment(spot_quote=SpotQuote(100.0, asset_name="X"), vol_surface=FlatVolSurface(0.25),
-                              rate_curve=FlatRateCurve(0.03), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(0.03), div_yield=FlatDividendYield(0.01),
                               valuation_date=VAL)
 
 
@@ -127,14 +127,14 @@ UNGUARDED = """
 from datetime import datetime
 from quantark.asset.equity.engine import BlackScholesEngine
 from quantark.asset.equity.product import EuropeanVanillaOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.portfolio import Portfolio
 from quantark.priceenv import PricingEnvironment
 from quantark.stresstest import ScenarioBuilder, StressTestConfig, StressTestEngine
 from quantark.util.enum import OptionType
 
 env = PricingEnvironment(spot_quote=SpotQuote(100.0, asset_name="X"), vol_surface=FlatVolSurface(0.2),
-                         rate_curve=FlatRateCurve(0.03), div_yield=ContinuousDividendYield(0.0),
+                         rate_curve=FlatRateCurve(0.03), div_yield=FlatDividendYield(0.0),
                          valuation_date=datetime(2026, 3, 16))
 pf = Portfolio(portfolio_name="unguarded", pricing_environments={"X": env}, creation_date=datetime(2026, 3, 16))
 pf.add_position(product=EuropeanVanillaOption(strike=100.0, maturity=0.5, option_type=OptionType.CALL), quantity=1,

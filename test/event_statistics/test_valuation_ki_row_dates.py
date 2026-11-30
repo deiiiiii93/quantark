@@ -40,7 +40,7 @@ from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEng
 from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
 from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import MCParams, PDEParams, QuadParams
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import CalendarType, DayCountConvention, create_calendar
 from quantark.util.enum import ObservationType
@@ -87,7 +87,7 @@ def _equity_env(valuation, spot, grid):
     else:
         surface = FlatVolSurface(volatility=0.22)
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=surface,
-                              rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+                              rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
                               valuation_date=valuation, calendar=SSE)
 
 
@@ -129,7 +129,7 @@ def _dcn_env(spot, grid=False):
     else:
         surface = FlatVolSurface(volatility=0.184)
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=surface,
-                              rate_curve=FlatRateCurve(rate=0.0356), div_yield=ContinuousDividendYield(0.1406),
+                              rate_curve=FlatRateCurve(rate=0.0356), div_yield=FlatDividendYield(0.1406),
                               valuation_date=DCN_DAY, day_count_convention=DayCountConvention.ACT_365)
 
 

@@ -25,7 +25,7 @@ from quantark.cashleg.autocallable_leg import (
 from quantark.cashleg.base import LegDirection
 from quantark.cashleg.event_distribution import EventType
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -40,7 +40,7 @@ def _env():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.03),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2024, 1, 1),
     )
 

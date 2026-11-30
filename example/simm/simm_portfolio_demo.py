@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
@@ -89,7 +89,7 @@ def build_equity_portfolio() -> EquityPortfolio:
             spot_quote=SpotQuote(spot=spots[name], asset_name=name),
             vol_surface=FlatVolSurface(volatility=vols[name]),
             rate_curve=FlatRateCurve(rate=RATE_USD),
-            div_yield=ContinuousDividendYield(div_yield=divs[name]),
+            div_yield=FlatDividendYield(div_yield=divs[name]),
             valuation_date=VALUATION_DATE,
         )
 

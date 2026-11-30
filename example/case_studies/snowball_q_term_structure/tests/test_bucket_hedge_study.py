@@ -39,6 +39,7 @@ from quantark.backtest.strategy import (  # noqa: E402
     ProportionalFuturesDeltaHedgeStrategy,
 )
 from quantark.backtest.futures_ledger import FuturesRollPolicy  # noqa: E402
+from quantark.param import FlatRateCurve  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -236,8 +237,9 @@ def test_the_static_context_and_the_replay_dividend_agree():
             chain_slice=chain_slice(),
         )
         for tenor in (0.05, 0.12, 0.25, 0.5, 1.0):
-            assert context.dividend().get_yield(tenor) == pytest.approx(
-                replay_dividend.get_yield(tenor), abs=1e-15
+            rc = FlatRateCurve(0.02)   # 0.19.0: a carry object derives q from the rate it is read under
+            assert context.dividend().dividend_yield(tenor, rc) == pytest.approx(
+                replay_dividend.dividend_yield(tenor, rc), abs=1e-15
             )
 
 

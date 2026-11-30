@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 from golden.replay_golden import fixtures  # noqa: E402
 
 from quantark.backtest.replay.product_replay import _env_with  # noqa: E402
-from quantark.backtest.replay.market import SignedDividendYield  # noqa: E402
+from quantark.param import FlatDividendYield  # noqa: E402
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote  # noqa: E402
 from quantark.priceenv import PricingEnvironment  # noqa: E402
 from quantark.util.exceptions import ValidationError  # noqa: E402
@@ -23,7 +23,7 @@ def _env(spot=100.0):
         spot_quote=SpotQuote(spot=spot, asset_name="X"),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=SignedDividendYield(0.01),
+        div_yield=FlatDividendYield(0.01, bound=None),
         valuation_date=datetime(2024, 1, 2),
     )
 
@@ -40,7 +40,7 @@ def test_env_with_shares_market_objects_and_replaces_spot():
 
 def test_env_with_replaces_div_yield_only_when_given():
     env = _env()
-    q = SignedDividendYield(0.03)
+    q = FlatDividendYield(0.03, bound=None)
     bumped = _env_with(env, div_yield=q)
     assert bumped.div_yield is q
     assert bumped.spot_quote is env.spot_quote

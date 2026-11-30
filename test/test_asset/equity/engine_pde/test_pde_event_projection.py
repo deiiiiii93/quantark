@@ -61,7 +61,7 @@ from quantark.asset.equity.product.option.snowball_config import (
     ProtectionType,
 )
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     GridVolSurface,
@@ -576,7 +576,7 @@ def _env(spot=100.0, vol=0.22, rate=0.025, q=0.04):
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=q),
+        div_yield=FlatDividendYield(div_yield=q),
         valuation_date=datetime(2024, 1, 1),
     )
 
@@ -1082,7 +1082,7 @@ def _heston_env(vol=0.20, s0=100.0, r=0.03, q=0.01):
         valuation_date=datetime(2026, 1, 1),
         spot_quote=SpotQuote(spot=s0),
         vol_surface=surface,
-        div_yield=ContinuousDividendYield(q),
+        div_yield=FlatDividendYield(q),
     )
 
 

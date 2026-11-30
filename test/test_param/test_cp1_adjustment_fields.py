@@ -65,12 +65,12 @@ def test_basket_discount_unshifted_flat_fast_path_bitwise():
 
 
 def _exec_env(rate_curve=None, vol_surface=None):
-    from quantark.param import ContinuousDividendYield, FlatVolSurface, SpotQuote
+    from quantark.param import FlatDividendYield, FlatVolSurface, SpotQuote
     from quantark.priceenv import PricingEnvironment
 
     return PricingEnvironment(
         spot_quote=SpotQuote(100.0), vol_surface=vol_surface or FlatVolSurface(0.2),
-        rate_curve=rate_curve or FlatRateCurve(0.03), div_yield=ContinuousDividendYield(0.01),
+        rate_curve=rate_curve or FlatRateCurve(0.03), div_yield=FlatDividendYield(0.01),
         valuation_date=datetime(2024, 1, 15),
     )
 

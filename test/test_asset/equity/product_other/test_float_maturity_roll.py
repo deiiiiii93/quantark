@@ -12,7 +12,7 @@ from quantark.asset.equity.lifecycle.float_roll import (
 from quantark.asset.equity.product.deltaone import Futures
 from quantark.asset.equity.product.option import AsianOption, EuropeanVanillaOption
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.portfolio import Portfolio
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
@@ -23,7 +23,7 @@ START = datetime(2026, 1, 5)
 
 def _env(date=START):
     return PricingEnvironment(spot_quote=SpotQuote(spot=100.0, asset_name=U), vol_surface=FlatVolSurface(0.2),
-                              rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(0.01),
                               valuation_date=date)
 
 

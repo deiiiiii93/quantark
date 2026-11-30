@@ -28,7 +28,7 @@ from quantark.asset.equity.product.option.snowball_config import AccrualConfig, 
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.asset.equity.riskmeasures.greeks.bump_envs import advance_theta_bump
 from quantark.asset.equity.riskmeasures.greeks.theta_shift import shift_for_theta
-from quantark.param import ContinuousDividendYield, FlatRateCurve, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import BarrierType, CouponPayType, ObservationType, OptionType, ProtectionType
 from quantark.util.enum.engine_enums import MonteCarloMethod
@@ -80,7 +80,7 @@ def environment(market: Market, spot: float | None = None) -> PricingEnvironment
     return PricingEnvironment(
         rate_curve=FlatRateCurve(market.r), valuation_date=VALUATION_DATE,
         spot_quote=SpotQuote(float(market.spot if spot is None else spot)),
-        vol_surface=market.vol_quote(), div_yield=ContinuousDividendYield(div_yield=market.q))
+        vol_surface=market.vol_quote(), div_yield=FlatDividendYield(div_yield=market.q))
 
 
 def theta_shift(product, env: PricingEnvironment):

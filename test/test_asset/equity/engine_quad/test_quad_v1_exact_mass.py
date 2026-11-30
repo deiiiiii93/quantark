@@ -19,7 +19,7 @@ from quantark.asset.equity.engine.quad.v1.adjoint import forward_pass
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType
 
@@ -132,7 +132,7 @@ QUARTER_HOUR = 1.0 / (365.0 * 96.0)
 
 def _env(vol):
     return PricingEnvironment(spot_quote=SpotQuote(100.0), vol_surface=FlatVolSurface(vol),
-                              rate_curve=FlatRateCurve(0.03), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(0.03), div_yield=FlatDividendYield(0.01),
                               valuation_date=datetime(2026, 9, 11))
 
 

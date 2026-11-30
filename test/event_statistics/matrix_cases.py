@@ -93,7 +93,7 @@ from quantark.asset.equity.product.option.dcn_option import DCNDirection
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord, ObservationSchedule
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig, PayoffConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import CalendarType, DayCountConvention, create_calendar
 from quantark.util.enum import CouponPayType, ObservationType
@@ -209,7 +209,7 @@ def _dcn_env(day, spot=6000.0, grid=False, calendar=None):
     else:
         surface = FlatVolSurface(volatility=FLAT["sigma"])
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=surface,
-                              rate_curve=FlatRateCurve(rate=FLAT["r"]), div_yield=ContinuousDividendYield(FLAT["q"]),
+                              rate_curve=FlatRateCurve(rate=FLAT["r"]), div_yield=FlatDividendYield(FLAT["q"]),
                               valuation_date=day, day_count_convention=DayCountConvention.ACT_365, calendar=calendar)
 
 

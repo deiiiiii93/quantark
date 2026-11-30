@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 
 _VAL = datetime(2024, 1, 1)
@@ -18,7 +18,7 @@ def _env():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.22),
         rate_curve=FlatRateCurve(rate=0.03),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=_VAL,
     )
 
@@ -277,7 +277,7 @@ def _grid_env():
         valuation_date=datetime(2026, 1, 1),
         spot_quote=SpotQuote(spot=_S0),
         vol_surface=GridVolSurface(strikes, maturities, np.full((len(maturities), len(strikes)), 0.22)),
-        div_yield=ContinuousDividendYield(0.01),
+        div_yield=FlatDividendYield(0.01),
     )
 
 

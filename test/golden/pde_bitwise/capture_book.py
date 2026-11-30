@@ -46,7 +46,7 @@ from quantark.modelvalidation.builders.equity_ko_reset import make_ko_reset  # n
 from quantark.modelvalidation.builders.equity_phoenix import make_phoenix  # noqa: E402
 from quantark.modelvalidation.builders.equity_snowball import make_snowball  # noqa: E402
 from quantark.param import FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote  # noqa: E402
-from quantark.param.div import ContinuousDividendYield  # noqa: E402
+from quantark.param.carry import FlatDividendYield  # noqa: E402
 from quantark.priceenv import PricingEnvironment  # noqa: E402
 from quantark.util.calendar import CalendarType, DayCountConvention, create_calendar  # noqa: E402
 from quantark.util.enum import BarrierType, ObservationType, OptionType  # noqa: E402
@@ -93,7 +93,7 @@ def env_term():
 def env_244():
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(volatility=0.2),
-        rate_curve=FlatRateCurve(rate=0.02), div_yield=ContinuousDividendYield(div_yield=0.01),
+        rate_curve=FlatRateCurve(rate=0.02), div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2026, 6, 26),
         day_count_convention=DayCountConvention.BUSINESS_DAYS, bus_days_in_year=244,
         calendar=create_calendar(CalendarType.CHINA_SSE),
@@ -106,7 +106,7 @@ def env_grid_vol():
     surf = GridVolSurface(strikes, list(np.linspace(0.1, 2.0, 6)), np.array([smile] * 6))
     return PricingEnvironment(rate_curve=FlatRateCurve(0.03), valuation_date=datetime(2026, 1, 1),
                               spot_quote=SpotQuote(spot=100.0), vol_surface=surf,
-                              div_yield=ContinuousDividendYield(0.01))
+                              div_yield=FlatDividendYield(0.01))
 
 
 def env_grid_vol_dcn():
@@ -116,7 +116,7 @@ def env_grid_vol_dcn():
     surf = GridVolSurface(strikes, list(np.linspace(0.1, 3.0, 6)), np.full((6, 9), 0.22))
     return PricingEnvironment(rate_curve=FlatRateCurve(0.02), valuation_date=datetime(2026, 1, 1),
                               spot_quote=SpotQuote(spot=s0), vol_surface=surf,
-                              div_yield=ContinuousDividendYield(0.0))
+                              div_yield=FlatDividendYield(0.0))
 
 
 # --- products ---------------------------------------------------------------
@@ -705,7 +705,7 @@ def env_tc():
     return PricingEnvironment(rate_curve=FlatRateCurve(0.025), valuation_date=anchor,
                               spot_quote=SpotQuote(100.0),
                               vol_surface=TradingClockVolSurface(FlatVolSurface(0.22), tmap),
-                              div_yield=ContinuousDividendYield(0.03), bus_days_in_year=252)
+                              div_yield=FlatDividendYield(0.03), bus_days_in_year=252)
 
 
 def solver_greeks_lag(cls, product, env, params):

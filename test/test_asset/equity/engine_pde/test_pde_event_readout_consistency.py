@@ -25,7 +25,7 @@ from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.product.option.snowball_helpers import (
     create_standard_snowball,
 )
-from quantark.backtest.replay.market import SignedDividendYield
+from quantark.param import FlatDividendYield
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType
@@ -62,7 +62,7 @@ def env_at(spot: float) -> PricingEnvironment:
         spot_quote=SpotQuote(spot=float(spot), asset_name="CTRL"),
         vol_surface=FlatVolSurface(volatility=0.26),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=SignedDividendYield(0.14),
+        div_yield=FlatDividendYield(0.14, bound=None),
         valuation_date=VALUATION,
     )
 

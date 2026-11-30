@@ -33,7 +33,7 @@ from quantark.asset.equity.product.option import (
 from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator
 from quantark.priceenv import PricingEnvironment
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.util.enum import (
     OptionType,
     BarrierType,
@@ -84,7 +84,7 @@ class TestPDEEngineDispatch:
             spot_quote=SpotQuote(spot=100.0),
             vol_surface=FlatVolSurface(0.2),
             rate_curve=FlatRateCurve(rate=0.05),
-            div_yield=ContinuousDividendYield(div_yield=0.02),
+            div_yield=FlatDividendYield(div_yield=0.02),
         )
 
     @pytest.fixture
@@ -220,7 +220,7 @@ class TestPDEEngineErrorHandling:
             spot_quote=SpotQuote(spot=100.0),
             vol_surface=FlatVolSurface(0.2),
             rate_curve=FlatRateCurve(rate=0.05),
-            div_yield=ContinuousDividendYield(div_yield=0.02),
+            div_yield=FlatDividendYield(div_yield=0.02),
         )
 
     def test_none_product(self, pricing_env):
@@ -263,7 +263,7 @@ class TestPDENumericalConsistency:
             spot_quote=SpotQuote(spot=100.0),
             vol_surface=FlatVolSurface(0.2),
             rate_curve=FlatRateCurve(rate=0.05),
-            div_yield=ContinuousDividendYield(div_yield=0.02),
+            div_yield=FlatDividendYield(div_yield=0.02),
         )
 
     @pytest.fixture
@@ -327,7 +327,7 @@ class TestGreeksCalculatorIntegration:
             spot_quote=SpotQuote(spot=100.0),
             vol_surface=FlatVolSurface(0.2),
             rate_curve=FlatRateCurve(rate=0.05),
-            div_yield=ContinuousDividendYield(div_yield=0.02),
+            div_yield=FlatDividendYield(div_yield=0.02),
         )
 
     @pytest.fixture

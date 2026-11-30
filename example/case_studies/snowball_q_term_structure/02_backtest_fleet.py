@@ -173,7 +173,7 @@ def solve_inception(task: Dict[str, Any]) -> Dict[str, Any]:
         "inception": inception.isoformat(),
         "s0": s0,
         "atm_vol": float(env.vol_surface.get_vol(0.0, 1.0, 0.0)),
-        "q_at_maturity_reference": float(env.div_yield.get_yield(terms.maturity_years)),
+        "q_at_maturity_reference": float(env.get_div_yield(terms.maturity_years)),
         "coupon": solution.coupon,
         "coupon_solution": solution.summary(),
         "terms": terms.summary(),

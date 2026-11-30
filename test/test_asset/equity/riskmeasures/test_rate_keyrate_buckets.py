@@ -107,12 +107,12 @@ def test_rate_keyrate_carry_invariant_with_none_div_yield():
     # environment produce IDENTICAL key-rate risk (pure discounting)
     from copy import deepcopy
 
-    from quantark.param.div import ContinuousDividendYield
+    from quantark.param.carry import FlatDividendYield
 
     env_zero = term_env(r=FLAT["r"], q=0.0, sigma=FLAT["sigma"])
     env_none = deepcopy(env_zero)
     env_none.div_yield = None
-    env_zero.div_yield = ContinuousDividendYield(0.0)
+    env_zero.div_yield = FlatDividendYield(0.0)
 
     def _points(env):
         res = GreeksCalculator().calculate_bucketed_greeks(
@@ -135,7 +135,7 @@ def test_rate_keyrate_dividend_held_is_the_forward_moving_sensitivity():
     from quantark.asset.equity.product.option import EuropeanVanillaOption
     from quantark.asset.equity.riskmeasures import RateKeyrateConvention
     from quantark.param import FlatVolSurface, SpotQuote
-    from quantark.param.div import ContinuousDividendYield
+    from quantark.param.carry import FlatDividendYield
     from quantark.param.rrf.rate_curve import LinearRateCurve
     from quantark.priceenv import PricingEnvironment
     from quantark.util.enum import OptionType
@@ -144,7 +144,7 @@ def test_rate_keyrate_dividend_held_is_the_forward_moving_sensitivity():
     S, K, T, r, q, sig = 100.0, 100.0, 1.0, 0.03, 0.01, 0.2
     env = PricingEnvironment(spot_quote=SpotQuote(spot=S), vol_surface=FlatVolSurface(sig),
                              rate_curve=LinearRateCurve([(0.5, r), (1.0, r), (2.0, r)]),
-                             div_yield=ContinuousDividendYield(q), valuation_date=datetime(2026, 1, 5))
+                             div_yield=FlatDividendYield(q), valuation_date=datetime(2026, 1, 5))
     call = EuropeanVanillaOption(strike=K, option_type=OptionType.CALL, maturity=T)
     calc = GreeksCalculator()
 

@@ -27,7 +27,7 @@ from quantark.cashleg.autocallable_leg import AccrualBasis, AutocallableCashLeg,
 from quantark.cashleg.booking import LegCashBook, RealizedOutcome, run_time
 from quantark.cashleg.fixed_payoff_leg import FixedPayoffLeg, PaymentTrigger
 from quantark.execution.errors import CapabilityError
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import ValidationError
 
@@ -40,7 +40,7 @@ UNIT = 1_000_000.0
 
 def _env(day=0):
     return PricingEnvironment(spot_quote=SpotQuote(spot=100.0, asset_name="X"), vol_surface=FlatVolSurface(0.2),
-                              rate_curve=FlatRateCurve(RATE), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(RATE), div_yield=FlatDividendYield(0.01),
                               valuation_date=ANCHOR + timedelta(days=day))
 
 

@@ -12,7 +12,7 @@ from quantark.asset.equity.product.option.european_vanilla_option import (
 )
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.priceenv import CurveQuotingBasis
 from quantark.util.enum import OptionType
@@ -45,7 +45,7 @@ def _env() -> PricingEnvironment:
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.03),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
         valuation_date=datetime(2024, 1, 2),
     )
 
@@ -204,7 +204,7 @@ def _business_day_env():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2026, 6, 26),
         day_count_convention=DayCountConvention.BUSINESS_DAYS,
         bus_days_in_year=244,
@@ -219,7 +219,7 @@ def _calendar_env_same_market():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2026, 6, 26),
     )
 

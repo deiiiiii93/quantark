@@ -138,18 +138,18 @@ def compute() -> dict:
     carry = {}
     for ext in CarryExtrapolation:
         curve = build_carry_curve(SPOT, fut_quotes, base, extrapolation=ext)
-        view = curve.to_dividend_yield(base)
+        view = curve.dividend_held(base)       # 0.19.0: q read under the bootstrapped rate
         Tn = np.asarray(curve.tenors, dtype=float)
         resid_c = [SPOT * math.exp(float(curve.carry(q.tenor_years))) - q.price for q in fut_quotes]
         carry[ext.name] = {
             "curve": curve,
             "T": Tn,
             "carry": np.asarray(curve.carries, dtype=float),
-            "yield": np.asarray(view.get_yield(Tn), dtype=float),
+            "yield": np.asarray(view.dividend_yield(Tn), dtype=float),
             "residuals": resid_c,
             "max_resid": max(abs(r) for r in resid_c),
-            "grid_yield": np.asarray(view.get_yield(CARRY_GRID), dtype=float),
-            "table_yield": np.asarray(view.get_yield(np.array(CARRY_TABLE_GRID)), dtype=float),
+            "grid_yield": np.asarray(view.dividend_yield(CARRY_GRID), dtype=float),
+            "table_yield": np.asarray(view.dividend_yield(np.array(CARRY_TABLE_GRID)), dtype=float),
             "table_fwd_carry": np.asarray(curve.forward_carry(np.array(CARRY_TABLE_GRID)), dtype=float),
         }
     d["futures"] = fut_quotes

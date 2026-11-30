@@ -348,13 +348,13 @@ def test_local_vol_barrier_honours_the_damping_form():
     from quantark.asset.equity.engine.pde.barrier_vol_pde_solvers import LocalVolBarrierPDESolver
     from quantark.asset.equity.product.option import BarrierOption
     from quantark.param import FlatRateCurve, GridVolSurface, SpotQuote
-    from quantark.param.div import ContinuousDividendYield
+    from quantark.param.carry import FlatDividendYield
     from quantark.priceenv import PricingEnvironment
     from quantark.util.enum import BarrierType, ObservationType, OptionType
 
     strikes = list(100.0 * np.exp(np.linspace(-0.6, 0.6, 9)))
     env = PricingEnvironment(rate_curve=FlatRateCurve(0.03), valuation_date=datetime(2026, 1, 1),
-                             spot_quote=SpotQuote(spot=100.0), div_yield=ContinuousDividendYield(0.01),
+                             spot_quote=SpotQuote(spot=100.0), div_yield=FlatDividendYield(0.01),
                              vol_surface=GridVolSurface(strikes, list(np.linspace(0.1, 2.0, 6)),
                                                         np.full((6, 9), 0.22)))
     product = BarrierOption(strike=100.0, maturity=1.0, option_type=OptionType.CALL, barrier=130.0,

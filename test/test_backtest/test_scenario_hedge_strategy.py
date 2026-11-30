@@ -18,7 +18,7 @@ from quantark.backtest.strategy.scenarios import (
 )
 from quantark.backtest.transaction_costs import ZeroCostModel
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -42,7 +42,7 @@ def make_env():
         spot_quote=SpotQuote(spot=100.0, asset_name=UNDERLYING),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.03),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=T0,
     )
 

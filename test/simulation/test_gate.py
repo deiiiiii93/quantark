@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from quantark.backtest.replay.market import SignedDividendYield
+from quantark.param import FlatDividendYield
 from quantark.backtest.simulation.config import CacheConfig, GateConfig
 from quantark.backtest.simulation.pricing.base import (DayStates, GateFailure, GateReport, GateScale,
                                                        delta_usage, float_key)
@@ -32,7 +32,7 @@ def _states(day_index, spots) -> DayStates:
     return DayStates(
         day_index=day_index, date=START + pd.Timedelta(days=day_index), path_index=np.arange(m),
         spot=spots, vol=np.full(m, 0.22), rate=np.full(m, RATE), q_T=q,
-        div_yield=tuple(SignedDividendYield(float(x)) for x in q), basis_yield=np.full(m, -0.03),
+        div_yield=tuple(FlatDividendYield(float(x), bound=None) for x in q), basis_yield=np.full(m, -0.03),
         env_key=float_key(np.full(m, RATE)), knocked_in=np.zeros(m, dtype=bool),
     )
 

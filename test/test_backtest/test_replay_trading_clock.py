@@ -30,19 +30,16 @@ from quantark.backtest.replay import (
     AutocallableEngineConfig,
     AutocallableMarketDataSet,
     HedgeSpec,
-    ImpliedBasisYield,
     ReplayBacktestConfig,
     ReplayBacktestEngine,
     ReplayProduct,
-    SignedDividendYield,
     TradingClockConfig,
 )
 from quantark.backtest.replay.engine_factory import create_pricing_engine
 from quantark.backtest.replay.market import derive_implied_dividend_yield
 from quantark.backtest.transaction_costs import ZeroCostModel
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.basis import FlatBasisYield
-from quantark.param.div.dividend_yield import ContinuousDividendYield, DividendYield
+from quantark.param.carry import Carry, FlatDividendYield
 from quantark.param.vol import CalendarQuotedVolSurface, DateKnotTimeMap
 from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
 from quantark.priceenv.date_axis import env_time
@@ -192,22 +189,15 @@ class _Spy:
 
 
 def test_clock_flat_types_are_library_curves_with_finiteness_only():
-    from quantark.backtest.replay.market import ClockImpliedBasisYield, ClockSignedDividendYield
-    from quantark.param.basis.basis_yield import BasisYield
-
-    q = ClockSignedDividendYield(1.7)          # no library sanity bound: the implied carry near expiry is large
-    assert isinstance(q, DividendYield) and q.get_yield(0.3) == 1.7
-    assert not q.is_identically_zero() and ClockSignedDividendYield(0.0).is_identically_zero()
-    assert ClockSignedDividendYield(-1e-300).is_identically_zero() is False
-    assert q.parallel_shifted(0.1) == ClockSignedDividendYield(1.7 + 0.1)
-    b = ClockImpliedBasisYield(-0.9)
-    assert isinstance(b, BasisYield) and b.get_basis_yield(2.0) == -0.9
-    assert ClockImpliedBasisYield(0.0).is_identically_zero() and not b.is_identically_zero()
+    # 0.19.0: the replay flat dividend is the params FlatDividendYield(q, bound=None) (A7); the basis is derived
+    q = FlatDividendYield(1.7, bound=None)          # no library sanity bound: the implied carry near expiry is large
+    assert isinstance(q, Carry) and q.dividend_yield(0.3) == 1.7
+    assert not q.is_identically_zero() and FlatDividendYield(0.0, bound=None).is_identically_zero()
+    assert FlatDividendYield(-1e-300, bound=None).is_identically_zero() is False
+    assert q.parallel_shifted(0.1) == FlatDividendYield(1.7 + 0.1, bound=None)
     for bad in (float("nan"), float("inf")):
         with pytest.raises(ValidationError):
-            ClockSignedDividendYield(bad)
-        with pytest.raises(ValidationError):
-            ClockImpliedBasisYield(bad)
+            FlatDividendYield(bad, bound=None)
 
 
 # --------------------------------------------------------------------------- AC2: the default path keeps today's envs
@@ -225,11 +215,11 @@ def test_default_build_env_is_todays_calendar_day_env():
     selected = market.get_futures_slice(day).iloc[0]
     env, *_ = replay.build_env(day, market.get_market_row(day), selected)
     assert type(env.vol_surface) is FlatVolSurface and type(env.rate_curve) is FlatRateCurve
-    assert type(env.div_yield) is SignedDividendYield and type(env.basis_yield) is ImpliedBasisYield
+    assert type(env.div_yield) is FlatDividendYield and env.div_yield.bound is None
     assert env.day_count_convention is DayCountConvention.CALENDAR_DAYS
     assert env.calendar is None and env.bus_days_in_year == 252 and env.trading_clock_horizon is None
     assert env.holiday_time_adjustment is BusinessDayConvention.PRECEDING
-    assert (env.rate_curve_quoting, env.div_yield_quoting, env.basis_yield_quoting) == (None, None, None)
+    assert (env.rate_curve_quoting, env.div_yield_quoting) == (None, None)
 
 
 # --------------------------------------------------------------------------- the clock env
@@ -257,12 +247,10 @@ def test_clock_build_env_is_a_business_day_env_with_calendar_quoted_curves(hta):
     env, basis, implied_q, _ = replay.build_env(day, market.get_market_row(day), selected)
     assert env.day_count_convention is DayCountConvention.BUSINESS_DAYS
     assert env.calendar is SSE and env.bus_days_in_year == 244 and env.holiday_time_adjustment is hta
-    assert (env.rate_curve_quoting, env.div_yield_quoting, env.basis_yield_quoting) == (CQ, CQ, CQ)
+    assert (env.rate_curve_quoting, env.div_yield_quoting) == (CQ, CQ)
     assert env.trading_clock_horizon == horizon
-    from quantark.backtest.replay.market import ClockImpliedBasisYield, ClockSignedDividendYield
-
-    assert type(env.div_yield.inner) is ClockSignedDividendYield and env.div_yield.inner.div_yield == implied_q
-    assert type(env.basis_yield.inner) is ClockImpliedBasisYield and env.basis_yield.inner.basis_yield == basis
+    inner_q = env.div_yield.inner
+    assert type(inner_q) is FlatDividendYield and inner_q.bound is None and inner_q.div_yield == implied_q
     assert type(env.rate_curve.inner) is FlatRateCurve
     vol = env.vol_surface
     assert type(vol) is CalendarQuotedVolSurface and type(vol.inner) is FlatVolSurface
@@ -445,11 +433,11 @@ def _hand_env(day, market, clock, horizon):
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=row["spot"], asset_name=UNDERLYING),
         vol_surface=CalendarQuotedVolSurface(FlatVolSurface(row["volatility"]), tmap),
-        rate_curve=FlatRateCurve(row["rate"]), div_yield=ContinuousDividendYield(q),
-        basis_yield=FlatBasisYield(basis), valuation_date=day.to_pydatetime(),
+        rate_curve=FlatRateCurve(row["rate"]), div_yield=FlatDividendYield(q),
+        valuation_date=day.to_pydatetime(),
         day_count_convention=DayCountConvention.BUSINESS_DAYS, bus_days_in_year=clock.bus_days_in_year,
         calendar=clock.calendar, holiday_time_adjustment=clock.holiday_time_adjustment, rate_curve_quoting=CQ,
-        div_yield_quoting=CQ, basis_yield_quoting=CQ, trading_clock_horizon=horizon)
+        div_yield_quoting=CQ, trading_clock_horizon=horizon)
 
 
 @pytest.mark.parametrize("kind, make", [
@@ -475,6 +463,40 @@ def test_ac1_each_replay_day_prices_as_a_hand_built_business_day_env(kind, make)
         assert value == pytest.approx(expected, rel=1e-12, abs=0.0), day
 
 
+# --------------------------------------------------------------------------- 0.19.0 A7: near-expiry |q| > 1 day
+
+
+@pytest.mark.parametrize("on_clock, pinned", [
+    (False, -58.23902901312858),
+    (True, -58.239018159741526),
+], ids=["calendar-day", "trading-clock"])
+def test_near_expiry_replay_day_with_q_above_one_prices_bitwise(on_clock, pinned):
+    """A replay day whose active contract expires tomorrow at F = 0.99 S: replay's simple-basis convention (D16)
+    implies q = r - (F - S)/S/T = 0.02 + 0.01 * 365 = 3.67 > 1, which the library bound of FlatDividendYield would
+    refuse; replay builds FlatDividendYield(q, bound=None) (A7). Pinned: the QUAD price this day had on 0.18.1
+    (db1391c4, the replay's own unbounded flat dividend classes on both clocks), reproduced bitwise."""
+    day = pd.Timestamp(SSE_WINDOW[2])
+    expiry = (day + timedelta(days=1)).to_pydatetime()
+    dates = pd.DatetimeIndex(SSE_WINDOW)
+    spots = list(SPOTS[: len(dates)])
+    market = AutocallableMarketDataSet.from_dataframes(
+        spot_data=pd.DataFrame({"date": dates, "spot": spots}),
+        vol_data=pd.DataFrame({"date": dates, "volatility": [0.22] * len(dates)}),
+        rate_data=pd.DataFrame({"date": dates, "rate": [RATE] * len(dates)}),
+        futures_data=pd.DataFrame([{"date": d, "contract": "IF0", "futures_price": 0.99 * s,
+                                    "expiry_date": pd.Timestamp(expiry), "multiplier": 300.0}
+                                   for d, s in zip(dates, spots)]),
+    )
+    product = dated_snowball(SSE, SSE_WINDOW[0])
+    config = _engine_config("quad", _clock() if on_clock else None)
+    replay = _replay(_book([(product, -1.0)], market, config))
+    env, _, implied_q, _ = replay.build_env(day, market.get_market_row(day), market.get_futures_slice(day).iloc[0])
+    q = env.div_yield.inner if on_clock else env.div_yield
+    assert type(q) is FlatDividendYield and q.bound is None
+    assert q.div_yield == implied_q == 3.6700000000000186
+    assert float(create_pricing_engine(product, config).price(product, env)) == pinned
+
+
 # --------------------------------------------------------------------------- AC3: _env_with keeps the clock
 
 
@@ -485,13 +507,12 @@ def test_env_with_keeps_the_clock_fields_and_wraps_a_replacement_dividend():
     replay = _replay(_book([(dated_snowball(SSE, SSE_WINDOW[0]), -1.0)], market, _engine_config("quad", _clock())))
     day = pd.Timestamp(SSE_WINDOW[2])
     env, *_ = replay.build_env(day, market.get_market_row(day), market.get_futures_slice(day).iloc[0])
-    native = ContinuousDividendYield(0.03)
+    native = FlatDividendYield(0.03)
     bumped = _env_with(env, spot=101.0, div_yield=native, underlying=UNDERLYING)
     for name in ("day_count_convention", "calendar", "bus_days_in_year", "holiday_time_adjustment",
-                 "rate_curve_quoting", "div_yield_quoting", "basis_yield_quoting", "trading_clock_horizon"):
+                 "rate_curve_quoting", "div_yield_quoting", "trading_clock_horizon"):
         assert getattr(bumped, name) is getattr(env, name), name
     assert bumped.vol_surface is env.vol_surface and bumped.rate_curve is env.rate_curve
-    assert bumped.basis_yield is env.basis_yield
     assert bumped.div_yield.inner is native and bumped.div_yield.time_map.anchor_date == env.valuation_date
     assert float(bumped.spot) == 101.0
     same = _env_with(env, spot=99.0, underlying=UNDERLYING)

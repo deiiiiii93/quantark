@@ -39,7 +39,7 @@ def test_every_rebuild_copies_the_adjustment():
 
 #: 0.15.0 (cash-curve quoting spec D12): a rebuild that drops the calendar or a quoting declaration turns a
 #: calendar-quoted curve into an undeclared native one (refused) or leaves the environment unable to re-anchor.
-CLOCK_FIELDS = ("calendar", "rate_curve_quoting", "div_yield_quoting", "basis_yield_quoting", "trading_clock_horizon")
+CLOCK_FIELDS = ("calendar", "rate_curve_quoting", "div_yield_quoting", "trading_clock_horizon")  # 0.19.0: no basis field
 
 
 def test_every_rebuild_copies_the_clock_fields():

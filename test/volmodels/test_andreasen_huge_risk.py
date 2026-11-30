@@ -14,7 +14,7 @@ from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
 from quantark.asset.equity.riskmeasures.vol_model_risk import VolModelRiskCalculator
 from quantark.asset.fx.riskmeasures.vol_model_risk import FxVolModelRiskCalculator
-from quantark.param import ContinuousDividendYield, FlatRateCurve, GridVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, GridVolSurface, SpotQuote
 from quantark.param.vol.surface_history import IvSurfaceArtifact
 from quantark.priceenv import FxPricingEnvironment, PricingEnvironment
 from quantark.util.enum import OptionType
@@ -42,7 +42,7 @@ def _fixture():
 def _env():
     grid, spot, q = _fixture()
     return PricingEnvironment(rate_curve=FlatRateCurve(R), valuation_date=datetime(2024, 2, 8),
-                              spot_quote=SpotQuote(spot), vol_surface=grid, div_yield=ContinuousDividendYield(q))
+                              spot_quote=SpotQuote(spot), vol_surface=grid, div_yield=FlatDividendYield(q))
 
 
 def _engine(surface=None, points=1600, spd=8):
@@ -92,7 +92,7 @@ def test_default_calculator_keeps_the_dupire_label():
     strikes = list(100.0 * np.exp(np.linspace(-0.35, 0.35, 5)))
     grid = GridVolSurface(strikes, [0.25, 0.75, 1.5], np.full((3, 5), 0.2))
     env = PricingEnvironment(rate_curve=FlatRateCurve(0.02), valuation_date=datetime(2026, 1, 1),
-                             spot_quote=SpotQuote(100.0), vol_surface=grid, div_yield=ContinuousDividendYield(0.01))
+                             spot_quote=SpotQuote(100.0), vol_surface=grid, div_yield=FlatDividendYield(0.01))
     call = EuropeanVanillaOption(strike=100.0, option_type=OptionType.CALL, maturity=1.0)
     engine = LocalVolPDESolver(params=PDEParams(grid=PDEGrid(points=100, time_steps=50)))
     result = VolModelRiskCalculator().calculate_market_vega(call, env, engine)

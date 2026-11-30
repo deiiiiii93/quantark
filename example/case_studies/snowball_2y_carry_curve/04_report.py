@@ -114,15 +114,15 @@ def load_inputs() -> Dict[str, Any]:
     curves: Dict[str, Dict[str, Any]] = {}
     for tail in TAIL_ORDER:
         curve = c.build_curve(snap, tail)
-        view = curve.to_dividend_yield(c.rate_curve())
-        nodes_q = [float(view.get_yield(t)) for t in curve.tenors]
+        view = curve.dividend_held(c.rate_curve())   # 0.19.0: q read under the study's rate
+        nodes_q = [float(view.dividend_yield(t)) for t in curve.tenors]
         for got, rec in zip(nodes_q, pr["tails"][tail]["nodes"]):
             if not math.isclose(got, rec["q"], rel_tol=1e-12, abs_tol=1e-15):
                 raise c.StudyDataError("results/pricing.json is stale against the snapshot: rerun 02_pricing.py")
         curves[tail] = {
-            "grid_q": np.asarray(view.get_yield(CURVE_GRID), dtype=float),
-            "table_q": [float(view.get_yield(t)) for t in CURVE_TABLE_T] + [float(view.get_yield(t_mat))],
-            "q_at": lambda t, _v=view: float(_v.get_yield(t)),
+            "grid_q": np.asarray(view.dividend_yield(CURVE_GRID), dtype=float),
+            "table_q": [float(view.dividend_yield(t)) for t in CURVE_TABLE_T] + [float(view.dividend_yield(t_mat))],
+            "q_at": lambda t, _v=view: float(_v.dividend_yield(t)),
         }
     return {"c": c, "snap": snap, "pr": pr, "gk": gk, "t_mat": t_mat, "curves": curves}
 

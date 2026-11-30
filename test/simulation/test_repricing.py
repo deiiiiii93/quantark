@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from quantark.backtest.replay.engine_factory import create_pricing_engine
-from quantark.backtest.replay.market import ImpliedBasisYield, SignedDividendYield
+from quantark.param import FlatDividendYield
 from quantark.backtest.simulation.config import CacheConfig, GateConfig
 from quantark.backtest.simulation.pricing.base import DayStates, GateScale, float_key, state_row
 from quantark.backtest.simulation.pricing.cache import StateCache
@@ -32,7 +32,7 @@ def _states(day_index: int, spots, *, knocked_in=None, vol: float = 0.22) -> Day
     return DayStates(
         day_index=day_index, date=START + pd.Timedelta(days=day_index),
         path_index=np.arange(m), spot=spots, vol=np.full(m, vol),
-        rate=np.full(m, RATE), q_T=q, div_yield=tuple(SignedDividendYield(float(x)) for x in q),
+        rate=np.full(m, RATE), q_T=q, div_yield=tuple(FlatDividendYield(float(x), bound=None) for x in q),
         basis_yield=np.full(m, -0.03),
         env_key=float_key(np.full(m, RATE)),
         knocked_in=np.zeros(m, dtype=bool) if knocked_in is None else np.asarray(knocked_in, dtype=bool),
@@ -63,7 +63,6 @@ def test_exact_mode_equals_a_direct_engine_call_state_by_state():
             vol_surface=FlatVolSurface(volatility=float(states.vol[n])),
             rate_curve=FlatRateCurve(rate=float(states.rate[n])),
             div_yield=states.div_yield[n],
-            basis_yield=ImpliedBasisYield(float(states.basis_yield[n])),
             valuation_date=day.to_pydatetime(),
         )
         assert pv[n] == float(engine.price(product, env))

@@ -19,7 +19,7 @@ from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.cashleg import DeterministicLeg, FixedPayoffLeg, LegDirection, PaymentTrigger
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.portfolio.equity.position import EquityPosition
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType, OptionType
@@ -30,7 +30,7 @@ T0 = datetime(2026, 1, 1)
 def _env():
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(volatility=0.2),
-        rate_curve=FlatRateCurve(rate=0.05), div_yield=ContinuousDividendYield(div_yield=0.0),
+        rate_curve=FlatRateCurve(rate=0.05), div_yield=FlatDividendYield(div_yield=0.0),
         valuation_date=T0)
 
 
@@ -73,7 +73,7 @@ def test_value_side_matches_trade_risk_price_for_a_short_funded_note():
     # termination. Value and risk must agree on the same trade PV.
     env = PricingEnvironment(
         spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(volatility=0.2),
-        rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+        rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2024, 1, 1))
     product = SnowballOption(
         initial_price=100.0, strike=100.0, contract_multiplier=10_000.0, maturity=1.0,

@@ -34,14 +34,14 @@ from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.option.snowball_config import AccrualConfig, BarrierConfig, PayoffConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType, ProtectionType
 
 
 def environment(c, spot=None):
     return PricingEnvironment(spot_quote=SpotQuote(c.spot if spot is None else float(spot)),
-        rate_curve=FlatRateCurve(c.rate),div_yield=ContinuousDividendYield(c.div),
+        rate_curve=FlatRateCurve(c.rate),div_yield=FlatDividendYield(c.div),
         vol_surface=FlatVolSurface(c.vol),valuation_date=datetime(2026,9,11))
 
 

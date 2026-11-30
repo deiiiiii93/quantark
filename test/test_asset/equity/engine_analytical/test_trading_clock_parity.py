@@ -9,7 +9,7 @@ from scipy import stats
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.param import SpotQuote
-from quantark.param.div.dividend_yield import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.param.rrf.rate_curve import FlatRateCurve
 from quantark.param.vol.vol_surface import FlatVolSurface
 from quantark.param.vol.trading_clock_surface import TradingClockVolSurface
@@ -29,7 +29,7 @@ def _env_and_map():
         rate_curve=FlatRateCurve(R), valuation_date=ANCHOR,
         spot_quote=SpotQuote(SPOT),
         vol_surface=TradingClockVolSurface(FlatVolSurface(SIGMA_TD), m),
-        div_yield=ContinuousDividendYield(Q),
+        div_yield=FlatDividendYield(Q),
     )
     return env, m, cal
 

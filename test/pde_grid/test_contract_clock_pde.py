@@ -28,7 +28,7 @@ from quantark.asset.equity.product.option import BarrierOption, ObservationRecor
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.execution.errors import CapabilityError
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import BarrierType, ObservationAggregation, ObservationType, OptionType
 from quantark.util.exceptions import PricingError, ValidationError
@@ -49,7 +49,7 @@ def request(event_times=(0.25, 0.5, 0.75), extra_times=(), tau=1.0):
 def env():
     return PricingEnvironment(
         spot_quote=SpotQuote(100.0), vol_surface=FlatVolSurface(0.2), rate_curve=FlatRateCurve(0.03),
-        div_yield=ContinuousDividendYield(0.01), valuation_date=datetime(2026, 9, 11),
+        div_yield=FlatDividendYield(0.01), valuation_date=datetime(2026, 9, 11),
     )
 
 

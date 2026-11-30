@@ -1044,7 +1044,7 @@ def _step_life(real_chains, real_anchors, inception, coupon, until, book="ki75")
     life = NoteLife(book_note(coupon, real_chains[i0].spot, book_terms(book, inception), book=book), inception)
     for dc in real_chains[i0:]:
         curve = build_curve(dc, gpin.TAIL, real_anchors.get(dc.day))
-        env = make_env(dc, curve.to_dividend_yield(FlatRateCurve(RATE)))
+        env = make_env(dc, curve)
         nd = life.step(dc, env)
         if dc.day == until:
             return life, dc, env, nd, curve
@@ -1400,7 +1400,7 @@ def test_seas6_pays_the_put_loss_on_the_strike_at_a_knocked_in_maturity():
 def _seasoned_engine_price(engine, until: date, last_spot: float, force_ki: bool, extra: dict = None):
     """QUAD V2 price (holder side) of the seas6 note booked on ``START``, valued on ``until`` after the library
     lifecycle was stepped there, with the last close at ``last_spot``."""
-    from quantark.param.div.dividend_yield import ContinuousDividendYield
+    from quantark.param.carry import FlatDividendYield
     from gpin.events import book_terms
     from gpin.models import MODELS, book_note
     from s2ts.note import NoteLife, make_env
@@ -1412,10 +1412,10 @@ def _seasoned_engine_price(engine, until: date, last_spot: float, force_ki: bool
     overrides[until] = last_spot
     for bar in seas6_path(until, overrides):
         dc = SimpleNamespace(day=bar.day, spot=bar.spot, mo=SimpleNamespace(vol=0.2))
-        nd = life.step(dc, make_env(dc, ContinuousDividendYield(0.02)))
+        nd = life.step(dc, make_env(dc, FlatDividendYield(0.02)))
         assert nd.alive
     state = MODELS["kin"].lifecycle(life.lifecycle) if force_ki else life.lifecycle
-    return float(engine.price(nd.product, make_env(dc, ContinuousDividendYield(0.02)), lifecycle_state=state)), terms
+    return float(engine.price(nd.product, make_env(dc, FlatDividendYield(0.02)), lifecycle_state=state)), terms
 
 
 def test_quad_v2_prices_the_seasoned_ko_cash_one_day_before_a_certain_ko(engine):
@@ -1754,7 +1754,7 @@ def test_book_coupons_ki75_equals_solve_coupon_and_seas6_uses_the_ki75_coupon_of
     c75 = solve_book_coupon(dc, engine, "ki75")
     assert c75 == solve_coupon(dc, engine)                               # the same method, the same number
     assert solve_book_coupon(dc, engine, "seas6") == c75                 # not solved again for the seasoned contract
-    env = make_env(dc, build_curve(dc, "hold_forward", None).to_dividend_yield(FlatRateCurve(RATE)))
+    env = make_env(dc, build_curve(dc, "hold_forward", None))
     pv = float(engine.price(book_note(c75, dc.spot, build_terms(dc.day), book="ki75"), env))
     assert abs(pv) <= 1e-6 * NOTIONAL                                    # reprices to zero under hold-forward
 
@@ -1960,7 +1960,7 @@ def probe_run(real_chains, real_anchors):
     out = SimpleNamespace(s0=real_chains[i0].spot)
     for dc in real_chains[i0:]:
         curve = build_curve(dc, gpin.TAIL, real_anchors.get(dc.day))
-        env = make_env(dc, curve.to_dividend_yield(FlatRateCurve(RATE)))
+        env = make_env(dc, curve)
         nd = life.step(dc, env)
         if dc.day == PROBE_DAY:
             out.at_day = SimpleNamespace(life=copy.deepcopy(life), dc=dc, env=env, nd=nd, curve=curve)

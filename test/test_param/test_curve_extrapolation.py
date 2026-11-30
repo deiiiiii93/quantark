@@ -1,7 +1,7 @@
 """Long-end extrapolation schemes (spec WP3.5)."""
 import pytest
 
-from quantark.param.div.forward_carry_curve import ForwardCarryCurve
+from quantark.param.carry import CarryCurve
 from quantark.param.extrapolation import (
     CarryExtrapolation,
     RateExtrapolation,
@@ -15,8 +15,8 @@ NODES = [(0.5, -0.05), (1.0, -0.12)]
 
 
 def test_carry_schemes_continuous_and_distinct():
-    flat_fwd = ForwardCarryCurve(NODES)  # default FLAT_FORWARD_CARRY
-    zero_fwd = ForwardCarryCurve(
+    flat_fwd = CarryCurve(NODES)  # default FLAT_FORWARD_CARRY
+    zero_fwd = CarryCurve(
         NODES, extrapolation=CarryExtrapolation.ZERO_FORWARD_CARRY
     )
     # continuity at the last observable node

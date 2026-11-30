@@ -19,7 +19,7 @@ from quantark.asset.equity.product.option.european_vanilla_option import (
 )
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.param import CurveInterpolation, ZeroCurve
 from quantark.param.extrapolation import RateExtrapolation
 from quantark.param.rrf.rate_curve import LinearRateCurve
@@ -58,7 +58,7 @@ def _term_env(spot=100.0, vol=0.25, div=0.0, asset="ACME"):
     return PricingEnvironment(
         rate_curve=_term_curve(), valuation_date=VAL,
         spot_quote=SpotQuote(spot=spot, asset_name=asset),
-        vol_surface=FlatVolSurface(vol), div_yield=ContinuousDividendYield(div),
+        vol_surface=FlatVolSurface(vol), div_yield=FlatDividendYield(div),
         day_count_convention=DayCountConvention.CALENDAR_DAYS)
 
 
@@ -165,7 +165,7 @@ def _flat_equity_trade():
     env = PricingEnvironment(
         rate_curve=FlatRateCurve(0.03), valuation_date=VAL,
         spot_quote=SpotQuote(spot=100.0, asset_name="ACME"),
-        vol_surface=FlatVolSurface(0.25), div_yield=ContinuousDividendYield(0.0),
+        vol_surface=FlatVolSurface(0.25), div_yield=FlatDividendYield(0.0),
         day_count_convention=DayCountConvention.CALENDAR_DAYS)
     return CVATrade("eq", _call(), BlackScholesEngine(), env, quantity=50.0,
                     trade_currency="USD", equity_bucket=5)
@@ -196,7 +196,7 @@ def test_ir_delta_missing_vertex_raises():
     env = PricingEnvironment(
         rate_curve=curve, valuation_date=VAL,
         spot_quote=SpotQuote(spot=100.0, asset_name="ACME"),
-        vol_surface=FlatVolSurface(0.25), div_yield=ContinuousDividendYield(0.0),
+        vol_surface=FlatVolSurface(0.25), div_yield=FlatDividendYield(0.0),
         day_count_convention=DayCountConvention.CALENDAR_DAYS)
     trade = CVATrade("eq", _call(), BlackScholesEngine(), env, quantity=50.0,
                      trade_currency="USD", equity_bucket=5)
@@ -212,7 +212,7 @@ def test_ir_delta_extra_pillar_raises():
     env = PricingEnvironment(
         rate_curve=curve, valuation_date=VAL,
         spot_quote=SpotQuote(spot=100.0, asset_name="ACME"),
-        vol_surface=FlatVolSurface(0.25), div_yield=ContinuousDividendYield(0.0),
+        vol_surface=FlatVolSurface(0.25), div_yield=FlatDividendYield(0.0),
         day_count_convention=DayCountConvention.CALENDAR_DAYS)
     trade = CVATrade("eq", _call(), BlackScholesEngine(), env, quantity=50.0,
                      trade_currency="USD", equity_bucket=5)
@@ -228,7 +228,7 @@ def test_ir_delta_mixed_curves_raise():
     flat_env = PricingEnvironment(
         rate_curve=FlatRateCurve(0.03), valuation_date=VAL,
         spot_quote=SpotQuote(spot=100.0, asset_name="ACME"),
-        vol_surface=FlatVolSurface(0.25), div_yield=ContinuousDividendYield(0.0),
+        vol_surface=FlatVolSurface(0.25), div_yield=FlatDividendYield(0.0),
         day_count_convention=DayCountConvention.CALENDAR_DAYS)
     t2 = CVATrade("eq2", _call(), BlackScholesEngine(), flat_env, quantity=10.0,
                   trade_currency="USD", equity_bucket=5)

@@ -35,7 +35,7 @@ from quantark.asset.equity.product.option.observation_schedule import Observatio
 from quantark.asset.equity.product.option.phoenix_config import CouponBarrierConfig
 from quantark.asset.equity.product.option.snowball_config import AccrualConfig, BarrierConfig, PayoffConfig
 from quantark.cashleg.event_distribution import EventType
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.param.vol.vol_surface import TermStructureVolSurface
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import CalendarType, DayCountConvention, create_calendar
@@ -56,7 +56,7 @@ TWIN_BOUND = 1e-10
 
 def env(spot=100.0, vol=0.22, r=0.03, q=0.01, valuation=VALUATION, calendar=None):
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=vol),
-                              rate_curve=FlatRateCurve(rate=r), div_yield=ContinuousDividendYield(div_yield=q),
+                              rate_curve=FlatRateCurve(rate=r), div_yield=FlatDividendYield(div_yield=q),
                               valuation_date=valuation, calendar=calendar)
 
 

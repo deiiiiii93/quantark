@@ -21,7 +21,7 @@ from quantark.asset.equity.engine.mc.euro_mc_engine import EuropeanMCEngine
 from quantark.asset.equity.param import MCParams
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.settlement import SettlementConvention, SettlementLagUnit
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.param.rrf.rate_curve import LinearRateCurve
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
@@ -37,7 +37,7 @@ _TERM_PILLARS = [(0.0, 0.01), (0.01, 0.02), (0.25, 0.03), (1.0, 0.045), (2.0, 0.
 def _env(spot: float, term: bool = False) -> PricingEnvironment:
     curve = LinearRateCurve(_TERM_PILLARS) if term else FlatRateCurve(rate=0.03)
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=0.20),
-                              rate_curve=curve, div_yield=ContinuousDividendYield(0.01), valuation_date=VALUATION)
+                              rate_curve=curve, div_yield=FlatDividendYield(0.01), valuation_date=VALUATION)
 
 
 def _option(option_type, days, lag_days=0, multiplier=1.0) -> EuropeanVanillaOption:

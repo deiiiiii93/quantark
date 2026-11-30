@@ -36,7 +36,7 @@ import pandas as pd  # noqa: E402
 from quantark.asset.equity.lifecycle.autocallable import AutocallableLifecycleTracker  # noqa: E402
 from quantark.asset.equity.product.option.snowball_helpers import create_standard_snowball  # noqa: E402
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote  # noqa: E402
-from quantark.param.div.dividend_yield import ContinuousDividendYield  # noqa: E402
+from quantark.param.carry import FlatDividendYield  # noqa: E402
 from quantark.priceenv.pricing_environment import PricingEnvironment  # noqa: E402
 from quantark.util.enum import ObservationType  # noqa: E402
 
@@ -82,7 +82,7 @@ def fresh_note(ki_pct: float, months: int):
 def probe_env() -> PricingEnvironment:
     return PricingEnvironment(rate_curve=FlatRateCurve(RATE), valuation_date=VALUATION,
                               spot_quote=SpotQuote(spot=SPOT), vol_surface=FlatVolSurface(volatility=VOL),
-                              div_yield=ContinuousDividendYield(DIV_YIELD))
+                              div_yield=FlatDividendYield(DIV_YIELD))
 
 
 def price_both(engine, ki_pct: float, months: int):

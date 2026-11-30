@@ -43,7 +43,7 @@ from quantark.asset.equity.engine import (
 # Import parameters and market data
 from quantark.asset.equity.param import PDEParams
 from quantark.priceenv import PricingEnvironment
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 
 # Import enums
 from quantark.util.enum import (
@@ -63,7 +63,7 @@ def create_pricing_environment(spot=100.0, vol=0.20, rate=0.05, div=0.02):
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=div),
+        div_yield=FlatDividendYield(div_yield=div),
         valuation_date=datetime.now(),
     )
 

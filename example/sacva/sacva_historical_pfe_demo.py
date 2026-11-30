@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from quantark.param import (
-    ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote,
+    FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote,
 )
 from quantark.priceenv.pricing_environment import PricingEnvironment
 from quantark.asset.equity.product.option.european_vanilla_option import (
@@ -57,7 +57,7 @@ cal = HistoricalCalibration(HistoricalMarketDataSet({ASSET: series}))
 env = PricingEnvironment(
     rate_curve=FlatRateCurve(0.02), valuation_date=VAL,
     spot_quote=SpotQuote(spot=S0, asset_name=ASSET),
-    vol_surface=FlatVolSurface(0.2), div_yield=ContinuousDividendYield(0.0),
+    vol_surface=FlatVolSurface(0.2), div_yield=FlatDividendYield(0.0),
     day_count_convention=DayCountConvention.CALENDAR_DAYS)
 call = CVATrade(trade_id="call", engine=BlackScholesEngine(),
                 product=EuropeanVanillaOption(strike=100.0, option_type=OptionType.CALL,

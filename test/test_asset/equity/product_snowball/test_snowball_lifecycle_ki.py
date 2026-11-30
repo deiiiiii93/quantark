@@ -14,7 +14,7 @@ from quantark.asset.equity.product.option.snowball_config import (
     PayoffConfig,
 )
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType
 
@@ -29,7 +29,7 @@ def _make_env() -> PricingEnvironment:
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.22),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=ContinuousDividendYield(div_yield=0.03),
+        div_yield=FlatDividendYield(div_yield=0.03),
         valuation_date=datetime(2024, 1, 1),
     )
 

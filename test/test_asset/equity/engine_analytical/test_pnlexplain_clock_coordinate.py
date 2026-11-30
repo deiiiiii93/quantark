@@ -19,8 +19,8 @@ import pytest
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
-from quantark.param.div.trading_clock_yield import TradingClockDividendYield
+from quantark.param.carry import FlatDividendYield
+from quantark.param.carry import TradingClockDividendYield
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
 from quantark.param.vol.trading_clock_surface import TradingClockVolSurface
 from quantark.param.vol.vol_surface import TermStructureVolSurface
@@ -54,7 +54,7 @@ def _cal_env(date, spot=100.0, inner=None):
     return PricingEnvironment(
         rate_curve=FlatRateCurve(0.02), valuation_date=date, spot_quote=SpotQuote(spot),
         vol_surface=TradingClockVolSurface(inner or FlatVolSurface(0.20), _map(date)),
-        div_yield=ContinuousDividendYield(0.01),
+        div_yield=FlatDividendYield(0.01),
     )
 
 
@@ -64,7 +64,7 @@ def _td_env(date, spot=100.0, r=0.02, q=0.01):
     return PricingEnvironment(
         rate_curve=TradingClockRateCurve(FlatRateCurve(r), m), valuation_date=date,
         spot_quote=SpotQuote(spot), vol_surface=FlatVolSurface(0.20),
-        div_yield=TradingClockDividendYield(ContinuousDividendYield(q), m),
+        div_yield=TradingClockDividendYield(FlatDividendYield(q), m),
         day_count_convention=DayCountConvention.BUSINESS_DAYS, bus_days_in_year=D, calendar=CAL,
     )
 
@@ -126,7 +126,7 @@ def test_native_environment_sampling_is_untouched():
     def env(date, surface):
         return PricingEnvironment(rate_curve=FlatRateCurve(0.02), valuation_date=date,
                                   spot_quote=SpotQuote(100.0), vol_surface=surface,
-                                  div_yield=ContinuousDividendYield(0.01))
+                                  div_yield=FlatDividendYield(0.01))
 
     e0, e1 = env(T0, s0), env(T1, s1)
     mv = _moves(e0, e1)

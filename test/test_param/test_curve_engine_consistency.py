@@ -5,7 +5,7 @@ build, through the repo's own engines: ``BondDiscountEngine`` (dirty price =
 clean + accrued), ``IRSDiscountEngine`` (par swaps at zero NPV, single- and
 dual-curve) and ``FRAEngine`` (the simple forward on the projection curve).
 A ``ZeroCurve`` + carry view that encode a flat ``r``/``q`` must price a vanilla
-option through ``BlackScholesEngine`` like ``FlatRateCurve``/``ContinuousDividendYield``.
+option through ``BlackScholesEngine`` like ``FlatRateCurve``/``FlatDividendYield``.
 
 Dates are chosen away from month-end weekends (a MODIFIED_FOLLOWING roll-back
 before an unadjusted accrual end makes ``CashFlow.__post_init__`` raise) and
@@ -26,7 +26,7 @@ from quantark.asset.rate.product.fra import ForwardRateAgreement
 from quantark.param import (
     BondQuote,
     BootstrapConfig,
-    ContinuousDividendYield,
+    FlatDividendYield,
     CurveInterpolation,
     DepositQuote,
     FlatRateCurve,
@@ -166,13 +166,13 @@ def test_ac13_flat_zero_curve_and_carry_view_match_flat_inputs():
     assert isinstance(zero, ZeroCurve)
     futures = [FuturesQuote(price=s0 * math.exp((r - q) * t), tenor_years=t) for t in tenors]
     carry = build_carry_curve(s0, futures, zero)
-    view = carry.to_dividend_yield(zero)
+    view = carry                          # 0.19.0: the curve is the carry object
 
     option = EuropeanVanillaOption(strike=105.0, option_type=OptionType.CALL, maturity=T)
     common = dict(valuation_date=VD, spot_quote=SpotQuote(spot=s0), vol_surface=FlatVolSurface(volatility=sigma))
     env_curves = PricingEnvironment(rate_curve=zero, div_yield=view, **common)
-    env_flat = PricingEnvironment(rate_curve=FlatRateCurve(r), div_yield=ContinuousDividendYield(q), **common)
+    env_flat = PricingEnvironment(rate_curve=FlatRateCurve(r), div_yield=FlatDividendYield(q), **common)
     engine = BlackScholesEngine()
     assert engine.price(option, env_curves) == pytest.approx(engine.price(option, env_flat), abs=1e-10)
     assert zero.get_rate(T) == pytest.approx(r, abs=1e-14)
-    assert view.get_yield(T) == pytest.approx(q, abs=1e-14)
+    assert view.dividend_yield(T, zero) == pytest.approx(q, abs=1e-14)

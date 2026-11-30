@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from quantark.param import FlatRateCurve, GridVolSurface
-from quantark.param.div.dividend_yield import TermStructureDividendYield
+from quantark.param.carry import DividendCurve
 from quantark.param.rrf.rate_curve import LinearRateCurve
 from quantark.param.vol.surface_history import IvSurfaceArtifact
 from quantark.util.exceptions import NumericalError, ValidationError
@@ -106,26 +106,26 @@ def _term_structure():
     grid, spot, _ = _fixture()
     pillars = [0.02, 0.25, 0.5, 1.0]
     rate = LinearRateCurve(list(zip(pillars, [0.01, 0.02, 0.025, 0.03])))
-    div = TermStructureDividendYield(times=pillars, yields=[0.09, 0.07, 0.06, 0.05])
+    div = DividendCurve(times=pillars, yields=[0.09, 0.07, 0.06, 0.05])
     return grid, spot, rate, div
 
 
 def test_forward_is_the_curve_forward_at_every_expiry():
     grid, spot, rate, div = _term_structure()
-    ah = calibrate_andreasen_huge(grid, spot, rate, div.get_yield)
+    ah = calibrate_andreasen_huge(grid, spot, rate, div.dividend_yield)
     for t in grid.maturities:
         t = float(t)
-        expect = spot * math.exp((rate.get_rate(t) - div.get_yield(t)) * t)
+        expect = spot * math.exp((rate.get_rate(t) - div.dividend_yield(t)) * t)
         assert ah.forward(t) == pytest.approx(expect, rel=1e-12)
 
 
 def test_engine_facing_map_uses_forward_moneyness():
     """D3b: sigma(t, S) = sigma_AH(t, S * F_AH(t) / F_env(t)) — mid-segment the two forwards differ."""
     grid, spot, rate, div = _term_structure()
-    ah = calibrate_andreasen_huge(grid, spot, rate, div.get_yield)
+    ah = calibrate_andreasen_huge(grid, spot, rate, div.dividend_yield)
     t0, t1 = float(grid.maturities[2]), float(grid.maturities[3])
     t = 0.5 * (t0 + t1)
-    f_env = spot * math.exp((rate.get_rate(t) - div.get_yield(t)) * t)
+    f_env = spot * math.exp((rate.get_rate(t) - div.dividend_yield(t)) * t)
     assert not math.isclose(ah.forward(t), f_env, rel_tol=1e-6)          # the curves bow mid-segment
     s = spot * np.array([0.85, 0.95, 1.0, 1.08])
     assert np.allclose(ah.local_vol(s, t), ah._calibration_local_vol(s * ah.forward(t) / f_env, t),

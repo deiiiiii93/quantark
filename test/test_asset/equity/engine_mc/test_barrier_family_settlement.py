@@ -38,7 +38,7 @@ from quantark.asset.equity.settlement import (
 )
 from quantark.execution.errors import CapabilityError
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -69,7 +69,7 @@ def env():
         rate_curve=LinearRateCurve(
             [(0.25, 0.01), (0.50, 0.025), (1.0, 0.06), (1.2, 0.07)]
         ),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2026, 1, 1),
     )
 
@@ -81,7 +81,7 @@ def flat_env():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2026, 1, 1),
     )
 
@@ -252,7 +252,7 @@ def test_per_record_settlement_timing_still_rejected(env):
 def test_pde_lag_effect_matches_analytical_scaling():
     """Flat rate: the lag EFFECT (immediate - delayed) agrees across engines; grid error cancels."""
     flat = PricingEnvironment(spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(volatility=0.20),
-                              rate_curve=FlatRateCurve(rate=0.05), div_yield=ContinuousDividendYield(div_yield=0.0),
+                              rate_curve=FlatRateCurve(rate=0.05), div_yield=FlatDividendYield(div_yield=0.0),
                               valuation_date=datetime(2026, 1, 1))
     lag = SettlementConvention(lag=0.5, lag_unit=SettlementLagUnit.YEAR_FRACTION)
     an = BarrierAnalyticalEngine()

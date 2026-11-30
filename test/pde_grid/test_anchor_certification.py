@@ -30,7 +30,7 @@ from quantark.asset.equity.product.option.phoenix_helpers import (
 )
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -46,7 +46,7 @@ def env(spot=100.0):
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.03),
-        div_yield=ContinuousDividendYield(div_yield=0.05),
+        div_yield=FlatDividendYield(div_yield=0.05),
         valuation_date=datetime(2024, 1, 1),
     )
 

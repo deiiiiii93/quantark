@@ -20,14 +20,14 @@ from quantark.execution.scenario import registries
 
 def _flat_env(spot):
     from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-    from quantark.param.div import ContinuousDividendYield
+    from quantark.param.carry import FlatDividendYield
     from quantark.priceenv import PricingEnvironment
 
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
         valuation_date=datetime(2024, 1, 1),
     )
 

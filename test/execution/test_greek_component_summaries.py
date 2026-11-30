@@ -16,13 +16,13 @@ from quantark.execution.greeks import (
     GREEK_BUMP_TRANSFORMER_ID, TradeState, _div_summary, _rate_summary, _vol_summary,
     apply_greek_bump,
 )
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div.dividend_yield import NoDividend, TermStructureDividendYield
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param.carry import FlatDividendYield, DividendCurve
 from quantark.param.rrf.rate_curve import (
     CubicSplineRateCurve, LinearRateCurve, ParallelShiftRateCurve, RateCurve,
 )
 from quantark.param import CurveInterpolation, ZeroCurve
-from quantark.param.vol.vol_surface import TermStructureVolSurface
+from quantark.param.vol.vol_surface import BlackImpliedVolSurface, TermStructureVolSurface
 from quantark.priceenv import PricingEnvironment
 
 VD = datetime(2024, 1, 15)
@@ -34,7 +34,7 @@ def _env(rate_curve=None, vol_surface=None, div_yield=None):
         spot_quote=SpotQuote(100.0),
         vol_surface=vol_surface or FlatVolSurface(0.2),
         rate_curve=rate_curve or FlatRateCurve(0.03),
-        div_yield=div_yield if div_yield is not None else ContinuousDividendYield(0.01),
+        div_yield=div_yield if div_yield is not None else FlatDividendYield(0.01),
         valuation_date=VD,
     )
 
@@ -131,17 +131,19 @@ def test_vol_summary_term_structure_encodes_times():
 
 
 def test_div_summary_term_structure_encodes_times():
-    a = _div_summary(_env(div_yield=TermStructureDividendYield(times=[0.5, 1.0], yields=[0.01, 0.02])))
-    b = _div_summary(_env(div_yield=TermStructureDividendYield(times=[1.0, 2.0], yields=[0.01, 0.02])))
+    a = _div_summary(_env(div_yield=DividendCurve(times=[0.5, 1.0], yields=[0.01, 0.02])))
+    b = _div_summary(_env(div_yield=DividendCurve(times=[1.0, 2.0], yields=[0.01, 0.02])))
     assert a != b and try_fingerprint(a) is not None
 
 
 def test_div_summary_no_dividend_is_zero():
-    assert _div_summary(_env(div_yield=NoDividend())) == 0.0
+    assert _div_summary(_env(div_yield=FlatDividendYield(0.0))) == 0.0
 
 
-class _MysterySurface:
-    def get_vol(self, strike, t):
+class _MysterySurface(BlackImpliedVolSurface):
+    """A vol surface of no known family; 0.19.0: it subclasses the params vol base (D18 refuses ducks)."""
+
+    def get_vol(self, strike, t, spot=None):
         return 0.2
 
 

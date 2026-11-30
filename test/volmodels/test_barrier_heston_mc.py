@@ -3,7 +3,7 @@ import pytest
 from datetime import datetime
 
 from quantark.param import GridVolSurface, FlatRateCurve, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.volmodels.heston import HestonParams
 from quantark.volmodels.heston.mc_kernel import price_european_heston_mc, price_barrier_heston_mc
@@ -38,7 +38,7 @@ def test_bsm_flat_limit_matches_analytical():
     strikes = list(s0 * np.exp(np.linspace(-0.6, 0.6, 9)))
     surf = GridVolSurface(strikes, list(np.linspace(0.1, 2.0, 6)), np.full((6, 9), 0.20))
     env = PricingEnvironment(rate_curve=FlatRateCurve(r), valuation_date=datetime(2026, 1, 1),
-                             spot_quote=SpotQuote(spot=s0), vol_surface=surf, div_yield=ContinuousDividendYield(q))
+                             spot_quote=SpotQuote(spot=s0), vol_surface=surf, div_yield=FlatDividendYield(q))
     prod = BarrierOption(strike=100., maturity=1.0, option_type=OptionType.CALL, barrier=130.,
                          barrier_type=BarrierType.UP_OUT, observation_type=ObservationType.CONTINUOUS)
     ana = BarrierAnalyticalEngine().price(prod, env)

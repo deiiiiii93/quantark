@@ -27,7 +27,7 @@ from quantark.asset.equity.product.option.observation_schedule import Observatio
 from quantark.asset.equity.product.option.snowball_config import AccrualConfig, BarrierConfig, PayoffConfig
 from quantark.asset.equity.riskmeasures.greeks.theta_shift import carried_ended_value, shift_for_theta
 from quantark.asset.equity.settlement import SettlementConvention, SettlementLagUnit
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import CouponPayType
 from quantark.util.enum.option_enums import ObservationType, PostKOScheduleMode as M
@@ -38,7 +38,7 @@ CASH = 115.0                                          # principal 100 + 15% (not
 
 def env(spot=110.0, valuation=V):
     return PricingEnvironment(rate_curve=FlatRateCurve(0.03), valuation_date=valuation, spot_quote=SpotQuote(spot),
-                              vol_surface=FlatVolSurface(0.25), div_yield=ContinuousDividendYield(0.01))
+                              vol_surface=FlatVolSurface(0.25), div_yield=FlatDividendYield(0.01))
 
 
 def _times(times, level):

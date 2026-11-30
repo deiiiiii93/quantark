@@ -35,7 +35,7 @@ from quantark.asset.fx.product.option import (
     FxRangeAccrualObservationRecord,
     FxRangeAccrualOption,
 )
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import FxPricingEnvironment, PricingEnvironment
 from quantark.util.enum import AsianStrikeType, AveragingType, OptionType
 from quantark.util.enum.engine_enums import MonteCarloMethod
@@ -63,7 +63,7 @@ def _eq_env(spot=100.0):
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
     )
 
 

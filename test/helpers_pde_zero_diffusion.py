@@ -6,7 +6,7 @@ import scipy.linalg
 
 from quantark.asset.equity.engine.pde import EuropeanPDESolver
 from quantark.param import SpotQuote
-from quantark.param.div.dividend_yield import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.param.rrf.rate_curve import FlatRateCurve
 from quantark.param.vol.vol_surface import FlatVolSurface
 from quantark.param.vol.trading_clock_surface import TradingClockVolSurface
@@ -32,7 +32,7 @@ def build_coeffs_with_zero_step(mu_sign=+1):
         valuation_date=ANCHOR,
         spot_quote=SpotQuote(100.0),
         vol_surface=TradingClockVolSurface(FlatVolSurface(0.20), m),
-        div_yield=ContinuousDividendYield(q),
+        div_yield=FlatDividendYield(q),
     )
     solver = EuropeanPDESolver()
     t_vec = np.linspace(0.0, 40.0 / 365.0, 40 * 4 + 1)

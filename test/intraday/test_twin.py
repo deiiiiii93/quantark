@@ -9,7 +9,7 @@ from quantark.intraday.fixings import Fixing
 from quantark.intraday.provisional import LifecycleReconstruction, reconstruct_lifecycle
 from quantark.intraday.timestamp import SECONDS_PER_YEAR, calendar_year_fraction
 from quantark.intraday.twin import build_numerical_contract
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import ValidationError
 from intraday.conftest import SHANGHAI, _assert_unchanged, dated_phoenix, dated_snowball, digital, flat_env, snapshot
@@ -50,7 +50,7 @@ def test_twin_times_are_seconds_exact_and_cash_is_contractual(sse_calendar, sse_
     assert twin.maturity == calendar_year_fraction(ts, tl.terminal().timestamp)
     assert twin.tenor == tl.contractual_tenor
     naive_env = PricingEnvironment(rate_curve=FlatRateCurve(0.03), valuation_date=ts, spot_quote=SpotQuote(100.0),
-                                   vol_surface=FlatVolSurface(0.2), div_yield=ContinuousDividendYield(0.01))
+                                   vol_surface=FlatVolSurface(0.2), div_yield=FlatDividendYield(0.01))
     resolved = twin.resolve_ko_observations(naive_env)
     remaining_kos = [e for e in num.remaining_events if e.kind is EventKind.KO]
     assert len(resolved) == len(remaining_kos) == 7

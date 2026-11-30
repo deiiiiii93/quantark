@@ -68,7 +68,7 @@ def _dated_env(ctx, day):
     """The dated product's environment on the twin's clock: the same market objects, valued at ``day``."""
     env = ctx.pricing_env
     return PricingEnvironment(rate_curve=env.rate_curve, valuation_date=day, spot_quote=env.spot_quote,
-                              vol_surface=env.vol_surface, div_yield=env.div_yield, basis_yield=env.basis_yield,
+                              vol_surface=env.vol_surface, div_yield=env.div_yield,
                               day_count_convention=DayCountConvention.CALENDAR_DAYS,
                               bus_days_in_year=env.bus_days_in_year, calendar=env.calendar)
 

@@ -11,7 +11,7 @@ from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.asset.equity.report.autocallable_risk_report import build_snowball_risk_snapshot
 from quantark.asset.equity.report.surfaces import GridSpec
 from quantark.asset.equity.riskmeasures.greeks.theta_shift import bumped_value, shift_for_theta
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType
 
@@ -20,7 +20,7 @@ TB = 1.0 / 252.0                                          # GridSpec.time_bump_y
 
 def _env(spot=100.0):
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=0.2),
-                              rate_curve=FlatRateCurve(rate=0.02), div_yield=ContinuousDividendYield(div_yield=0.01),
+                              rate_curve=FlatRateCurve(rate=0.02), div_yield=FlatDividendYield(div_yield=0.01),
                               valuation_date=datetime(2024, 1, 1))
 
 

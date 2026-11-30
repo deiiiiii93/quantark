@@ -20,7 +20,7 @@ import numpy as np
 import scipy.sparse as sp
 
 from quantark.asset.equity.product.option.dcn_grid import build_dcn_grid_context
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface
 
 SQRT_2PI = np.sqrt(2.0 * np.pi)
 
@@ -42,7 +42,7 @@ def _nodes(edges, width, order):
 def _flat_market(env):
     assert isinstance(env.vol_surface, FlatVolSurface), "flat vol only"
     assert isinstance(env.rate_curve, FlatRateCurve), "flat rate only"
-    assert isinstance(env.div_yield, ContinuousDividendYield), "flat dividend yield only"
+    assert isinstance(env.div_yield, FlatDividendYield), "flat dividend yield only"
     return float(env.get_vol(float(env.spot), 1.0)), float(env.get_rate(1.0)), float(env.get_div_yield(1.0))
 
 

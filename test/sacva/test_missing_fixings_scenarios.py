@@ -30,7 +30,7 @@ from quantark.asset.fx.product.option import (
     FxRangeAccrualObservationRecord,
     FxRangeAccrualOption,
 )
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.portfolio.equity.portfolio import EquityPortfolio
 from quantark.portfolio.fx import FXPortfolio
 from quantark.priceenv import FxPricingEnvironment, PricingEnvironment
@@ -59,7 +59,7 @@ def _eq_env(spot=EQ_SPOT, date=VAL):
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
     )
 
 
@@ -500,7 +500,7 @@ def test_sacva_hedge_sensitivities_keep_the_base_fill():
         return PricingEnvironment(
             rate_curve=FlatRateCurve(0.03), valuation_date=VAL,
             spot_quote=SpotQuote(spot=EQ_SPOT, asset_name="ACME"), vol_surface=FlatVolSurface(0.25),
-            div_yield=ContinuousDividendYield(0.0), day_count_convention=DayCountConvention.CALENDAR_DAYS,
+            div_yield=FlatDividendYield(0.0), day_count_convention=DayCountConvention.CALENDAR_DAYS,
         )
 
     def run(explicit):

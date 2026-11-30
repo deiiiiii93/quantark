@@ -7,7 +7,7 @@ from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackSc
 from quantark.asset.equity.lifecycle.state import AutocallableLifecycleState
 from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.pnlexplain import explain
 from quantark.pnlexplain.base import ExplainMethod, Factor, RowKind
 from quantark.pnlexplain.equity.portfolio import (
@@ -26,7 +26,7 @@ ENG = BlackScholesEngine()
 
 def _env(spot, date, vol=0.2):
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=vol),
-                              rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+                              rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
                               valuation_date=date)
 
 
@@ -124,7 +124,7 @@ def test_quoted_leg_rolls_with_contract_specific_ids():
     assert old.total_pnl == pytest.approx(300.0 * (103.3 - 100.4))
     rows = {r.term: r for r in old.rows if r.kind is RowKind.COMPONENT}
     assert rows["spot"].pnl == pytest.approx(300.0 * 3.0)
-    assert rows["basis"].pnl == pytest.approx(300.0 * (2.9 - 3.0))
+    assert rows["carry"].pnl == pytest.approx(300.0 * (2.9 - 3.0))   # 0.19.0 move 4: term "basis" -> "carry" (DIVIDEND row)
     assert rows["trade:roll_close"].pnl == pytest.approx(0.0)
     new = explain_quoted_leg(None, b1, trades=[open_])
     assert new.total_pnl == pytest.approx(0.0)

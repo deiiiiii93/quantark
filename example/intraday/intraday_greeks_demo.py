@@ -22,7 +22,7 @@ from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.intraday import (EventKind, Fixing, TradingSession, TradingSessionCalendar, VarianceProfile, resolve_context,
                                roll_through_events, value_intraday)
 from quantark.intraday.request import IntradayValuationRequest
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import CalendarType, create_calendar
 from quantark.util.enum.option_enums import ObservationType
@@ -62,7 +62,7 @@ def build_snowball(calendar, settlement_lag_days=0):
 def market(ts, spot):
     return PricingEnvironment(rate_curve=FlatRateCurve(0.03), valuation_date=ts,
                               spot_quote=SpotQuote(spot, timestamp=ts), vol_surface=FlatVolSurface(0.20),
-                              div_yield=ContinuousDividendYield(0.01))
+                              div_yield=FlatDividendYield(0.01))
 
 
 def show(label, result):

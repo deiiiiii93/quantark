@@ -14,8 +14,7 @@ from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.dynamicscenario.engine import DynamicScenarioEngine
 from quantark.dynamicscenario.fi.engine import FIDynamicScenarioEngine
 from quantark.param import SpotQuote
-from quantark.param.basis import FlatBasisYield
-from quantark.param.div.dividend_yield import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.param.rrf.rate_curve import FlatRateCurve
 from quantark.param.vol.vol_surface import FlatVolSurface
 from quantark.portfolio import Portfolio
@@ -32,15 +31,13 @@ CAL = create_calendar(CalendarType.CHINA_SSE, year_range=(2025, 2028))
 D0, D1 = datetime(2026, 2, 13), datetime(2026, 2, 24)  # Fri before CNY -> first trading day after
 H = datetime(2027, 6, 1)
 CQ = CurveQuotingBasis.CALENDAR_YEAR
-WRAPPED = ("rate_curve", "div_yield", "basis_yield")
+WRAPPED = ("rate_curve", "div_yield")  # 0.19.0: the basis is the carry view of div_yield (D5)
 
 
 def _declared(d=D0, **kw):
-    base = dict(rate_curve=FlatRateCurve(0.03), div_yield=ContinuousDividendYield(0.02),
-                basis_yield=FlatBasisYield(0.01), valuation_date=d, spot_quote=SpotQuote(100.0),
+    base = dict(rate_curve=FlatRateCurve(0.03), div_yield=FlatDividendYield(0.02), valuation_date=d, spot_quote=SpotQuote(100.0),
                 vol_surface=FlatVolSurface(0.2), day_count_convention=DayCountConvention.BUSINESS_DAYS,
-                bus_days_in_year=244, calendar=CAL, rate_curve_quoting=CQ, div_yield_quoting=CQ,
-                basis_yield_quoting=CQ, trading_clock_horizon=H)
+                bus_days_in_year=244, calendar=CAL, rate_curve_quoting=CQ, div_yield_quoting=CQ, trading_clock_horizon=H)
     base.update(kw)
     return PricingEnvironment(**base)
 
@@ -54,12 +51,11 @@ def _assert_same_market(env, ref, fields=WRAPPED):
     for u in (1 / 244.0, 0.3, 1.0):
         assert env.get_discount_factor(u) == ref.get_discount_factor(u)
         assert env.get_div_yield(u) == ref.get_div_yield(u)
-        if "basis_yield" in fields:
-            assert env.get_basis_yield(u) == ref.get_basis_yield(u)
+        assert env.get_basis_yield(u) == ref.get_basis_yield(u)
 
 
 def _assert_declarations_carried(clone, src):
-    for name in ("rate_curve_quoting", "div_yield_quoting", "basis_yield_quoting", "trading_clock_horizon"):
+    for name in ("rate_curve_quoting", "div_yield_quoting", "trading_clock_horizon"):
         assert getattr(clone, name) == getattr(src, name), name
 
 
@@ -80,7 +76,7 @@ def test_dynamic_scenario_clone():
 
 
 def test_fi_dynamic_scenario_clone():
-    src = _declared(basis_yield=None, basis_yield_quoting=None)
+    src = _declared()
     pf = FIPortfolio(portfolio_name="p", pricing_environments={"X": src})
     clone = FIDynamicScenarioEngine()._clone_portfolio(pf).pricing_environments["X"]
     _assert_declarations_carried(clone, src)
@@ -89,7 +85,6 @@ def test_fi_dynamic_scenario_clone():
 
 def test_risk_report_clone_re_anchors_on_new_date():
     clone = _clone_env(_declared(), valuation_date=D1)
-    assert clone.basis_yield is not None
     _assert_same_market(clone, _declared(D1))
 
 
@@ -98,7 +93,7 @@ def test_rfq_builder_passes_declarations():
         valuation_date=D0, rate=0.03, q=0.02, spot=100.0, volatility=0.2,
         day_count_convention=DayCountConvention.BUSINESS_DAYS, bus_days_in_year=244, calendar=CAL,
         rate_curve_quoting=CQ, div_yield_quoting=CQ, trading_clock_horizon=H))
-    _assert_same_market(env, _declared(basis_yield=None, basis_yield_quoting=None), fields=("rate_curve", "div_yield"))
+    _assert_same_market(env, _declared(), fields=("rate_curve", "div_yield"))
 
 
 def test_converter_passes_declarations():
@@ -106,7 +101,7 @@ def test_converter_passes_declarations():
     env = MarketDataConverter.to_pricing_environment(
         point, DayCountConvention.BUSINESS_DAYS, 244, calendar=CAL, rate_curve_quoting=CQ, div_yield_quoting=CQ,
         trading_clock_horizon=H)
-    _assert_same_market(env, _declared(basis_yield=None, basis_yield_quoting=None), fields=("rate_curve", "div_yield"))
+    _assert_same_market(env, _declared(), fields=("rate_curve", "div_yield"))
 
 
 def test_numerical_theta_equals_fresh_env_pnl_bitwise():
@@ -128,14 +123,14 @@ def test_hand_wrapped_numerical_theta_equals_fresh_env_pnl_bitwise():
 
     Before 0.15.0 the bumped copy kept a map anchored at D0 and gave -0.020257 across CNY instead of -0.027297.
     """
-    from quantark.param.div import TradingClockDividendYield
+    from quantark.param.carry import TradingClockDividendYield
     from quantark.param.rrf import TradingClockRateCurve
     from quantark.util.calendar.trading_clock import BusinessTimeMap, TradingClock
 
     def hand(d):
         m = BusinessTimeMap(TradingClock(CAL, 244), d, H)
         return PricingEnvironment(rate_curve=TradingClockRateCurve(FlatRateCurve(0.03), m),
-                                  div_yield=TradingClockDividendYield(ContinuousDividendYield(0.02), m),
+                                  div_yield=TradingClockDividendYield(FlatDividendYield(0.02), m),
                                   valuation_date=d, spot_quote=SpotQuote(100.0), vol_surface=FlatVolSurface(0.2),
                                   day_count_convention=DayCountConvention.BUSINESS_DAYS, bus_days_in_year=244,
                                   calendar=CAL)
@@ -168,7 +163,7 @@ def test_calendar_axis_vol_wrapper_theta_equals_fresh_env_pnl_bitwise(d0, d1):
 
     def cal_axis(d):
         m = BusinessTimeMap(TradingClock(CAL, 244), d, H)
-        return PricingEnvironment(rate_curve=FlatRateCurve(0.03), div_yield=ContinuousDividendYield(0.02),
+        return PricingEnvironment(rate_curve=FlatRateCurve(0.03), div_yield=FlatDividendYield(0.02),
                                   vol_surface=TradingClockVolSurface(FlatVolSurface(0.2), m), valuation_date=d,
                                   spot_quote=SpotQuote(100.0), calendar=CAL)
 

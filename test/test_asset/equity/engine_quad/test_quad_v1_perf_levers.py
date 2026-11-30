@@ -294,7 +294,7 @@ def _monthly_snowball():
 
     from quantark.asset.equity.product.option import SnowballOption
     from quantark.asset.equity.product.option.snowball_config import AccrualConfig, BarrierConfig, PayoffConfig
-    from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+    from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
     from quantark.priceenv import PricingEnvironment
     from quantark.util.enum import ObservationType
 
@@ -306,7 +306,7 @@ def _monthly_snowball():
                                      ki_observation_type=ObservationType.DISCRETE, ki_observation_dates=months),
         payoff_config=PayoffConfig(rebate_rate=0.05, include_principal=True), accrual_config=AccrualConfig())
     env = PricingEnvironment(spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(volatility=0.22),
-                             rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+                             rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
                              valuation_date=datetime(2026, 1, 1))
     return product, env
 
@@ -343,14 +343,14 @@ def _ko_reset_note():
     from datetime import datetime
 
     from quantark.modelvalidation.builders.equity_ko_reset import make_ko_reset
-    from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+    from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
     from quantark.priceenv import PricingEnvironment
 
     product = make_ko_reset(dict(initial_price=100.0, strike=100.0, maturity_pre=1.0, maturity_post=2.0,
                                  pre_ko_barrier=103.0, pre_ko_rate=0.15, post_ko_barrier=95.0, post_ko_rate=0.03,
                                  ki_barrier=80.0, ki_continuous=False, contract_multiplier=1.0))
     env = PricingEnvironment(spot_quote=SpotQuote(100.0), vol_surface=FlatVolSurface(0.22),
-                             rate_curve=FlatRateCurve(0.025), div_yield=ContinuousDividendYield(0.03),
+                             rate_curve=FlatRateCurve(0.025), div_yield=FlatDividendYield(0.03),
                              valuation_date=datetime(2026, 9, 11))
     return product, env
 

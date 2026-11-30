@@ -20,7 +20,7 @@ from quantark.asset.equity.engine.mc import DCNMCEngine
 from quantark.asset.equity.engine.mc.dcn_vol_mc_engines import HestonDCNMCEngine, LocalVolDCNMCEngine
 from quantark.asset.equity.engine.pde.dcn_pde_solver import DCNPDEEngine
 from quantark.asset.equity.engine.pde.dcn_vol_pde_solvers import HestonDCNPDESolver, LocalVolDCNPDEEngine
-from quantark.param import ContinuousDividendYield, FlatRateCurve, GridVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, GridVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import DayCountConvention
 from quantark.volmodels.heston import HestonParams
@@ -39,7 +39,7 @@ def env(spot, valuation_date):
         spot_quote=SpotQuote(spot=spot),
         vol_surface=GridVolSurface(strikes=strikes, maturities=maturities,
                                    iv_grid=np.full((len(maturities), len(strikes)), SIGMA)),
-        rate_curve=FlatRateCurve(rate=R), div_yield=ContinuousDividendYield(Q),
+        rate_curve=FlatRateCurve(rate=R), div_yield=FlatDividendYield(Q),
         valuation_date=valuation_date, day_count_convention=DayCountConvention.ACT_365)
 
 

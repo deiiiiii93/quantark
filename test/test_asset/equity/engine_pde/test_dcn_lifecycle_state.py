@@ -47,7 +47,7 @@ from quantark.asset.equity.product.option.dcn_grid import build_dcn_grid_context
 from quantark.asset.equity.product.option.dcn_option import DCNDirection, DCNOption
 from quantark.execution import PricingRequest, PricingSession
 from quantark.execution.contracts import OutputKind, PricingOperation
-from quantark.param import ContinuousDividendYield, FlatRateCurve, GridVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, GridVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import DayCountConvention
 from quantark.execution.errors import CapabilityError
@@ -95,7 +95,7 @@ def env_on(d, spot=6000.0, grid=False):
         vol = FlatVolSurface(volatility=SIGMA)
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=vol, rate_curve=FlatRateCurve(rate=R),
-        div_yield=ContinuousDividendYield(div_yield=Q), valuation_date=d,
+        div_yield=FlatDividendYield(div_yield=Q), valuation_date=d,
         day_count_convention=DayCountConvention.ACT_365)
 
 

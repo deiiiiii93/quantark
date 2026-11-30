@@ -7,9 +7,9 @@ from quantark.asset.equity.engine.quad.v2 import SnowballQuadEngineV2
 from quantark.intraday import VarianceProfile, resolve_context
 from quantark.intraday.engines import route_for
 from quantark.intraday.request import IntradayValuationRequest
-from quantark.intraday.roll import ShiftedDividendYield, ShiftedRateCurve, ShiftedTradingVolSurface, next_event_after, roll_context
+from quantark.intraday.roll import ShiftedRateCurve, ShiftedTradingVolSurface, next_event_after, roll_context
 from quantark.intraday.timestamp import calendar_year_fraction as yf
-from quantark.param import ContinuousDividendYield
+from quantark.param import FlatDividendYield
 from quantark.param.rrf.rate_curve import LinearRateCurve
 from quantark.param.vol import TermStructureVolSurface
 from quantark.util.exceptions import ValidationError
@@ -34,8 +34,8 @@ def test_shifted_curves_preserve_absolute_schedule():
     for t in (0.1, 0.5, 1.2):
         assert s.get_discount_factor(t) == pytest.approx(rc.get_discount_factor(t + 0.25) / rc.get_discount_factor(0.25), rel=1e-14)
         assert s.parallel_shifted(1e-4).get_discount_factor(t) == pytest.approx(s.get_discount_factor(t) * exp(-1e-4 * t), rel=1e-12)
-    d = ShiftedDividendYield(ContinuousDividendYield(0.02), 0.25)
-    assert d.get_yield(0.7) == pytest.approx(0.02, rel=1e-12)
+    d = FlatDividendYield(0.02).rolled(0.25)          # 0.19.0: the roll is a params operation
+    assert d.dividend_yield(0.7) == pytest.approx(0.02, rel=1e-12)
     inner = TermStructureVolSurface(times=[0.1, 0.5, 1.0], vols=[0.25, 0.20, 0.18])
     v = ShiftedTradingVolSurface(inner, 0.2)
     u = 0.3
@@ -69,7 +69,7 @@ def test_frozen_roll_of_a_term_market_keeps_forward_quantities(sse_calendar, sse
     env = PricingEnvironment(rate_curve=LinearRateCurve(pillars=[(0.25, 0.01), (1.0, 0.03)]), valuation_date=ts,
                              spot_quote=SpotQuote(100.0, timestamp=ts),
                              vol_surface=TermStructureVolSurface(times=[0.1, 0.5, 1.0], vols=[0.25, 0.20, 0.18]),
-                             div_yield=ContinuousDividendYield(0.01))
+                             div_yield=FlatDividendYield(0.01))
     ctx = resolve_context(IntradayValuationRequest(product=dated_snowball(sse_calendar, T0), pricing_env=env,
                                                    session_calendar=sse_sessions, variance_profile=desk))
     later = ts + timedelta(hours=4)

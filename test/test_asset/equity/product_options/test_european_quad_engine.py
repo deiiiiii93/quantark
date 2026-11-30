@@ -16,7 +16,7 @@ from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.engine.quad import EuropeanQuadEngine
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.param import QuadParams
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
 from quantark.util.enum.engine_enums import EngineType, QuadratureMethod
@@ -48,7 +48,7 @@ def create_pricing_env(
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=div),
+        div_yield=FlatDividendYield(div_yield=div),
         valuation_date=datetime(2024, 1, 1),
     )
 
@@ -465,7 +465,7 @@ _BIG = [(QuadratureMethod.SIMPSON, 1e5, 1e4, OptionType.PUT, 1.2, 1e-9),
 
 def _big_env(spot):
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=0.3),
-                              rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(0.01),
                               valuation_date=datetime(2026, 1, 5))
 
 

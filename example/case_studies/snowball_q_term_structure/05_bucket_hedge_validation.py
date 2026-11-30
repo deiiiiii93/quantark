@@ -268,7 +268,7 @@ def case_forward_claim(inputs) -> Tuple[CaseResult, List[Dict[str, Any]]]:
         for label, tenor in tenors.items():
 
             def price_at(s, dividend, tenor=tenor):
-                q = float(dividend.get_yield(tenor))
+                q = float(dividend.dividend_yield(tenor, FlatRateCurve(rate=float(rate))))
                 return (
                     math.exp(-rate * tenor)
                     * float(s)
@@ -337,7 +337,7 @@ def case_early_digital(inputs) -> Tuple[CaseResult, List[Dict[str, Any]]]:
 
         def price_at(s, dividend):
             t = case.observation
-            q = float(dividend.get_yield(t))
+            q = float(dividend.dividend_yield(t, FlatRateCurve(rate=float(case.rate))))
             forward = float(s) * math.exp((case.rate - q) * t)
             return O.early_digital_price(
                 forward, case.barrier, case.vol, t, case.discount, case.notional
@@ -484,7 +484,7 @@ def case_carry_curvature(inputs) -> Tuple[CaseResult, List[Dict[str, Any]]]:
     context = _context(spot, quotes, rate, "flat_q", inputs["valuation"])
 
     def price_at(s, dividend):
-        q = float(dividend.get_yield(far.tenor_years))
+        q = float(dividend.dividend_yield(far.tenor_years, FlatRateCurve(rate=float(rate))))
         forward = float(s) * math.exp((rate - q) * far.tenor_years)
         return forward * forward
 
@@ -542,7 +542,7 @@ def case_unquoted_scenarios(inputs) -> Tuple[CaseResult, List[Dict[str, Any]]]:
     context = _context(spot, quotes, rate, "flat_forward_carry", inputs["valuation"])
 
     def price_at(s, dividend):
-        q = float(dividend.get_yield(maturity))
+        q = float(dividend.dividend_yield(maturity, FlatRateCurve(rate=float(rate))))
         return (
             1_000_000.0
             * math.exp(-rate * maturity)
@@ -563,7 +563,7 @@ def case_unquoted_scenarios(inputs) -> Tuple[CaseResult, List[Dict[str, Any]]]:
     midpoint = 0.5 * (interior[0] + interior[1])
 
     def interior_price_at(s, dividend):
-        q = float(dividend.get_yield(midpoint))
+        q = float(dividend.dividend_yield(midpoint, FlatRateCurve(rate=float(rate))))
         return (
             1_000_000.0
             * math.exp(-rate * midpoint)

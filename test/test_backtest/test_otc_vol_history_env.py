@@ -33,13 +33,13 @@ from quantark.backtest.replay import (
     AutocallableMarketDataSet,
 )
 from quantark.backtest.replay.product_replay import ProductReplay
-from quantark.backtest.replay.market import SignedDividendYield
+from quantark.param import FlatDividendYield
 from quantark.backtest.replay.strategy_state import AutocallableLifecycleState
 from quantark.param.vol.surface_history import IvSurfaceArtifact, VolSurfaceHistory
 from quantark.param import (
     FlatVolSurface,
     GridVolSurface,
-    TermStructureDividendYield,
+    DividendCurve,
     TermStructureVolSurface,
 )
 from quantark.util.enum import ObservationType
@@ -362,7 +362,7 @@ class TestBuildEnvSurfaceModes:
 
         assert isinstance(env.vol_surface, FlatVolSurface)
         assert is_close(env.vol_surface.get_vol(90.0, 0.5, 100.0), 0.20)
-        assert isinstance(env.div_yield, SignedDividendYield)
+        assert type(env.div_yield) is FlatDividendYield and env.div_yield.bound is None
         assert replay.last_surface_provenance is None
 
     def test_surface_mode_requires_surface_history(self):
@@ -459,18 +459,18 @@ class TestBuildEnvSurfaceModes:
 
         env, basis_yield, implied_q, _ = _build_env(replay, dataset, DATE_A)
 
-        assert isinstance(env.div_yield, TermStructureDividendYield)
+        assert isinstance(env.div_yield, DividendCurve)
         payload = _artifact_payload(DATE_A, s0=100.0, atm_vols=ATM_VOLS_A)
         for row in payload["per_expiry"]:
             t = row["T"]
             expected_q = RATE - math.log(row["forward"] / payload["s0"]) / t
-            assert is_close(env.div_yield.get_yield(t), expected_q)
-            assert is_close(env.div_yield.get_yield(t), row["q"])
-        # TermStructureDividendYield flat-extrapolates beyond the last pillar.
-        assert is_close(env.div_yield.get_yield(5.0), Q_PILLARS[-1])
-        # Rate stays on the existing flat channel; basis still futures-implied.
+            assert is_close(env.get_div_yield(t), expected_q)
+            assert is_close(env.get_div_yield(t), row["q"])
+        # DividendCurve flat-extrapolates beyond the last pillar.
+        assert is_close(env.get_div_yield(5.0), Q_PILLARS[-1])
+        # Rate stays on the existing flat channel; the futures-implied basis is replay's data value (0.19.0: no
+        # basis field on the env -- its basis is the carry view of the dividend curve, D5).
         assert is_close(env.rate_curve.get_rate(0.7), RATE)
-        assert is_close(env.basis_yield.get_basis_yield(1.0), basis_yield)
         assert is_close(implied_q, max(0.0, RATE - basis_yield))
 
     def test_surface_provenance_records_artifact_used(self, history_dir):

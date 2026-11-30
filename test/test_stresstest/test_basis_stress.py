@@ -4,8 +4,10 @@ Unit tests for basis stress functionality in QuantArk.
 This module tests the new basis stress features including:
 - ScenarioBuilder basis_stress method
 - PathBuilder basis_stress method
-- BasisDividendRelationshipMode enum and functionality
 - Futures basis calculation methods
+
+0.19.0 (D15 / A8): the basis/dividend relationship modes are removed -- one carry object holds both views, so a basis
+stress is a carry shock (the dividend view moves by -h, rate held).
 """
 
 import unittest
@@ -18,16 +20,15 @@ from quantark.stresstest.scenario.scenario import Stress
 from quantark.stresstest.stress.stress_types import (
     StressType,
     StressLevel,
-    BasisDividendRelationshipMode,
 )
 from quantark.stresstest.stress.stress_applicator import StressApplicator
 from quantark.dynamicscenario.path.path_builder import PathBuilder
 from quantark.asset.equity.product.deltaone.futures import Futures
 from quantark.priceenv import PricingEnvironment
 from quantark.param.rrf.rate_curve import FlatRateCurve
-from quantark.param.div.dividend_yield import (
-    ContinuousDividendYield,
-    TermStructureDividendYield,
+from quantark.param.carry import (
+    FlatDividendYield,
+    DividendCurve,
 )
 from quantark.util.exceptions import ValidationError
 
@@ -87,136 +88,46 @@ class TestBasisStress(unittest.TestCase):
         adapter_func = adapters["basis"]
         self.assertTrue(callable(adapter_func))
 
-    def test_basis_dividend_relationship_mode_enum(self):
-        """Test the BasisDividendRelationshipMode enum."""
-        # Test enum values
-        self.assertEqual(BasisDividendRelationshipMode.INDEPENDENT.value, "independent")
-        self.assertEqual(BasisDividendRelationshipMode.AUTO_ADJUST_DIVIDEND.value, "auto_adjust_dividend")
-        self.assertEqual(BasisDividendRelationshipMode.AUTO_ADJUST_BASIS.value, "auto_adjust_basis")
-        self.assertEqual(BasisDividendRelationshipMode.SYNCHRONIZED.value, "synchronized")
-
-        # Test from_string method
-        mode = BasisDividendRelationshipMode.from_string("auto_adjust_dividend")
-        self.assertEqual(mode, BasisDividendRelationshipMode.AUTO_ADJUST_DIVIDEND)
-
-        # Test invalid string raises error
-        with self.assertRaises(ValueError):
-            BasisDividendRelationshipMode.from_string("invalid_mode")
-
-    def test_scenario_builder_basis_stress_with_enum_relationship_mode(self):
-        """Test ScenarioBuilder basis_stress with enum relationship_mode."""
+    def test_scenario_builder_basis_stress_carries_no_relationship_mode(self):
+        """0.19.0 (D15): a basis stress is a carry shock; the relationship-mode metadata is gone."""
         builder = ScenarioBuilder()
         builder.name("Test Scenario")
-        builder.basis_stress(
-            0.05,
-            relationship_mode=BasisDividendRelationshipMode.AUTO_ADJUST_DIVIDEND
-        )
+        builder.basis_stress(0.05)
         builder.spot_stress(0.01)  # Add another stress so scenario is valid
 
         scenario = builder.build()
 
-        # Check that we have at least the basis stress
-        self.assertGreaterEqual(len(scenario.stresses), 1)
-
-        # Check that basis stress has the relationship mode in metadata
         basis_stress = next((s for s in scenario.stresses if s.parameter == "basis"), None)
         self.assertIsNotNone(basis_stress)
-        self.assertEqual(basis_stress.metadata.get("relationship_mode"), "auto_adjust_dividend")
+        self.assertNotIn("relationship_mode", basis_stress.metadata or {})
 
-    def test_scenario_builder_basis_stress_with_string_relationship_mode(self):
-        """Test ScenarioBuilder basis_stress with string relationship_mode."""
+    def test_scenario_builder_basis_stress_no_auto_generation(self):
+        """A basis stress does not auto-generate a dividend stress."""
         builder = ScenarioBuilder()
         builder.name("Test Scenario")
-        builder.basis_stress(0.05, relationship_mode="auto_adjust_dividend")
-        builder.spot_stress(0.01)  # Add another stress so scenario is valid
+        builder.basis_stress(0.05)
 
         scenario = builder.build()
 
-        # Check that basis stress has the relationship mode in metadata
-        basis_stress = next((s for s in scenario.stresses if s.parameter == "basis"), None)
-        self.assertIsNotNone(basis_stress)
-        self.assertEqual(basis_stress.metadata.get("relationship_mode"), "auto_adjust_dividend")
-
-    def test_scenario_builder_invalid_relationship_mode_raises_error(self):
-        """Test that invalid relationship_mode raises ValueError."""
-        builder = ScenarioBuilder()
-        builder.name("Test Scenario")
-
-        # Invalid relationship mode should raise error
-        with self.assertRaises(ValueError):
-            builder.basis_stress(0.05, relationship_mode="invalid_mode")
-
-    def test_scenario_builder_auto_adjust_dividend_no_auto_generation(self):
-        """Test that auto_adjust_dividend mode does not auto-generate a dividend stress."""
-        builder = ScenarioBuilder()
-        builder.name("Test Scenario")
-        builder.basis_stress(
-            0.05,
-            relationship_mode=BasisDividendRelationshipMode.AUTO_ADJUST_DIVIDEND
-        )
-
-        scenario = builder.build()
-
-        # Check that we only have the basis stress
         basis_stress = next((s for s in scenario.stresses if s.parameter == "basis"), None)
         div_stress = next((s for s in scenario.stresses if s.parameter == "dividend_yield"), None)
 
         self.assertIsNotNone(basis_stress, "Basis stress should exist")
         self.assertIsNone(div_stress, "Dividend stress should not be auto-generated")
 
-    def test_scenario_builder_synchronized_mode_no_auto_generation(self):
-        """Test that synchronized mode does not auto-generate a dividend stress."""
+    def test_scenario_builder_dividend_stress_no_auto_generation(self):
+        """A dividend stress does not auto-generate a basis stress."""
         builder = ScenarioBuilder()
         builder.name("Test Scenario")
-        builder.basis_stress(
-            0.05,
-            relationship_mode=BasisDividendRelationshipMode.SYNCHRONIZED
-        )
+        builder.div_yield_stress(0.03)
 
         scenario = builder.build()
 
-        # Check that we only have basis stress
-        basis_stress = next((s for s in scenario.stresses if s.parameter == "basis"), None)
-        div_stress = next((s for s in scenario.stresses if s.parameter == "dividend_yield"), None)
-
-        self.assertIsNotNone(basis_stress, "Basis stress should exist")
-        self.assertIsNone(div_stress, "Dividend stress should not be auto-generated")
-
-    def test_scenario_builder_auto_adjust_basis_no_auto_generation(self):
-        """Test that auto_adjust_basis mode on dividend stress does not auto-generate a basis stress."""
-        builder = ScenarioBuilder()
-        builder.name("Test Scenario")
-        builder.div_yield_stress(
-            0.03,
-            relationship_mode=BasisDividendRelationshipMode.AUTO_ADJUST_BASIS
-        )
-
-        scenario = builder.build()
-
-        # Check that we only have dividend stress
         div_stress = next((s for s in scenario.stresses if s.parameter == "dividend_yield"), None)
         basis_stress = next((s for s in scenario.stresses if s.parameter == "basis"), None)
 
         self.assertIsNotNone(div_stress, "Dividend stress should exist")
         self.assertIsNone(basis_stress, "Basis stress should not be auto-generated")
-
-    def test_scenario_builder_independent_mode_no_auto_generation(self):
-        """Test that independent mode does not auto-generate stresses."""
-        builder = ScenarioBuilder()
-        builder.name("Test Scenario")
-        builder.basis_stress(
-            0.05,
-            relationship_mode=BasisDividendRelationshipMode.INDEPENDENT
-        )
-
-        scenario = builder.build()
-
-        # Check that we only have basis stress
-        basis_stress = next((s for s in scenario.stresses if s.parameter == "basis"), None)
-        div_stress = next((s for s in scenario.stresses if s.parameter == "dividend_yield"), None)
-
-        self.assertIsNotNone(basis_stress, "Basis stress should exist")
-        self.assertIsNone(div_stress, "Dividend stress should NOT be auto-generated")
 
 
 class TestDividendStressClamping(unittest.TestCase):
@@ -230,7 +141,7 @@ class TestDividendStressClamping(unittest.TestCase):
         )
 
     def test_flat_dividend_clamps_to_zero(self):
-        env = self._make_env(ContinuousDividendYield(div_yield=0.01))
+        env = self._make_env(FlatDividendYield(div_yield=0.01))
         stress = Stress(
             parameter="dividend_yield",
             stress_type=StressType.ABSOLUTE,
@@ -239,12 +150,12 @@ class TestDividendStressClamping(unittest.TestCase):
         )
 
         StressApplicator._stress_dividend(env, stress)
-        self.assertIsInstance(env.div_yield, ContinuousDividendYield)
+        self.assertIsInstance(env.div_yield, FlatDividendYield)
         self.assertEqual(env.div_yield.div_yield, 0.0)
 
     def test_term_structure_dividend_clamps_to_zero(self):
         env = self._make_env(
-            TermStructureDividendYield(times=[0.5, 1.0], yields=[0.01, 0.02])
+            DividendCurve(times=[0.5, 1.0], yields=[0.01, 0.02])
         )
         stress = Stress(
             parameter="dividend_yield",
@@ -254,8 +165,42 @@ class TestDividendStressClamping(unittest.TestCase):
         )
 
         StressApplicator._stress_dividend(env, stress)
-        self.assertIsInstance(env.div_yield, TermStructureDividendYield)
+        self.assertIsInstance(env.div_yield, DividendCurve)
         self.assertEqual(env.div_yield.yields, [0.0, 0.0])
+
+
+class TestBasisStressIsACarryShock(unittest.TestCase):
+    """0.19.0 sanctioned move 3 (D15 / A8): a basis shock h moves the dividend view by -h, rate held."""
+
+    def _make_env(self, div_yield):
+        return PricingEnvironment(
+            rate_curve=FlatRateCurve(rate=0.02),
+            valuation_date=datetime(2025, 1, 1),
+            div_yield=div_yield,
+        )
+
+    def _basis(self, stress_type, value):
+        return Stress(parameter="basis", stress_type=stress_type, stress_value=value, level=StressLevel.PORTFOLIO)
+
+    def test_absolute_basis_shock_moves_q_by_minus_h(self):
+        # 0.19.0 sanctioned move 3: q 0.01 -> 0.005 (0.18 default INDEPENDENT: a basis field no engine read, q kept)
+        env = self._make_env(FlatDividendYield(div_yield=0.01))
+        StressApplicator._stress_basis(env, self._basis(StressType.ABSOLUTE, 0.005))
+        self.assertIsInstance(env.div_yield, FlatDividendYield)
+        self.assertAlmostEqual(env.div_yield.div_yield, 0.01 - 0.005, places=15)
+        self.assertAlmostEqual(env.get_basis_yield(1.0), 0.02 - (0.01 - 0.005), places=15)
+
+    def test_percentage_basis_shock_scales_the_derived_basis(self):
+        # h = pct * b(T*), b = r - q = 0.01
+        env = self._make_env(FlatDividendYield(div_yield=0.01))
+        StressApplicator._stress_basis(env, self._basis(StressType.PERCENTAGE, 0.5))
+        self.assertAlmostEqual(env.div_yield.div_yield, 0.01 - 0.5 * (0.02 - 0.01), places=15)
+
+    def test_term_dividend_curve_shifts_every_node_floored(self):
+        env = self._make_env(DividendCurve(times=[0.5, 1.0], yields=[0.01, 0.02]))
+        StressApplicator._stress_basis(env, self._basis(StressType.ABSOLUTE, 0.015))
+        self.assertIsInstance(env.div_yield, DividendCurve)
+        self.assertEqual(env.div_yield.yields, [0.0, 0.02 - 0.015])
 
 
 class TestFuturesBasisCalculator(unittest.TestCase):

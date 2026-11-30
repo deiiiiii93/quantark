@@ -9,12 +9,12 @@ import numpy as np
 from scipy import stats
 
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
 )
-from quantark.param.div.dividend_yield import TermStructureDividendYield
+from quantark.param.carry import DividendCurve
 from quantark.param.rrf.rate_curve import LinearRateCurve
 from quantark.param.vol.vol_surface import TermStructureVolSurface
 from quantark.priceenv import PricingEnvironment
@@ -50,7 +50,7 @@ def make_term_env(shape, spot=100.0, valuation_date=datetime(2026, 7, 3)):
             valuation_date=valuation_date,
             spot_quote=SpotQuote(spot),
             vol_surface=FlatVolSurface(0.20),
-            div_yield=ContinuousDividendYield(0.01),
+            div_yield=FlatDividendYield(0.01),
         )
     times, rates, carries, vols = _SHAPES[shape]
     return PricingEnvironment(
@@ -58,7 +58,7 @@ def make_term_env(shape, spot=100.0, valuation_date=datetime(2026, 7, 3)):
         valuation_date=valuation_date,
         spot_quote=SpotQuote(spot),
         vol_surface=TermStructureVolSurface(times=list(times), vols=list(vols)),
-        div_yield=TermStructureDividendYield(
+        div_yield=DividendCurve(
             times=list(times), yields=list(carries)
         ),
     )

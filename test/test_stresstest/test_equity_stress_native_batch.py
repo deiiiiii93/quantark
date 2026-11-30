@@ -20,7 +20,7 @@ from quantark.asset.equity.product import EuropeanVanillaOption
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.cashleg import EventType, FoldMode
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.portfolio import EquityPosition, Portfolio
 from quantark.priceenv import PricingEnvironment
 from quantark.stresstest import ScenarioBuilder, StressTestConfig, StressTestEngine, StressType
@@ -39,7 +39,7 @@ VAL = datetime(2026, 3, 16)
 
 def _env(spot=100.0, vol=0.25):
     return PricingEnvironment(spot_quote=SpotQuote(spot, asset_name="X"), vol_surface=FlatVolSurface(vol),
-                              rate_curve=FlatRateCurve(0.03), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(0.03), div_yield=FlatDividendYield(0.01),
                               valuation_date=VAL)
 
 

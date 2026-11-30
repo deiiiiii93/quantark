@@ -24,6 +24,7 @@ import pytest
 from quantark.asset.equity.lifecycle.state import AutocallableLifecycleState
 from quantark.backtest.replay import AutocallableMarketDataSet, FuturesRollPolicy
 from quantark.backtest.replay.product_replay import ProductReplay
+from quantark.param import FlatRateCurve
 from quantark.util.exceptions import ValidationError
 
 REPO = Path(__file__).resolve().parents[4]
@@ -43,6 +44,7 @@ def _load_common():
 common = _load_common()
 
 RATE = 0.02
+_R = FlatRateCurve(RATE)  # 0.19.0: a carry object derives q from the rate it is read under
 SPOT = 7000.0
 CHAIN = (
     ("IM2401", pd.Timestamp("2024-01-19"), 0.03),
@@ -226,7 +228,7 @@ def test_static_dividend_matches_the_engine(model_name):
         artifact=dataset.surface_history.surface_for(dates[0]) if model.needs_surface else None,
     )
     for t in (0.01, 0.1, 0.3, 0.5, 1.0, 2.0):
-        assert static.get_yield(t) == pytest.approx(env.div_yield.get_yield(t), abs=1e-14)
+        assert static.dividend_yield(t, _R) == pytest.approx(env.get_div_yield(t), abs=1e-14)
 
 
 def test_term_opt_tail_keeps_the_front_contract_and_takes_the_option_tail():
@@ -247,13 +249,13 @@ def test_term_opt_tail_keeps_the_front_contract_and_takes_the_option_tail():
     assert front["contract"] == "IM2403"
     t_front = (pd.Timestamp(front["expiry_date"]) - dates[0]).days / 365.0
     assert t_front == pytest.approx(3 / 365)
-    f_model = SPOT * math.exp((RATE - div.get_yield(t_front)) * t_front)
+    f_model = SPOT * math.exp((RATE - div.dividend_yield(t_front, _R)) * t_front)
     assert f_model == pytest.approx(float(front["futures_price"]), rel=1e-12)
     # the 7-day model drops it
     assert common.curve_quotes(chain, dates[0], 7)[0].contract != front["contract"]
     # beyond the last listed contract the forward carry is the option surface's, not flat
     ref = common.dividend_for(common.Q_MODELS["term_flat_fwd"], valuation=dates[0], spot=SPOT, rate=RATE, chain_slice=chain)
-    assert div.get_yield(1.5) != pytest.approx(ref.get_yield(1.5), abs=1e-6)
+    assert div.dividend_yield(1.5, _R) != pytest.approx(ref.dividend_yield(1.5, _R), abs=1e-6)
 
 
 def test_flat_from_hedge_is_floored_and_the_curve_is_signed():
@@ -272,8 +274,8 @@ def test_flat_from_hedge_is_floored_and_the_curve_is_signed():
         common.Q_MODELS["term_flat_q"], valuation=d, spot=SPOT, rate=RATE,
         chain_slice=chain,
     )
-    assert flat.get_yield(0.1) == 0.0
-    assert term.get_yield(_ttm(contango[0][1], d)) == pytest.approx(-0.04, abs=1e-12)
+    assert flat.dividend_yield(0.1, _R) == 0.0
+    assert term.dividend_yield(_ttm(contango[0][1], d), _R) == pytest.approx(-0.04, abs=1e-12)
 
 
 # ---------------------------------------------------------------------------
@@ -452,8 +454,8 @@ def test_static_curve_applies_the_engine_minimum_tenor():
         chain_slice=dataset.get_futures_slice(dates[0]),
     )
     for t in (0.001, 0.05, 0.3, 1.0):
-        assert static.get_yield(t) == pytest.approx(env.div_yield.get_yield(t), abs=1e-14)
-    assert static.get_yield(0.001) == pytest.approx(CHAIN[0][2], abs=1e-12)
+        assert static.dividend_yield(t, _R) == pytest.approx(env.get_div_yield(t), abs=1e-14)
+    assert static.dividend_yield(0.001, _R) == pytest.approx(CHAIN[0][2], abs=1e-12)
 
 
 def test_run_io_round_trip_keeps_trade_dates(tmp_path):
@@ -683,8 +685,8 @@ def test_flat_from_far_inverts_the_longest_listed_contract_not_the_hedged_one():
     )
     # Reading the far contract is what defines the model: the hedge row it is
     # handed does not enter its carry at all.
-    assert cross.get_yield(1.0) == pytest.approx(hedged_to_far.get_yield(1.0), abs=1e-15)
-    assert cross.get_yield(1.0) != pytest.approx(hedged_to_front.get_yield(1.0), abs=1e-6)
+    assert cross.dividend_yield(1.0, _R) == pytest.approx(hedged_to_far.dividend_yield(1.0, _R), abs=1e-15)
+    assert cross.dividend_yield(1.0, _R) != pytest.approx(hedged_to_front.dividend_yield(1.0, _R), abs=1e-6)
 
 
 def test_flat_from_far_hedged_far_is_the_same_carry_as_flat_from_hedge():
@@ -701,7 +703,7 @@ def test_flat_from_far_hedged_far_is_the_same_carry_as_flat_from_hedge():
         chain_slice=chain, active_row=far,
     )
     for t in (0.05, 0.5, 1.0, 2.0):
-        assert a.get_yield(t) == b.get_yield(t)
+        assert a.dividend_yield(t, _R) == b.dividend_yield(t, _R)
 
 
 def test_the_cross_cell_is_in_the_study_grid_paired_against_the_baseline():

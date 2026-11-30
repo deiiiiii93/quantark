@@ -32,11 +32,11 @@ def test_length_mismatch_raises():
 
 
 def test_curves_accept_metadata():
-    from quantark.param.div.forward_carry_curve import ForwardCarryCurve
+    from quantark.param.carry import CarryCurve
     from quantark.param.rrf.rate_curve import LinearRateCurve
     from quantark.param.vol.vol_surface import TermStructureVolSurface
 
-    c = ForwardCarryCurve(
+    c = CarryCurve(
         [(0.25, -0.02), (2.0, -0.2)],
         node_roles=[NodeRole.CALIBRATED, NodeRole.EXTRAPOLATED],
         last_observable_tenor=0.25,

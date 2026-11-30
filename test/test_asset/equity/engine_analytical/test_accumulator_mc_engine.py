@@ -20,7 +20,7 @@ from quantark.asset.equity.engine.mc import AccumulatorMCEngine
 from quantark.asset.equity.param import MCParams
 from quantark.asset.equity.product.option import AccumulatorOption, EuropeanVanillaOption
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -53,7 +53,7 @@ def _pricing_env(spot=100.0, rate=0.03, div=0.01, vol=0.22) -> PricingEnvironmen
         spot_quote=SpotQuote(spot=spot),
         rate_curve=FlatRateCurve(rate=rate),
         vol_surface=FlatVolSurface(volatility=vol),
-        div_yield=ContinuousDividendYield(div_yield=div),
+        div_yield=FlatDividendYield(div_yield=div),
         valuation_date=datetime(2024, 1, 1),
     )
 
@@ -208,7 +208,7 @@ def test_mc_expired_does_not_require_volatility():
         spot_quote=SpotQuote(spot=90.0),
         rate_curve=FlatRateCurve(rate=0.03),
         vol_surface=_ZeroNearExpiryVol(volatility=0.22),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2024, 1, 1),
     )
     acc = AccumulatorOption(

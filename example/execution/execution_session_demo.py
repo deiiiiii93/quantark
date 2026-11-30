@@ -28,7 +28,7 @@ from quantark.execution import (
 )
 from quantark.execution.contracts import PricingOperation
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -43,7 +43,7 @@ def flat_env(valuation_date):
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.22),
         rate_curve=FlatRateCurve(rate=0.03),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=valuation_date,
         day_count_convention=DayCountConvention.ACT_365,
     )

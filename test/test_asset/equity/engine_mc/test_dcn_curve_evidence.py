@@ -47,7 +47,6 @@ def test_discount_bump_is_exact_cashflow_reweighting():
     from quantark.asset.equity.product.option.dcn_grid import (
         build_dcn_grid_context,
     )
-    from quantark.param.div.dividend_yield import CarryInvariantDividendYield
     from quantark.param.rrf.key_rate import key_rate_bumped_zero_curve
     from quantark.priceenv.term_sampling import make_df_fn
 
@@ -59,11 +58,7 @@ def test_discount_bump_is_exact_cashflow_reweighting():
     bumped_curve = key_rate_bumped_zero_curve(env.rate_curve, 1.0, 1e-3)
     env_up = deepcopy(env)
     env_up.rate_curve = bumped_curve
-    env_up.div_yield = CarryInvariantDividendYield(
-        base=env.div_yield,
-        base_rate_curve=env.rate_curve,
-        bumped_rate_curve=bumped_curve,
-    )
+    env_up.div_yield = env.div_yield.carry_invariant(env.rate_curve)   # 0.19.0: the params operation (A5)
     up = e.price_detailed(p, env_up)
 
     ctx = build_dcn_grid_context(p, env)
@@ -91,7 +86,6 @@ def test_discount_bump_beyond_last_payment_is_inert():
     # a pillar bump beyond every payment date must not move PV at all
     from copy import deepcopy
 
-    from quantark.param.div.dividend_yield import CarryInvariantDividendYield
     from quantark.param.rrf.key_rate import key_rate_bumped_zero_curve
 
     p = make_dcn(DCN_A)
@@ -103,11 +97,7 @@ def test_discount_bump_beyond_last_payment_is_inert():
     bumped_curve = key_rate_bumped_zero_curve(env.rate_curve, 3.0, 1e-3)
     env_up = deepcopy(env)
     env_up.rate_curve = bumped_curve
-    env_up.div_yield = CarryInvariantDividendYield(
-        base=env.div_yield,
-        base_rate_curve=env.rate_curve,
-        bumped_rate_curve=bumped_curve,
-    )
+    env_up.div_yield = env.div_yield.carry_invariant(env.rate_curve)   # 0.19.0: the params operation (A5)
     # the 3.0y pillar triangle reaches down to the 2.1y node; DCN-A's last
     # payment is at ~2.0137y < 2.1y where the bump weight is exactly zero
     assert e.price(p, env_up) == base
@@ -125,7 +115,7 @@ def test_carry_bump_touches_only_overlapping_steps():
     from quantark.asset.equity.product.option.dcn_grid import (
         build_dcn_grid_context,
     )
-    from quantark.param.div.forward_carry_curve import ForwardCarryCurve
+    from quantark.param.carry import CarryCurve
 
     p = make_dcn(DCN_A)
     env = _curve_env()
@@ -135,9 +125,9 @@ def test_carry_bump_touches_only_overlapping_steps():
 
     nodes = env.carry_curve.nodes
     nodes[1] = (nodes[1][0], nodes[1][1] + 0.01)  # bump B at the 1.0y node
-    bumped_carry = ForwardCarryCurve(nodes)
+    bumped_carry = CarryCurve(nodes)
     env_b = deepcopy(env)
-    env_b.div_yield = bumped_carry.to_dividend_yield(env.rate_curve)
+    env_b.div_yield = bumped_carry
     bumped = build_mc_term_inputs(env_b, 6000.0, float(ctx.times[-1]), dt.size, dt)
 
     changed = ~np.isclose(base.div, bumped.div, rtol=0.0, atol=1e-14)

@@ -49,10 +49,10 @@ from quantark.backtest.replay import (
     AutocallableEngineConfig,
     AutocallableMarketDataSet,
 )
+from quantark.param import FlatDividendYield
 from quantark.backtest.strategy import AutocallableDeltaHedgeStrategy
 from quantark.backtest.replay.dividend_source import term_dividend_yield
 from quantark.backtest.replay.market import (
-    SignedDividendYield,
     derive_implied_dividend_yield,
 )
 from quantark.param import FlatRateCurve
@@ -189,7 +189,7 @@ Q_MODELS: Dict[str, QModel] = {
         "flat_forward_carry",
         description=(
             "Same nodes; beyond the last contract the last segment's FORWARD "
-            "carry continues (ForwardCarryCurve), so the tail forward keeps "
+            "carry continues (CarryCurve), so the tail forward keeps "
             "drifting at the far spread."
         ),
     ),
@@ -346,7 +346,7 @@ def dividend_for(
             futures_price=float(active_row["futures_price"]),
             time_to_maturity=ttm,
         )
-        return SignedDividendYield(float(implied_q))
+        return FlatDividendYield(float(implied_q), bound=None)
     if model.dividend_source == "futures_curve":
         quotes = curve_quotes(chain_slice, valuation, int(model.min_tenor_days))
         if not quotes:
@@ -388,7 +388,7 @@ def forward_pricing_error_bp(
     out: Dict[str, float] = {}
     for _, row in live_chain(chain_slice, valuation).iterrows():
         t = (pd.Timestamp(row["expiry_date"]) - valuation).days / ACT
-        q = float(div_yield.get_yield(t))
+        q = float(div_yield.dividend_yield(t, FlatRateCurve(rate=float(rate))))
         model_forward = float(spot) * math.exp((float(rate) - q) * t)
         out[str(row["contract"])] = 1e4 * math.log(model_forward / float(row["futures_price"]))
     return out

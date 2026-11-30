@@ -4,7 +4,7 @@ import pandas as pd
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord, ObservationSchedule
 from quantark.asset.equity.product.option.snowball_config import AccrualConfig, BarrierConfig, PayoffConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum.option_enums import ObservationType
 
@@ -13,7 +13,7 @@ START = pd.Timestamp("2026-01-05")
 
 def env(spot=100.0, date=START):
     return PricingEnvironment(spot_quote=SpotQuote(spot), vol_surface=FlatVolSurface(0.25),
-                              rate_curve=FlatRateCurve(0.03), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(0.03), div_yield=FlatDividendYield(0.01),
                               valuation_date=pd.Timestamp(date).to_pydatetime())
 
 

@@ -18,7 +18,7 @@ from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.asset.equity.param import EngineParams
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.priceenv import CurveQuotingBasis
 from quantark.util.enum import OptionType
@@ -89,7 +89,7 @@ def demo_european_call():
     spot_quote = SpotQuote(spot=100.0, asset_name="AAPL")
     vol_surface = FlatVolSurface(volatility=0.20)  # 20% vol
     rate_curve = FlatRateCurve(rate=0.05)  # 5% risk-free rate
-    div_yield = ContinuousDividendYield(div_yield=0.02)  # 2% dividend yield
+    div_yield = FlatDividendYield(div_yield=0.02)  # 2% dividend yield
 
     pricing_env = PricingEnvironment(
         spot_quote=spot_quote,
@@ -152,7 +152,7 @@ def demo_european_put():
     spot_quote = SpotQuote(spot=100.0, asset_name="AAPL")
     vol_surface = FlatVolSurface(volatility=0.20)
     rate_curve = FlatRateCurve(rate=0.05)
-    div_yield = ContinuousDividendYield(div_yield=0.02)
+    div_yield = FlatDividendYield(div_yield=0.02)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot_quote,
@@ -211,7 +211,7 @@ def demo_put_call_parity():
     spot_quote = SpotQuote(spot=100.0)
     vol_surface = FlatVolSurface(volatility=0.20)
     rate_curve = FlatRateCurve(rate=0.05)
-    div_yield = ContinuousDividendYield(div_yield=0.02)
+    div_yield = FlatDividendYield(div_yield=0.02)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot_quote,
@@ -271,7 +271,7 @@ def demo_date_based_options():
     spot_quote = SpotQuote(spot=100.0, asset_name="AAPL")
     vol_surface = FlatVolSurface(volatility=0.20)
     rate_curve = FlatRateCurve(rate=0.05)
-    div_yield = ContinuousDividendYield(div_yield=0.02)
+    div_yield = FlatDividendYield(div_yield=0.02)
 
     # Calendar day convention
     print("\n1. Calendar Day Convention")

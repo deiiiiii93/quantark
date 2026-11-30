@@ -182,6 +182,6 @@ def test_the_env_key_separates_two_hedge_contracts_on_the_same_market_row():
     key_far, div_far, _, _, _ = engine._day_market(paths, 3, chain, far, chain.contracts[far], rate)
 
     # The two contracts really do imply different dividends on this row ...
-    assert div_near[0].get_yield(1.0) != div_far[0].get_yield(1.0)
+    assert div_near[0].dividend_yield(1.0) != div_far[0].dividend_yield(1.0)
     # ... so no state may share a key between them.
     assert not set(key_near.tolist()) & set(key_far.tolist())

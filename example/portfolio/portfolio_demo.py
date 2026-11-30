@@ -19,7 +19,7 @@ from quantark.portfolio import Portfolio, PortfolioSnapshot, PortfolioExporter
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.riskmeasures import GreeksCalculator
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
 
@@ -74,7 +74,7 @@ def main():
         spot_quote=SpotQuote(spot=180.0, asset_name="AAPL"),
         vol_surface=FlatVolSurface(volatility=0.25),  # 25% vol
         rate_curve=FlatRateCurve(rate=0.05),  # 5% rate
-        div_yield=ContinuousDividendYield(div_yield=0.01),  # 1% div yield
+        div_yield=FlatDividendYield(div_yield=0.01),  # 1% div yield
         valuation_date=valuation_date
     )
     print(f"AAPL: Spot=${aapl_env.spot:.2f}, Vol={aapl_env.get_vol(180, 1.0):.2%}, Rate={aapl_env.get_rate(1.0):.2%}")
@@ -84,7 +84,7 @@ def main():
         spot_quote=SpotQuote(spot=370.0, asset_name="MSFT"),
         vol_surface=FlatVolSurface(volatility=0.22),  # 22% vol
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(div_yield=0.008),  # 0.8% div yield
+        div_yield=FlatDividendYield(div_yield=0.008),  # 0.8% div yield
         valuation_date=valuation_date
     )
     print(f"MSFT: Spot=${msft_env.spot:.2f}, Vol={msft_env.get_vol(370, 1.0):.2%}, Rate={msft_env.get_rate(1.0):.2%}")

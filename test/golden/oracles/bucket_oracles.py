@@ -258,6 +258,17 @@ def squared_far_future_risk(
     )
 
 
+class _FlatRate:
+    """A flat rate for a carry object's dividend view (``get_rate`` only): 0.19.0 carry objects derive ``q`` from
+    the rate passed in, and the oracles import nothing from the library."""
+
+    def __init__(self, rate: float) -> None:
+        self.rate = float(rate)
+
+    def get_rate(self, time_to_maturity) -> float:
+        return self.rate
+
+
 def linear_book_pricer(
     *,
     tenors: Sequence[float],
@@ -281,7 +292,8 @@ def linear_book_pricer(
     def price_at(spot, dividend):
         total = float(spot_coefficient) * float(spot)
         for coefficient, tenor in zip(coefficients, tenors):
-            q = float(dividend.get_yield(tenor))
+            # the carry object derives q from a rate (0.19.0); the builders used this flat rate
+            q = float(dividend.dividend_yield(tenor, _FlatRate(rate)))
             total += coefficient * float(spot) * math.exp((float(rate) - q) * tenor)
         return total
 

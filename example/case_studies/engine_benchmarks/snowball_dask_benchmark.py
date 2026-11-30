@@ -18,7 +18,7 @@ from quantark.param import (
     SpotQuote,
     FlatVolSurface,
     FlatRateCurve,
-    ContinuousDividendYield,
+    FlatDividendYield,
 )
 from quantark.util.enum import ObservationType, CouponPayType, EngineType
 from quantark.util.enum.engine_enums import MonteCarloMethod
@@ -36,7 +36,7 @@ def run_benchmark():
         rate_curve=FlatRateCurve(risk_free_rate),
         spot_quote=SpotQuote(spot_price, valuation_date),
         vol_surface=FlatVolSurface(volatility),
-        div_yield=ContinuousDividendYield(dividend_yield),
+        div_yield=FlatDividendYield(dividend_yield),
     )
 
     # 2. Setup Snowball Product

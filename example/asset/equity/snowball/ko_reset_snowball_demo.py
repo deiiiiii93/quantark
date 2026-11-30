@@ -32,7 +32,7 @@ from quantark.asset.equity.product.option.snowball_config import (
     BarrierConfig,
     PayoffConfig,
 )
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.priceenv import CurveQuotingBasis
 from quantark.util.calendar import CalendarType, DayCountConvention, create_calendar
@@ -261,7 +261,7 @@ def main():
         spot_quote=SpotQuote(spot=initial_price),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=ContinuousDividendYield(div_yield=0.04),
+        div_yield=FlatDividendYield(div_yield=0.04),
         valuation_date=valuation_date,
         bus_days_in_year=bus_days_in_year,
         day_count_convention=DayCountConvention.BUSINESS_DAYS,

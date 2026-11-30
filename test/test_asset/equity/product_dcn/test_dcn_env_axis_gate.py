@@ -24,7 +24,7 @@ from quantark.asset.equity.engine.pde.grid.config import GridConfig
 from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.product.option.dcn_grid import build_dcn_grid_context
 from quantark.asset.equity.product.option.dcn_option import DCNDirection
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
 from quantark.param.vol.vol_surface import BlackImpliedVolSurface
 from quantark.priceenv import PricingEnvironment
 from quantark.priceenv import CurveQuotingBasis
@@ -57,7 +57,7 @@ def _env(product, *, day_count=DayCountConvention.CALENDAR_DAYS, calendar=None, 
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=product.initial_price),
         vol_surface=vol if vol is not None else FlatVolSurface(volatility=FLAT["sigma"]),
-        rate_curve=FlatRateCurve(rate=r), div_yield=ContinuousDividendYield(div_yield=q),
+        rate_curve=FlatRateCurve(rate=r), div_yield=FlatDividendYield(div_yield=q),
         valuation_date=product.schedule.valuation_date, day_count_convention=day_count, calendar=calendar,
         bus_days_in_year=days, holiday_time_adjustment=adjust,
         **({"rate_curve_quoting": CurveQuotingBasis.TRADING_YEAR, "div_yield_quoting": CurveQuotingBasis.TRADING_YEAR}

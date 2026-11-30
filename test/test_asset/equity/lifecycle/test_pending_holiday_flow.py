@@ -13,7 +13,7 @@ from quantark.asset.equity.lifecycle import ValuationPoint
 from quantark.asset.equity.lifecycle.cashflows import LifecycleCashflowLedger, RealizedCashflow
 from quantark.asset.equity.lifecycle.events import LifecycleEventType
 from quantark.asset.equity.settlement import SettlementResolver
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
 from quantark.util.calendar import CalendarType, DayCountConvention, create_calendar
 from quantark.util.exceptions import ValidationError
@@ -25,7 +25,7 @@ TQ = CurveQuotingBasis.TRADING_YEAR
 
 def env(convention=DayCountConvention.BUSINESS_DAYS):
     kw = dict(spot_quote=SpotQuote(100.0), vol_surface=FlatVolSurface(0.2), rate_curve=FlatRateCurve(0.03),
-              div_yield=ContinuousDividendYield(0.0), valuation_date=RUN, day_count_convention=convention, calendar=US)
+              div_yield=FlatDividendYield(0.0), valuation_date=RUN, day_count_convention=convention, calendar=US)
     if convention == DayCountConvention.BUSINESS_DAYS:
         kw.update(rate_curve_quoting=TQ, div_yield_quoting=TQ)
     return PricingEnvironment(**kw)

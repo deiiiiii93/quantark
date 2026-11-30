@@ -10,7 +10,7 @@ from quantark.asset.equity.engine.mc.euro_mc_engine import EuropeanMCEngine
 from quantark.asset.equity.param import MCParams
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -28,7 +28,7 @@ def _collapsed_flat_env(env_term, maturity, ref_strike=100.0):
         valuation_date=datetime(2026, 7, 3),
         spot_quote=SpotQuote(100.0),
         vol_surface=FlatVolSurface(env_term.get_vol(ref_strike, T)),
-        div_yield=ContinuousDividendYield(
+        div_yield=FlatDividendYield(
             max(-0.20, min(0.20, env_term.get_div_yield(T)))
         ),
     )
@@ -335,10 +335,10 @@ def test_american_call_no_dividend_matches_european_reference():
         AmericanOptionMCEngine,
     )
     from quantark.asset.equity.product.option import AmericanOption
-    from quantark.param.div.dividend_yield import NoDividend
+    from quantark.param.carry import FlatDividendYield
 
     env = make_term_env("up")
-    env.div_yield = NoDividend()
+    env.div_yield = FlatDividendYield(0.0)
     option = AmericanOption(100.0, OptionType.CALL, maturity=1.5)
     px = AmericanOptionMCEngine(
         params=MCParams(num_paths=100_000, time_steps=64, seed=42)
@@ -405,7 +405,7 @@ def test_forward_reproduction_from_synthetic_futures_marks():
     """Spec test layer 3: q(T) implied from futures marks; the drift/carry
     arrays the engines consume must reprice those marks at every node."""
     from quantark.asset.equity.engine.mc.term_inputs import build_mc_term_inputs
-    from quantark.param.div.dividend_yield import TermStructureDividendYield
+    from quantark.param.carry import DividendCurve
 
     S, r = 100.0, 0.03
     node_times = [0.25, 0.5, 1.0, 2.0]
@@ -416,7 +416,7 @@ def test_forward_reproduction_from_synthetic_futures_marks():
         valuation_date=datetime(2026, 7, 3),
         spot_quote=SpotQuote(S),
         vol_surface=FlatVolSurface(0.20),
-        div_yield=TermStructureDividendYield(times=node_times, yields=q_nodes),
+        div_yield=DividendCurve(times=node_times, yields=q_nodes),
     )
     # grid with nodes exactly at the futures maturities
     dt_array = np.diff([0.0] + node_times)
@@ -441,7 +441,7 @@ def test_forward_reproduction_through_mc_paths():
     from quantark.asset.equity.process.bsm.qmc_sobol import (
         PseudoRandomNormalGenerator,
     )
-    from quantark.param.div.dividend_yield import TermStructureDividendYield
+    from quantark.param.carry import DividendCurve
 
     S, r = 100.0, 0.03
     node_times = [0.25, 0.5, 1.0, 2.0]
@@ -452,7 +452,7 @@ def test_forward_reproduction_through_mc_paths():
         valuation_date=datetime(2026, 7, 3),
         spot_quote=SpotQuote(S),
         vol_surface=FlatVolSurface(0.20),
-        div_yield=TermStructureDividendYield(times=node_times, yields=q_nodes),
+        div_yield=DividendCurve(times=node_times, yields=q_nodes),
     )
     dt_array = np.diff([0.0] + node_times)
     ti = build_mc_term_inputs(

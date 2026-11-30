@@ -28,7 +28,7 @@ from quantark.cashleg import (
     PaymentTrigger,
     SurvivalBasis,
 )
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.portfolio.equity.position import EquityPosition
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar.day_counter import DayCountConvention
@@ -39,7 +39,7 @@ def main() -> None:
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.25),
         rate_curve=FlatRateCurve(rate=0.03),
-        div_yield=ContinuousDividendYield(div_yield=0.0),
+        div_yield=FlatDividendYield(div_yield=0.0),
         valuation_date=datetime(2026, 1, 1),
     )
     snowball = create_standard_snowball(

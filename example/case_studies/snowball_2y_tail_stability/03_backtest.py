@@ -50,7 +50,7 @@ def plan(chains, inceptions, n_tails: int, s_per_day: float, workers: int) -> in
         life = NoteLife(build_note(0.1, chains[by_day[inc]].spot, build_terms(inc)), inc)
         live, reason, end = 0, "data_end", inc
         for dc in chains[by_day[inc]:]:
-            nd = life.step(dc, make_env(dc, build_curve(dc, "hold_forward", None).to_dividend_yield(rc)))
+            nd = life.step(dc, make_env(dc, build_curve(dc, "hold_forward", None)))
             end = dc.day
             if dc.day == inc:
                 continue

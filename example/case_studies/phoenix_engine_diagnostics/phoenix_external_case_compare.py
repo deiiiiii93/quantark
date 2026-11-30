@@ -4,7 +4,7 @@ Price the external variable-KI Phoenix case with multiple engines.
 NOTE (trading axis): this script runs the BUSINESS_DAYS date-based mode, so
 engine times are remaining-trading-days/D. On that axis the calendar-quoted
 r/q curves should be wrapped with TradingClockRateCurve /
-TradingClockDividendYield (quantark.param.rrf / quantark.param.div) so
+TradingClockDividendYield (quantark.param.rrf / quantark.param.carry) so
 discounting matches the true payment dates — see docs/trading-clock.md.
 Left unwrapped here to preserve the original external-case reconciliation.
 
@@ -53,7 +53,7 @@ from quantark.asset.equity.product.option.snowball_config import (
     BarrierConfig,
     PayoffConfig,
 )
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.priceenv import CurveQuotingBasis
 from quantark.util.calendar import (
@@ -149,7 +149,7 @@ def create_pricing_env() -> PricingEnvironment:
         spot_quote=SpotQuote(spot=INITIAL_PRICE),
         vol_surface=FlatVolSurface(volatility=VOL),
         rate_curve=FlatRateCurve(rate=RATE),
-        div_yield=ContinuousDividendYield(div_yield=DIV_YIELD),
+        div_yield=FlatDividendYield(div_yield=DIV_YIELD),
         valuation_date=START_DATE,
         day_count_convention=DayCountConvention.BUSINESS_DAYS,
         bus_days_in_year=BUS_DAYS_IN_YEAR,

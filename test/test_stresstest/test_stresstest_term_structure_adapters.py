@@ -3,7 +3,7 @@ from datetime import datetime
 import pytest
 
 from quantark.param import FlatRateCurve, SpotQuote, TermStructureVolSurface
-from quantark.param.div import TermStructureDividendYield
+from quantark.param.carry import DividendCurve
 from quantark.portfolio import Portfolio
 from quantark.priceenv import PricingEnvironment
 from quantark.stresstest.scenario.scenario_builder import ScenarioBuilder
@@ -16,7 +16,7 @@ def _build_env() -> PricingEnvironment:
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=TermStructureVolSurface(times=[0.5, 1.0], vols=[0.2, 0.3]),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=TermStructureDividendYield(times=[0.5, 1.0], yields=[0.01, 0.02]),
+        div_yield=DividendCurve(times=[0.5, 1.0], yields=[0.01, 0.02]),
         valuation_date=datetime(2024, 1, 1),
     )
 
@@ -52,5 +52,5 @@ def test_term_structure_dividend_stress_percentage():
     stressed_envs = StressApplicator.apply_scenario_to_portfolio(portfolio, scenario)
     stressed_env = stressed_envs["UNDERLYING"]
 
-    assert isinstance(stressed_env.div_yield, TermStructureDividendYield)
+    assert isinstance(stressed_env.div_yield, DividendCurve)
     assert stressed_env.div_yield.yields == pytest.approx([0.005, 0.01])

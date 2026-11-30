@@ -27,7 +27,7 @@ from quantark.param import (
     SpotQuote,
     FlatRateCurve,
     FlatVolSurface,
-    ContinuousDividendYield,
+    FlatDividendYield,
 )
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import (
@@ -46,7 +46,7 @@ def environment(spot=100.0, vol=0.2, r=0.03, q=0.01):
         spot_quote=SpotQuote(spot),
         vol_surface=surface,
         rate_curve=FlatRateCurve(r),
-        div_yield=ContinuousDividendYield(q),
+        div_yield=FlatDividendYield(q),
         valuation_date=datetime(2026, 9, 11),
     )
 

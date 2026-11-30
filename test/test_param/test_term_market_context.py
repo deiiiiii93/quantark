@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield, TermStructureDividendYield
+from quantark.param.carry import FlatDividendYield, DividendCurve
 from quantark.param.rrf.rate_curve import LinearRateCurve
 from quantark.priceenv import PricingEnvironment, TermMarketContext
 from quantark.util.exceptions import ValidationError
@@ -16,7 +16,7 @@ def _env(r_curve=None, q=None, vol=0.20, spot=100.0):
         valuation_date=datetime(2026, 7, 7),
         spot_quote=SpotQuote(spot),
         vol_surface=FlatVolSurface(vol),
-        div_yield=q or ContinuousDividendYield(0.01),
+        div_yield=q or FlatDividendYield(0.01),
     )
 
 
@@ -48,7 +48,7 @@ def test_df_between_uses_grid_node_ratios():
 def test_carry_df_between_uses_grid_node_ratios():
     grid = np.array([0.0, 0.5, 1.0])
     env = _env(
-        q=TermStructureDividendYield(times=[0.5, 1.0], yields=[0.01, 0.03])
+        q=DividendCurve(times=[0.5, 1.0], yields=[0.01, 0.03])
     )
     ctx = TermMarketContext.from_env(env, grid, ref_strike=100.0)
 
@@ -71,7 +71,7 @@ def test_rebuilding_after_env_replacement_uses_new_curve_objects():
     base = TermMarketContext.from_env(env, grid, ref_strike=100.0)
 
     env.rate_curve = FlatRateCurve(0.07)
-    env.div_yield = ContinuousDividendYield(0.04)
+    env.div_yield = FlatDividendYield(0.04)
     bumped = TermMarketContext.from_env(env, grid, ref_strike=100.0)
 
     assert base.fwd_rates[0] == pytest.approx(0.03)

@@ -18,7 +18,7 @@ from quantark.asset.equity.product.option import (
     RangeAccrualOption,
 )
 from quantark.asset.equity.product.option.asian_option import AsianObservationRecord, AsianOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.portfolio.equity.portfolio import EquityPortfolio
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import AsianStrikeType, AveragingType, OptionType
@@ -101,7 +101,7 @@ def eq_env(day: int, *, spot: Optional[float] = None, date: Optional[datetime] =
         valuation_date=date if date is not None else START + timedelta(days=day),
         spot_quote=SpotQuote(spot=spot if spot is not None else spot_on(day)),
         vol_surface=FlatVolSurface(volatility=VOL), rate_curve=FlatRateCurve(rate=RATE),
-        div_yield=ContinuousDividendYield(div_yield=DIV), **kw,
+        div_yield=FlatDividendYield(div_yield=DIV), **kw,
     )
 
 

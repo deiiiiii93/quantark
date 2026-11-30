@@ -29,7 +29,7 @@ from quantark.asset.equity.product.option.snowball_helpers import (
     create_standard_snowball,
 )
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -63,7 +63,7 @@ def _env(rate=0.025, spot=100.0, vol=0.22, q=0.01):
         spot_quote=SpotQuote(spot=spot, asset_name="TEST"),
         vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=q),
+        div_yield=FlatDividendYield(div_yield=q),
         valuation_date=datetime(2026, 1, 5),
     )
 

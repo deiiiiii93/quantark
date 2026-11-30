@@ -6,7 +6,7 @@ import pytest
 from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackScholesEngine
 from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.param.vol.vol_surface import BlackImpliedVolSurface
 from quantark.pnlexplain import explain
 from quantark.pnlexplain.base import ExplainMethod, Factor, MARKET_FACTORS, RowKind
@@ -37,7 +37,7 @@ class SkewSurface(BlackImpliedVolSurface):
 def _env(spot, vol, rate, div, date):
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=vol, rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=div), valuation_date=date)
+        div_yield=FlatDividendYield(div_yield=div), valuation_date=date)
 
 
 def _call(m=None, exercise_date=None):
@@ -65,17 +65,16 @@ def test_waterfall_is_exact_and_time_row_is_time_pure():
     assert res.pv_t1.total == pytest.approx(2.0 * eng.price(s1.product, s1.pricing_env))
     assert res.reconcile(ExplainMethod.WATERFALL) == pytest.approx(0.0, abs=_tol(res.total_pnl))
     rows = res.rows_for(ExplainMethod.WATERFALL, kind=RowKind.COMPONENT)
-    assert [r.factor for r in rows[:7]] == list(MARKET_FACTORS)
-    assert [r.step for r in rows[:7]] == list(range(1, 8))
+    # 0.19.0 sanctioned move 4: 7 -> 6 market factor rows, steps 1..7 -> 1..6 (Factor.BASIS removed, D15/A18)
+    assert [r.factor for r in rows[:6]] == list(MARKET_FACTORS)
+    assert [r.step for r in rows[:6]] == list(range(1, 7))
     time_row = rows[0]
     expected_time = 2.0 * (eng.price(s1.product, s0.pricing_env) - eng.price(s0.product, s0.pricing_env))
     assert time_row.pnl == pytest.approx(expected_time, abs=1e-12)
     assert res.metadata["time_pure"] == pytest.approx(expected_time, abs=1e-12)
     assert time_row.moves == {"days": 3.0}
-    basis_row = [r for r in rows if r.factor is Factor.BASIS][0]
     model_row = [r for r in rows if r.factor is Factor.MODEL][0]
-    assert basis_row.pnl == 0.0 and model_row.pnl == 0.0
-    assert basis_row.metadata["changed"] is False
+    assert model_row.pnl == 0.0
     event = [r for r in res.rows if r.factor is Factor.LIFECYCLE_EVENT][0]
     assert event.method is ExplainMethod.SHARED and event.pnl == 0.0
 
@@ -89,10 +88,10 @@ def test_row_metadata_separates_market_change_from_instrument_applicability():
     spot = SpotInstrument(underlying="X", deltaone_type=DeltaOneType.STOCK)
     d1 = DeltaOneEngine()
     e0 = PricingEnvironment(spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(0.20),
-                            rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+                            rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
                             valuation_date=FRI)
     e1 = PricingEnvironment(spot_quote=SpotQuote(spot=101.0), vol_surface=FlatVolSurface(0.25),
-                            rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+                            rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
                             valuation_date=MON)
     res = explain(ValuationSnapshot(spot, d1, e0, date=FRI), ValuationSnapshot(spot, d1, e1, date=MON), config=WF)
     rows = {r.factor: r for r in res.rows_for(ExplainMethod.WATERFALL, kind=RowKind.COMPONENT)}
@@ -115,17 +114,17 @@ def test_row_metadata_separates_market_change_from_instrument_applicability():
 
 def test_reordered_waterfall_sums_exactly_but_time_row_differs():
     s0, s1 = _pair()
-    order = (Factor.SPOT, Factor.VOL, Factor.RATE, Factor.DIVIDEND, Factor.BASIS, Factor.MODEL, Factor.TIME)
+    order = (Factor.SPOT, Factor.VOL, Factor.RATE, Factor.DIVIDEND, Factor.MODEL, Factor.TIME)
     res = explain(s0, s1, config=PnLExplainConfig(methods=(ExplainMethod.WATERFALL,), waterfall_order=order))
     assert res.reconcile(ExplainMethod.WATERFALL) == pytest.approx(0.0, abs=_tol(res.total_pnl))
     time_row = [r for r in res.rows if r.factor is Factor.TIME and r.method is ExplainMethod.WATERFALL][0]
-    assert time_row.step == 7
+    assert time_row.step == 6          # 0.19.0 sanctioned move 4: 7 -> 6 (Factor.BASIS removed, D15/A18)
     assert time_row.pnl != pytest.approx(res.metadata["time_pure"], abs=1e-9)
 
 
 @pytest.mark.parametrize("order", [
     MARKET_FACTORS,
-    (Factor.TIME, Factor.VOL, Factor.SPOT, Factor.RATE, Factor.DIVIDEND, Factor.BASIS, Factor.MODEL),
+    (Factor.TIME, Factor.VOL, Factor.SPOT, Factor.RATE, Factor.DIVIDEND, Factor.MODEL),
 ])
 def test_sticky_moneyness_is_order_independent(order):
     s0, s1 = _pair(vol0=SkewSurface(0.20, 0.002), vol1=SkewSurface(0.21, 0.002))

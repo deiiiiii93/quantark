@@ -36,7 +36,7 @@ from quantark.asset.equity.product.option.snowball_config import (
 )
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.param import FlatRateCurve, GridVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar.day_counter import DayCountConvention
 from quantark.util.enum import ObservationType
@@ -59,7 +59,7 @@ def _env(vol=0.20, s0=100.0, r=0.03, q=0.01):
         vol_surface=GridVolSurface(
             strikes, maturities, np.full((len(maturities), len(strikes)), vol)
         ),
-        div_yield=ContinuousDividendYield(q),
+        div_yield=FlatDividendYield(q),
     )
 
 

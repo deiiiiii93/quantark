@@ -12,7 +12,7 @@ from quantark.asset.equity.engine.analytical import OneTouchAnalyticalEngine
 from quantark.asset.equity.engine.quad import OneTouchQuadEngine
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.option import OneTouchOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import BarrierDirection, ObservationType, TouchType
 
@@ -27,7 +27,7 @@ def create_pricing_env(
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=div),
+        div_yield=FlatDividendYield(div_yield=div),
         valuation_date=datetime(2024, 1, 1),
     )
 

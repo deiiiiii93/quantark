@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).parents[4]))
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.riskmeasures import GreeksCalculator
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.priceenv import CurveQuotingBasis
 from quantark.util.calendar import DayCountConvention
@@ -43,7 +43,7 @@ def test_high_dividend_call_can_price_below_immediate_payoff():
         spot_quote=SpotQuote(spot=8356.744),
         vol_surface=FlatVolSurface(volatility=0.2395),
         rate_curve=FlatRateCurve(rate=0.014),
-        div_yield=ContinuousDividendYield(div_yield=0.0795),
+        div_yield=FlatDividendYield(div_yield=0.0795),
         valuation_date=datetime(2026, 6, 6),
     )
     call = EuropeanVanillaOption(
@@ -72,7 +72,7 @@ def test_discounted_put_lower_bound_can_be_below_immediate_payoff():
         spot_quote=SpotQuote(spot=1.0),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.10),
-        div_yield=ContinuousDividendYield(div_yield=0.0),
+        div_yield=FlatDividendYield(div_yield=0.0),
         valuation_date=datetime(2024, 1, 1),
     )
     put = EuropeanVanillaOption(
@@ -97,7 +97,7 @@ def test_black_scholes_rejects_price_below_discounted_european_lower_bound():
         spot_quote=SpotQuote(spot=120.0),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.01),
-        div_yield=ContinuousDividendYield(div_yield=0.0),
+        div_yield=FlatDividendYield(div_yield=0.0),
         valuation_date=datetime(2024, 1, 1),
     )
     call = EuropeanVanillaOption(100.0, OptionType.CALL, maturity=1.0)
@@ -116,7 +116,7 @@ def test_black_scholes_still_rejects_negative_prices():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.01),
-        div_yield=ContinuousDividendYield(div_yield=0.0),
+        div_yield=FlatDividendYield(div_yield=0.0),
         valuation_date=datetime(2024, 1, 1),
     )
     call = EuropeanVanillaOption(100.0, OptionType.CALL, maturity=1.0)
@@ -133,7 +133,7 @@ def test_call_option_pricing():
     spot = SpotQuote(spot=100.0)
     vol = FlatVolSurface(volatility=0.20)
     rate = FlatRateCurve(rate=0.05)
-    div = ContinuousDividendYield(div_yield=0.02)
+    div = FlatDividendYield(div_yield=0.02)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot,
@@ -167,7 +167,7 @@ def test_put_option_pricing():
     spot = SpotQuote(spot=100.0)
     vol = FlatVolSurface(volatility=0.20)
     rate = FlatRateCurve(rate=0.05)
-    div = ContinuousDividendYield(div_yield=0.02)
+    div = FlatDividendYield(div_yield=0.02)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot,
@@ -205,7 +205,7 @@ def test_put_call_parity():
     spot = SpotQuote(spot=S)
     vol = FlatVolSurface(volatility=0.20)
     rate = FlatRateCurve(rate=r)
-    div = ContinuousDividendYield(div_yield=q)
+    div = FlatDividendYield(div_yield=q)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot,
@@ -238,7 +238,7 @@ def test_greeks_call():
     spot = SpotQuote(spot=100.0)
     vol = FlatVolSurface(volatility=0.20)
     rate = FlatRateCurve(rate=0.05)
-    div = ContinuousDividendYield(div_yield=0.02)
+    div = FlatDividendYield(div_yield=0.02)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot,
@@ -277,7 +277,7 @@ def test_greeks_put():
     spot = SpotQuote(spot=100.0)
     vol = FlatVolSurface(volatility=0.20)
     rate = FlatRateCurve(rate=0.05)
-    div = ContinuousDividendYield(div_yield=0.02)
+    div = FlatDividendYield(div_yield=0.02)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot,
@@ -364,7 +364,7 @@ def test_itm_otm_options():
     spot = SpotQuote(spot=100.0)
     vol = FlatVolSurface(volatility=0.20)
     rate = FlatRateCurve(rate=0.05)
-    div = ContinuousDividendYield(div_yield=0.02)
+    div = FlatDividendYield(div_yield=0.02)
 
     pricing_env = PricingEnvironment(
         spot_quote=spot,
@@ -394,7 +394,7 @@ def test_date_based_option_calendar_days():
     spot = SpotQuote(spot=100.0)
     vol = FlatVolSurface(volatility=0.20)
     rate = FlatRateCurve(rate=0.05)
-    div = ContinuousDividendYield(div_yield=0.02)
+    div = FlatDividendYield(div_yield=0.02)
 
     valuation_date = datetime(2024, 1, 1)
     exercise_date = datetime(2025, 1, 1)  # Exactly 1 year (366 days - leap year)
@@ -444,7 +444,7 @@ def test_date_based_option_business_days():
     spot = SpotQuote(spot=100.0)
     vol = FlatVolSurface(volatility=0.20)
     rate = FlatRateCurve(rate=0.05)
-    div = ContinuousDividendYield(div_yield=0.02)
+    div = FlatDividendYield(div_yield=0.02)
 
     valuation_date = datetime(2024, 1, 1)
     exercise_date = datetime(2024, 7, 1)  # 6 months
@@ -489,7 +489,7 @@ def test_date_based_settlement_date():
     spot = SpotQuote(spot=100.0)
     vol = FlatVolSurface(volatility=0.20)
     rate = FlatRateCurve(rate=0.05)
-    div = ContinuousDividendYield(div_yield=0.02)
+    div = FlatDividendYield(div_yield=0.02)
 
     valuation_date = datetime(2024, 1, 1)
     exercise_date = datetime(2025, 1, 1)

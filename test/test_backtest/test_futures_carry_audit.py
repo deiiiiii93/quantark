@@ -45,6 +45,7 @@ from quantark.param import FlatRateCurve
 from quantark.util.exceptions import ValidationError
 
 RATE = 0.0
+_R = FlatRateCurve(rate=RATE)  # 0.19.0: a carry object derives q from the rate it is read under
 SPOT = 100.0
 TENORS = (0.25, 0.50)
 PRICES = (100.0, 100.0)
@@ -497,7 +498,7 @@ def test_nonlinear_identity_refines_both_deltas_without_changing_hedge_delta():
     settings = replace(SETTINGS, audit_spot_bump_rel=0.01)
 
     def price_at(s, div):
-        f = s * math.exp((RATE - div.get_yield(TENORS[0])) * TENORS[0])
+        f = s * math.exp((RATE - div.dividend_yield(TENORS[0], _R)) * TENORS[0])
         return 0.1 * s * f * f
 
     pricing_delta = direct_frozen_curve_book_delta(price_at, ctx, {}, 1.0)
@@ -540,7 +541,7 @@ def test_unavailable_large_pinned_bump_does_not_hide_valid_local_measurements():
     settings = replace(SETTINGS, audit_spot_bump_rel=.01)
 
     def price_at(s, div):
-        if abs(s - SPOT) > .5 and abs(div.get_yield(TENORS[0]) - RATE) > .01:
+        if abs(s - SPOT) > .5 and abs(div.dividend_yield(TENORS[0], _R) - RATE) > .01:
             raise ValidationError("large pinned spot scenario outside supported yield range")
         return base(s, div)
 
@@ -591,7 +592,7 @@ def test_the_hedge_gap_measures_the_pricing_delta_against_the_desks_own_secant()
     settings = replace(SETTINGS, audit_spot_bump_rel=0.01, hedge_resolution_rel=0.0025)
 
     def price_at(s, div):
-        f = s * math.exp((RATE - div.get_yield(TENORS[0])) * TENORS[0])
+        f = s * math.exp((RATE - div.dividend_yield(TENORS[0], _R)) * TENORS[0])
         return 0.1 * s * f * f
 
     pricing_delta = direct_frozen_curve_book_delta(price_at, ctx, {}, 1.0)

@@ -158,7 +158,7 @@ def run_one(
 
     def market(dc: DayChain):
         curve = build_curve(dc, tail, anchors.get(dc.day))
-        return curve, make_env(dc, curve.to_dividend_yield(rc))
+        return curve, make_env(dc, curve)
 
     def greeks(dc: DayChain, product, curve, env) -> DayGreeks:
         _, mults = pillar_inputs(dc)

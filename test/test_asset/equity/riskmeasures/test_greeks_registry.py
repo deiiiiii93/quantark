@@ -84,7 +84,7 @@ def test_every_registered_name_is_computable():
         GreeksCalculator,
     )
     from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-    from quantark.param.div import ContinuousDividendYield
+    from quantark.param.carry import FlatDividendYield
     from quantark.priceenv import PricingEnvironment
     from quantark.util.calendar import CalendarType, create_calendar
     from quantark.util.enum import OptionType
@@ -93,7 +93,7 @@ def test_every_registered_name_is_computable():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.2),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2026, 6, 26),
         calendar=create_calendar(CalendarType.CHINA_SSE),
     )

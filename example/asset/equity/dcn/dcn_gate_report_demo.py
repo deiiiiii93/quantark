@@ -49,7 +49,7 @@ COMMON = dict(
 
 def _flat_env():
     from quantark.param import (
-        ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote,
+        FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote,
     )
     from quantark.priceenv import PricingEnvironment
 
@@ -57,7 +57,7 @@ def _flat_env():
         spot_quote=SpotQuote(spot=SPOT),
         vol_surface=FlatVolSurface(volatility=FLAT["sigma"]),
         rate_curve=FlatRateCurve(rate=FLAT["r"]),
-        div_yield=ContinuousDividendYield(div_yield=FLAT["q"]),
+        div_yield=FlatDividendYield(div_yield=FLAT["q"]),
         valuation_date=datetime(2023, 1, 3),
         day_count_convention=DayCountConvention.ACT_365,
     )

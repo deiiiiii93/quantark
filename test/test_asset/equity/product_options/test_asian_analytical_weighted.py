@@ -21,7 +21,7 @@ from quantark.param import (
     SpotQuote,
     FlatVolSurface,
     FlatRateCurve,
-    ContinuousDividendYield,
+    FlatDividendYield,
 )
 from quantark.util.enum import AveragingType, OptionType, AsianStrikeType
 from quantark.util.enum.engine_enums import AsianAnalyticalMethod, MonteCarloMethod
@@ -33,7 +33,7 @@ def _env(spot=100.0, rate=0.05, vol=0.20, div=0.0):
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=div),
+        div_yield=FlatDividendYield(div_yield=div),
         valuation_date=datetime(2024, 1, 1),
     )
 

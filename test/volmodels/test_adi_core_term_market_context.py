@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield, TermStructureDividendYield
+from quantark.param.carry import FlatDividendYield, DividendCurve
 from quantark.param.rrf.rate_curve import LinearRateCurve
 from quantark.priceenv import PricingEnvironment, TermMarketContext
 from quantark.volmodels.adi_core import HestonSLVADICore
@@ -28,14 +28,14 @@ def _env(rate_curve, div_yield):
 def _term_context():
     env = _env(
         LinearRateCurve([(0.5, 0.01), (1.0, 0.04)]),
-        TermStructureDividendYield(times=[0.5, 1.0], yields=[0.00, 0.03]),
+        DividendCurve(times=[0.5, 1.0], yields=[0.00, 0.03]),
     )
     return TermMarketContext.from_env(env, np.array([0.0, 0.5, 1.0]), 100.0)
 
 
 def test_flat_market_context_matches_scalar_a1_reaction():
     grid = np.array([0.0, 0.5, 1.0])
-    env = _env(FlatRateCurve(0.03), ContinuousDividendYield(0.01))
+    env = _env(FlatRateCurve(0.03), FlatDividendYield(0.01))
     ctx = TermMarketContext.from_env(env, grid, 100.0)
 
     scalar = HestonSLVADICore(100.0, 100.0, 1.0, 0.03, 0.01, _params(), 21, 11, 2)

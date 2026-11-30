@@ -8,7 +8,7 @@ from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackSc
 from quantark.asset.equity.product.deltaone import Futures, SpotInstrument
 from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote, TermStructureVolSurface
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.pnlexplain.base import Factor, MARKET_FACTORS
 from quantark.pnlexplain.equity.coordinate import resolve_coordinate
 from quantark.pnlexplain.equity.factor_diff import build_factor_moves, validate_pair
@@ -30,7 +30,7 @@ D1 = DeltaOneEngine()
 def _env(spot, vol, rate, div, date, calendar=None, **kw):
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=vol, rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=div), valuation_date=date, calendar=calendar, **kw)
+        div_yield=FlatDividendYield(div_yield=div), valuation_date=date, calendar=calendar, **kw)
 
 
 def _call(m):
@@ -81,7 +81,7 @@ def test_delta_one_coordinates():
     fut = Futures(underlying="X", multiplier=300.0, maturity=0.5)
     fut1 = Futures(underlying="X", multiplier=300.0, maturity=0.5 - 3 / 365)
     c2 = resolve_coordinate(fut, 100.0, fut1, e1)
-    assert Factor.VOL not in c2.applicable and Factor.BASIS in c2.applicable
+    assert Factor.VOL not in c2.applicable and Factor.DIVIDEND in c2.applicable   # 0.19.0: the carry row (D15)
     s0 = ValuationSnapshot(spot, D1, e0, date=FRI)
     s1 = ValuationSnapshot(spot, D1, e1, date=MON)
     mv = build_factor_moves(s0, s1, c, engine_alive_t1=s1.engine, lifecycle_changed=False)
@@ -146,25 +146,6 @@ def test_tenor_detects_date_expiry_and_reraises_other_validation_errors():
     with pytest.raises(ValidationError, match="malformed"):
         resolve_coordinate(_call(1.0), 100.0,
                            Broken(strike=100.0, option_type=OptionType.CALL, maturity=1.0), e1)
-
-
-def test_basis_none_and_zero_objects_are_the_same_market():
-    """Spec §5.3: a None basis is the zero-basis object for change detection (review finding)."""
-    from quantark.param.basis.basis_yield import FlatBasisYield, ZeroBasis
-    p0, p1 = _call(1.0), _call(1.0 - 3 / 365)
-
-    def moves(b0, b1):
-        e0 = _env(100.0, FlatVolSurface(0.2), 0.03, 0.01, FRI, basis_yield=b0)
-        e1 = _env(100.0, FlatVolSurface(0.2), 0.03, 0.01, MON, basis_yield=b1)
-        s0, s1 = ValuationSnapshot(p0, ENG, e0, date=FRI), ValuationSnapshot(p1, ENG, e1, date=MON)
-        coord = resolve_coordinate(p0, 100.0, p1, e1)
-        return build_factor_moves(s0, s1, coord, engine_alive_t1=ENG, lifecycle_changed=False)
-
-    assert Factor.BASIS not in moves(None, ZeroBasis()).changed
-    assert Factor.BASIS not in moves(FlatBasisYield(0.0), None).changed
-    assert Factor.BASIS not in moves(ZeroBasis(), FlatBasisYield(0.0)).changed
-    assert Factor.BASIS in moves(None, FlatBasisYield(0.01)).changed
-    assert Factor.BASIS in moves(FlatBasisYield(0.01), FlatBasisYield(0.02)).changed
 
 
 def test_coordinate_rejects_malformed_levels_and_non_finite_tenor():

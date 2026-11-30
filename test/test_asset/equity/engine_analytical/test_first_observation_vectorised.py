@@ -45,7 +45,7 @@ from quantark.asset.equity.product.option import (
     SingleSharkfinOption,
 )
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord, ObservationSchedule
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import (
     AccumulatorKnockOutType,
@@ -70,7 +70,7 @@ LIBM_UFUNCS = platform.machine().lower() in ("arm64", "aarch64")
 
 def _env(spot, vol=0.20):
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=vol),
-                              rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(0.01),
                               valuation_date=T.VALUATION)
 
 

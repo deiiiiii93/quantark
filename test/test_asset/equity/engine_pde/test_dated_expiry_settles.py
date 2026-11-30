@@ -110,7 +110,7 @@ from quantark.asset.equity.product.option import (
 from quantark.asset.equity.product.option.asian_option import AsianObservationRecord, AsianOption
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord, ObservationSchedule
 from quantark.asset.equity.settlement import SettlementConvention, SettlementLagUnit
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import (
     AccumulatorKnockOutType,
@@ -149,7 +149,7 @@ def env(spot: float, valuation: datetime = VALUATION, grid: bool = False) -> Pri
     vol = (GridVolSurface(list(100.0 * np.exp(np.linspace(-1.5, 1.5, 13))), [0.25, 0.5, 1.0, 1.5, 2.0],
                           np.full((5, 13), 0.20)) if grid else FlatVolSurface(volatility=0.20))
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=vol, rate_curve=FlatRateCurve(rate=0.03),
-                              div_yield=ContinuousDividendYield(0.01), valuation_date=valuation)
+                              div_yield=FlatDividendYield(0.01), valuation_date=valuation)
 
 
 def env_for(engine_name: str, spot: float, valuation: datetime = VALUATION) -> PricingEnvironment:

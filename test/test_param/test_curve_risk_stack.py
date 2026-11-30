@@ -9,7 +9,7 @@ from datetime import datetime
 import numpy as np
 import pytest
 
-from quantark.param import ContinuousDividendYield, CurveInterpolation, FlatRateCurve, FlatVolSurface, SpotQuote, ZeroCurve
+from quantark.param import FlatDividendYield, CurveInterpolation, FlatRateCurve, FlatVolSurface, SpotQuote, ZeroCurve
 from quantark.param.extrapolation import RateExtrapolation
 from quantark.param.node_roles import NodeRole
 from quantark.param.rrf import (
@@ -55,7 +55,7 @@ def _same_config(a: ZeroCurve, b: ZeroCurve) -> None:
 
 def _env(curve):
     return PricingEnvironment(rate_curve=curve, valuation_date=VD, spot_quote=SpotQuote(spot=100.0, asset_name="A"),
-                              vol_surface=FlatVolSurface(0.2), div_yield=ContinuousDividendYield(0.01),
+                              vol_surface=FlatVolSurface(0.2), div_yield=FlatDividendYield(0.01),
                               day_count_convention=DayCountConvention.CALENDAR_DAYS)
 
 

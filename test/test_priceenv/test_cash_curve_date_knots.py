@@ -1,6 +1,7 @@
 """Business-day cash curves read the actual date (run 8, .ship/2026-11-27-cash-wrapper-date-knots, D1-D4 + R1-R6).
 
-On a BUSINESS_DAYS environment the CALENDAR_YEAR-declared cash curves (rate, dividend, basis) sit on the env's
+On a BUSINESS_DAYS environment the CALENDAR_YEAR-declared cash curves (rate, carry -- 0.19.0: the basis is the
+carry object's carry view) sit on the env's
 ``DateKnotTimeMap``: one knot per business date d, (env_time(d), (d - valuation).days / 365). Every business date --
 Mondays and the first trading day after a holiday included -- reads the calendar curve at its actual ACT/365 time.
 The 0.15.0 ``BusinessTimeMap`` mapped a date after a non-trading day back to the day after the previous trading day
@@ -15,10 +16,8 @@ import pytest
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.param import SpotQuote
-from quantark.param.basis.basis_yield import BasisRelationshipMode, FlatBasisYield, TermStructureBasisYield
-from quantark.param.basis.trading_clock_basis import TradingClockBasisYield
-from quantark.param.div.dividend_yield import ContinuousDividendYield, TermStructureDividendYield
-from quantark.param.div.trading_clock_yield import TradingClockDividendYield
+from quantark.param.carry import FlatDividendYield, DividendCurve
+from quantark.param.carry import TradingClockDividendYield
 from quantark.param.rrf.rate_curve import FlatRateCurve, LinearRateCurve
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
 from quantark.param.vol import CalendarQuotedVolSurface, FlatVolSurface, TermStructureVolSurface
@@ -58,25 +57,23 @@ def _c(d, anchor=VAL):
 
 def _inners(kind):
     if kind == "flat":
-        return FlatRateCurve(0.03), ContinuousDividendYield(0.01), FlatBasisYield(0.004)
+        return FlatRateCurve(0.03), FlatDividendYield(0.01)
     return (
         LinearRateCurve(pillars=[(0.05, 0.021), (0.25, 0.026), (0.5, 0.029), (1.0, 0.031), (2.0, 0.034)]),
-        TermStructureDividendYield(times=[0.05, 0.3, 1.0, 2.0], yields=[0.004, 0.012, 0.018, 0.02]),
-        TermStructureBasisYield(times=[0.05, 0.5, 2.0], yields=[0.001, 0.005, 0.007]),
+        DividendCurve(times=[0.05, 0.3, 1.0, 2.0], yields=[0.004, 0.012, 0.018, 0.02]),
     )
 
 
 _DEFAULT = object()
 
 
-def _env(rate=None, div=_DEFAULT, basis=_DEFAULT, valuation_date=VAL, horizon=HORIZON, calendar=CAL,
+def _env(rate=None, div=_DEFAULT, valuation_date=VAL, horizon=HORIZON, calendar=CAL,
          holiday=BusinessDayConvention.PRECEDING, vol=None, **kw):
-    r0, q0, b0 = _inners("flat")
-    quoting = dict(rate_curve_quoting=CAL_Q, div_yield_quoting=CAL_Q, basis_yield_quoting=CAL_Q)
+    r0, q0 = _inners("flat")
+    quoting = dict(rate_curve_quoting=CAL_Q, div_yield_quoting=CAL_Q)
     quoting.update(kw)
     return PricingEnvironment(
-        rate_curve=r0 if rate is None else rate, div_yield=q0 if div is _DEFAULT else div,
-        basis_yield=b0 if basis is _DEFAULT else basis, valuation_date=valuation_date, spot_quote=SpotQuote(SPOT),
+        rate_curve=r0 if rate is None else rate, div_yield=q0 if div is _DEFAULT else div, valuation_date=valuation_date, spot_quote=SpotQuote(SPOT),
         vol_surface=FlatVolSurface(0.2) if vol is None else vol,
         day_count_convention=DayCountConvention.BUSINESS_DAYS, bus_days_in_year=D, calendar=calendar,
         holiday_time_adjustment=holiday, trading_clock_horizon=horizon, **quoting)
@@ -125,20 +122,20 @@ def test_env_map_knots_are_the_env_times_of_every_business_date():
 
 @pytest.mark.parametrize("kind", ["flat", "term"])
 def test_cash_curves_read_the_calendar_curve_at_every_business_date(kind):
-    rate, div, basis = _inners(kind)
-    env = _env(rate, div, basis)
+    rate, div = _inners(kind)
+    env = _env(rate, div)
     assert type(env.rate_curve) is TradingClockRateCurve
     assert type(env.div_yield) is TradingClockDividendYield
-    assert type(env.basis_yield) is TradingClockBasisYield
     dates = _business_dates(VAL, datetime(2027, 3, 31))
     for d in (MONDAY, NEXT_MONDAY, POST_FESTIVAL, POST_QINGMING, MONDAY_YEAR_OUT):
         assert d in dates
     for d, u in zip(dates, env_times(env, dates)):
         c = _c(d)
         assert env.get_discount_factor(u) == pytest.approx(rate.get_discount_factor(c), rel=1e-15, abs=0.0)
-        assert env.div_yield.get_yield(u) * u == pytest.approx(div.get_yield(c) * c, rel=1e-15, abs=0.0)
-        assert env.basis_yield.get_basis_yield(u) * u == pytest.approx(
-            basis.get_basis_yield(c) * c, rel=1e-15, abs=0.0)
+        assert env.get_div_yield(u) * u == pytest.approx(div.dividend_yield(c) * c, rel=1e-15, abs=0.0)
+        # 0.19.0: the basis is the carry view, read on the same calendar inners (A2)
+        assert env.get_basis_yield(u) * u == pytest.approx(
+            div.carry_yield(c, rate) * c, rel=1e-15, abs=0.0)
 
 
 def test_measured_lag_is_closed_at_three_percent():
@@ -172,9 +169,8 @@ def test_european_on_the_business_day_clock_equals_the_calendar_clock(vol_kind, 
     inner = FlatVolSurface(0.21) if vol_kind == "flat" else TermStructureVolSurface(
         times=[0.02, 0.1, 0.4, 1.0, 1.5], vols=[0.32, 0.27, 0.23, 0.21, 0.205])
     vol = CalendarQuotedVolSurface(inner, DateKnotTimeMap(TradingClock(CAL, D), VAL, HORIZON))
-    bd_env = _env(FlatRateCurve(0.03), ContinuousDividendYield(0.01), vol=vol, basis_yield_quoting=None,
-                  basis=None)
-    cal_env = PricingEnvironment(rate_curve=FlatRateCurve(0.03), div_yield=ContinuousDividendYield(0.01),
+    bd_env = _env(FlatRateCurve(0.03), FlatDividendYield(0.01), vol=vol)
+    cal_env = PricingEnvironment(rate_curve=FlatRateCurve(0.03), div_yield=FlatDividendYield(0.01),
                                  valuation_date=VAL, spot_quote=SpotQuote(SPOT), vol_surface=inner)
     opt = EuropeanVanillaOption(strike=103.0, option_type=option_type, exercise_date=expiry)
     engine = BlackScholesEngine()
@@ -208,7 +204,7 @@ def test_trading_year_and_calendar_days_curves_are_read_as_is():
 # ---------------------------------------------------------------------------------------------------- AC4
 
 
-@pytest.mark.parametrize("div", [ContinuousDividendYield(0.02), None], ids=["declared", "declared-none"])
+@pytest.mark.parametrize("div", [FlatDividendYield(0.02), None], ids=["declared", "declared-none"])
 def test_carry_rhoq_bucket_bump_on_the_date_knot_map(div):
     from quantark.asset.equity.report.term_structure import BucketedDividendYield
     from quantark.asset.equity.riskmeasures.bucketed_coordinates.carry_rhoq import _bucket_bump
@@ -219,7 +215,7 @@ def test_carry_rhoq_bucket_bump_on_the_date_knot_map(div):
         calendar=CAL, rate_curve_quoting=CAL_Q, div_yield_quoting=CAL_Q, trading_clock_horizon=HORIZON)
     m = env.rate_curve.time_map
     assert type(m) is DateKnotTimeMap
-    base = div if div is not None else ContinuousDividendYield(0.0)
+    base = div if div is not None else FlatDividendYield(0.0)
     u_max = float(m.u_knots[-1])
     start, end, past = env_time(env, MONDAY), env_time(env, POST_FESTIVAL), u_max + 0.5
     for a, b, hand_a, hand_b in (
@@ -233,7 +229,7 @@ def test_carry_rhoq_bucket_bump_on_the_date_knot_map(div):
                                                                bump=0.001), m)
         for d in (MONDAY, WEDNESDAY, POST_FESTIVAL, POST_QINGMING, MONDAY_YEAR_OUT):
             u = env_time(env, d)
-            assert bumped.get_yield(u) == hand.get_yield(u)
+            assert bumped.dividend_yield(u) == hand.dividend_yield(u)
 
 
 # ---------------------------------------------------------------------------------------------------- AC5 / D3
@@ -264,11 +260,11 @@ def test_hand_wrapped_declared_curve_on_another_holiday_convention_moves():
     assert env.rate_curve.time_map.holiday_time_adjustment is BusinessDayConvention.PRECEDING
 
 
-def test_after_a_valuation_move_the_three_declared_wrappers_share_one_map():
+def test_after_a_valuation_move_the_declared_wrappers_share_one_map():
     own = DateKnotTimeMap(TradingClock(CAL, D), VAL, HORIZON)
     env = _env(TradingClockRateCurve(FlatRateCurve(0.03), own))
     env.valuation_date = datetime(2026, 2, 11)
-    maps = [env.rate_curve.time_map, env.div_yield.time_map, env.basis_yield.time_map]
+    maps = [env.rate_curve.time_map, env.div_yield.time_map]
     assert all(m is maps[0] for m in maps) and type(maps[0]) is DateKnotTimeMap
     assert maps[0].anchor_date == datetime(2026, 2, 11) and maps[0].horizon_date == HORIZON
     u = env_time(env, POST_FESTIVAL)
@@ -336,11 +332,11 @@ def test_following_env_valued_on_a_holiday_refuses_at_construction():
 
 def test_following_env_moved_onto_a_holiday_refuses_and_stays_as_it_was():
     env = _env(FlatRateCurve(0.03), holiday=BusinessDayConvention.FOLLOWING)
-    before = (env.rate_curve, env.div_yield, env.basis_yield)
+    before = (env.rate_curve, env.div_yield)
     with pytest.raises(ValidationError, match="FOLLOWING"):
         env.valuation_date = datetime(2026, 1, 17)
     assert env.valuation_date == VAL
-    assert (env.rate_curve, env.div_yield, env.basis_yield) == before
+    assert (env.rate_curve, env.div_yield) == before
 
 
 # ---------------------------------------------------------------------------------------------------- R10
@@ -348,17 +344,18 @@ def test_following_env_moved_onto_a_holiday_refuses_and_stays_as_it_was():
 
 def test_mixed_maps_refuse_a_relationship_at_a_monday_tenor():
     """A declared wrapper (date knots) next to an undeclared hand-wrapped one (``BusinessTimeMap``) map a Monday
-    tenor to different calendar times: a relationship mode refuses them as not on one clock (documented, D3/R10)."""
+    tenor to different calendar times: a carry stress refuses them as not on one clock (documented, D3/R10;
+    0.19.0: the relationship modes are gone, the tenor rule is the same)."""
     from quantark.priceenv.clock_validation import relationship_tenor
 
-    hand_div = TradingClockDividendYield(ContinuousDividendYield(0.01), BusinessTimeMap(TradingClock(CAL, D), VAL,
+    hand_div = TradingClockDividendYield(FlatDividendYield(0.01), BusinessTimeMap(TradingClock(CAL, D), VAL,
                                                                                            HORIZON))
-    env = _env(FlatRateCurve(0.03), hand_div, div_yield_quoting=None, basis_yield_quoting=None, basis=None)
+    env = _env(FlatRateCurve(0.03), hand_div, div_yield_quoting=None)
     assert type(env.div_yield.time_map) is BusinessTimeMap
-    assert relationship_tenor(env, BasisRelationshipMode.AUTO_ADJUST_BASIS, env_time(env, WEDNESDAY)) == \
+    assert relationship_tenor(env, env_time(env, WEDNESDAY)) == \
         pytest.approx(_c(WEDNESDAY), rel=1e-12)
     with pytest.raises(ValidationError, match="not on one clock"):
-        relationship_tenor(env, BasisRelationshipMode.AUTO_ADJUST_BASIS, env_time(env, MONDAY))
+        relationship_tenor(env, env_time(env, MONDAY))
 
 
 # ---------------------------------------------------------------------------------------------------- AC6 (D5) / R8
@@ -384,7 +381,7 @@ def test_env_refuses_a_vol_date_knot_map_on_another_holiday_convention():
 
 
 def test_env_refuses_an_undeclared_cash_date_knot_map_on_another_holiday_convention():
-    hand = TradingClockDividendYield(ContinuousDividendYield(0.01), DateKnotTimeMap(
+    hand = TradingClockDividendYield(FlatDividendYield(0.01), DateKnotTimeMap(
         TradingClock(CAL, D), VAL, HORIZON, BusinessDayConvention.FOLLOWING))
     with pytest.raises(ValidationError, match="holiday_time_adjustment"):
         _env(FlatRateCurve(0.03), hand, div_yield_quoting=None)

@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from quantark.portfolio import Portfolio
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
 
@@ -56,7 +56,7 @@ def create_sample_portfolio() -> Portfolio:
         spot_quote=SpotQuote(spot=150.0, asset_name=underlying),
         vol_surface=FlatVolSurface(volatility=0.25),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=valuation_date,
     )
     

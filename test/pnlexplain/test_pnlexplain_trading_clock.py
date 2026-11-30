@@ -6,8 +6,8 @@ import pytest
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
-from quantark.param.div.trading_clock_yield import TradingClockDividendYield
+from quantark.param.carry import FlatDividendYield
+from quantark.param.carry import TradingClockDividendYield
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
 from quantark.param.vol.trading_clock_surface import TradingClockVolSurface
 from quantark.pnlexplain import ExplainMethod, Factor, PnLExplainConfig, ValuationSnapshot, explain, value
@@ -33,14 +33,14 @@ def _cal_env(date, spot=100.0, sigma_td=0.20, r=0.02, q=0.01, anchor=None):
     m = _map(anchor or date)
     return PricingEnvironment(rate_curve=FlatRateCurve(r), valuation_date=date, spot_quote=SpotQuote(spot),
                               vol_surface=TradingClockVolSurface(FlatVolSurface(sigma_td), m),
-                              div_yield=ContinuousDividendYield(q))
+                              div_yield=FlatDividendYield(q))
 
 
 def _td_env(date, spot=100.0, sigma_td=0.20, r=0.02, q=0.01):
     m = _map(date)
     return PricingEnvironment(rate_curve=TradingClockRateCurve(FlatRateCurve(r), m), valuation_date=date,
                               spot_quote=SpotQuote(spot), vol_surface=FlatVolSurface(sigma_td),
-                              div_yield=TradingClockDividendYield(ContinuousDividendYield(q), m),
+                              div_yield=TradingClockDividendYield(FlatDividendYield(q), m),
                               day_count_convention=DayCountConvention.BUSINESS_DAYS, bus_days_in_year=D, calendar=CAL)
 
 
@@ -102,13 +102,13 @@ def test_fail_closed_rules():
         explain(ValuationSnapshot(CALL, ENG, ok0, date=t0),
                 ValuationSnapshot(CALL, ENG, stale, date=t1), config=WF)
     native = PricingEnvironment(rate_curve=FlatRateCurve(0.02), valuation_date=t1, spot_quote=SpotQuote(100.0),
-                                vol_surface=FlatVolSurface(0.2), div_yield=ContinuousDividendYield(0.01))
+                                vol_surface=FlatVolSurface(0.2), div_yield=FlatDividendYield(0.01))
     with pytest.raises(ValidationError, match="clock"):
         explain(ValuationSnapshot(CALL, ENG, ok0, date=t0), ValuationSnapshot(CALL, ENG, native, date=t1), config=WF)
     other_clock = PricingEnvironment(
         rate_curve=FlatRateCurve(0.02), valuation_date=t1, spot_quote=SpotQuote(100.0),
         vol_surface=TradingClockVolSurface(FlatVolSurface(0.2), BusinessTimeMap(TradingClock(CAL, 252), t1, HORIZON)),
-        div_yield=ContinuousDividendYield(0.01))
+        div_yield=FlatDividendYield(0.01))
     with pytest.raises(ValidationError, match="clock"):
         explain(ValuationSnapshot(CALL, ENG, ok0, date=t0), ValuationSnapshot(CALL, ENG, other_clock, date=t1),
                 config=WF)
@@ -161,7 +161,7 @@ def test_re_anchoring_keeps_the_sticky_moneyness_spot_shock():
     intended = view.get_vol(100.0, 0.5, 110.0)
 
     env = PricingEnvironment(rate_curve=FlatRateCurve(0.02), valuation_date=t1, spot_quote=SpotQuote(110.0),
-                             vol_surface=view, div_yield=ContinuousDividendYield(0.01))
+                             vol_surface=view, div_yield=FlatDividendYield(0.01))
     re_anchor(env)
     assert isinstance(env.vol_surface, _StickyMoneynessView)
     assert env.vol_surface.time_map.anchor_date == t1   # the base really was re-anchored

@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from quantark.asset.equity.product.option.dcn_grid import build_dcn_grid_context, dcn_row_accruals
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.priceenv import CurveQuotingBasis
 from quantark.priceenv.date_axis import env_time, env_times
@@ -29,7 +29,7 @@ DCN_25 = dict(DCN_A, initial_date=datetime(2025, 1, 3), valuation_date=datetime(
 def env_on(d, dc=DayCountConvention.CALENDAR_DAYS, calendar=None, adjust=BDC.PRECEDING, days=252):
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=6000.0), vol_surface=FlatVolSurface(volatility=FLAT["sigma"]),
-        rate_curve=FlatRateCurve(rate=FLAT["r"]), div_yield=ContinuousDividendYield(div_yield=FLAT["q"]),
+        rate_curve=FlatRateCurve(rate=FLAT["r"]), div_yield=FlatDividendYield(div_yield=FLAT["q"]),
         valuation_date=d, day_count_convention=dc, calendar=calendar, bus_days_in_year=days,
         holiday_time_adjustment=adjust,
         **({"rate_curve_quoting": CurveQuotingBasis.TRADING_YEAR, "div_yield_quoting": CurveQuotingBasis.TRADING_YEAR}

@@ -15,7 +15,7 @@ from datetime import datetime
 
 from quantark.asset.equity.product.option import AmericanOption, EuropeanVanillaOption
 from quantark.asset.equity.engine.analytical import AmericanOptionAnalyticalEngine, BlackScholesEngine
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
 from quantark.util.enum.engine_enums import AmericanAnalyticalMethod
@@ -43,7 +43,7 @@ def demo_american_call():
     spot = SpotQuote(spot=100.0)
     vol = FlatVolSurface(volatility=0.25)
     rate = FlatRateCurve(rate=0.05)
-    div = ContinuousDividendYield(div_yield=0.03)
+    div = FlatDividendYield(div_yield=0.03)
     
     pricing_env = PricingEnvironment(
         spot_quote=spot,
@@ -98,7 +98,7 @@ def demo_american_put():
     spot = SpotQuote(spot=100.0)
     vol = FlatVolSurface(volatility=0.25)
     rate = FlatRateCurve(rate=0.05)
-    div = ContinuousDividendYield(div_yield=0.03)
+    div = FlatDividendYield(div_yield=0.03)
     
     pricing_env = PricingEnvironment(
         spot_quote=spot,
@@ -168,7 +168,7 @@ def demo_method_comparison():
             spot_quote=SpotQuote(spot=scenario["spot"]),
             vol_surface=FlatVolSurface(volatility=scenario["vol"]),
             rate_curve=FlatRateCurve(rate=0.05),
-            div_yield=ContinuousDividendYield(div_yield=0.02),
+            div_yield=FlatDividendYield(div_yield=0.02),
             valuation_date=datetime(2024, 1, 1),
         )
         
@@ -192,7 +192,7 @@ def demo_method_comparison():
             spot_quote=SpotQuote(spot=scenario["spot"]),
             vol_surface=FlatVolSurface(volatility=scenario["vol"]),
             rate_curve=FlatRateCurve(rate=0.05),
-            div_yield=ContinuousDividendYield(div_yield=0.02),
+            div_yield=FlatDividendYield(div_yield=0.02),
             valuation_date=datetime(2024, 1, 1),
         )
         
@@ -218,7 +218,7 @@ def demo_edge_cases():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(div_yield=0.0),
+        div_yield=FlatDividendYield(div_yield=0.0),
         valuation_date=datetime(2024, 1, 1),
     )
     
@@ -239,7 +239,7 @@ def demo_edge_cases():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=-0.01),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
         valuation_date=datetime(2024, 1, 1),
     )
     
@@ -255,7 +255,7 @@ def demo_edge_cases():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=1.0),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
         valuation_date=datetime(2024, 1, 1),
     )
     
@@ -271,7 +271,7 @@ def demo_edge_cases():
         spot_quote=SpotQuote(spot=150.0),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
         valuation_date=datetime(2024, 1, 1),
     )
     

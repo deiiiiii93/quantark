@@ -8,7 +8,7 @@ from quantark.asset.equity.param import BumpConfig, EngineParams
 from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.pnlexplain import explain
 from quantark.pnlexplain.base import ExplainMethod, Factor, RowKind
 from quantark.pnlexplain.config import PnLExplainConfig
@@ -30,7 +30,7 @@ FD = dict(rel=2e-2, abs=1e-6)                                   # spec §12 "FD 
 def _env(spot, vol, rate, div, date, calendar=None):
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=vol),
-        rate_curve=FlatRateCurve(rate=rate), div_yield=ContinuousDividendYield(div_yield=div),
+        rate_curve=FlatRateCurve(rate=rate), div_yield=FlatDividendYield(div_yield=div),
         valuation_date=date, calendar=calendar)
 
 

@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 from quantark.asset.equity.riskmeasures import GreeksCalculator
-from quantark.param import ContinuousDividendYield
+from quantark.param import FlatDividendYield
 from quantark.portfolio.equity import valuation as shared
 from quantark.portfolio.equity.swap_position import EquitySwapPosition
 from quantark.var import HistoricalVaREngine, MonteCarloVaREngine, ParametricVaREngine, VaRConfig
@@ -263,7 +263,7 @@ def test_parametric_flag_on_component_and_marginal_use_trade_delta():
 
 def _trade_value_at_q(position, env, q):
     bumped = copy.deepcopy(env)
-    bumped.div_yield = ContinuousDividendYield(q)
+    bumped.div_yield = FlatDividendYield(q)
     return copy.deepcopy(position).get_trade_value(bumped)
 
 

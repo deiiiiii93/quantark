@@ -21,7 +21,7 @@ from quantark.cashleg.base import LegDirection
 from quantark.cashleg.deterministic_leg import DeterministicLeg
 from quantark.cashleg.event_distribution import EventType
 from quantark.dynamicscenario.engine import DynamicScenarioEngine
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.portfolio import EquityPosition, Portfolio
 from quantark.portfolio.equity import valuation as shared
 from quantark.priceenv import PricingEnvironment
@@ -37,7 +37,7 @@ LEGACY_KEYS = ("market_value", "delta", "gamma", "vega", "theta", "rho")
 
 def _env():
     return PricingEnvironment(spot_quote=SpotQuote(spot=100.0, asset_name="X"), vol_surface=FlatVolSurface(0.2),
-                              rate_curve=FlatRateCurve(0.03), div_yield=ContinuousDividendYield(0.01),
+                              rate_curve=FlatRateCurve(0.03), div_yield=FlatDividendYield(0.01),
                               valuation_date=VAL)
 
 

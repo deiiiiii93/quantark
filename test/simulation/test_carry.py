@@ -8,7 +8,7 @@ import pytest
 
 from quantark.backtest.simulation.carry import carry_at, curve_from_chain
 from quantark.backtest.simulation.paths.market_path import DEFAULT_TENOR_GRID
-from quantark.param.div.forward_carry_curve import ForwardCarryCurve
+from quantark.param.carry import CarryCurve
 from quantark.util.exceptions import ValidationError
 
 GRID = np.array([0.25, 0.5, 1.0])
@@ -16,7 +16,7 @@ B = np.array([-0.02, -0.045, -0.10])  # B(T) at the grid
 
 
 def test_carry_at_matches_forward_carry_curve_inside_and_beyond_the_grid():
-    ref = ForwardCarryCurve(list(zip(GRID, B)))
+    ref = CarryCurve(list(zip(GRID, B)))
     tenors = np.array([0.1, 0.25, 0.375, 0.5, 0.8, 1.0, 1.5, 2.0])
     out = carry_at(B, GRID, tenors)
     assert out.shape == (8,)
@@ -44,7 +44,7 @@ def test_curve_from_chain_round_trips_a_curve_and_drops_expired_contracts():
     prices = [spot * np.exp(carry_at(B, GRID, np.array([t]))[0]) for t in listed_tenors]
     grid_b = curve_from_chain(spot, listed_tenors, prices, DEFAULT_TENOR_GRID)
     assert grid_b.shape == DEFAULT_TENOR_GRID.shape
-    ref = ForwardCarryCurve([(t, np.log(p / spot)) for t, p in zip(listed_tenors[1:], prices[1:])])
+    ref = CarryCurve([(t, np.log(p / spot)) for t, p in zip(listed_tenors[1:], prices[1:])])
     for t, b in zip(DEFAULT_TENOR_GRID, grid_b):
         assert b == pytest.approx(ref.carry(float(t)), abs=1e-15)
     with pytest.raises(ValidationError):

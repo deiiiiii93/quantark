@@ -34,7 +34,7 @@ from quantark.cashleg import EventType
 from quantark.cashleg.folding import FoldedEventCash, FoldOverlay, _event_structure, fold_cash_legs
 from quantark.execution.errors import CapabilityError
 from quantark.modelvalidation.builders.equity_ko_reset import make_ko_reset
-from quantark.param import ContinuousDividendYield, FlatRateCurve, GridVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, GridVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import CalendarType, create_calendar
 from quantark.util.enum import CouponPayType, ObservationType
@@ -71,7 +71,7 @@ def _skewed_env(spot=100.0, r=0.03, q=0.01, valuation=datetime(2026, 1, 1)):
     grid = np.array([[0.34 - 0.22 * (np.log(k / 100.0) + 0.6) for k in strikes] for _ in maturities])
     return PricingEnvironment(
         rate_curve=FlatRateCurve(r), valuation_date=valuation, spot_quote=SpotQuote(spot=spot),
-        vol_surface=GridVolSurface(strikes, maturities, grid), div_yield=ContinuousDividendYield(q),
+        vol_surface=GridVolSurface(strikes, maturities, grid), div_yield=FlatDividendYield(q),
     )
 
 

@@ -25,7 +25,7 @@ from quantark.asset.equity.market import (
     hedge_hands,
 )
 from quantark.param import FlatRateCurve
-from quantark.param.div.dividend_yield import TermStructureDividendYield
+from quantark.param.carry import CarryInput, CarryInvariantCarry, DividendCurve
 
 
 def _quotes_from_q(spot, r, times, qs, multiplier=200.0):
@@ -59,7 +59,9 @@ def test_implied_yields_recover_known_carry():
 def test_to_dividend_yield_curve_nodes():
     curve = _curve()
     term = curve.to_dividend_yield_curve(FlatRateCurve(0.03))
-    assert isinstance(term, TermStructureDividendYield)
+    # 0.19.0 (A16 as ruled): the futures-built q curve held at its build rate -- carry input, forward held
+    assert isinstance(term, CarryInvariantCarry) and isinstance(term.base, DividendCurve)
+    assert term.input_kind is CarryInput.CARRY
     assert term.times == [0.25, 0.5, 1.0]
 
 
@@ -160,7 +162,7 @@ def test_curve_quotes_snapshot_immune_to_caller_mutation():
 
 
 def test_bump_term_yield_node():
-    term = TermStructureDividendYield(times=[0.25, 0.5], yields=[0.01, 0.02])
+    term = DividendCurve(times=[0.25, 0.5], yields=[0.01, 0.02])
     bumped = bump_term_yield_node(term, 1, 0.0001)
     assert bumped.yields == pytest.approx([0.01, 0.0201])
     assert term.yields == pytest.approx([0.01, 0.02])  # original untouched

@@ -39,7 +39,7 @@ def _common():
 
 def main() -> int:
     from quantark.asset.equity.riskmeasures import calculate_carry_curve_buckets
-    from quantark.param import ContinuousDividendYield
+    from quantark.param import FlatDividendYield
 
     c = _common()
     started = time.time()
@@ -60,7 +60,7 @@ def main() -> int:
     tails = {}
     for tail in c.TAILS:
         curve = c.build_curve(snap, tail)
-        view = curve.to_dividend_yield(rate)
+        view = curve          # 0.19.0: the curve itself is the carry object (read under the environment's rate)
         env = c.curve_env(snap, tail)
         report = calculate_carry_curve_buckets(
             product, env, quad, curve, labels=labels, lot_multipliers=mults,
@@ -74,12 +74,12 @@ def main() -> int:
 
         # flat model
         q_flat = c.flat_q(curve, T)
-        flat = ContinuousDividendYield(q_flat)
+        flat = FlatDividendYield(q_flat)
         pv_flat = pv(flat)
         s_up, s_dn = s0 * (1 + c.SPOT_BUMP_REL), s0 * (1 - c.SPOT_BUMP_REL)
         flat_delta = (pv(flat, s_up) - pv(flat, s_dn)) / (s_up - s_dn)
-        flat_rho = (pv(ContinuousDividendYield(q_flat + c.Q_BUMP))
-                    - pv(ContinuousDividendYield(q_flat - c.Q_BUMP))) / (2 * c.Q_BUMP) * 0.01
+        flat_rho = (pv(FlatDividendYield(q_flat + c.Q_BUMP))
+                    - pv(FlatDividendYield(q_flat - c.Q_BUMP))) / (2 * c.Q_BUMP) * 0.01
 
         # forward-interval rho_q (curve model)
         edges = c.interval_edges(curve, T)
@@ -93,18 +93,18 @@ def main() -> int:
 
         # scenarios
         base_curve_pv = report.base_pv
-        scenario_defs = [("parallel q +1%", view.parallel_shifted(c.SCENARIO_SHOCK))]
+        scenario_defs = [("parallel q +1%", curve.parallel_shifted(c.SCENARIO_SHOCK))]
         for i, lab in enumerate(labels):
-            scenario_defs.append((f"{lab} q +1%", c.node_yield_bumped(curve, {i: c.SCENARIO_SHOCK}).to_dividend_yield(rate)))
+            scenario_defs.append((f"{lab} q +1%", c.node_yield_bumped(curve, {i: c.SCENARIO_SHOCK})))
         scenario_defs.append(("front steepener: IM2611+IM2612 q +2%",
-                              c.node_yield_bumped(curve, {0: c.STEEPENER_SHOCK, 1: c.STEEPENER_SHOCK}).to_dividend_yield(rate)))
+                              c.node_yield_bumped(curve, {0: c.STEEPENER_SHOCK, 1: c.STEEPENER_SHOCK})))
         scenario_defs.append(("tail only: forward q +1% beyond last pillar",
                               c.ForwardIntervalBumpDividendYield(view, curve.tenors[-1], math.inf, c.SCENARIO_SHOCK)))
         scenarios = []
         for name, shocked in scenario_defs:
-            q_flat_new = float(shocked.get_yield(T))
+            q_flat_new = float(shocked.dividend_yield(T, rate))
             d_curve = pv(shocked) - base_curve_pv
-            d_flat = pv(ContinuousDividendYield(q_flat_new)) - pv_flat
+            d_flat = pv(FlatDividendYield(q_flat_new)) - pv_flat
             predicted = flat_rho * (q_flat_new - q_flat) / 0.01
             scenarios.append({
                 "scenario": name,

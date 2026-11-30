@@ -26,14 +26,14 @@ from quantark.util.exceptions import ValidationError  # noqa: E402
 def _declared_env(date, spot=100.0, sigma_td=0.20, r=0.02, q=0.01):
     """A BUSINESS_DAYS environment that DECLARES its cash curves CALENDAR_YEAR (the environment wraps them)."""
     from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-    from quantark.param.div import ContinuousDividendYield
+    from quantark.param.carry import FlatDividendYield
     from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
     from quantark.util.calendar import DayCountConvention
     from test_pnlexplain_trading_clock import CAL, D, HORIZON
 
     cq = CurveQuotingBasis.CALENDAR_YEAR
     return PricingEnvironment(rate_curve=FlatRateCurve(r), valuation_date=date, spot_quote=SpotQuote(spot),
-                              vol_surface=FlatVolSurface(sigma_td), div_yield=ContinuousDividendYield(q),
+                              vol_surface=FlatVolSurface(sigma_td), div_yield=FlatDividendYield(q),
                               day_count_convention=DayCountConvention.BUSINESS_DAYS, bus_days_in_year=D, calendar=CAL,
                               rate_curve_quoting=cq, div_yield_quoting=cq, trading_clock_horizon=HORIZON)
 

@@ -65,7 +65,7 @@ def main() -> int:
     tails = {}
     for tail, (ext, label) in c.TAILS.items():
         curve = c.build_curve(snap, tail)
-        view = curve.to_dividend_yield(c.rate_curve())
+        view = curve.dividend_held(c.rate_curve())   # 0.19.0: q read under the study's rate
         q_flat = c.flat_q(curve, T)
         curve_cell = cell(c.curve_env(snap, tail))
         flat_cell = cell(c.flat_env(snap, tail, T))
@@ -80,7 +80,7 @@ def main() -> int:
             "extrapolation": ext.value,
             "q_flat": q_flat,
             "flat_forward_matches_curve": c.flat_forward_matches(curve, q_flat, T, s0),
-            "nodes": [{"label": lab, "tenor": t, "carry": b, "q": float(view.get_yield(t)),
+            "nodes": [{"label": lab, "tenor": t, "carry": b, "q": float(view.dividend_yield(t)),
                        "forward": float(curve.forward(s0, t))}
                       for lab, (t, b) in zip(c.pillar_labels(snap), curve.nodes)],
             "tail_leverage": c.tail_leverage(curve, T),
@@ -107,7 +107,7 @@ def main() -> int:
             pv_f = float(quad.price(product, c.flat_env(snap, tail, T, mark)))
             rows[tail] = {"q_flat": c.flat_q(curve, T), "curve_bp": c.bp(pv_c), "flat_bp": c.bp(pv_f),
                           "gap_bp": c.bp(pv_f - pv_c),
-                          "q_nodes": [float(curve.to_dividend_yield(c.rate_curve()).get_yield(t))
+                          "q_nodes": [float(curve.dividend_yield(t, c.rate_curve()))
                                       for t in curve.tenors]}
         marks[mark] = {"description": c.MARKS[mark], "tails": rows}
         print(f"mark {mark}: " + "  ".join(f"{t} gap {r['gap_bp']:.2f} bp (curve {r['curve_bp']:.2f})"

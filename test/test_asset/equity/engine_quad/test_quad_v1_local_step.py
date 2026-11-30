@@ -30,7 +30,7 @@ from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.option.contract_clock import schedule_times
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType
 
@@ -42,7 +42,7 @@ MINUTE = 60.0 * SECOND
 def env(vol=0.2, spot=100.0):
     return PricingEnvironment(
         spot_quote=SpotQuote(spot), vol_surface=FlatVolSurface(vol), rate_curve=FlatRateCurve(0.03),
-        div_yield=ContinuousDividendYield(0.01), valuation_date=datetime(2026, 9, 11),
+        div_yield=FlatDividendYield(0.01), valuation_date=datetime(2026, 9, 11),
     )
 
 

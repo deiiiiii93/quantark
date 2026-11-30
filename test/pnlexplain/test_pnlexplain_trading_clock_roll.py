@@ -15,7 +15,7 @@ import pytest
 from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackScholesEngine
 from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.pnlexplain import ExplainMethod, PnLExplainConfig, ValuationSnapshot, explain
 from quantark.pnlexplain.equity.lifecycle import float_maturity_decrement
 from quantark.priceenv import PricingEnvironment
@@ -34,7 +34,7 @@ WF = PnLExplainConfig(methods=(ExplainMethod.WATERFALL,))
 def _env(date, spot=100.0, business=True, calendar=CAL):
     kw = dict(spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=0.22),
               rate_curve=FlatRateCurve(rate=0.02),
-              div_yield=ContinuousDividendYield(div_yield=0.01), valuation_date=date)
+              div_yield=FlatDividendYield(div_yield=0.01), valuation_date=date)
     if business:
         kw.update(day_count_convention=DayCountConvention.BUSINESS_DAYS,
                   bus_days_in_year=BUS_YEAR, calendar=calendar,
@@ -90,7 +90,7 @@ def test_a_trading_clock_without_a_calendar_says_so():
     env_no_cal = PricingEnvironment(
         spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(volatility=0.22),
         rate_curve=FlatRateCurve(rate=0.02),
-        div_yield=ContinuousDividendYield(div_yield=0.01), valuation_date=FRI,
+        div_yield=FlatDividendYield(div_yield=0.01), valuation_date=FRI,
         day_count_convention=DayCountConvention.BUSINESS_DAYS, bus_days_in_year=BUS_YEAR,
         rate_curve_quoting=CurveQuotingBasis.TRADING_YEAR, div_yield_quoting=CurveQuotingBasis.TRADING_YEAR)
     eng = BlackScholesEngine()
@@ -101,7 +101,7 @@ def test_a_trading_clock_without_a_calendar_says_so():
                                       spot_quote=SpotQuote(spot=101.0),
                                       vol_surface=FlatVolSurface(volatility=0.22),
                                       rate_curve=FlatRateCurve(rate=0.02),
-                                      div_yield=ContinuousDividendYield(div_yield=0.01),
+                                      div_yield=FlatDividendYield(div_yield=0.01),
                                       valuation_date=MON,
                                       day_count_convention=DayCountConvention.BUSINESS_DAYS,
                                       bus_days_in_year=BUS_YEAR,

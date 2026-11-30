@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from datetime import datetime
 from quantark.param import GridVolSurface, FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.priceenv import PricingEnvironment, FxPricingEnvironment
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
@@ -25,7 +25,7 @@ def _grid_env(vol=0.2, r=0.0, q=0.0):
     surf = GridVolSurface(strikes, mats, np.full((6, 9), vol))
     return PricingEnvironment(rate_curve=FlatRateCurve(r), valuation_date=datetime(2026, 1, 1),
                               spot_quote=SpotQuote(spot=100.0), vol_surface=surf,
-                              div_yield=ContinuousDividendYield(q))
+                              div_yield=FlatDividendYield(q))
 
 
 def test_equity_slv_reprices_flat_vanilla():

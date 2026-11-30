@@ -13,7 +13,7 @@ from quantark.asset.equity.engine.mc import AsianOptionMCEngine
 from quantark.asset.equity.param import MCParams
 from quantark.asset.equity.product.option import AccumulatorOption, AsianOption
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord, ObservationSchedule
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import AsianStrikeType, AveragingType, OptionType
 from quantark.util.enum.engine_enums import AsianAnalyticalMethod, MonteCarloMethod
@@ -27,7 +27,7 @@ DATES = [VAL + timedelta(days=d) for d in DAYS]
 def _env() -> PricingEnvironment:
     return PricingEnvironment(spot_quote=SpotQuote(spot=100.0), rate_curve=FlatRateCurve(rate=0.03),
                               vol_surface=FlatVolSurface(volatility=0.25),
-                              div_yield=ContinuousDividendYield(div_yield=0.01), valuation_date=VAL)
+                              div_yield=FlatDividendYield(div_yield=0.01), valuation_date=VAL)
 
 
 # --- Asian: legacy observation_dates -------------------------------------------------------------------------------

@@ -7,7 +7,7 @@ import pytest
 from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackScholesEngine
 from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote, TermStructureVolSurface
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.param import CurveInterpolation, ZeroCurve
 from quantark.param.extrapolation import RateExtrapolation
 from quantark.param.rrf.rate_curve import LinearRateCurve
@@ -25,7 +25,7 @@ def _env(spot, date, vols, rates, times=(0.5, 1.0, 2.0)):
         spot_quote=SpotQuote(spot=spot),
         vol_surface=TermStructureVolSurface(times=list(times), vols=list(vols)),
         rate_curve=LinearRateCurve(pillars=list(zip([0.5, 1.0, 2.0], rates))),
-        div_yield=ContinuousDividendYield(div_yield=0.01), valuation_date=date)
+        div_yield=FlatDividendYield(div_yield=0.01), valuation_date=date)
 
 
 def _snaps(env1=None):
@@ -139,14 +139,14 @@ def test_bucketed_rejects_mismatched_structures():
     s0, s1 = _snaps()
     flat = ValuationSnapshot(s1.product, ENG, PricingEnvironment(
         spot_quote=SpotQuote(spot=101.0), vol_surface=FlatVolSurface(0.22),
-        rate_curve=FlatRateCurve(rate=0.032), div_yield=ContinuousDividendYield(div_yield=0.01),
+        rate_curve=FlatRateCurve(rate=0.032), div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=T1), date=T1)
     with pytest.raises(ValidationError):
         explain(s0, flat, config=PnLExplainConfig(bucketed=True))
     # flat objects on BOTH sides keep the scalar rows (nothing to bucket)
     flat0 = ValuationSnapshot(s0.product, ENG, PricingEnvironment(
         spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(0.20),
-        rate_curve=FlatRateCurve(rate=0.03), div_yield=ContinuousDividendYield(div_yield=0.01),
+        rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=T0), date=T0)
     res = explain(flat0, flat, config=PnLExplainConfig(bucketed=True))
     terms = [r.term for r in res.rows if r.method is ExplainMethod.TAYLOR]
@@ -201,7 +201,7 @@ def _env_zc(spot, date, vols, rates, times=(0.5, 1.0, 2.0)):
         vol_surface=TermStructureVolSurface(times=list(times), vols=list(vols)),
         rate_curve=ZeroCurve(list(zip([0.5, 1.0, 2.0], rates)), interpolation=CurveInterpolation.LINEAR_ZERO,
                              extrapolation=RateExtrapolation.FLAT_ZERO_RATE),
-        div_yield=ContinuousDividendYield(div_yield=0.01), valuation_date=date)
+        div_yield=FlatDividendYield(div_yield=0.01), valuation_date=date)
 
 
 def test_bucketed_rate_keyrate_rows_on_a_zero_curve():

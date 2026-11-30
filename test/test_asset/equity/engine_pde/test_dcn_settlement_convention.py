@@ -37,7 +37,7 @@ from quantark.asset.equity.settlement import (
 )
 from quantark.execution import PricingRequest, PricingSession
 from quantark.execution.contracts import OutputKind
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import BusinessDayConvention, CalendarType, DayCountConvention, create_calendar
 from quantark.util.exceptions import ValidationError
@@ -81,7 +81,7 @@ def schedule_twin(product: DCNOption) -> DCNOption:
 def env_on(date, spot=6000.0):
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=FLAT["sigma"]),
-        rate_curve=FlatRateCurve(rate=R), div_yield=ContinuousDividendYield(div_yield=FLAT["q"]),
+        rate_curve=FlatRateCurve(rate=R), div_yield=FlatDividendYield(div_yield=FLAT["q"]),
         valuation_date=date, day_count_convention=DayCountConvention.ACT_365)
 
 

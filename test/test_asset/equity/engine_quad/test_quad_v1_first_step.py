@@ -33,7 +33,7 @@ from quantark.asset.equity.product.option import PhoenixOption, SnowballOption
 from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
 from quantark.asset.equity.product.option.phoenix_config import CouponBarrierConfig
 from quantark.asset.equity.product.option.snowball_config import AccrualConfig, BarrierConfig, PayoffConfig
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import DayCountConvention
 from quantark.util.enum import CouponPayType, ObservationType
@@ -52,7 +52,7 @@ QUARTERS = (0.25, 0.5, 0.75, 1.0)
 def env(vol=0.2, spot=100.0):
     return PricingEnvironment(
         spot_quote=SpotQuote(spot), vol_surface=FlatVolSurface(vol), rate_curve=FlatRateCurve(0.03),
-        div_yield=ContinuousDividendYield(0.01), valuation_date=datetime(2026, 9, 11),
+        div_yield=FlatDividendYield(0.01), valuation_date=datetime(2026, 9, 11),
     )
 
 

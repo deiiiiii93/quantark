@@ -11,11 +11,11 @@ from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig, PayoffConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
-    TermStructureDividendYield,
+    DividendCurve,
     TermStructureVolSurface,
 )
 from quantark.priceenv import PricingEnvironment
@@ -45,7 +45,7 @@ def create_vanilla_env(
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=div_yield),
+        div_yield=FlatDividendYield(div_yield=div_yield),
         valuation_date=datetime(2024, 1, 1),
     )
 
@@ -71,7 +71,7 @@ def create_snowball_inputs(ko_rate: float = 0.15) -> tuple[SnowballOption, Prici
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.03),
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2024, 1, 1),
     )
     return snowball, env
@@ -105,7 +105,7 @@ def create_phoenix_inputs(coupon_rate: float = 0.02) -> tuple[PhoenixOption, Pri
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.03),
-        div_yield=ContinuousDividendYield(div_yield=0.00),
+        div_yield=FlatDividendYield(div_yield=0.00),
         valuation_date=datetime(2024, 1, 1),
     )
     return phoenix, env
@@ -360,7 +360,7 @@ def test_term_structure_dividend_unknown_rejected():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.20),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=TermStructureDividendYield(times=[0.5, 1.0], yields=[0.01, 0.02]),
+        div_yield=DividendCurve(times=[0.5, 1.0], yields=[0.01, 0.02]),
         valuation_date=datetime(2024, 1, 1),
     )
     engine = BlackScholesEngine()
@@ -371,7 +371,7 @@ def test_term_structure_dividend_unknown_rejected():
         target=RFQTarget(label=RFQTargetLabel.PRICE, value=5.0),
     )
 
-    with pytest.raises(ValidationError, match="ContinuousDividendYield"):
+    with pytest.raises(ValidationError, match="FlatDividendYield"):
         quote_rfq(request)
 
 
@@ -385,7 +385,7 @@ def test_term_structure_vol_unknown_rejected():
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=TermStructureVolSurface(times=[0.5, 1.0], vols=[0.2, 0.25]),
         rate_curve=FlatRateCurve(rate=0.05),
-        div_yield=ContinuousDividendYield(div_yield=0.02),
+        div_yield=FlatDividendYield(div_yield=0.02),
         valuation_date=datetime(2024, 1, 1),
     )
     engine = BlackScholesEngine()

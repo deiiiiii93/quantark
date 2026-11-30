@@ -39,7 +39,7 @@ from quantark.asset.equity.product.option.snowball_helpers import (
 )
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator
 from quantark.param import FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.param.rrf import FlatRateCurve
 from quantark.priceenv import PricingEnvironment
 
@@ -206,7 +206,7 @@ def _build_env(spot: float) -> PricingEnvironment:
         spot_quote=SpotQuote(spot=float(spot)),
         vol_surface=FlatVolSurface(volatility=VOLATILITY),
         rate_curve=FlatRateCurve(rate=RATE),
-        div_yield=ContinuousDividendYield(div_yield=DIVIDEND_YIELD),
+        div_yield=FlatDividendYield(div_yield=DIVIDEND_YIELD),
         valuation_date=VALUATION_DATE,
     )
 

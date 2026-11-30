@@ -45,7 +45,7 @@ from quantark.cashleg import (
     PaymentTrigger,
     PvFormula,
 )
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import NumericalError, ValidationError
 
@@ -55,7 +55,7 @@ PROV = StatisticsProvenance(statistics_model="hand_built", price_model="hand_bui
 def _env(rate: float = 0.03) -> PricingEnvironment:
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(volatility=0.2),
-        rate_curve=FlatRateCurve(rate=rate), div_yield=ContinuousDividendYield(div_yield=0.0),
+        rate_curve=FlatRateCurve(rate=rate), div_yield=FlatDividendYield(div_yield=0.0),
         valuation_date=datetime(2024, 1, 1),
     )
 
