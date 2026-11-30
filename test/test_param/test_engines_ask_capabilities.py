@@ -20,18 +20,12 @@ import pytest
 from quantark.asset.equity.engine.continuous_ki_support import continuous_coefficient_model
 from quantark.asset.equity.engine.quad.v2.engine import AutocallableQuadEngineV2
 from quantark.intraday.coefficients import _div_law, _rate_law, _vol_pillars_in_trading_time
-from quantark.intraday.roll import ShiftedDividendYield, ShiftedRateCurve, ShiftedTradingVolSurface
+from quantark.intraday.roll import ShiftedRateCurve, ShiftedTradingVolSurface
 from quantark.modelvalidation.builders.intraday_gaussian import _time_homogeneous, _unclocked
 from quantark.param import capabilities as cap
 from quantark.param.capabilities import CumulativeLaw
 from quantark.param.carry import CarryCurve, DividendCurve, FlatCarryYield, FlatDividendYield
 from quantark.param.curve.interpolation import CurveInterpolation
-from quantark.param.div.dividend_yield import (
-    ContinuousDividendYield,
-    NoDividend,
-    ParallelShiftDividendYield,
-    TermStructureDividendYield,
-)
 from quantark.param.extrapolation import CarryExtrapolation
 from quantark.param.rrf.rate_curve import FlatRateCurve, LogLinearRateCurve, ParallelShiftRateCurve
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
@@ -41,8 +35,23 @@ from quantark.priceenv.clock_validation import _refuse_calendar_quoted_vol_off_b
 from quantark.util.calendar import CalendarType, DayCountConvention, create_calendar
 from quantark.util.calendar.trading_clock import DateKnotTimeMap, TradingClock
 from quantark.util.exceptions import ValidationError
+from test_param import _legacy_carry as old
 from test_param import _legacy_consumers as legacy
-from test_param.test_capabilities import FLAT_R, FLAT_V, MAP, P, QT, QY, TS_V, _dividends, _rates, _vols
+from test_param.test_capabilities import (
+    FLAT_R,
+    FLAT_V,
+    MAP,
+    P,
+    QT,
+    QY,
+    TS_V,
+    _dividends,
+    _legacy_dividends,
+    _rates,
+    _vols,
+    div_rate,
+    legacy_dividend_answers,
+)
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -100,6 +109,9 @@ KI_MOVES = {
     ("rate", "zero_mono_shifted"), ("rate", "zero_ll_fzr"),
     ("dividend", "intraday_shifted_continuous"), ("dividend", "intraday_shifted_term_structure"),
     ("vol", "intraday_shifted_flat"), ("vol", "intraday_shifted_term_structure"),
+    # T5 (sanctioned move 5): the carry curve itself in div_yield (node knots; the legacy configuration's law)
+    # and the report's shift as the flat yield's q_shift (the flat law), argued in the T5 report
+    ("dividend", "carry_curve_view"), ("dividend", "carry_curve_view_default"), ("dividend", "report_shifted"),
 }
 
 
@@ -107,10 +119,19 @@ def _ki_cases():
     for name, curve in _rates().items():
         yield "rate", name, _ki_env(rate=curve)
     for name, div in _dividends().items():
-        yield "dividend", name, _ki_env(div=div)
+        # the params object under the rate it derives from (T5: the old carry views carried it bound inside)
+        yield "dividend", name, _ki_env(rate=div_rate(name), div=div)
     for name, surface in _vols().items():
         if name != "declared_double":
             yield "vol", name, _ki_env(vol=surface)
+
+
+def _before(family, name, env):
+    """The pre-T4 consumer's answer: on the same env, or for a dividend configuration on the removed object it
+    replaces (frozen copies; ``test_capabilities.legacy_dividend_answers``)."""
+    if family == "dividend":
+        return legacy_dividend_answers(name)[0]
+    return legacy.continuous_coefficient_model(env)
 
 
 @pytest.mark.parametrize("family,name,env", list(_ki_cases()), ids=lambda v: v if isinstance(v, str) else "")
@@ -121,20 +142,24 @@ def test_continuous_ki_asks_the_capability_functions(family, name, env):
     union = (set(cap.rate_knots(env.rate_curve)) | set(cap.dividend_knots(env.div_yield, env.rate_curve))
              | set(cap.vol_knots(env.vol_surface)))
     assert (exact, knots) == (_exact(*laws), union)
-    before = legacy.continuous_coefficient_model(env)
+    before = _before(family, name, env)
     if (family, name) in KI_MOVES:
         assert (exact, knots) != before, f"{family}/{name} no longer moves: drop it from KI_MOVES"
     else:
         assert (exact, knots) == before
 
 
-def test_continuous_ki_legacy_carry_view_reads_its_own_bound_rate():
-    from test_param.test_capabilities import _legacy_view
+def test_continuous_ki_carry_curve_reads_the_environment_rate():
+    # T5 (D6): the carry curve derives q from the environment's rate; the pre-T5 view bound to that same rate is
+    # what the frozen consumer saw
+    from test_param.test_capabilities import NODES, _legacy_view
     from quantark.param.rrf.rate_curve import LinearRateCurve
 
-    for view_rate in (FLAT_R, LogLinearRateCurve(P), LinearRateCurve(P)):
-        env = _ki_env(rate=LogLinearRateCurve(P), div=_legacy_view(view_rate))
-        assert continuous_coefficient_model(env) == legacy.continuous_coefficient_model(env)
+    for rate in (FLAT_R, LogLinearRateCurve(P), LinearRateCurve(P)):
+        now = continuous_coefficient_model(_ki_env(rate=rate, div=CarryCurve(NODES)))
+        exact_before, knots_before = legacy.continuous_coefficient_model(_ki_env(rate=FLAT_R, div=_legacy_view(rate)))
+        assert now[0] is (exact_before and cap.log_discount_law(rate).degree <= 1)
+        assert now[1] == knots_before | set(cap.rate_knots(rate))
 
 
 def test_continuous_ki_new_carry_classes_answer_by_their_laws():
@@ -156,6 +181,9 @@ INTRADAY_MOVES = {
     # A3 / T3 DIVERGENT: the ForwardCarryCurve view's continuous-KI law; intraday refused it (refusal -> admission)
     ("dividend", "legacy_view_flat"), ("dividend", "legacy_view_flat_zfc"), ("dividend", "legacy_view_loglinear"),
     ("dividend", "legacy_view_ps_loglinear"), ("dividend", "ps_legacy_view_loglinear"),
+    # T5 (sanctioned move 5): the carry curve in div_yield declares the legacy law; the report's shift is the flat
+    # yield's q_shift (flat law) -- both refusals become admissions
+    ("dividend", "carry_curve_view_default"), ("dividend", "report_shifted"),
 }
 
 
@@ -169,10 +197,11 @@ def test_intraday_rate_law_asks_the_capability_function(name):
 
 @pytest.mark.parametrize("name", list(_dividends()))
 def test_intraday_div_law_asks_the_capability_function(name):
-    div = _dividends()[name]
-    law = cap.dividend_law(div, None)
-    assert _div_law(div) == (None if law is None else (tuple(law.knots), law.degree))
-    assert (_div_law(div) != legacy.div_law(div)) is (("dividend", name) in INTRADAY_MOVES)
+    div, rate = _dividends()[name], div_rate(name)
+    law = cap.dividend_law(div, rate)
+    assert _div_law(div, rate) == (None if law is None else (tuple(law.knots), law.degree))
+    before = legacy_dividend_answers(name)[1]
+    assert (_div_law(div, rate) != before) is (("dividend", name) in INTRADAY_MOVES)
 
 
 @pytest.mark.parametrize("name", list(_vols()))
@@ -238,33 +267,35 @@ def test_v2_validate_market_keeps_the_strike_probe():
 
 
 def _homogeneity_markets():
-    rolled = dict(rate=ShiftedRateCurve(FLAT_R, 0.1), div=ShiftedDividendYield(ContinuousDividendYield(0.02), 0.1),
-                  vol=ShiftedTradingVolSurface(FLAT_V, 0.1))
+    """name -> (rate, params dividend now, vol, the removed dividend it replaces (frozen copy))."""
+    rolled = dict(rate=ShiftedRateCurve(FLAT_R, 0.1), vol=ShiftedTradingVolSurface(FLAT_V, 0.1))
+    cont, old_cont = FlatDividendYield(0.02), old.ContinuousDividendYield(0.02)
     return {
-        "all_flat": (FLAT_R, None, FLAT_V),
-        "continuous": (FLAT_R, ContinuousDividendYield(0.02), FLAT_V),
-        "no_dividend": (FLAT_R, NoDividend(), FLAT_V),
-        "term_vol": (FLAT_R, None, TS_V),
-        "loglinear": (LogLinearRateCurve(P), None, FLAT_V),
-        "term_div": (FLAT_R, TermStructureDividendYield(QT, QY), FLAT_V),
-        "ps_rate": (ParallelShiftRateCurve(FLAT_R, 0.001), None, FLAT_V),
-        "ps_div": (FLAT_R, ParallelShiftDividendYield(ContinuousDividendYield(0.02), 0.001), FLAT_V),
-        "ps_vol": (FLAT_R, None, ParallelShiftVolSurface(FLAT_V, 0.01)),
-        "rolled_rate": (rolled["rate"], None, FLAT_V),
-        "rolled_div": (FLAT_R, rolled["div"], FLAT_V),
-        "rolled_vol": (FLAT_R, None, rolled["vol"]),
-        "clock_rate": (TradingClockRateCurve(FLAT_R, MAP), None, FLAT_V),
-        "clock_vol": (FLAT_R, None, TradingClockVolSurface(FLAT_V, MAP)),
-        "native_shifted_flat": (FLAT_R.parallel_shifted(0.001), ContinuousDividendYield(0.02).parallel_shifted(0.001),
-                                FLAT_V.parallel_shifted(0.01)),
+        "all_flat": (FLAT_R, None, FLAT_V, None),
+        "continuous": (FLAT_R, cont, FLAT_V, old_cont),
+        "no_dividend": (FLAT_R, FlatDividendYield(0.0), FLAT_V, old.NoDividend()),
+        "term_vol": (FLAT_R, None, TS_V, None),
+        "loglinear": (LogLinearRateCurve(P), None, FLAT_V, None),
+        "term_div": (FLAT_R, DividendCurve(QT, QY), FLAT_V, old.TermStructureDividendYield(QT, QY)),
+        "ps_rate": (ParallelShiftRateCurve(FLAT_R, 0.001), None, FLAT_V, None),
+        "ps_div": (FLAT_R, cont.adjusted(0.001), FLAT_V, old.ParallelShiftDividendYield(old_cont, 0.001)),
+        "ps_vol": (FLAT_R, None, ParallelShiftVolSurface(FLAT_V, 0.01), None),
+        "rolled_rate": (rolled["rate"], None, FLAT_V, None),
+        "rolled_div": (FLAT_R, cont.rolled(0.1), FLAT_V, old.ShiftedDividendYield(old_cont, 0.1)),
+        "rolled_vol": (FLAT_R, None, rolled["vol"], None),
+        "clock_rate": (TradingClockRateCurve(FLAT_R, MAP), None, FLAT_V, None),
+        "clock_vol": (FLAT_R, None, TradingClockVolSurface(FLAT_V, MAP), None),
+        "native_shifted_flat": (FLAT_R.parallel_shifted(0.001), cont.parallel_shifted(0.001),
+                                FLAT_V.parallel_shifted(0.01), old_cont.parallel_shifted(0.001)),
     }
 
 
 @pytest.mark.parametrize("name", list(_homogeneity_markets()))
 def test_intraday_gaussian_homogeneity_gate_is_unchanged(name):
-    rate, div, vol = _homogeneity_markets()[name]
+    rate, div, vol, old_div = _homogeneity_markets()[name]
     env = SimpleNamespace(rate_curve=rate, div_yield=div, vol_surface=vol)
-    assert _time_homogeneous(env) is legacy.time_homogeneous(env)
+    before = SimpleNamespace(rate_curve=rate, div_yield=old_div, vol_surface=vol)
+    assert _time_homogeneous(env) is legacy.time_homogeneous(before)
 
 
 def test_intraday_gaussian_homogeneity_gate_requires_an_unadjusted_constant():
@@ -316,28 +347,34 @@ def test_calendar_quoted_refusal_is_unchanged(convention):
 
 
 def _extreme_cases():
-    cont = ContinuousDividendYield(0.02)
-    tsdy = TermStructureDividendYield(QT, QY)
+    """name -> (params object now, the removed object it replaces (frozen copy))."""
+    cont, old_cont = FlatDividendYield(0.02), old.ContinuousDividendYield(0.02)
+    tsdy, old_tsdy = DividendCurve(QT, QY), old.TermStructureDividendYield(QT, QY)
     return {
-        "continuous": cont,
-        "no_dividend": NoDividend(),
-        "term_structure": tsdy,
-        "ps_continuous": ParallelShiftDividendYield(cont, 0.003),
-        "ps_ps_term": ParallelShiftDividendYield(ParallelShiftDividendYield(tsdy, 0.001), -0.004),
-        "clock": None,
-        "legacy_view": _dividends()["legacy_view_flat"],
-        "report_shifted": _dividends()["report_shifted"],
-        "tail_stressed": _dividends()["tail_stressed"],
+        "continuous": (cont, old_cont),
+        "no_dividend": (FlatDividendYield(0.0), old.NoDividend()),
+        "term_structure": (tsdy, old_tsdy),
+        "ps_continuous": (cont.adjusted(0.003), old.ParallelShiftDividendYield(old_cont, 0.003)),
+        "ps_ps_term": (tsdy.adjusted(0.001).adjusted(-0.004),
+                       old.ParallelShiftDividendYield(old.ParallelShiftDividendYield(old_tsdy, 0.001), -0.004)),
+        "clock": (_dividends()["trading_clock"], None),
+        "legacy_view": (_dividends()["legacy_view_flat"], _legacy_dividends()["legacy_view_flat"]),
+        "tail_stressed": (_dividends()["tail_stressed"], _legacy_dividends()["tail_stressed"]),
     }
 
 
 @pytest.mark.parametrize("name", list(_extreme_cases()))
 @pytest.mark.parametrize("shift", [0.0, 0.0125, -0.31])
 def test_dividend_extremes_reproduce_the_report_policy(name, shift):
-    div = _extreme_cases()[name]
-    if div is None:
-        div = _dividends()["trading_clock"]
-    assert cap.dividend_extremes(div, shift) == legacy.carry_extremes(div, shift)
+    div, old_div = _extreme_cases()[name]
+    expected = None if old_div is None else legacy.carry_extremes(old_div, shift)
+    assert cap.dividend_extremes(div, shift) == expected
+
+
+def test_dividend_extremes_of_the_report_shift_are_its_base_plus_the_shift():
+    # T5: the report's shift is ``adjusted`` (the q_shift field), whose extremes add to the base; the removed
+    # report wrapper had no finite description in the followups policy
+    assert cap.dividend_extremes(FlatDividendYield(0.02).adjusted(0.01), 0.0) == (0.02 + (0.0 + 0.01),)
 
 
 @pytest.mark.parametrize("shift", [0.0, 0.0125, -0.31])
@@ -345,14 +382,14 @@ def test_dividend_extremes_for_the_merged_carry_classes(shift):
     # FlatDividendYield / DividendCurve answer what the classes they replace answer; an adjusted one adds its
     # q_shift as the removed ParallelShiftDividendYield did
     assert cap.dividend_extremes(FlatDividendYield(0.02), shift) == legacy.carry_extremes(
-        ContinuousDividendYield(0.02), shift)
-    assert cap.dividend_extremes(FlatDividendYield(0.0), shift) == legacy.carry_extremes(NoDividend(), shift)
+        old.ContinuousDividendYield(0.02), shift)
+    assert cap.dividend_extremes(FlatDividendYield(0.0), shift) == legacy.carry_extremes(old.NoDividend(), shift)
     assert cap.dividend_extremes(FlatDividendYield(0.02).adjusted(0.003), shift) == legacy.carry_extremes(
-        ParallelShiftDividendYield(ContinuousDividendYield(0.02), 0.003), shift)
+        old.ParallelShiftDividendYield(old.ContinuousDividendYield(0.02), 0.003), shift)
     assert cap.dividend_extremes(DividendCurve(QT, QY), shift) == legacy.carry_extremes(
-        TermStructureDividendYield(QT, QY), shift)
+        old.TermStructureDividendYield(QT, QY), shift)
     assert cap.dividend_extremes(DividendCurve(QT, QY).adjusted(-0.002), shift) == legacy.carry_extremes(
-        ParallelShiftDividendYield(TermStructureDividendYield(QT, QY), -0.002), shift)
+        old.ParallelShiftDividendYield(old.TermStructureDividendYield(QT, QY), -0.002), shift)
     # not linear in q between nodes with a held tail, or a dividend view that reads the rate: no finite description
     other = DividendCurve(QT, QY, interpolation=CurveInterpolation.LOG_LINEAR_DF,
                           extrapolation=CarryExtrapolation.FLAT_FORWARD_CARRY)

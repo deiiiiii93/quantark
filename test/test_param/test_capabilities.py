@@ -6,6 +6,11 @@ coefficient laws (``_rate_law`` / ``_div_law`` / ``_vol_pillars_in_trading_time`
 input, so the test proves equivalence rather than restating a table. Since T4 those consumers ask these very
 functions, so the consumer code called here is its frozen pre-T4 copy (``test_param/_legacy_consumers.py``).
 
+Since the carry switch (T5) the functions no longer answer for the removed carry classes: each dividend
+configuration is the params object that replaces the old one (``_dividends``), compared against the frozen consumer
+code run on the old object (``_legacy_dividends``, frozen copies in ``test_param/_legacy_carry.py``), read under the
+rate the new object derives from (``DIV_RATE``; the old carry-curve views carried that rate bound inside them).
+
 Where two consumers disagree today, one function cannot match both. Those configurations are listed in
 ``DIVERGENT`` with the side the function follows; the test pins the divergence itself, so it cannot grow
 silently.
@@ -18,24 +23,18 @@ from types import SimpleNamespace
 import pytest
 
 from quantark.asset.equity.report.term_structure import BucketedDividendYield
-from quantark.asset.equity.report.term_structure import ShiftedDividendYield as ReportShiftedDividendYield
-from quantark.backtest.replay.carry_stress import ShapeStressedDividendYield, TailStressedDividendYield
-from quantark.intraday.roll import ShiftedDividendYield, ShiftedRateCurve, ShiftedTradingVolSurface
+from quantark.intraday.roll import ShiftedRateCurve, ShiftedTradingVolSurface
 from quantark.param import capabilities as cap
 from quantark.param.capabilities import CumulativeLaw
-from quantark.param.carry import CarryCurve, DividendCurve, FlatCarryYield, FlatDividendYield
-from quantark.param.curve.carry_curve import CarryImpliedDividendYield
+from quantark.param.carry import (
+    CarryCurve,
+    DividendCurve,
+    FlatCarryYield,
+    FlatDividendYield,
+    TradingClockDividendYield,
+)
 from quantark.param.curve.interpolation import CurveInterpolation
 from quantark.param.curve.zero_curve import AnchoredParallelShiftRateCurve, ZeroCurve
-from quantark.param.div.dividend_yield import (
-    CarryInvariantDividendYield,
-    ContinuousDividendYield,
-    NoDividend,
-    ParallelShiftDividendYield,
-    TermStructureDividendYield,
-)
-from quantark.param.div.forward_carry_curve import ForwardCarryCurve
-from quantark.param.div.trading_clock_yield import TradingClockDividendYield
 from quantark.param.extrapolation import CarryExtrapolation, RateExtrapolation
 from quantark.param.rrf.rate_curve import (
     CubicSplineRateCurve,
@@ -55,6 +54,7 @@ from quantark.param.vol.vol_surface import (
 )
 from quantark.util.calendar import CalendarType, create_calendar
 from quantark.util.calendar.trading_clock import BusinessTimeMap, TradingClock
+from test_param import _legacy_carry as old
 from test_param._legacy_consumers import continuous_coefficient_model
 from test_param._legacy_consumers import div_law as _div_law
 from test_param._legacy_consumers import rate_law as _rate_law
@@ -100,19 +100,73 @@ def _rates():
 
 
 def _legacy_view(rate, tail=CarryExtrapolation.FLAT_FORWARD_CARRY):
-    return ForwardCarryCurve(NODES, extrapolation=tail).to_dividend_yield(rate)
+    return old.ForwardCarryCurve(NODES, extrapolation=tail).to_dividend_yield(rate)
+
+
+#: The rate each carry-curve configuration is read under: the env's rate for the new object, the rate bound
+#: inside the old view (``_legacy_dividends``). Every other configuration is read under ``FLAT_R``.
+DIV_RATE = {
+    "legacy_view_flat": FLAT_R,
+    "legacy_view_flat_zfc": FLAT_R,
+    "legacy_view_loglinear": LogLinearRateCurve(P),
+    "legacy_view_linear": LinearRateCurve(P),
+    "legacy_view_ps_loglinear": ParallelShiftRateCurve(LogLinearRateCurve(P), 0.001),
+    "legacy_view_zero_default": ZeroCurve(P),
+    "legacy_view_cubic": CubicSplineRateCurve(P),
+    "legacy_view_trading_clock": TradingClockRateCurve(FLAT_R, MAP),
+    "ps_legacy_view_loglinear": LogLinearRateCurve(P),
+}
+
+
+def div_rate(name):
+    return DIV_RATE.get(name, FLAT_R)
 
 
 def _dividends():
-    cont = ContinuousDividendYield(0.02)
-    tsdy = TermStructureDividendYield(QT, QY)
+    """The params object each configuration is since the carry switch (what the consumers see now)."""
+    cont = FlatDividendYield(0.02)
+    tsdy = DividendCurve(QT, QY)
+    zfc = CarryExtrapolation.ZERO_FORWARD_CARRY
     return {
         "none": None,
         "continuous": cont,
-        "no_dividend": NoDividend(),
+        "no_dividend": FlatDividendYield(0.0),
         "term_structure": tsdy,
-        "ps_term_structure": ParallelShiftDividendYield(tsdy, 0.001),
-        "ps_ps_continuous": ParallelShiftDividendYield(ParallelShiftDividendYield(cont, 0.001), 0.002),
+        "ps_term_structure": tsdy.adjusted(0.001),
+        "ps_ps_continuous": cont.adjusted(0.001).adjusted(0.002),
+        "legacy_view_flat": CarryCurve(NODES),
+        "legacy_view_flat_zfc": CarryCurve(NODES, extrapolation=zfc),
+        "legacy_view_loglinear": CarryCurve(NODES),
+        "legacy_view_linear": CarryCurve(NODES),
+        "legacy_view_ps_loglinear": CarryCurve(NODES),
+        "legacy_view_zero_default": CarryCurve(NODES),
+        "legacy_view_cubic": CarryCurve(NODES),
+        "legacy_view_trading_clock": CarryCurve(NODES),
+        "ps_legacy_view_loglinear": CarryCurve(NODES).adjusted(0.001),
+        "carry_curve_view": CarryCurve(NODES, CurveInterpolation.LINEAR_ZERO),
+        "carry_curve_view_default": CarryCurve(NODES),
+        "carry_invariant": cont.carry_invariant(FLAT_R),
+        "tail_stressed": cont.tail_stressed(1.0, 0.01),
+        "shape_stressed": tsdy.shape_stressed(0.0, 1.0, 0.001),
+        "trading_clock": TradingClockDividendYield(cont, MAP),
+        "intraday_shifted_continuous": cont.rolled(0.1),
+        "intraday_shifted_term_structure": tsdy.rolled(0.2),
+        "report_shifted": cont.adjusted(0.01),
+        "report_bucketed": BucketedDividendYield(cont, 0.5, 1.0, 0.001),
+    }
+
+
+def _legacy_dividends():
+    """The removed object each configuration was (frozen copies), as the pre-T5 consumers saw it."""
+    cont = old.ContinuousDividendYield(0.02)
+    tsdy = old.TermStructureDividendYield(QT, QY)
+    return {
+        "none": None,
+        "continuous": cont,
+        "no_dividend": old.NoDividend(),
+        "term_structure": tsdy,
+        "ps_term_structure": old.ParallelShiftDividendYield(tsdy, 0.001),
+        "ps_ps_continuous": old.ParallelShiftDividendYield(old.ParallelShiftDividendYield(cont, 0.001), 0.002),
         "legacy_view_flat": _legacy_view(FLAT_R),
         "legacy_view_flat_zfc": _legacy_view(FLAT_R, CarryExtrapolation.ZERO_FORWARD_CARRY),
         "legacy_view_loglinear": _legacy_view(LogLinearRateCurve(P)),
@@ -121,18 +175,25 @@ def _dividends():
         "legacy_view_zero_default": _legacy_view(ZeroCurve(P)),
         "legacy_view_cubic": _legacy_view(CubicSplineRateCurve(P)),
         "legacy_view_trading_clock": _legacy_view(TradingClockRateCurve(FLAT_R, MAP)),
-        "ps_legacy_view_loglinear": ParallelShiftDividendYield(_legacy_view(LogLinearRateCurve(P)), 0.001),
-        "carry_curve_view": CarryImpliedDividendYield(CarryCurve(NODES, CurveInterpolation.LINEAR_ZERO), FLAT_R),
-        "carry_curve_view_default": CarryCurve(NODES).to_dividend_yield(FLAT_R),
-        "carry_invariant": CarryInvariantDividendYield(cont, FLAT_R, FlatRateCurve(0.03)),
-        "tail_stressed": TailStressedDividendYield(cont, 1.0, 0.01),
-        "shape_stressed": ShapeStressedDividendYield(tsdy, 0.0, 1.0, 0.001),
-        "trading_clock": TradingClockDividendYield(cont, MAP),
-        "intraday_shifted_continuous": ShiftedDividendYield(cont, 0.1),
-        "intraday_shifted_term_structure": ShiftedDividendYield(tsdy, 0.2),
-        "report_shifted": ReportShiftedDividendYield(cont, 0.01),
-        "report_bucketed": BucketedDividendYield(cont, 0.5, 1.0, 0.001),
+        "ps_legacy_view_loglinear": old.ParallelShiftDividendYield(_legacy_view(LogLinearRateCurve(P)), 0.001),
+        "carry_curve_view": old.CarryImpliedDividendYield(CarryCurve(NODES, CurveInterpolation.LINEAR_ZERO), FLAT_R),
+        "carry_curve_view_default": old.carry_curve_view(CarryCurve(NODES), FLAT_R),
+        "carry_invariant": old.CarryInvariantDividendYield(cont, FLAT_R, FLAT_R),
+        "tail_stressed": old.TailStressedDividendYield(cont, 1.0, 0.01),
+        "shape_stressed": old.ShapeStressedDividendYield(tsdy, 0.0, 1.0, 0.001),
+        "trading_clock": None,  # the old wrapper over an old inner is gone; its answer was the wrapper's own
+        "intraday_shifted_continuous": old.ShiftedDividendYield(cont, 0.1),
+        "intraday_shifted_term_structure": old.ShiftedDividendYield(tsdy, 0.2),
+        "report_shifted": old.ReportShiftedDividendYield(cont, 0.01),
+        "report_bucketed": None,  # ported in place onto Carry (A14): the answer of the old class, (False, {})
     }
+
+
+#: Old configurations with no frozen object: their pre-T5 continuous-KI / intraday answers, stated.
+LEGACY_ANSWERS = {
+    "trading_clock": ((False, set()), None),
+    "report_bucketed": ((False, set()), None),
+}
 
 
 class _DeclaredDeterministic:
@@ -182,6 +243,15 @@ DIVERGENT = {
     # A3: ZeroCurve(LOG_LINEAR_DF, FLAT_ZERO_RATE) is the merged LogLinearRateCurve and declares its law (T1)
     ("continuous_ki", "rate", "zero_ll_fzr"): "A3 merge: LogLinear law declared on ZeroCurve (T1)",
     ("intraday", "rate", "zero_ll_fzr"): "A3 merge: LogLinear law declared on ZeroCurve (T1)",
+    # T5 (A3 / A18, sanctioned move 5): the carry curve itself goes into div_yield, so its node times are knots
+    # and the merged legacy configuration declares its law; the old CarryCurve bridge view answered inexact/none
+    ("continuous_ki", "dividend", "carry_curve_view"): "T5: CarryCurve in div_yield exposes its node knots",
+    ("continuous_ki", "dividend", "carry_curve_view_default"): "T5: CarryCurve legacy config declares its law",
+    ("intraday", "dividend", "carry_curve_view_default"): "T5: CarryCurve legacy config declares its law",
+    # T5 (A1, sanctioned move 5): the report's shift is the q_shift field of the flat yield, which keeps the flat
+    # law; the report's ShiftedDividendYield subclass escaped the exact-class rule (inexact, no knots)
+    ("continuous_ki", "dividend", "report_shifted"): "T5: report shift is q_shift on a flat (flat law)",
+    ("intraday", "dividend", "report_shifted"): "T5: report shift is q_shift on a flat (flat law)",
     # A3: the ForwardCarryCurve view is exact for continuous-KI; intraday never admitted it
     ("intraday", "dividend", "legacy_view_flat"): "A3: legacy carry view law (continuous-KI)",
     ("intraday", "dividend", "legacy_view_flat_zfc"): "A3: legacy carry view law (continuous-KI)",
@@ -225,22 +295,33 @@ def test_rate_functions_reproduce_continuous_ki_and_intraday(name):
 # --------------------------------------------------------------------------- dividend
 
 
+def legacy_dividend_answers(name):
+    """(continuous-KI (exact, knots), intraday law) of the pre-T5 consumers on the old object of ``name``."""
+    if name in LEGACY_ANSWERS:
+        return LEGACY_ANSWERS[name]
+    old_div = _legacy_dividends()[name]
+    return continuous_coefficient_model(_ki_env(div=old_div)), _div_law(old_div)
+
+
 @pytest.mark.parametrize("name", list(_dividends()))
 def test_dividend_functions_reproduce_continuous_ki_and_intraday(name):
-    div = _dividends()[name]
-    exact, knots = continuous_coefficient_model(_ki_env(div=div))
-    law = cap.dividend_law(div, FLAT_R)
-    function_knots = set(cap.dividend_knots(div, FLAT_R)) | set(cap.rate_knots(FLAT_R))
+    div, rate = _dividends()[name], div_rate(name)
+    (exact, knots), intraday = legacy_dividend_answers(name)
+    law = cap.dividend_law(div, rate)
+    function_knots = set(cap.dividend_knots(div, rate)) | set(cap.rate_knots(rate))
     _check("continuous_ki", "dividend", name, (exact, knots), (_exact(law), function_knots))
-    _check("intraday", "dividend", name, _div_law(div), _as_intraday(law))
+    _check("intraday", "dividend", name, intraday, _as_intraday(law))
 
 
-def test_legacy_carry_view_law_uses_its_own_bound_rate():
-    # the env's rate is NOT what the legacy view reads: continuous-KI uses the view's bound rate
+def test_carry_curve_law_is_read_under_the_environment_rate():
+    # T5 (D6): there is no bound view any more -- the carry curve's dividend law combines its nodes with the
+    # environment's rate (the old view read the rate bound inside it, the pre-T5 consumer answer here)
     view = _legacy_view(LinearRateCurve(P))
     exact, knots = continuous_coefficient_model(_ki_env(rate=LogLinearRateCurve(P), div=view))
-    assert exact is False and cap.dividend_law(view, LogLinearRateCurve(P)) is None
-    assert set(cap.dividend_knots(view, LogLinearRateCurve(P))) | set(cap.rate_knots(LogLinearRateCurve(P))) == knots
+    assert exact is False
+    law = cap.dividend_law(CarryCurve(NODES), LogLinearRateCurve(P))
+    assert law is not None and law.degree == 1
+    assert cap.dividend_law(CarryCurve(NODES), LinearRateCurve(P)) is None
 
 
 # --------------------------------------------------------------------------- vol
@@ -279,9 +360,8 @@ def test_functions_answer_for_new_classes_by_delegation():
     assert cap.dividend_knots(CarryCurve(NODES), LogLinearRateCurve(P)) == tuple(
         sorted({t for t, _ in NODES} | {t for t, _ in P}))
     assert cap.dividend_knots(DividendCurve(QT, QY), LogLinearRateCurve(P)) == tuple(QT)
-    # the merged CarryCurve legacy config answers what the ForwardCarryCurve view answered (A3 / A4)
-    for rate in _rates().values():
-        old = _legacy_view(rate)
-        assert cap.dividend_law(CarryCurve(NODES), rate) == cap.dividend_law(old, FLAT_R)
-        assert set(cap.dividend_knots(CarryCurve(NODES), rate)) == set(cap.dividend_knots(old, FLAT_R)) | set(
-            cap.rate_knots(rate))
+    # the merged CarryCurve legacy config answers what the ForwardCarryCurve view answered under the same rate
+    # (A3 / A4): the frozen pre-T5 continuous-KI consumer on the old view bound to that rate
+    for name in [n for n in DIV_RATE if n.startswith("legacy_view")]:
+        (exact, _), _ = legacy_dividend_answers(name)
+        assert _exact(cap.dividend_law(_dividends()[name], div_rate(name))) is exact

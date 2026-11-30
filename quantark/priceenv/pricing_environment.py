@@ -5,8 +5,11 @@ Pricing environment that bundles all market data.
 from dataclasses import dataclass
 from typing import Optional
 from datetime import datetime
-from quantark.param import SpotQuote, VolatilitySurface, RateCurve, DividendYield, BasisYield
-from quantark.util.exceptions import MarketDataError
+
+import numpy as np
+
+from quantark.param import SpotQuote, VolatilitySurface, RateCurve, Carry
+from quantark.util.exceptions import MarketDataError, ValidationError
 from quantark.util.calendar import Calendar, DayCountConvention
 from quantark.util.calendar.business_calendar import BusinessDayConvention
 from quantark.util.numerical import safe_sqrt
@@ -29,8 +32,11 @@ class PricingEnvironment:
         valuation_date: Date of valuation (required)
         spot_quote: Current spot price of the underlying (optional, required for equity)
         vol_surface: Volatility surface (optional, required for equity derivatives)
-        div_yield: Dividend yield (optional, defaults to zero)
-        basis_yield: Annualized basis yield for futures (optional, defaults to None)
+        div_yield: The carry object (a params ``Carry``: dividend input -- ``FlatDividendYield`` /
+            ``DividendCurve`` -- or carry input -- ``FlatCarryYield`` / ``CarryCurve``; optional, ``None`` reads a
+            zero dividend). The other view is derived from THIS environment's ``rate_curve`` at call time
+            (``get_div_yield`` / ``get_basis_yield``), so a rate bump holds a dividend-input object's q and a
+            carry-input object's forward (params redesign 0.19.0, D5/D6). There is no separate basis field.
         day_count_convention: Convention for calculating year fractions
             (default: CALENDAR_DAYS). Honored ONLY by date-based product
             resolution (BaseEquityOption.get_maturity,
@@ -47,11 +53,12 @@ class PricingEnvironment:
             move; only their model time does. Ignored under every other convention. UNADJUSTED is refused: on a
             business-day clock a holiday has no time of its own. Read by ``quantark.priceenv.date_axis`` (in
             0.14.0 only DCN times use it).
-        rate_curve_quoting / div_yield_quoting / basis_yield_quoting: How ``rate_curve`` / ``div_yield`` /
-            ``basis_yield`` are quoted (``CurveQuotingBasis``; default None = undeclared). On ``BUSINESS_DAYS``
+        rate_curve_quoting / div_yield_quoting: How ``rate_curve`` / ``div_yield`` are quoted
+            (``CurveQuotingBasis``; default None = undeclared). On ``BUSINESS_DAYS``
             every time is a trading-year fraction: ``CALENDAR_YEAR`` makes the environment wrap the curve onto its
-            trading clock (``TradingClockRateCurve`` / ``TradingClockDividendYield`` / ``TradingClockBasisYield``,
-            needs ``trading_clock_horizon``; the field then holds the wrapper), ``TRADING_YEAR`` reads it as is, and
+            trading clock (``TradingClockRateCurve`` / ``TradingClockDividendYield``,
+            needs ``trading_clock_horizon``; the field then holds the wrapper; a carry-input object under the
+            dividend wrapper reads the calendar inner of the rate wrapper on the same map, spec A2), ``TRADING_YEAR`` reads it as is, and
             an undeclared native curve is refused unless it is exactly zero. On any other convention
             ``CALENDAR_YEAR`` reads the curve as is and ``TRADING_YEAR`` is refused. See docs/trading-clock.md.
         trading_clock_horizon: End of the trading clock the environment wraps CALENDAR_YEAR curves onto; strictly
@@ -65,18 +72,25 @@ class PricingEnvironment:
     valuation_date: datetime
     spot_quote: Optional[SpotQuote] = None
     vol_surface: Optional[VolatilitySurface] = None
-    div_yield: Optional[DividendYield] = None
-    basis_yield: Optional[BasisYield] = None
+    div_yield: Optional[Carry] = None
     day_count_convention: DayCountConvention = DayCountConvention.CALENDAR_DAYS
     bus_days_in_year: int = 252
     calendar: Optional[Calendar] = None
     holiday_time_adjustment: BusinessDayConvention = BusinessDayConvention.PRECEDING
     rate_curve_quoting: Optional[CurveQuotingBasis] = None
     div_yield_quoting: Optional[CurveQuotingBasis] = None
-    basis_yield_quoting: Optional[CurveQuotingBasis] = None
     trading_clock_horizon: Optional[datetime] = None
 
     def __setattr__(self, name, value):
+        # Market fields hold params family objects only (params redesign 0.19.0, D18 / A18): checked here, so the
+        # dataclass __init__ (and ``dataclasses.replace``) and any later assignment are covered alike; deepcopy and
+        # pickling restore ``__dict__`` directly and never land here.
+        if name in _MARKET_FIELDS:
+            _check_market_field(name, value, self.__dict__.get("_clock_ready", False))
+            if name in ("rate_curve", "div_yield") and self.__dict__.get("_clock_ready", False):
+                rate = value if name == "rate_curve" else self.rate_curve
+                div = value if name == "div_yield" else self.div_yield
+                _check_carry_anchor(rate, div)
         # After construction, a new valuation date moves every trading-clock wrapper -- cash curves and the vol
         # surface -- with it (spec D13, owner rulings D7, D19);
         # the dataclass __init__ assigns fields before ``_clock_ready`` exists, so construction never lands here.
@@ -112,7 +126,8 @@ class PricingEnvironment:
                 "holiday_time_adjustment=UNADJUSTED is not a placement: on a business-day clock a holiday "
                 "has no time of its own (use PRECEDING or FOLLOWING)"
             )
-        for name in ("rate_curve_quoting", "div_yield_quoting", "basis_yield_quoting"):
+        _check_carry_anchor(self.rate_curve, self.div_yield)
+        for name in ("rate_curve_quoting", "div_yield_quoting"):
             value = getattr(self, name)
             if value is not None and not isinstance(value, CurveQuotingBasis):
                 raise MarketDataError(f"{name} must be a CurveQuotingBasis or None, got {value!r}")
@@ -222,33 +237,39 @@ class PricingEnvironment:
         """
         return self.rate_curve.get_discount_factor(time_to_maturity)
 
-    def get_div_yield(self, time_to_maturity: float) -> float:
+    def get_div_yield(self, time_to_maturity):
         """
-        Get dividend yield for given maturity.
+        Dividend yield q(T): ``div_yield.dividend_yield(T, rate_curve)`` -- a carry-input object derives it from
+        this environment's rate curve.
 
         Args:
-            time_to_maturity: Time to maturity in years
+            time_to_maturity: Time to maturity in years (scalar or ndarray)
 
         Returns:
             Dividend yield (0 if not specified)
         """
         if self.div_yield is None:
             return 0.0
-        return self.div_yield.get_yield(time_to_maturity)
+        return self.div_yield.dividend_yield(time_to_maturity, self.rate_curve)
 
-    def get_basis_yield(self, time_to_maturity: float) -> float:
+    def get_basis_yield(self, time_to_maturity):
         """
-        Get basis yield for given maturity.
+        Carry (futures basis) yield b(T) = r(T) - q(T): ``div_yield.carry_yield(T, rate_curve)``; with no carry
+        object it is ``r(T) - 0`` (params redesign 0.19.0, A18).
 
         Args:
-            time_to_maturity: Time to maturity in years
+            time_to_maturity: Time to maturity in years (scalar or ndarray)
 
         Returns:
-            Basis yield (0 if not specified)
+            Carry yield ``ln(F/S)/T`` in continuous compounding
         """
-        if self.basis_yield is None:
-            return 0.0
-        return self.basis_yield.get_basis_yield(time_to_maturity)
+        if self.div_yield is not None:
+            return self.div_yield.carry_yield(time_to_maturity, self.rate_curve)
+        if np.ndim(time_to_maturity) == 0:
+            return float(self.rate_curve.get_rate(float(time_to_maturity))) - 0.0
+        from quantark.param.carry.base import rate_values
+
+        return rate_values(self.rate_curve, np.asarray(time_to_maturity, dtype=float)) - 0.0
 
     def __repr__(self):
         parts = [f"valuation_date={self.valuation_date.date()}"]
@@ -264,3 +285,64 @@ class PricingEnvironment:
             )
 
         return f"PricingEnvironment({', '.join(parts)})"
+
+
+#: The market fields D18 checks, with the family a value must belong to.
+_MARKET_FIELDS = ("rate_curve", "div_yield", "vol_surface", "spot_quote")
+_VOL_TYPES = None
+
+
+def _vol_types():
+    """The accepted vol types (A18): ``BlackImpliedVolSurface`` subclasses, ``SVIVolSurface`` and the
+    sticky-moneyness view (imported lazily: the SVI module pulls the calibration stack)."""
+    global _VOL_TYPES
+    if _VOL_TYPES is None:
+        from quantark.param.vol.sticky import _StickyMoneynessView
+        from quantark.param.vol.svi.svi_surface import SVIVolSurface
+        from quantark.param.vol.vol_surface import BlackImpliedVolSurface
+
+        _VOL_TYPES = (BlackImpliedVolSurface, SVIVolSurface, _StickyMoneynessView)
+    return _VOL_TYPES
+
+
+def _check_market_field(name: str, value, constructed: bool) -> None:
+    """D18: a market field holds a params family object (or ``None`` where optional); ``ValidationError``
+    otherwise. ``rate_curve=None`` keeps its ``MarketDataError`` ("Rate curve is required")."""
+    if name == "rate_curve":
+        if value is None:
+            if constructed:
+                raise MarketDataError("Rate curve is required")
+            return  # __post_init__ raises the required-field error
+        family, expected = (RateCurve,), "a params RateCurve"
+    elif value is None:
+        return
+    elif name == "div_yield":
+        family, expected = (Carry,), "a params Carry (FlatDividendYield, DividendCurve, FlatCarryYield, CarryCurve)"
+    elif name == "vol_surface":
+        family, expected = _vol_types(), "a params vol surface (BlackImpliedVolSurface, SVIVolSurface)"
+    else:
+        family, expected = (SpotQuote,), "a SpotQuote"
+    if not isinstance(value, family):
+        raise ValidationError(
+            f"PricingEnvironment.{name} must be {expected}, got {type(value).__name__}; market inputs come "
+            "from quantark.param only"
+        )
+
+
+def _unclocked(curve):
+    """The calendar curve behind a trading-clock wrapper (one level), else the curve itself."""
+    if curve is not None and getattr(curve, "time_map", None) is not None and hasattr(curve, "inner"):
+        return curve.inner
+    return curve
+
+
+def _check_carry_anchor(rate_curve, div_yield) -> None:
+    """Two curves carrying different non-None ``valuation_date`` anchors never combine (the anchor check of the
+    removed carry-curve dividend view, now owned by the environment that pairs them; spec A18)."""
+    div, rate = _unclocked(div_yield), _unclocked(rate_curve)
+    anchor = getattr(div, "valuation_date", None)
+    other = getattr(rate, "valuation_date", None)
+    if anchor is not None and other is not None and other != anchor:
+        raise ValidationError(
+            f"carry curve anchored at {anchor:%Y-%m-%d} but the rate curve at {other:%Y-%m-%d}: one clock per run"
+        )

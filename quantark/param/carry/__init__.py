@@ -14,6 +14,7 @@ from quantark.param.carry.composites import (
     ShapeStressedCarry,
     TailStressedCarry,
 )
+from quantark.param.carry.trading_clock import TradingClockDividendYield
 
 __all__ = [
     "Carry",
@@ -27,4 +28,5 @@ __all__ = [
     "ShapeStressedCarry",
     "DividendHeldCarry",
     "CarryInvariantCarry",
+    "TradingClockDividendYield",
 ]

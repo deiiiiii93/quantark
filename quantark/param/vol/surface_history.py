@@ -40,8 +40,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Tuple, Union
 
 from quantark.param import (
+    DividendCurve,
     GridVolSurface,
-    TermStructureDividendYield,
     TermStructureVolSurface,
 )
 from quantark.util.exceptions import ValidationError
@@ -294,17 +294,17 @@ class IvSurfaceArtifact:
             yields.append(float(rate) - math.log(float(row["forward"]) / self._s0) / t)
         return times, yields
 
-    def term_structure_dividend_yield(self, rate: float) -> TermStructureDividendYield:
+    def term_structure_dividend_yield(self, rate: float) -> DividendCurve:
         """
-        Dividend term structure from :meth:`implied_q_pillars`.
+        Dividend term structure from :meth:`implied_q_pillars` (dividend input: q is frozen at ``rate``).
 
-        ``TermStructureDividendYield`` interpolates linearly between pillars
+        ``DividendCurve`` (default menu) interpolates linearly between pillars
         and flat-extrapolates (clamps to the endpoint yield) outside the
         pillar range, which is the documented edge behavior beyond
         ``max_listed_T``.
         """
         times, yields = self.implied_q_pillars(rate)
-        return TermStructureDividendYield(times=times, yields=yields)
+        return DividendCurve(times=times, yields=yields)
 
     def __repr__(self) -> str:
         return (

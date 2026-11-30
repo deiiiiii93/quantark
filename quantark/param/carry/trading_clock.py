@@ -9,8 +9,7 @@ wrapper needs no such correction because it is DF-based — cumulative by
 construction.
 
 Params redesign 0.19.0 (C4, amendment A2): the wrapper takes any params
-``Carry`` as its inner (and, until the carry switch T5, the old
-``DividendYield``). For a ``Carry`` inner the views on the trading axis are
+``Carry`` as its inner. The views on the trading axis are
 
     q_td(u) = inner.dividend_yield(c, r_cal) * c / u,   b_td(u) = inner.carry_yield(c, r_cal) * c / u,
 
@@ -27,7 +26,6 @@ from typing import Optional, Tuple
 import numpy as np
 
 from quantark.param.carry.base import Carry, CarryInput
-from quantark.param.div.dividend_yield import DividendYield
 from quantark.util.calendar.trading_clock import BusinessTimeMap
 from quantark.util.exceptions import ValidationError
 
@@ -48,40 +46,21 @@ def _same_time_map(a, b) -> bool:
         return False
 
 
-class TradingClockDividendYield(DividendYield, Carry):
-    """Expose a calendar-quoted dividend (a params ``Carry`` or an old ``DividendYield``) on the trading axis."""
+class TradingClockDividendYield(Carry):
+    """Expose a calendar-quoted params ``Carry`` (dividend or carry input) on the trading axis."""
 
-    def __init__(self, inner, time_map: BusinessTimeMap) -> None:
-        if not isinstance(inner, (DividendYield, Carry)):
-            raise ValidationError("inner must be a Carry (or a DividendYield)")
+    def __init__(self, inner: Carry, time_map: BusinessTimeMap) -> None:
+        if not isinstance(inner, Carry):
+            raise ValidationError(f"inner must be a params Carry, got {type(inner).__name__}")
         self.inner = inner
         self.time_map = time_map
         self.clock = time_map.clock
-
-    # ----------------------------------------------------------------- the old DividendYield API
-
-    def get_yield(self, time_to_maturity: float) -> float:
-        """``q_td(u)``; a carry-input ``Carry`` inner needs the rate: use :meth:`dividend_yield`."""
-        u = float(time_to_maturity)
-        if u <= 0.0:
-            return 0.0
-        c = float(self.time_map.to_calendar(u))
-        if isinstance(self.inner, Carry):
-            if self.inner.input_kind is not CarryInput.DIVIDEND:
-                raise ValidationError(
-                    "a carry-input inner derives its dividend from the rate curve: call "
-                    "dividend_yield(u, rate_curve) with the environment's trading-clock rate"
-                )
-            return self.inner.dividend_yield(c, None) * c / u
-        return self.inner.get_yield(c) * c / u
 
     # ----------------------------------------------------------------- the Carry API (A2)
 
     @property
     def input_kind(self) -> CarryInput:
-        if isinstance(self.inner, Carry):
-            return self.inner.input_kind
-        return CarryInput.DIVIDEND
+        return self.inner.input_kind
 
     def _calendar_rate(self, rate_curve, what: str):
         """The calendar curve inside a trading-clock rate wrapper on this wrapper's map (A2)."""
@@ -115,8 +94,6 @@ class TradingClockDividendYield(DividendYield, Carry):
 
     def _dividend_view(self, time_to_maturity, rate_curve):
         inner = self.inner
-        if not isinstance(inner, Carry):
-            return self._over_times(time_to_maturity, lambda c: inner.get_yield(c))
         if inner.input_kind is CarryInput.DIVIDEND:
             r_cal = None
         else:
@@ -128,9 +105,7 @@ class TradingClockDividendYield(DividendYield, Carry):
         trading-clock rate wrapper on the same map."""
         r_cal = self._calendar_rate(rate_curve, "the carry view")
         inner = self.inner
-        if isinstance(inner, Carry):
-            return self._over_times(time_to_maturity, lambda c: float(inner.carry_yield(c, r_cal)))
-        return self._over_times(time_to_maturity, lambda c: float(r_cal.get_rate(c)) - inner.get_yield(c))
+        return self._over_times(time_to_maturity, lambda c: float(inner.carry_yield(c, r_cal)))
 
     def is_identically_zero(self) -> bool:
         return False
@@ -143,9 +118,7 @@ class TradingClockDividendYield(DividendYield, Carry):
         return TradingClockDividendYield(self.inner.parallel_shifted(shift), self.time_map)
 
     def adjusted(self, shift: float = 0.0) -> "TradingClockDividendYield":
-        """``q_shift`` on the CALENDAR-quoted inner (a params ``Carry``), re-exposed through the same map."""
-        if not isinstance(self.inner, Carry):
-            raise ValidationError("adjusted needs a params Carry inner")
+        """``q_shift`` on the CALENDAR-quoted inner, re-exposed through the same map."""
         return TradingClockDividendYield(self.inner.adjusted(shift), self.time_map)
 
     def to_inner_time(self, time_to_maturity: float) -> float:

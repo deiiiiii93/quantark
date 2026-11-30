@@ -1,10 +1,10 @@
 """How a cash curve is quoted: per calendar year or per trading year (0.15.0).
 
-A ``BUSINESS_DAYS`` environment measures every time in trading years. A rate curve, dividend yield or futures basis
-quoted per calendar year (the usual ACT/365 desk quote) must be read through the trading clock
-(``TradingClockRateCurve`` / ``TradingClockDividendYield`` / ``TradingClockBasisYield``); one quoted per trading
-year is read as is. The environment cannot tell the two apart from the curve, so it is declared per curve on
-``PricingEnvironment`` (``rate_curve_quoting`` / ``div_yield_quoting`` / ``basis_yield_quoting``).
+A ``BUSINESS_DAYS`` environment measures every time in trading years. A rate curve or carry object (dividend or
+futures carry input) quoted per calendar year (the usual ACT/365 desk quote) must be read through the trading clock
+(``TradingClockRateCurve`` / ``TradingClockDividendYield``); one quoted per trading year is read as is. The
+environment cannot tell the two apart from the curve, so it is declared per curve on ``PricingEnvironment``
+(``rate_curve_quoting`` / ``div_yield_quoting``).
 """
 from enum import Enum
 

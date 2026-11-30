@@ -3,11 +3,11 @@
 Returned only by the ``Carry`` operations; each declares its own capabilities and carries the A1 ``q_shift``.
 The arithmetic is exactly the one of the class each replaces, so the T5 migration is bitwise:
 
-* :class:`RolledCarry` -- intraday's ``ShiftedDividendYield`` (``quantark/intraday/roll.py``);
-* :class:`TailStressedCarry` / :class:`ShapeStressedCarry` -- replay's ``_DisplacedDividendYield`` family
+* :class:`RolledCarry` -- intraday's the 0.18 intraday shifted dividend (``quantark/intraday/roll.py``);
+* :class:`TailStressedCarry` / :class:`ShapeStressedCarry` -- replay's the 0.18 replay displaced-dividend family
   (``quantark/backtest/replay/carry_stress.py``), on the dividend view of ANY carry base;
 * :class:`DividendHeldCarry` / :class:`CarryInvariantCarry` -- RATE_KEYRATE's two conventions; the second is the
-  removed ``CarryInvariantDividendYield`` expression.
+  removed 0.18 carry-invariant dividend class expression.
 """
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def _require_carry(base, name: str = "base") -> None:
 class RolledCarry(Carry):
     """``base`` seen ``dt`` years later, cumulative preserving.
 
-    Dividend-input base -- exactly intraday's ``ShiftedDividendYield``::
+    Dividend-input base -- exactly intraday's the 0.18 intraday shifted dividend::
 
         q'(t) = (C(t + dt) - C(dt)) / t,   C(x) = q(x) x for x > 0 else 0,   t <= 0 read at one second.
 
@@ -126,7 +126,7 @@ class RolledCarry(Carry):
 
 
 def _displacement_increment(t: np.ndarray, displacement: np.ndarray, limit: float) -> np.ndarray:
-    """``-L(t)/t`` for ``t > 0`` and the zero-limit rule (replay's ``_DisplacedDividendYield``)."""
+    """``-L(t)/t`` for ``t > 0`` and the zero-limit rule (replay's the 0.18 replay displaced-dividend)."""
     increment = np.zeros_like(t)
     np.divide(-displacement, t, out=increment, where=t > 0.0)
     if limit != 0.0:
@@ -137,7 +137,7 @@ def _displacement_increment(t: np.ndarray, displacement: np.ndarray, limit: floa
 class _DisplacedCarry(Carry):
     """``q(t) = q_base(t) - L(t)/t`` for a log-forward displacement ``L`` (input kind of the base).
 
-    The dividend view is exactly replay's ``_DisplacedDividendYield.get_yield`` with ``q_base`` the base's
+    The dividend view is exactly replay's ``displaced-dividend arithmetic of 0.18`` with ``q_base`` the base's
     dividend view; a carry-input base's carry view is ``b_base(t) + L(t)/t`` (the forward displaced, so a rate
     bump still holds it).
     """
@@ -285,7 +285,7 @@ class DividendHeldCarry(Carry):
 @dataclass(frozen=True)
 class CarryInvariantCarry(Carry):
     """Dividend view under rate ``r``: ``q_base(T) + (r(T) - r_base(T))`` with ``q_base`` the base's view under
-    ``base_rate_curve`` -- exactly the removed ``CarryInvariantDividendYield`` (incl. its array fallback). The
+    ``base_rate_curve`` -- exactly the removed 0.18 carry-invariant dividend class (incl. its array fallback). The
     carry ``r - q`` is held (carry input): a rate bump is pure discounting (RATE_KEYRATE ``CARRY_INVARIANT``).
     """
 
@@ -320,7 +320,7 @@ class CarryInvariantCarry(Carry):
     def _carry_view(self, time_to_maturity, rate_curve) -> ArrayLike:
         return self.base.carry_yield(time_to_maturity, self.base_rate_curve)
 
-    # capabilities (A3): the removed CarryInvariantDividendYield declared no law and exposed no knots
+    # capabilities (A3): the removed 0.18 carry-invariant dividend class declared no law and exposed no knots
     def knots(self) -> Tuple[float, ...]:
         return ()
 

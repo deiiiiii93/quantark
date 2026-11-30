@@ -2,7 +2,8 @@
 
 Every new constructor default is pinned bitwise against the class it replaces (AC3), every carry
 operation against the arithmetic it replaces or its defining identity (AC4), and every capability
-answer per class (AC5). The old classes stay importable until T5; they are the references here.
+answer per class (AC5). The carry switch (T5) removed the old classes from ``quantark``; their code is kept
+verbatim in ``test_param/_legacy_carry.py`` and stays the bitwise reference here.
 """
 from __future__ import annotations
 
@@ -16,11 +17,7 @@ import pytest
 from quantark.asset.equity.market.index_futures_curve import (
     IndexFuturesCurve,
     IndexFuturesQuote,
-    bump_term_yield_node,
 )
-from quantark.backtest.replay.carry_stress import ShapeStressedDividendYield, TailStressedDividendYield
-from quantark.intraday.roll import ShiftedDividendYield
-from quantark.param.basis.basis_yield import FlatBasisYield, TermStructureBasisYield, ZeroBasis
 from quantark.param.capabilities import CumulativeLaw
 from quantark.param.carry import (
     Carry,
@@ -29,21 +26,30 @@ from quantark.param.carry import (
     DividendCurve,
     FlatCarryYield,
     FlatDividendYield,
+    TradingClockDividendYield,
 )
 from quantark.param.curve.bootstrap import build_carry_curve
-from quantark.param.curve.carry_curve import CarryImpliedDividendYield
 from quantark.param.curve.interpolation import CurveInterpolation, TermInterpolator, long_end_rule
 from quantark.param.curve.quotes import FuturesQuote
 from quantark.param.curve.zero_curve import ZeroCurve
-from quantark.param.div.dividend_yield import (
+from test_param._legacy_carry import (
+    CarryImpliedDividendYield,
     CarryInvariantDividendYield,
     ContinuousDividendYield,
+    FlatBasisYield,
+    ForwardCarryCurve,
     NoDividend,
     ParallelShiftDividendYield,
+    ShapeStressedDividendYield,
+    ShiftedDividendYield,
+    TailStressedDividendYield,
+    TermStructureBasisYield,
     TermStructureDividendYield,
+    ZeroBasis,
+    _CarryImpliedDividendYield,
+    bump_term_yield_node,
+    carry_curve_view,
 )
-from quantark.param.div.forward_carry_curve import ForwardCarryCurve, _CarryImpliedDividendYield
-from quantark.param.div.trading_clock_yield import TradingClockDividendYield
 from quantark.param.extrapolation import CarryExtrapolation, RateExtrapolation
 from quantark.param.rrf.rate_curve import (
     FlatRateCurve,
@@ -443,18 +449,20 @@ def test_carry_curve_from_futures_quotes_is_build_carry_curve():
     assert new.node_roles == old.node_roles
 
 
-def test_carry_curve_home_moved_but_old_import_and_view_still_work():
+def test_carry_curve_home_moved_and_the_curve_is_its_own_dividend_view():
     from quantark.param import CarryCurve as top
     from quantark.param.curve import CarryCurve as cur
     from quantark.param.curve.carry_curve import CarryCurve as legacy_path
 
     assert top is CarryCurve and cur is CarryCurve and legacy_path is CarryCurve
     cc = CarryCurve(NODES)
-    view = cc.to_dividend_yield(FlatRateCurve(0.03))
-    assert isinstance(view, CarryImpliedDividendYield) and view.carry_curve is cc
+    assert not hasattr(cc, "to_dividend_yield")  # T5 / A18: the curve itself goes into div_yield
+    view = carry_curve_view(cc, FlatRateCurve(0.03))  # the removed bridge, frozen
+    assert cc.dividend_yield(1.3, FlatRateCurve(0.03)) == view.get_yield(1.3)
     assert cc.is_identically_zero() is False
-    shifted_view = cc.adjusted(0.002).to_dividend_yield(FlatRateCurve(0.03))
-    assert shifted_view.get_yield(1.3) == view.get_yield(1.3) + 0.002
+    shifted = cc.adjusted(0.002)
+    assert shifted.dividend_yield(1.3, FlatRateCurve(0.03)) == view.get_yield(1.3) + 0.002
+    assert carry_curve_view(shifted, FlatRateCurve(0.03)).get_yield(1.3) == view.get_yield(1.3) + 0.002
 
 
 # =========================================================================== AC4: adjusted / q_shift (A1)
@@ -836,15 +844,24 @@ def _maps():
 U_GRID = [0.0, 1.0 / 244.0, 0.05, 0.3, 0.77, 1.1]
 
 
+def _legacy_clock_yield(old, time_map, u: float) -> float:
+    """The pre-0.19.0 wrapper's ``get_yield`` over an old dividend class: ``q_cal(c) c / u``, 0 at ``u <= 0``."""
+    u = float(u)
+    if u <= 0.0:
+        return 0.0
+    c = float(time_map.to_calendar(u))
+    return old.get_yield(c) * c / u
+
+
 def test_trading_clock_dividend_input_inner_is_todays_wrapper_bitwise():
     m, _, _ = _maps()
     for new, old in [(FlatDividendYield(0.017), ContinuousDividendYield(0.017)),
                      (DividendCurve(Q_TIMES, Q_YIELDS), TermStructureDividendYield(Q_TIMES, Q_YIELDS))]:
-        w_new, w_old = TradingClockDividendYield(new, m), TradingClockDividendYield(old, m)
+        w_new = TradingClockDividendYield(new, m)
         assert w_new.input_kind is CarryInput.DIVIDEND and isinstance(w_new, Carry)
+        assert not hasattr(w_new, "get_yield")  # T5: no rate-free reader on the carry family
         for u in U_GRID:
-            assert w_new.dividend_yield(u, None) == w_old.get_yield(u)
-            assert w_new.get_yield(u) == w_old.get_yield(u)
+            assert w_new.dividend_yield(u, None) == _legacy_clock_yield(old, m, u)
         assert w_new.parallel_shifted(0.001).inner == new.parallel_shifted(0.001)
 
 
@@ -867,9 +884,11 @@ def test_trading_clock_carry_input_reads_the_calendar_rate_under_the_same_map():
     with pytest.raises(ValidationError, match="same time map"):
         w.dividend_yield(0.3, TradingClockRateCurve(r_cal, other))
     with pytest.raises(ValidationError):
-        w.get_yield(0.3)
+        w.dividend_yield(0.3)  # a carry-input inner needs the rate wrapper
     with pytest.raises(ValidationError):
         TradingClockDividendYield(object(), m)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        TradingClockDividendYield(ContinuousDividendYield(0.01), m)  # type: ignore[arg-type]  # not a Carry
     wd = TradingClockDividendYield(FlatDividendYield(0.01), m)
     with pytest.raises(ValidationError, match="trading-clock rate"):
         wd.carry_yield(0.3, r_cal)

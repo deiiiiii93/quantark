@@ -14,7 +14,7 @@ from .interpolation import (
 )
 from quantark.param.rrf.projection import act365f
 from .zero_curve import AnchoredParallelShiftRateCurve, ZeroCurve
-from .carry_curve import CarryCurve, CarryImpliedDividendYield
+from .carry_curve import CarryCurve
 from .quotes import (
     PERIOD_COUNT_ATOL,
     BondQuote,
@@ -68,7 +68,6 @@ __all__ = [
     "ZeroCurve",
     "AnchoredParallelShiftRateCurve",
     "CarryCurve",
-    "CarryImpliedDividendYield",
     "PERIOD_COUNT_ATOL",
     "BondQuote",
     "DepositQuote",

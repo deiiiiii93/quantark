@@ -30,7 +30,6 @@ from quantark.util.numerical import is_close
 CASH_CURVE_FIELDS = (
     ("rate_curve", "rate_curve_quoting"),
     ("div_yield", "div_yield_quoting"),
-    ("basis_yield", "basis_yield_quoting"),
 )
 
 
@@ -38,7 +37,7 @@ def validate_trading_clock_configuration(env) -> None:
     """Every wrapped curve's TradingClock must match the env resolver; a ``DateKnotTimeMap`` (cash wrappers and the
     vol wrapper) must also place holidays by the environment's ``holiday_time_adjustment`` (run 8 D5, R8), since its
     knots are the env times of business dates."""
-    for name in ("rate_curve", "div_yield", "basis_yield", "vol_surface"):
+    for name in ("rate_curve", "div_yield", "vol_surface"):
         obj = getattr(env, name, None)
         clock = getattr(obj, "clock", None)
         if clock is None:
@@ -102,11 +101,8 @@ def _wrapper_for(field: str):
     if field == "rate_curve":
         from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
         return TradingClockRateCurve
-    if field == "div_yield":
-        from quantark.param.div.trading_clock_yield import TradingClockDividendYield
-        return TradingClockDividendYield
-    from quantark.param.basis.trading_clock_basis import TradingClockBasisYield
-    return TradingClockBasisYield
+    from quantark.param.carry.trading_clock import TradingClockDividendYield
+    return TradingClockDividendYield
 
 
 class _EnvMap:
@@ -297,15 +293,17 @@ def re_anchor_clock_wrappers(env) -> None:
         setattr(env, field, obj)
 
 
-def relationship_tenor(env, mode, time_to_maturity: float) -> float:
-    """The tenor a basis<->dividend shift reads its curves at, on the curves' own axis (0.16.0 trading-clock run D2).
+def relationship_tenor(env, time_to_maturity: float) -> float:
+    """The tenor a carry stress reads the carry object at, on the curves' own axis (0.16.0 trading-clock run D2).
 
     ``time_to_maturity`` is on the environment's axis. With no TradingClock-wrapped cash curve it is returned as is.
-    Otherwise the shift runs on the calendar-quoted inners (``calendar_quoted_view``), so every read at the tenor --
-    the source curve's current value and the relationship's rate / dividend / basis -- uses the calendar time the
-    wrappers map it to. A relationship mode (not INDEPENDENT) also needs one clock for every involved curve: it is
-    refused when a non-zero cash curve is native next to a wrapped one, when a slot it may derive into (``None`` or
-    exactly zero) is declared ``TRADING_YEAR``, or when the wrappers map the tenor to different calendar times.
+    Otherwise the stress runs on the calendar-quoted inners (``calendar_quoted_view``), so the read at the tenor uses
+    the calendar time the wrappers map it to. A native (trading-year) non-zero curve next to a wrapped one keeps
+    0.15.0's reading at ``T`` (the conservative rule of the former independent mode); wrappers mapping the tenor to
+    different calendar times are refused (not on one clock).
+
+    Params redesign 0.19.0 (D15): the basis/dividend relationship modes are gone -- one carry object holds both
+    views -- so this is the former INDEPENDENT reading for every carry stress.
     """
     t = float(time_to_maturity)
     if env.day_count_convention != DayCountConvention.BUSINESS_DAYS:
@@ -314,53 +312,18 @@ def relationship_tenor(env, mode, time_to_maturity: float) -> float:
     wrapped = [(f, obj) for f, obj in curves if is_clock_wrapped(obj)]
     if not wrapped:
         return t
-    name = getattr(mode, "name", str(mode)).upper()
     native = [f for f, obj in curves if not is_clock_wrapped(obj) and not _is_identically_zero(obj)]
-    if name == "INDEPENDENT" and native:
+    if native:
         # a native (trading-year) curve may be the one read: keep 0.15.0's reading at T (checkpoint finding).
         # Conservative: on such a mixed env a WRAPPED source is read at T too (known limitation, documented).
         return t
-    if name != "INDEPENDENT":
-        if native:
-            raise ValidationError(
-                f"basis/dividend relationship mode {name} is not supported on a partially wrapped environment: "
-                f"{', '.join(native)} is a native non-zero curve next to TradingClock-wrapped "
-                f"{', '.join(f for f, _ in wrapped)}; deriving one curve from the others would mix calendar- and "
-                "trading-year quotes"
-            )
-        trading = [f for f, q in CASH_CURVE_FIELDS
-                   if not is_clock_wrapped(getattr(env, f)) and getattr(env, q) is CurveQuotingBasis.TRADING_YEAR]
-        if trading:
-            raise ValidationError(
-                f"basis/dividend relationship mode {name} could derive a calendar-quoted curve into "
-                f"{', '.join(trading)}, declared TRADING_YEAR; declare CALENDAR_YEAR or use INDEPENDENT"
-            )
     times = [float(obj.to_inner_time(t)) for _, obj in wrapped]
     if any(not is_close(times[0], x) for x in times[1:]):
         raise ValidationError(
-            f"basis/dividend relationship mode {name}: the wrapped cash curves map the tenor {t} to different "
-            f"calendar times {times}; they are not on one clock"
+            f"carry stress: the wrapped cash curves map the tenor {t} to different calendar times {times}; they "
+            "are not on one clock"
         )
     return times[0]
-
-
-def refuse_cross_clock_relationship(env, mode) -> None:
-    """Refuse a basis<->dividend relationship mode on an environment holding a TradingClock-wrapped cash curve.
-
-    A relationship derives one cash curve from the others at one ``time_to_maturity``. Across a trading-clock
-    wrapper that needs the tenor mapped onto the calendar axis and the derived curve placed on the same clock as its
-    sources; 0.15.0 does not build that (spec D16, CP2), so it refuses rather than mix units.
-    TODO: map time_to_maturity through time_map.to_calendar and wrap the derived curve on the sources' map.
-    """
-    if getattr(mode, "name", str(mode)).upper() == "INDEPENDENT":
-        return
-    wrapped = [f for f, _ in CASH_CURVE_FIELDS if is_clock_wrapped(getattr(env, f))]
-    if wrapped:
-        raise ValidationError(
-            f"basis/dividend relationship mode {getattr(mode, 'name', mode)} is not supported on trading-clock-"
-            f"wrapped cash curves ({', '.join(wrapped)}): deriving one curve from the others would mix calendar- "
-            "and trading-year quotes; use INDEPENDENT"
-        )
 
 
 def apply_declared_quoting(env, field: str) -> None:
@@ -447,9 +410,9 @@ def place_created_cash_curve(env, field: str, curve) -> None:
 def calendar_quoted_view(env):
     """Run a shift on the calendar-quoted curves behind the environment's trading-clock wrappers (spec D16).
 
-    Inside the block every clock-wrapped cash curve (rate, dividend, basis) holds its calendar-quoted ``inner``, so a
+    Inside the block every clock-wrapped cash curve (rate, carry) holds its calendar-quoted ``inner``, so a
     shift written for native curves moves the curve as quoted (per calendar year, like ``parallel_shifted``) and
-    cross-curve reads (basis from rate and dividend) see one consistent clock. On exit a wrapped field is re-exposed
+    cross-curve reads (the carry view from rate and dividend) see one consistent clock. On exit a wrapped field is re-exposed
     on the map it came from: untouched it gets its very wrapper object back; a new curve is wrapped as
     ``type(wrapper)(new, wrapper.time_map)``; None stays None. A field that was not wrapped keeps what the block
     assigned, except that a curve assigned to a ``CALENDAR_YEAR`` field of a ``BUSINESS_DAYS`` environment is

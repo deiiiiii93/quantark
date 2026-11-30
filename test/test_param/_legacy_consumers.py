@@ -3,7 +3,8 @@
 The live consumers now ASK the capability functions, so they can no longer serve as the independent "today"
 reference that ``test_capabilities.py`` compares the functions against. These frozen copies are that reference:
 the code is copied unchanged from the modules at 5a0252dd (the T3/CP1 head) and must not be edited -- they go away
-with the old classes in the switch tasks.
+with the old classes in the switch tasks. Since the carry switch (T5) the old carry classes they test against are the
+frozen copies in ``test_param/_legacy_carry.py`` (only these import lines changed).
 
 ``carry_extremes`` is ``_carry_extremes`` of ``quantark/asset/equity/report/autocallable_risk_report.py`` on the
 unlanded followups branch (326e0116), the reference for ``capabilities.dividend_extremes``.
@@ -12,13 +13,14 @@ from __future__ import annotations
 
 from typing import Optional, Tuple
 
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface
-from quantark.param.div.dividend_yield import (
+from quantark.param import FlatRateCurve, FlatVolSurface
+from test_param._legacy_carry import (
+    ContinuousDividendYield,
     NoDividend,
     ParallelShiftDividendYield,
     TermStructureDividendYield,
+    _CarryImpliedDividendYield,
 )
-from quantark.param.div.forward_carry_curve import _CarryImpliedDividendYield
 from quantark.param.rrf.rate_curve import LinearRateCurve, LogLinearRateCurve, ParallelShiftRateCurve
 from quantark.param.vol.trading_clock_surface import CalendarQuotedVolSurface, TradingClockVolSurface
 from quantark.param.vol.vol_surface import ParallelShiftVolSurface, TermStructureVolSurface
@@ -100,7 +102,7 @@ def rate_law(curve) -> Optional[Tuple[Tuple[float, ...], int]]:
 
 
 def div_law(div) -> Optional[Tuple[Tuple[float, ...], int]]:
-    from quantark.intraday.roll import ShiftedDividendYield
+    from test_param._legacy_carry import ShiftedDividendYield
 
     kind = type(div)
     if div is None or kind in (NoDividend, ContinuousDividendYield):

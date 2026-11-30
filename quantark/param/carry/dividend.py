@@ -1,7 +1,7 @@
 """Dividend-input carry objects (spec 0.19.0 C4; amendments A1, A3, A4, A7, A9-A11).
 
-``FlatDividendYield`` replaces ``ContinuousDividendYield`` / ``NoDividend``; ``DividendCurve`` replaces
-``TermStructureDividendYield``. Both store ``q`` and ignore the rate for their dividend view; a rate bump holds
+``FlatDividendYield`` replaces the 0.18 continuous dividend class / the 0.18 zero-dividend class; ``DividendCurve`` replaces
+the 0.18 term dividend class. Both store ``q`` and ignore the rate for their dividend view; a rate bump holds
 the dividend. Their default constructions reproduce the removed classes bitwise.
 
 ``DividendCurve`` menu, read in DIVIDEND space (level ``q(T)``, cumulative ``C(T) = q(T) T``):
@@ -53,7 +53,7 @@ class FlatDividendYield(Carry):
     Args:
         div_yield: the yield ``q``; signed (borrow / lending carry is allowed).
         bound: symmetric sanity bound ``|q| <= bound`` (default ``1.0``, the removed
-            ``ContinuousDividendYield``'s unit-error guard). ``None`` checks finiteness only -- for the implied
+            the 0.18 continuous dividend class's unit-error guard). ``None`` checks finiteness only -- for the implied
             carry of a hedge contract near its expiry (replay / simulation pass ``bound=None``, A7).
         q_shift: post-interpolation shift (A1), identity by default.
 
@@ -83,7 +83,7 @@ class FlatDividendYield(Carry):
         return CarryInput.DIVIDEND
 
     def _dividend_view(self, time_to_maturity, rate_curve) -> ArrayLike:
-        # scalar: the stored float itself (exactly ContinuousDividendYield.get_yield); array: the same value per entry
+        # scalar: the stored float itself (exactly 0.18 continuous dividend class's reader); array: the same value per entry
         if np.ndim(time_to_maturity) == 0:
             return self.div_yield
         return np.full(np.shape(time_to_maturity), float(self.div_yield))
@@ -95,7 +95,7 @@ class FlatDividendYield(Carry):
     # ----------------------------------------------------------------- operations
 
     def parallel_shifted(self, shift: float) -> "FlatDividendYield":
-        """``FlatDividendYield(q + shift)`` (the legacy floats of ``ContinuousDividendYield`` / ``NoDividend``);
+        """``FlatDividendYield(q + shift)`` (the legacy floats of the 0.18 continuous dividend class / the 0.18 zero-dividend class);
         with a non-zero ``q_shift`` (the former wrapper) the shift accumulates in it, as the wrapper chain did."""
         if self.q_shift != 0.0:
             return self.adjusted(shift)
@@ -147,7 +147,7 @@ class FlatDividendYield(Carry):
 class DividendCurve(Carry):
     """Term dividend yield on pillars ``(times[i], yields[i])`` (dividend input); menu in the module docstring.
 
-    Defaults (``LINEAR_ZERO`` + ``FLAT_CARRY_YIELD``) are the removed ``TermStructureDividendYield``: the
+    Defaults (``LINEAR_ZERO`` + ``FLAT_CARRY_YIELD``) are the removed 0.18 term dividend class: the
     same validation (>= 2 points, times > 0 strictly increasing, finite yields, ``|q| <= 1``) and the same
     ``np.interp`` arithmetic for scalar and array times.
     """

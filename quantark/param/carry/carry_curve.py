@@ -1,24 +1,24 @@
 """Carry-input objects (spec 0.19.0 C4; amendments A1, A3, A4, A9-A11, A16, A18).
 
-``FlatCarryYield`` replaces ``FlatBasisYield`` / ``ZeroBasis``; ``CarryCurve`` (moved here from
-``quantark.param.curve.carry_curve``) absorbs ``ForwardCarryCurve`` and ``TermStructureBasisYield``. Both store
+``FlatCarryYield`` replaces the 0.18 flat basis class / the 0.18 zero basis class; ``CarryCurve`` (moved here from
+``quantark.param.curve.carry_curve``) absorbs the 0.18 forward carry curve and the 0.18 term basis class. Both store
 the futures carry and derive the dividend view from the rate curve passed in, so a rate bump holds the forward.
 
 ``CarryCurve`` stores nodes ``(T_i, B_i)`` with ``B = ln F(0,T)/S0`` (``B(0) = 0`` implicit) and reads the
 ``CurveInterpolation`` schemes in carry space (level = zero carry yield ``b = B/T``, cumulative = ``B``):
 
 * ``LOG_LINEAR_DF`` (the default) is linear in ``B`` through ``(0, 0)``. Up to the last node it runs the removed
-  ``ForwardCarryCurve`` arithmetic verbatim (``np.interp`` on the raw ``B`` with ``B(0) = 0`` prepended); its
-  long end is ForwardCarryCurve's (``FLAT_FORWARD_CARRY``: ``B_n + slope (T - T_n)`` with the raw last-segment
+  the 0.18 forward carry curve arithmetic verbatim (``np.interp`` on the raw ``B`` with ``B(0) = 0`` prepended); its
+  long end is 0.18 forward carry curve's (``FLAT_FORWARD_CARRY``: ``B_n + slope (T - T_n)`` with the raw last-segment
   slope; ``ZERO_FORWARD_CARRY``: ``B_n``) and the kernel's ``b_n T`` for ``FLAT_CARRY_YIELD``. Spec A4: where
-  the shared kernel and ForwardCarryCurve differed by rounding, ForwardCarryCurve wins (sanctioned move 5).
+  the shared kernel and 0.18 forward carry curve differed by rounding, 0.18 forward carry curve wins (sanctioned move 5).
 * ``LINEAR_ZERO`` / ``CUBIC_ZERO`` / ``LOG_CUBIC_DF`` run the shared ``TermInterpolator`` unchanged.
 * ``MONOTONE_CONVEX`` raises (its positivity step assumes positive forwards; forward carry is signed).
 
-Dividend view ``q(T) = (r(T) T - B(T)) / T``: for the two ForwardCarryCurve configurations
+Dividend view ``q(T) = (r(T) T - B(T)) / T``: for the two 0.18 forward carry curve configurations
 (``LOG_LINEAR_DF`` + ``FLAT_FORWARD_CARRY`` / ``ZERO_FORWARD_CARRY``) exactly the removed
-``_CarryImpliedDividendYield`` (scalar formula; arrays element by element through it); for every other
-configuration exactly today's ``CarryImpliedDividendYield`` (vectorised). Scalar ``T <= 0`` raises; array
+the 0.18 carry-curve dividend view (scalar formula; arrays element by element through it); for every other
+configuration exactly the 0.18 carry-curve dividend view (vectorised). Scalar ``T <= 0`` raises; array
 entries at ``T <= 0`` are ``0.0`` (grid samplers weight by ``q T``).
 """
 from __future__ import annotations
@@ -51,7 +51,7 @@ from quantark.param.curve.interpolation import CurveInterpolation, TermInterpola
 from quantark.param.extrapolation import CarryExtrapolation
 from quantark.util.exceptions import ValidationError
 
-#: The removed ForwardCarryCurve's two long-end rules: under LOG_LINEAR_DF these configurations ARE that class.
+#: The removed 0.18 forward carry curve's two long-end rules: under LOG_LINEAR_DF these configurations ARE that class.
 _LEGACY_TAILS = frozenset({CarryExtrapolation.FLAT_FORWARD_CARRY, CarryExtrapolation.ZERO_FORWARD_CARRY})
 #: Long-end rules under which shifting every node yield by ``s`` is the exact ``q + s`` everywhere.
 _NODE_SHIFT_EXACT_TAILS = frozenset({CarryExtrapolation.FLAT_FORWARD_CARRY, CarryExtrapolation.FLAT_CARRY_YIELD})
@@ -62,7 +62,7 @@ class FlatCarryYield(Carry):
     """Constant futures carry yield ``b`` (carry input): ``F(0,T) = S0 exp(b T)``.
 
     Args:
-        carry_yield: the yield ``b``; ``|b| <= 0.5`` (the removed ``FlatBasisYield``'s sanity bound).
+        carry_yield: the yield ``b``; ``|b| <= 0.5`` (the removed 0.18 flat basis class's sanity bound).
         q_shift: post-interpolation dividend shift (A1): the carry view is ``b - q_shift``.
 
     The dividend view is ``r(T) - b`` (new arithmetic: nothing priced off a basis object before 0.19.0).
@@ -103,7 +103,7 @@ class FlatCarryYield(Carry):
         return CarryInput.CARRY
 
     def _carry_view(self, time_to_maturity, rate_curve) -> ArrayLike:
-        # scalar: the stored value itself (exactly FlatBasisYield.get_basis_yield); array: the value per entry
+        # scalar: the stored value itself (exactly 0.18 flat basis reader); array: the value per entry
         if np.ndim(time_to_maturity) == 0:
             return self._level
         return np.full(np.shape(time_to_maturity), float(self._level))
@@ -174,7 +174,7 @@ class CarryCurve(Carry):
         q_shift: post-interpolation dividend shift (A1), identity by default.
 
     Constructors: from ``B`` nodes (this one), :meth:`from_yields` (carry yields, replaces
-    ``TermStructureBasisYield``), :meth:`from_forward_nodes`, :meth:`from_index_futures` and
+    the 0.18 term basis class), :meth:`from_forward_nodes`, :meth:`from_index_futures` and
     :meth:`from_futures_quotes`. The curve is immutable: edits go through the operations.
     """
 
@@ -223,11 +223,11 @@ class CarryCurve(Carry):
         self._q_shift = finite(q_shift, "q_shift")
         levels = carries / times if _levels is None else np.asarray(list(_levels), dtype=float)
         # ``_levels``: the carry yields a from_yields curve was quoted in, kept exactly (its carry view is the
-        # removed TermStructureBasisYield's np.interp on them); otherwise the kernel's B_i / T_i
+        # removed 0.18 term basis class's np.interp on them); otherwise the kernel's B_i / T_i
         self._levels = levels
         self._times = times
         self._interp = TermInterpolator(times, levels, interpolation, long_end_rule(extrapolation))
-        # the ForwardCarryCurve arithmetic: raw B with B(0) = 0 prepended
+        # the 0.18 forward carry curve arithmetic: raw B with B(0) = 0 prepended
         self._tk = np.concatenate([[0.0], times])
         self._bk = np.concatenate([[0.0], carries])
 
@@ -244,7 +244,7 @@ class CarryCurve(Carry):
         last_observable_tenor: Optional[float] = None,
         valuation_date: Optional[datetime] = None,
     ) -> "CarryCurve":
-        """A carry curve quoted in carry yields ``b_i`` at ``times`` (replaces ``TermStructureBasisYield``).
+        """A carry curve quoted in carry yields ``b_i`` at ``times`` (replaces the 0.18 term basis class).
 
         The removed class's validation (>= 2 points, times > 0 strictly increasing, finite yields). With the
         defaults the carry view is exactly its ``np.interp`` on ``b`` with flat ends; nodes are ``B_i = b_i T_i``.
@@ -273,14 +273,14 @@ class CarryCurve(Carry):
 
     @classmethod
     def from_forward_nodes(cls, s0: float, nodes: Sequence[Tuple[float, float]]) -> "CarryCurve":
-        """Nodes ``B_i = ln(F_i / s0)`` from ``(T_i, F_i)`` (ForwardCarryCurve's constructor, default config)."""
+        """Nodes ``B_i = ln(F_i / s0)`` from ``(T_i, F_i)`` (0.18 forward carry curve's constructor, default config)."""
         if float(s0) <= 0.0:
             raise ValidationError("s0 must be positive")
         return cls([(float(T), float(np.log(float(F) / float(s0)))) for T, F in nodes])
 
     @classmethod
     def from_index_futures(cls, futures_curve, rate_curve) -> "CarryCurve":
-        """``B(T_i) = (r(T_i) - q_i) T_i`` from an ``IndexFuturesCurve``'s implied yields (ForwardCarryCurve's)."""
+        """``B(T_i) = (r(T_i) - q_i) T_i`` from an ``IndexFuturesCurve``'s implied yields (0.18 forward carry curve's)."""
         qs = futures_curve.implied_yields(rate_curve)
         nodes = [
             (float(quote.maturity), (float(rate_curve.get_rate(quote.maturity)) - float(q)) * float(quote.maturity))
@@ -336,7 +336,7 @@ class CarryCurve(Carry):
 
     @property
     def _legacy(self) -> bool:
-        """The two ForwardCarryCurve configurations (LOG_LINEAR_DF + FLAT_FORWARD / ZERO_FORWARD carry)."""
+        """The two 0.18 forward carry curve configurations (LOG_LINEAR_DF + FLAT_FORWARD / ZERO_FORWARD carry)."""
         return self.interpolation is CurveInterpolation.LOG_LINEAR_DF and self.extrapolation in _LEGACY_TAILS
 
     # ----------------------------------------------------------------- evaluation
@@ -369,7 +369,7 @@ class CarryCurve(Carry):
         if self.extrapolation is CarryExtrapolation.ZERO_FORWARD_CARRY:
             return np.full_like(t, self._bk[-1])
         if self.extrapolation is CarryExtrapolation.FLAT_FORWARD_CARRY:
-            # ForwardCarryCurve: the raw last-segment slope continues (continuous at the last node)
+            # 0.18 forward carry curve: the raw last-segment slope continues (continuous at the last node)
             slope = (self._bk[-1] - self._bk[-2]) / (self._tk[-1] - self._tk[-2])
             return self._bk[-1] + slope * (t - self._tk[-1])
         return np.asarray(self._interp.cumulative(t), dtype=float)  # FLAT_CARRY_YIELD: the kernel's b_n T
@@ -464,7 +464,7 @@ class CarryCurve(Carry):
         return out.reshape(arr.shape)
 
     def _legacy_view(self, time_to_maturity, rate) -> ArrayLike:
-        """Exactly the removed ``_CarryImpliedDividendYield.get_yield``."""
+        """Exactly the removed ``carry-curve dividend view of 0.18``."""
         t = time_to_maturity
         if np.ndim(t) == 0:
             t = float(t)
@@ -514,9 +514,9 @@ class CarryCurve(Carry):
     def parallel_shifted(self, shift: float) -> "CarryCurve":
         """The dividend moved by ``shift`` at every tenor.
 
-        The ForwardCarryCurve configurations set ``q_shift`` (that class's view inherited the
-        ``ParallelShiftDividendYield`` wrapper; A4: it wins). Every other configuration keeps today's
-        ``CarryImpliedDividendYield.parallel_shifted``: node-shifted (:meth:`shifted_yield`) under
+        The 0.18 forward carry curve configurations set ``q_shift`` (that class's view inherited the
+        the 0.18 dividend shift wrapper; A4: it wins). Every other configuration keeps today's
+        the 0.18 carry-curve dividend view.parallel_shifted: node-shifted (:meth:`shifted_yield`) under
         ``FLAT_FORWARD_CARRY`` / ``FLAT_CARRY_YIELD``, else ``q_shift``.
         """
         if not self._legacy and self.extrapolation in _NODE_SHIFT_EXACT_TAILS:
@@ -568,7 +568,7 @@ class CarryCurve(Carry):
         return knotted.with_nodes(nodes)
 
     def extended_with(self, tail) -> "CarryCurve":
-        """Continue this curve past its last node with ``tail``'s FORWARD carry (ForwardCarryCurve's rule).
+        """Continue this curve past its last node with ``tail``'s FORWARD carry (0.18 forward carry curve's rule).
 
         For every node of ``tail`` beyond this curve's last tenor ``T_n`` a node ``B(T_n) + B_tail(T_j) -
         B_tail(T_n)`` is appended: the level stays this curve's, only the calendar-spread slope is borrowed.
@@ -584,29 +584,6 @@ class CarryCurve(Carry):
                 nodes.append((float(t_j), b_n + float(b_j) - base))
         return self._rebuilt(nodes, extrapolation=CarryExtrapolation.FLAT_FORWARD_CARRY)
 
-    # ----------------------------------------------------------------- legacy bridge (removed in T5)
-
-    def _check_clock(self, rate_curve) -> None:
-        """Two curves carrying different non-None ``valuation_date`` anchors never combine."""
-        other = getattr(rate_curve, "valuation_date", None)
-        if self.valuation_date is not None and other is not None and other != self.valuation_date:
-            raise ValidationError(
-                f"carry curve anchored at {self.valuation_date:%Y-%m-%d} but the rate curve at "
-                f"{other:%Y-%m-%d}: one clock per run"
-            )
-
-    def to_dividend_yield(self, rate_curve):
-        """Live ``DividendYield`` view ``q(T) = r(T) - B(T)/T`` (the pre-0.19.0 bridge; T5 removes it and the
-        curve itself goes into ``div_yield``). A non-zero ``q_shift`` wraps the view in the shift."""
-        from quantark.param.curve.carry_curve import CarryImpliedDividendYield
-        from quantark.param.div.dividend_yield import ParallelShiftDividendYield
-
-        self._check_clock(rate_curve)
-        if self._q_shift == 0.0:
-            return CarryImpliedDividendYield(self, rate_curve)
-        bare = self._with_q_shift(0.0)
-        return ParallelShiftDividendYield(CarryImpliedDividendYield(bare, rate_curve), self._q_shift)
-
     # ----------------------------------------------------------------- capabilities
 
     def knots(self) -> Tuple[float, ...]:
@@ -614,13 +591,13 @@ class CarryCurve(Carry):
         return tuple(self.tenors)
 
     def _carry_law(self) -> Optional[CumulativeLaw]:
-        # the ForwardCarryCurve configurations: B piecewise linear through (0, 0), linear (or flat) beyond
+        # the 0.18 forward carry curve configurations: B piecewise linear through (0, 0), linear (or flat) beyond
         if type(self) is CarryCurve and self._legacy:
             return CumulativeLaw(self.knots(), 1)
         return None
 
     def dividend_law(self, rate_curve) -> Optional[CumulativeLaw]:
-        """Declared for the ForwardCarryCurve configurations over a declared Flat / log-linear rate (A3): the
+        """Declared for the 0.18 forward carry curve configurations over a declared Flat / log-linear rate (A3): the
         union of the node times and the rate's pillars, degree 1 (see ``combined_carry_law``)."""
         return combined_carry_law(self._carry_law(), rate_curve)
 

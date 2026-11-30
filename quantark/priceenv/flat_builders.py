@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional, Sequence
 
-from quantark.param.div.forward_carry_curve import ForwardCarryCurve
+from quantark.param.carry.carry_curve import CarryCurve
 
 
 def build_flat_curves(r: float, q: float, sigma: float, tenors: Sequence[float]):
@@ -19,7 +19,7 @@ def build_flat_curves(r: float, q: float, sigma: float, tenors: Sequence[float])
 
     tenors = [float(t) for t in tenors]
     rate_curve = LinearRateCurve([(t, float(r)) for t in tenors])
-    carry_curve = ForwardCarryCurve([(t, (float(r) - float(q)) * t) for t in tenors])
+    carry_curve = CarryCurve([(t, (float(r) - float(q)) * t) for t in tenors])
     vol_surface = TermStructureVolSurface(
         times=tenors, vols=[float(sigma)] * len(tenors)
     )
@@ -34,9 +34,8 @@ def build_flat_env(
     tenors: Sequence[float],
     valuation_date: Optional[datetime] = None,
 ):
-    """PricingEnvironment on flat term-structure curves; the carry curve is
-    attached as ``env.carry_curve`` (PricingEnvironment itself consumes only
-    the derived ``div_yield`` — documented adapter route, spec WP3.1)."""
+    """PricingEnvironment on flat term-structure curves. The carry curve (carry input: a rate bump holds the
+    forward) IS ``div_yield``; ``env.carry_curve`` is the same object (kept for readers of the attribute)."""
     from quantark.param import SpotQuote
     from quantark.priceenv import PricingEnvironment
     from quantark.util.calendar import DayCountConvention
@@ -46,7 +45,7 @@ def build_flat_env(
         spot_quote=SpotQuote(spot=float(spot)),
         vol_surface=vol_surface,
         rate_curve=rate_curve,
-        div_yield=carry_curve.to_dividend_yield(rate_curve),
+        div_yield=carry_curve,
         valuation_date=valuation_date,
         day_count_convention=DayCountConvention.ACT_365,
     )

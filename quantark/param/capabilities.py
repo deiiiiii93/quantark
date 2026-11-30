@@ -6,8 +6,9 @@ class (``type(obj) is`` that class); ``None`` means "no declared law", not "not 
 The module functions (A14) are what engines call (T4). Until the switch tasks delete the old classes they
 answer for the new params classes (by delegating to the capability methods) AND for the old ones, reproducing
 what ``continuous_ki_support``, intraday's coefficient laws and QUAD V2's ``_validate_market`` decide today.
-Where two of those consumers disagree today (intraday's roll classes, the ForwardCarryCurve view) one answer is
-chosen and pinned in ``test/test_param/test_capabilities.py``. The old-class branches go away with the classes.
+Where two of those consumers disagreed (intraday's roll classes, the carry-curve dividend view) one answer is
+chosen and pinned in ``test/test_param/test_capabilities.py``. The old-class branches go away with the classes
+(the carry family's went in the 0.19.0 carry switch).
 """
 from __future__ import annotations
 
@@ -126,88 +127,40 @@ def _collected_times(obj) -> Tuple[float, ...]:
     return tuple(sorted(out))
 
 
-def _unwrapped_rate(rate):
-    from quantark.param.rrf.rate_curve import ParallelShiftRateCurve
-
-    while type(rate) is ParallelShiftRateCurve:
-        rate = rate.base_curve
-    return rate
-
-
 def dividend_knots(div, rate_curve=None) -> Tuple[float, ...]:
     """Times where the dividend view's law may change, sorted; ``()`` for ``None``.
 
     A params ``Carry``: its own knots, plus ``rate_curve``'s when it is carry input (its dividend view reads
-    that rate). The removed ForwardCarryCurve view: its node times plus its OWN bound rate's knots. Otherwise
-    the old classes' answers as continuous-KI collects them (``times`` / pillars; ``ParallelShiftDividendYield``
-    unwrapped), and intraday's roll class translated.
+    that rate); the trading-clock wrapper exposes none (C6). Any other object: the ``times`` / pillars it
+    carries, as continuous-KI collected them.
     """
     if div is None:
         return ()
     from quantark.param.carry.base import Carry, CarryInput
-    from quantark.param.div.dividend_yield import ParallelShiftDividendYield
-    from quantark.param.div.forward_carry_curve import _CarryImpliedDividendYield
-    from quantark.param.div.trading_clock_yield import TradingClockDividendYield
+    from quantark.param.carry.trading_clock import TradingClockDividendYield
 
-    kind = type(div)
-    if kind is TradingClockDividendYield:
+    if type(div) is TradingClockDividendYield:
         return ()
     if isinstance(div, Carry):
         knots = {float(t) for t in div.knots()}
         if div.input_kind is CarryInput.CARRY:
             knots.update(float(t) for t in rate_knots(rate_curve))
         return tuple(sorted(knots))
-    if kind is ParallelShiftDividendYield:
-        return dividend_knots(div.base, rate_curve)
-    if kind is _CarryImpliedDividendYield:
-        knots = {float(n[0]) for n in div._carry.nodes}
-        knots.update(float(t) for t in rate_knots(_unwrapped_rate(div._rate)))
-        return tuple(sorted(knots))
-    rolled = _intraday_roll_class("ShiftedDividendYield")
-    if rolled is not None and kind is rolled:
-        return _translated(dividend_knots(div.inner, rate_curve), div.shift)
     return _collected_times(div)
 
 
 def dividend_law(div, rate_curve=None) -> Optional[CumulativeLaw]:
     """The declared law of the cumulative dividend ``q(T) T`` under ``rate_curve``; ``((), 1)`` for ``None``.
 
-    A params ``Carry`` answers ``div.dividend_law(rate_curve)``. Old classes (today's exactness sets, A3):
-    ``ContinuousDividendYield`` / ``NoDividend`` -> ``((), 1)``; ``TermStructureDividendYield`` ->
-    ``(times, 2)``; ``ParallelShiftDividendYield`` -> its base's; the ForwardCarryCurve view -> its node law
-    combined with its OWN bound rate (exact iff that rate, unwrapped, is Flat / log-linear: continuous-KI's
-    rule); intraday's roll class -> the inner law translated (intraday's rule); the trading-clock wrapper ->
-    ``None``. Everything else -> ``None``.
+    A params ``Carry`` answers ``div.dividend_law(rate_curve)`` (the trading-clock wrapper declares none);
+    anything else -> ``None``.
     """
     if div is None:
         return _FLAT
-    from quantark.param.carry.base import Carry, combined_carry_law
-    from quantark.param.div.dividend_yield import (
-        ContinuousDividendYield,
-        NoDividend,
-        ParallelShiftDividendYield,
-        TermStructureDividendYield,
-    )
-    from quantark.param.div.forward_carry_curve import _CarryImpliedDividendYield
-    from quantark.param.div.trading_clock_yield import TradingClockDividendYield
+    from quantark.param.carry.base import Carry
 
-    kind = type(div)
-    if kind is TradingClockDividendYield:
-        return None
     if isinstance(div, Carry):
         return div.dividend_law(rate_curve)
-    if kind in (ContinuousDividendYield, NoDividend):
-        return _FLAT
-    if kind is TermStructureDividendYield:
-        return CumulativeLaw(tuple(float(t) for t in div.times), 2)
-    if kind is ParallelShiftDividendYield:
-        return dividend_law(div.base, rate_curve)
-    if kind is _CarryImpliedDividendYield:
-        node_law = CumulativeLaw(tuple(float(n[0]) for n in div._carry.nodes), 1)
-        return combined_carry_law(node_law, div._rate)
-    rolled = _intraday_roll_class("ShiftedDividendYield")
-    if rolled is not None and kind is rolled:
-        return _translated_law(dividend_law(div.inner, rate_curve), div.shift)
     return None
 
 
@@ -222,8 +175,7 @@ def _identity_adjustment(obj) -> bool:
 
 def is_plain_constant(obj) -> bool:
     """True iff ``obj`` is stated directly as ONE constant level: a flat family member itself (``type(obj) is``
-    ``FlatRateCurve`` / ``FlatVolSurface`` / ``FlatDividendYield``, or the old ``ContinuousDividendYield`` /
-    ``NoDividend``) with its adjustment fields at identity. ``False`` for ``None``.
+    ``FlatRateCurve`` / ``FlatVolSurface`` / ``FlatDividendYield``) with its adjustment fields at identity. ``False`` for ``None``.
 
     Narrower than "the declared law is flat": a wrapper, a composite (rolled, shifted, clock-wrapped) or an
     adjusted flat answers ``False`` even where its law is ``((), 1)``, and so does a carry-input flat (its dividend
@@ -234,12 +186,10 @@ def is_plain_constant(obj) -> bool:
     if obj is None:
         return False
     from quantark.param.carry.dividend import FlatDividendYield
-    from quantark.param.div.dividend_yield import ContinuousDividendYield, NoDividend
     from quantark.param.rrf.rate_curve import FlatRateCurve
     from quantark.param.vol.vol_surface import FlatVolSurface
 
-    return type(obj) in (FlatRateCurve, FlatVolSurface, FlatDividendYield, ContinuousDividendYield, NoDividend) \
-        and _identity_adjustment(obj)
+    return type(obj) in (FlatRateCurve, FlatVolSurface, FlatDividendYield) and _identity_adjustment(obj)
 
 
 def dividend_extremes(div, shift: float = 0.0) -> Optional[Tuple[float, ...]]:
@@ -247,8 +197,7 @@ def dividend_extremes(div, shift: float = 0.0) -> Optional[Tuple[float, ...]]:
     ``None`` otherwise (and for ``None``).
 
     A flat yield is one value; a term yield linear in q between its nodes and held flat beyond them takes its
-    extremes at the node values; a parallel shift (the removed ``ParallelShiftDividendYield``, or the A1
-    ``q_shift`` field) adds to its base. Anything else -- another interpolation or tail, a dividend view that
+    extremes at the node values; a parallel shift (the A1 ``q_shift`` field) adds to its base. Anything else -- another interpolation or tail, a dividend view that
     reads the rate (carry input), a composite, a clock wrapper -- has no finite description here. This is the
     risk report's ``|q| <= 1`` scenario policy (``_carry_extremes`` of the 0.18.2 report), answered by params.
     """
@@ -256,23 +205,9 @@ def dividend_extremes(div, shift: float = 0.0) -> Optional[Tuple[float, ...]]:
         return None
     from quantark.param.carry.dividend import DividendCurve, FlatDividendYield
     from quantark.param.curve.interpolation import CurveInterpolation
-    from quantark.param.div.dividend_yield import (
-        ContinuousDividendYield,
-        NoDividend,
-        ParallelShiftDividendYield,
-        TermStructureDividendYield,
-    )
     from quantark.param.extrapolation import CarryExtrapolation
 
     kind = type(div)
-    if kind is ContinuousDividendYield:
-        return (float(div.div_yield) + shift,)
-    if kind is NoDividend:
-        return (0.0 + shift,)
-    if kind is TermStructureDividendYield:
-        return tuple(float(y) + shift for y in div.yields)
-    if kind is ParallelShiftDividendYield:
-        return dividend_extremes(div.base, shift + float(div.shift))
     if kind is FlatDividendYield:
         return (float(div.div_yield) + (shift + float(div.q_shift)),)
     if (kind is DividendCurve and div.interpolation is CurveInterpolation.LINEAR_ZERO

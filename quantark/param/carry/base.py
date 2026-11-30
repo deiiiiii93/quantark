@@ -8,7 +8,7 @@ from a rate curve passed in at call time:
 * carry input (``CarryInput.CARRY``): stores the carry ``b(T)`` (cumulative ``B(T) = b(T) T = ln F(0,T)/S0``);
   ``carry_yield`` ignores the rate and ``dividend_yield(T, r) = (r(T) T - B(T)) / T``. A rate bump holds the forward.
 
-There is deliberately no rate-free ``get_yield``: a dividend reader asks for ``dividend_yield(T, rate_curve)``.
+There is deliberately no rate-free dividend reader: a dividend reader asks for ``dividend_yield(T, rate_curve)``.
 Scalar times return ``float``; ``ndarray`` times return an array of the same shape, the same formula per element.
 """
 from __future__ import annotations
@@ -51,7 +51,7 @@ def rate_values(rate_curve, times: np.ndarray) -> np.ndarray:
 
     Only a dispatch failure (a scalar-only ``get_rate`` choking on the array: ``TypeError`` / ``ValueError``,
     or a scalar answer for an array query) falls back to per-element scalar calls -- the rule of the
-    ``CarryImpliedDividendYield`` view; any other exception propagates.
+    the 0.18 carry-curve dividend view; any other exception propagates.
     """
     try:
         out = np.asarray(rate_curve.get_rate(times), dtype=float)
@@ -189,7 +189,7 @@ class Carry(ABC):
     """Dividend / futures carry: one stored primitive, two views (see the module docstring).
 
     Every member carries a post-interpolation ``q_shift`` (spec A1), identity by default: the dividend view
-    is ``q(T) + q_shift`` exactly as the removed ``ParallelShiftDividendYield`` computed it, and the carry
+    is ``q(T) + q_shift`` exactly as the removed 0.18 dividend shift wrapper computed it, and the carry
     view moves by ``-q_shift``. Operations return params ``Carry`` objects and never mutate.
     """
 
@@ -252,7 +252,7 @@ class Carry(ABC):
         """The dividend yield moved by ``shift`` at every tenor (a carry-input object's carry by ``-shift``).
 
         Classes that expressed the shift in their own parameters before 0.19.0 keep doing so; the default is
-        the ``q_shift`` field (what the removed ``ParallelShiftDividendYield`` wrapper computed)."""
+        the ``q_shift`` field (what the removed 0.18 dividend shift wrapper computed)."""
         return self.adjusted(shift)
 
     def rolled(self, dt: float) -> "Carry":
@@ -308,7 +308,7 @@ class Carry(ABC):
 def combined_carry_law(carry_law: Optional[CumulativeLaw], rate_curve) -> Optional[CumulativeLaw]:
     """Law of ``q T = R(T) - B(T)`` from a carry law and the rate it is read against (spec C6 / A3).
 
-    Declared only for today's exact set (the removed ForwardCarryCurve view as continuous-KI read it): the
+    Declared only for today's exact set (the removed 0.18 forward-carry-curve dividend view as continuous-KI read it): the
     rate, with ``ParallelShiftRateCurve`` wrappers unwrapped, must be a ``FlatRateCurve``, a
     ``LogLinearRateCurve`` or the ``ZeroCurve(LOG_LINEAR_DF, FLAT_ZERO_RATE)`` it merges into, with a declared
     degree-1 law. Knots are the union, the degree the maximum.
