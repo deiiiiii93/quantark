@@ -76,8 +76,6 @@ class ScenarioCache:
             env.rate_curve = e1.rate_curve
         if Factor.DIVIDEND in s:
             env.div_yield = e1.div_yield
-        if Factor.BASIS in s:
-            env.basis_yield = e1.basis_yield
         if Factor.MODEL in s:
             engine = self.bump_engine_alive
         # Clock wrappers are anchored at their environment's valuation date: every state sees the

@@ -91,52 +91,20 @@ class StressableParameter(Enum):
         return self.value
 
 
-class BasisDividendRelationshipMode(Enum):
+def basis_carry_shock(stress_type: StressType, stress_value: float, current_basis: float) -> float:
+    """The carry shock ``h`` a basis stress means at its tenor ``T*`` (params redesign 0.19.0, D15 / A8).
+
+    The basis ``b(T*) = r(T*) - q(T*)`` is the carry view of the environment's one carry object; a basis shock is a
+    carry shock (the dividend view moves by ``-h`` with the rate held):
+
+    * ``ABSOLUTE``: ``h`` = the stress value;
+    * ``PERCENTAGE``: ``h = pct * b(T*)``;
+    * ``VALUE``: ``h = target - b(T*)``.
     """
-    Defines how basis and dividend yield stresses interact.
-
-    In equity index futures, the annualized basis yield is tied to cost of carry:
-        F = S * exp((r - q + b) * T)
-    where:
-        r = risk-free rate
-        q = dividend yield
-        b = basis yield (extra carry component)
-
-    Attributes:
-        INDEPENDENT: Basis and dividend yield are stressed independently (default)
-        AUTO_ADJUST_DIVIDEND: When basis is stressed, automatically adjust dividend
-                              yield to maintain carry arbitrage relationship
-        AUTO_ADJUST_BASIS: When dividend yield is stressed, automatically adjust
-                          basis to maintain carry arbitrage relationship
-        SYNCHRONIZED: Apply the same relative stress to both basis and dividend yield
-    """
-    INDEPENDENT = "independent"
-    AUTO_ADJUST_DIVIDEND = "auto_adjust_dividend"
-    AUTO_ADJUST_BASIS = "auto_adjust_basis"
-    SYNCHRONIZED = "synchronized"
-
-    def __str__(self):
-        return self.value
-
-    @classmethod
-    def from_string(cls, value: str) -> "BasisDividendRelationshipMode":
-        """
-        Convert string to enum value, with validation.
-
-        Args:
-            value: String representation of the mode
-
-        Returns:
-            Corresponding enum value
-
-        Raises:
-            ValueError: If value is not a valid mode
-        """
-        try:
-            return cls(value)
-        except ValueError:
-            valid_modes = [m.value for m in cls]
-            raise ValueError(
-                f"Invalid relationship mode '{value}'. "
-                f"Must be one of: {valid_modes}"
-            )
+    if stress_type is StressType.ABSOLUTE:
+        return float(stress_value)
+    if stress_type is StressType.PERCENTAGE:
+        return float(stress_value) * float(current_basis)
+    if stress_type is StressType.VALUE:
+        return float(stress_value) - float(current_basis)
+    raise ValueError(f"Unknown stress type: {stress_type}")

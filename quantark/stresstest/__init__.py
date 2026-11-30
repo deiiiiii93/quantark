@@ -48,7 +48,6 @@ from quantark.stresstest.scenario.scenario_builder import ScenarioBuilder
 from quantark.stresstest.stress.stress_types import (
     StressType,
     StressLevel,
-    BasisDividendRelationshipMode,
 )
 
 __version__ = "0.1.0"
@@ -67,6 +66,5 @@ __all__ = [
     "ScenarioBuilder",
     "StressType",
     "StressLevel",
-    "BasisDividendRelationshipMode",
 ]
 

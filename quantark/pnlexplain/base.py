@@ -24,8 +24,7 @@ class Factor(Enum):
     SPOT = "spot"
     VOL = "vol"
     RATE = "rate"
-    DIVIDEND = "dividend"
-    BASIS = "basis"
+    DIVIDEND = "dividend"              # the carry object's change (0.19.0: the futures basis is its carry view)
     MODEL = "model"
     LIFECYCLE_EVENT = "lifecycle_event"
     FIXING_REFILL = "fixing_refill"      # a missing past fixing decided at t0's spot and again at t1's
@@ -38,7 +37,7 @@ class Factor(Enum):
 
 MARKET_FACTORS: Tuple[Factor, ...] = (
     Factor.TIME, Factor.SPOT, Factor.VOL, Factor.RATE, Factor.DIVIDEND,
-    Factor.BASIS, Factor.MODEL,
+    Factor.MODEL,
 )
 
 
@@ -56,7 +55,7 @@ class RowKind(Enum):
 
 LEVELS: Tuple[str, ...] = ("instrument", "position", "portfolio")
 MOVE_KEYS: Tuple[str, ...] = (
-    "spot_return", "vol_pts", "rate_pct", "div_pct", "basis_pct", "days",
+    "spot_return", "vol_pts", "rate_pct", "div_pct", "days",
     "trading_days", "tenor",
 )
 FRAME_COLUMNS = [

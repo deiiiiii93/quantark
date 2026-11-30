@@ -5,8 +5,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, FrozenSet, Optional
 
-from quantark.param.basis.basis_yield import FlatBasisYield, ZeroBasis
-from quantark.param.div import ContinuousDividendYield, NoDividend
+from quantark.param.carry import FlatDividendYield
 from quantark.pnlexplain.base import Factor
 from quantark.pnlexplain.equity.clock import (
     is_clock_wrapped, validate_clock_env, validate_clock_pair, wrapped_equal,
@@ -31,26 +30,15 @@ def objects_equal(a: Any, b: Any) -> bool:
 
 
 def _is_zero_yield(obj: Any) -> bool:
-    if obj is None or isinstance(obj, NoDividend):
+    """None and a flat zero dividend price alike (spec §5.3)."""
+    if obj is None:
         return True
-    return isinstance(obj, ContinuousDividendYield) and float(getattr(obj, "div_yield", 1.0)) == 0.0
+    return (isinstance(obj, FlatDividendYield) and float(obj.div_yield) == 0.0
+            and float(obj.q_shift) == 0.0)
 
 
 def _yields_equal(a: Any, b: Any) -> bool:
     if _is_zero_yield(a) and _is_zero_yield(b):
-        return True
-    return objects_equal(a, b)
-
-
-def _is_zero_basis(obj: Any) -> bool:
-    """None, ZeroBasis and a flat zero basis all price as no basis (spec §5.3)."""
-    if obj is None or isinstance(obj, ZeroBasis):
-        return True
-    return isinstance(obj, FlatBasisYield) and float(obj.basis_yield) == 0.0
-
-
-def _basis_equal(a: Any, b: Any) -> bool:
-    if _is_zero_basis(a) and _is_zero_basis(b):
         return True
     return objects_equal(a, b)
 
@@ -60,14 +48,6 @@ def market_objects_equal(a: Any, b: Any, base: Callable[[Any, Any], bool] = obje
     if is_clock_wrapped(a) and is_clock_wrapped(b):
         return wrapped_equal(a, b, base)
     return base(a, b)
-
-
-def basis_market_equal(a: Any, b: Any) -> bool:
-    """Basis yields as a market: clock wrappers by (class, inner, clock) -- the anchor moves with TIME -- and natives
-    by the zero-aware basis rule. A wrapped basis against a native one is a clock change, never equal."""
-    if is_clock_wrapped(a) != is_clock_wrapped(b):
-        return False
-    return market_objects_equal(a, b, _basis_equal)
 
 
 def _float_maturity_only(product: Any) -> bool:
@@ -92,9 +72,6 @@ class FactorMoves:
     div_t0: Optional[float]
     div_t1: Optional[float]
     d_div: Optional[float]
-    basis_t0: Optional[float]
-    basis_t1: Optional[float]
-    d_basis: Optional[float]
     calendar_days: int
     trading_days: Optional[int]
     year_fraction: float
@@ -110,8 +87,6 @@ class FactorMoves:
             return {} if self.d_rate is None else {"rate_pct": self.d_rate * 100.0}
         if factor is Factor.DIVIDEND:
             return {} if self.d_div is None else {"div_pct": self.d_div * 100.0}
-        if factor is Factor.BASIS:
-            return {} if self.d_basis is None else {"basis_pct": self.d_basis * 100.0}
         if factor is Factor.TIME:
             out = {"days": float(self.calendar_days)}
             if self.trading_days is not None:
@@ -170,17 +145,22 @@ def _sample(env: Any, coordinate: FactorCoordinate, factor: Factor) -> Optional[
         return float(env.get_rate(tenor))
     if factor is Factor.DIVIDEND:
         return float(env.get_div_yield(tenor))
-    if factor is Factor.BASIS:
-        return float(env.get_basis_yield(tenor))
     return None
 
 
-def _read_inner(inner: Any, factor: Factor, point: float, strike: Any, spot: float) -> float:
+def _read_inner(inner: Any, factor: Factor, point: float, strike: Any, spot: float, rate_curve: Any = None) -> float:
     if factor is Factor.VOL:
         return float(inner.get_vol(strike, point, spot))
     if factor is Factor.RATE:
         return float(inner.get_rate(point))
-    return float(inner.get_yield(point))                      # DIVIDEND
+    # DIVIDEND: the carry object's dividend view; a carry-input inner reads the calendar rate behind the env's rate
+    return float(inner.dividend_yield(point, rate_curve))
+
+
+def _calendar_rate(env: Any) -> Any:
+    """The calendar-quoted rate a clock-wrapped carry inner pairs with (the env rate wrapper's inner)."""
+    rate = getattr(env, "rate_curve", None)
+    return rate.inner if is_clock_wrapped(rate) else rate
 
 
 def sample_pair(e0: Any, e1: Any, coordinate: FactorCoordinate, factor: Factor):
@@ -204,8 +184,10 @@ def sample_pair(e0: Any, e1: Any, coordinate: FactorCoordinate, factor: Factor):
         if is_clock_wrapped(o0) and is_clock_wrapped(o1):
             point = float(o1.to_inner_time(float(tenor)))
             if point > 0.0:
-                a = _read_inner(o0.inner, factor, point, coordinate.reference_strike, float(e0.spot))
-                b = _read_inner(o1.inner, factor, point, coordinate.reference_strike, float(e1.spot))
+                a = _read_inner(o0.inner, factor, point, coordinate.reference_strike, float(e0.spot),
+                                _calendar_rate(e0))
+                b = _read_inner(o1.inner, factor, point, coordinate.reference_strike, float(e1.spot),
+                                _calendar_rate(e1))
                 return a, b, b - a
             # a horizon with no trading time left has no inner coordinate: fall
             # through to the wrapper's own documented degenerate reading
@@ -234,8 +216,7 @@ def build_factor_moves(
     vol = sample_pair(e0, e1, coordinate, Factor.VOL)
     rate = sample_pair(e0, e1, coordinate, Factor.RATE)
     div = sample_pair(e0, e1, coordinate, Factor.DIVIDEND)
-    basis = sample_pair(e0, e1, coordinate, Factor.BASIS)
-    for label, triple in (("vol", vol), ("rate", rate), ("dividend", div), ("basis", basis)):
+    for label, triple in (("vol", vol), ("rate", rate), ("dividend", div)):
         for v in triple:
             if v is not None and not math.isfinite(v):
                 raise NumericalError(f"non-finite {label} sample at the product coordinate: {v!r}")
@@ -250,8 +231,6 @@ def build_factor_moves(
         changed.add(Factor.RATE)
     if Factor.DIVIDEND in app and not market_objects_equal(e0.div_yield, e1.div_yield, _yields_equal):
         changed.add(Factor.DIVIDEND)
-    if Factor.BASIS in app and not basis_market_equal(e0.basis_yield, e1.basis_yield):
-        changed.add(Factor.BASIS)
     if Factor.MODEL in app and engine_alive_t1 is not None \
             and not engines_equivalent(snap0.engine, engine_alive_t1):
         changed.add(Factor.MODEL)
@@ -263,6 +242,5 @@ def build_factor_moves(
         vol_t0=vol[0], vol_t1=vol[1], d_vol=vol[2],
         rate_t0=rate[0], rate_t1=rate[1], d_rate=rate[2],
         div_t0=div[0], div_t1=div[1], d_div=div[2],
-        basis_t0=basis[0], basis_t1=basis[1], d_basis=basis[2],
         calendar_days=days, trading_days=trading, year_fraction=yf, changed=frozenset(changed),
     )

@@ -13,19 +13,16 @@ from quantark.param import (
     SpotQuote,
     VolatilitySurface,
     RateCurve,
-    DividendYield,
     FlatVolSurface,
     TermStructureVolSurface,
-    BasisYield,
-    FlatBasisYield,
-    TermStructureBasisYield,
 )
+from quantark.param.carry import DividendCurve, FlatDividendYield
 from quantark.param.rrf.rate_curve import FlatRateCurve, is_pillar_curve
 from quantark.portfolio import Portfolio, Position
 from quantark.stresstest.stress.stress_types import (
     StressType,
     StressLevel,
-    BasisDividendRelationshipMode,
+    basis_carry_shock,
 )
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import is_close
@@ -39,19 +36,8 @@ class StressApplicator:
     #: Built-in cash-curve stresses: run on the calendar-quoted inners of TradingClock-wrapped curves (spec D16).
     #: Every other adapter (spot, vol, user-registered) sees the environment's curves as they are.
     _CASH_PARAMETERS = frozenset({"rate", "key_rate", "spread", "dividend_yield", "div_yield", "dividend", "basis"})
-    #: Stresses whose metadata may carry a basis<->dividend relationship mode.
-    _RELATIONSHIP_PARAMETERS = frozenset({"dividend_yield", "div_yield", "dividend", "basis"})
-
-    @staticmethod
-    def _relationship_mode(stress: "Stress") -> BasisDividendRelationshipMode:
-        """The stress's relationship mode, read as the dividend and basis stresses read it."""
-        mode_str = stress.metadata.get("relationship_mode") if stress.metadata else None
-        if not mode_str:
-            return BasisDividendRelationshipMode.INDEPENDENT
-        try:
-            return BasisDividendRelationshipMode.from_string(mode_str)
-        except ValueError:
-            return BasisDividendRelationshipMode.INDEPENDENT
+    #: Carry stresses read the carry object at a tenor (``metadata["time_to_maturity"]``, default 1y).
+    _TENOR_PARAMETERS = frozenset({"dividend_yield", "div_yield", "dividend", "basis"})
 
     @classmethod
     def register_adapter(
@@ -152,22 +138,20 @@ class StressApplicator:
             Cloned pricing environment
         """
         # Clone each component in one memo: a TradingClock wrapper's calendar stays the clone's own calendar
-        rate_curve, spot_quote, vol_surface, div_yield, basis_yield, calendar = deepcopy(
-            (env.rate_curve, env.spot_quote, env.vol_surface, env.div_yield, env.basis_yield, env.calendar))
+        rate_curve, spot_quote, vol_surface, div_yield, calendar = deepcopy(
+            (env.rate_curve, env.spot_quote, env.vol_surface, env.div_yield, env.calendar))
         return PricingEnvironment(
             rate_curve=rate_curve,
             valuation_date=env.valuation_date,
             spot_quote=spot_quote if env.spot_quote else None,
             vol_surface=vol_surface if env.vol_surface else None,
             div_yield=div_yield if env.div_yield else None,
-            basis_yield=basis_yield if env.basis_yield else None,
             day_count_convention=env.day_count_convention,
             bus_days_in_year=env.bus_days_in_year,
             holiday_time_adjustment=env.holiday_time_adjustment,
             calendar=calendar,
             rate_curve_quoting=env.rate_curve_quoting,
             div_yield_quoting=env.div_yield_quoting,
-            basis_yield_quoting=env.basis_yield_quoting,
             trading_clock_horizon=env.trading_clock_horizon,
         )
 
@@ -191,12 +175,12 @@ class StressApplicator:
                 return
             # cash stresses are per calendar year: a TradingClock-wrapped curve is stressed through its
             # calendar-quoted inner and re-exposed on its own trading clock (0.15.0 spec D16)
-            if param in StressApplicator._RELATIONSHIP_PARAMETERS:
+            if param in StressApplicator._TENOR_PARAMETERS:
                 # the tenor on the curves' own axis, decided while the wrappers are visible (0.16.0 run D2)
                 metadata = dict(stress.metadata or {})
                 tenor = float(metadata.get("time_to_maturity", 1.0))
                 if tenor > 0.0:
-                    mapped = relationship_tenor(env, StressApplicator._relationship_mode(stress), tenor)
+                    mapped = relationship_tenor(env, tenor)
                     if mapped != tenor:
                         metadata["time_to_maturity"] = mapped
                         stress = dataclasses.replace(stress, metadata=metadata)
@@ -334,18 +318,8 @@ class StressApplicator:
         StressApplicator._stress_rate(env, stress)
 
     @staticmethod
-    def _stress_dividend(env: PricingEnvironment, stress: "Stress") -> None:
-        """Stress dividend yield."""
-        # If no dividend yield, create one with zero base
-        from quantark.param.div.dividend_yield import (
-            ContinuousDividendYield,
-            TermStructureDividendYield,
-        )
-        from quantark.param.basis.basis_yield import (
-            FlatBasisYield,
-            calculate_basis_from_rate_dividend,
-        )
-
+    def _stress_tenor(stress: "Stress") -> float:
+        """The tenor a carry stress reads the carry object at (``metadata["time_to_maturity"]``, default 1y)."""
         time_to_maturity = 1.0
         if stress.metadata and "time_to_maturity" in stress.metadata:
             time_to_maturity = float(stress.metadata.get("time_to_maturity", 1.0))
@@ -353,24 +327,33 @@ class StressApplicator:
             raise ValidationError(
                 f"time_to_maturity must be positive, got {time_to_maturity}"
             )
+        return time_to_maturity
 
-        if isinstance(env.div_yield, TermStructureDividendYield):
+    @staticmethod
+    def _current_dividend(env: PricingEnvironment, time_to_maturity: float) -> float:
+        """The dividend level a flat-rebuilt stress starts from: the stored constant of a plain flat yield, else
+        the dividend view at the tenor under the environment's rate (0 with no carry object)."""
+        div = env.div_yield
+        if div is None:
+            return 0.0
+        if type(div) is FlatDividendYield and div.q_shift == 0.0:
+            return div.div_yield
+        return float(env.get_div_yield(time_to_maturity))
+
+    @staticmethod
+    def _stress_dividend(env: PricingEnvironment, stress: "Stress") -> None:
+        """Stress the dividend yield (the carry object's dividend view; floored at zero as before)."""
+        time_to_maturity = StressApplicator._stress_tenor(stress)
+
+        if isinstance(env.div_yield, DividendCurve):
             new_yields = [
                 stress.stress_type.apply(float(y), stress.stress_value)
                 for y in env.div_yield.yields
             ]
             new_yields = [max(0.0, y) for y in new_yields]
-            env.div_yield = TermStructureDividendYield(
-                times=list(env.div_yield.times), yields=new_yields
-            )
+            env.div_yield = env.div_yield.with_node_values(new_yields)
         else:
-            current_yield = 0.0
-            if env.div_yield is not None:
-                if isinstance(env.div_yield, ContinuousDividendYield):
-                    current_yield = env.div_yield.div_yield
-                else:
-                    # For complex dividend structures, get representative rate
-                    current_yield = env.div_yield.get_yield(time_to_maturity)
+            current_yield = StressApplicator._current_dividend(env, time_to_maturity)
 
             new_yield = stress.stress_type.apply(current_yield, stress.stress_value)
 
@@ -378,151 +361,36 @@ class StressApplicator:
                 new_yield = 0.0
 
             # Update dividend yield
-            env.div_yield = ContinuousDividendYield(div_yield=new_yield)
-
-        # Handle relationship modes where dividend stress drives basis
-        relationship_mode = BasisDividendRelationshipMode.INDEPENDENT
-        if stress.metadata:
-            mode_str = stress.metadata.get("relationship_mode")
-            if mode_str:
-                try:
-                    relationship_mode = BasisDividendRelationshipMode.from_string(mode_str)
-                except ValueError:
-                    relationship_mode = BasisDividendRelationshipMode.INDEPENDENT
-
-        if relationship_mode in {
-            BasisDividendRelationshipMode.AUTO_ADJUST_BASIS,
-            BasisDividendRelationshipMode.SYNCHRONIZED,
-        }:
-            rate = env.rate_curve.get_rate(time_to_maturity)
-            div_for_basis = env.div_yield.get_yield(time_to_maturity)
-            if relationship_mode == BasisDividendRelationshipMode.AUTO_ADJUST_BASIS:
-                new_basis = calculate_basis_from_rate_dividend(rate, div_for_basis)
-            else:
-                # SYNCHRONIZED: apply the same stress to basis
-                current_basis = (
-                    env.basis_yield.get_basis_yield(time_to_maturity)
-                    if env.basis_yield is not None
-                    else 0.0
-                )
-                new_basis = stress.stress_type.apply(current_basis, stress.stress_value)
-
-            if isinstance(env.basis_yield, TermStructureBasisYield):
-                current_basis = env.basis_yield.get_basis_yield(time_to_maturity)
-                shift = new_basis - current_basis
-                new_yields = [float(y) + shift for y in env.basis_yield.yields]
-                if any(abs(y) > 0.50 for y in new_yields):
-                    raise ValidationError(
-                        "Stressed term-structure basis yields must be within +/-50%."
-                    )
-                env.basis_yield = TermStructureBasisYield(
-                    times=list(env.basis_yield.times), yields=new_yields
-                )
-            else:
-                env.basis_yield = FlatBasisYield(basis_yield=new_basis)
+            env.div_yield = FlatDividendYield(div_yield=new_yield)
 
     @staticmethod
     def _stress_basis(env: PricingEnvironment, stress: "Stress") -> None:
         """
-        Stress basis yield for futures contracts.
+        Stress the futures basis (carry) yield.
 
-        This handles basis risk factor stress testing. When basis changes,
-        it can automatically adjust the dividend yield (assuming rate stays constant)
-        based on the configured relationship mode.
-
-        For independent mode, basis is stressed directly.
-        For auto-adjust modes, relationships between basis, dividend yield, and rate are maintained.
+        Params redesign 0.19.0 (D15 / A8): the basis is the carry view ``b = r - q`` of the ONE carry object, so a
+        basis shock ``h`` at the stress tenor ``T*`` is a carry shock -- the dividend view moves by ``-h`` with the
+        rate held. ``h`` is read from the derived ``b(T*)`` (``basis_carry_shock``). The dividend update keeps the
+        rebuild and the ``max(0, .)`` floors of the dividend move it replaces: a term dividend curve shifts every
+        node by ``-h`` (floored); any other carry object becomes the flat yield ``max(0, q(T*) - h)``.
         """
-        from quantark.param.basis.basis_yield import (
-            FlatBasisYield,
-            calculate_dividend_from_rate_basis,
-        )
-        from quantark.param.div.dividend_yield import (
-            ContinuousDividendYield,
-            TermStructureDividendYield,
-        )
+        time_to_maturity = StressApplicator._stress_tenor(stress)
+        current_basis = float(env.get_basis_yield(time_to_maturity))
+        shock = basis_carry_shock(stress.stress_type, stress.stress_value, current_basis)
 
-        # Check for configuration metadata about relationship mode
-        relationship_mode = BasisDividendRelationshipMode.INDEPENDENT
-        if stress.metadata:
-            mode_str = stress.metadata.get("relationship_mode")
-            if mode_str:
-                try:
-                    relationship_mode = BasisDividendRelationshipMode.from_string(mode_str)
-                except ValueError:
-                    relationship_mode = BasisDividendRelationshipMode.INDEPENDENT
-
-        # Determine time to maturity for annualization
-        # Check if T is provided in metadata (e.g., from a specific futures contract)
-        time_to_maturity = 1.0
-        if stress.metadata and "time_to_maturity" in stress.metadata:
-            time_to_maturity = float(stress.metadata.get("time_to_maturity", 1.0))
-        if time_to_maturity <= 0:
-            raise ValidationError(
-                f"time_to_maturity must be positive, got {time_to_maturity}"
-            )
-
-        # Get current basis yield - either existing or zero
-        current_basis = 0.0
-        if env.basis_yield is not None:
-            current_basis = env.basis_yield.get_basis_yield(time_to_maturity)
-
-        # Apply stress to basis yield
-        new_basis = stress.stress_type.apply(current_basis, stress.stress_value)
-
-        # Check if stress would create unrealistic scenarios
-        # Update basis yield
-        if isinstance(env.basis_yield, TermStructureBasisYield):
-            new_yields = [
-                stress.stress_type.apply(float(y), stress.stress_value)
-                for y in env.basis_yield.yields
-            ]
-            if any(abs(y) > 0.50 for y in new_yields):
-                raise ValidationError(
-                    "Stressed term-structure basis yields must be within +/-50%."
-                )
-            env.basis_yield = TermStructureBasisYield(
-                times=list(env.basis_yield.times), yields=new_yields
-            )
+        if isinstance(env.div_yield, DividendCurve):
+            new_yields = [max(0.0, float(y) - shock) for y in env.div_yield.yields]
+            env.div_yield = env.div_yield.with_node_values(new_yields)
         else:
-            env.basis_yield = FlatBasisYield(basis_yield=new_basis)
-
-        # Handle relationship modes
-        if relationship_mode == BasisDividendRelationshipMode.AUTO_ADJUST_DIVIDEND:
-            # When basis changes, adjust dividend yield to maintain r - q = b
-            # Assuming rate stays constant: q_new = r - b_new
-            rate = env.rate_curve.get_rate(time_to_maturity)
-            new_div_yield = calculate_dividend_from_rate_basis(rate, new_basis)
-            if isinstance(env.div_yield, TermStructureDividendYield):
-                current_div = env.div_yield.get_yield(time_to_maturity)
-                shift = new_div_yield - current_div
-                new_yields = [max(0.0, float(y) + shift) for y in env.div_yield.yields]
-                env.div_yield = TermStructureDividendYield(
-                    times=list(env.div_yield.times), yields=new_yields
-                )
-            else:
-                if new_div_yield < 0:
-                    new_div_yield = 0.0
-                env.div_yield = ContinuousDividendYield(div_yield=new_div_yield)
-
-        elif relationship_mode == BasisDividendRelationshipMode.SYNCHRONIZED:
-            # Apply the same stress to dividend yield
             current_div = (
-                env.div_yield.get_yield(time_to_maturity)
+                float(env.get_div_yield(time_to_maturity))
                 if env.div_yield is not None
                 else 0.0
             )
-            new_div_yield = stress.stress_type.apply(current_div, stress.stress_value)
-            if isinstance(env.div_yield, TermStructureDividendYield):
-                shift = new_div_yield - current_div
-                new_yields = [max(0.0, float(y) + shift) for y in env.div_yield.yields]
-                env.div_yield = TermStructureDividendYield(
-                    times=list(env.div_yield.times), yields=new_yields
-                )
-            else:
-                if new_div_yield < 0:
-                    new_div_yield = 0.0
-                env.div_yield = ContinuousDividendYield(div_yield=new_div_yield)
+            new_div_yield = current_div - shock
+            if new_div_yield < 0:
+                new_div_yield = 0.0
+            env.div_yield = FlatDividendYield(div_yield=new_div_yield)
 
     @staticmethod
     def get_stress_summary(
@@ -578,8 +446,8 @@ class StressApplicator:
 
         # Dividend yield
         if original_env.div_yield and stressed_env.div_yield:
-            orig_div = original_env.div_yield.get_yield(1.0)
-            new_div = stressed_env.div_yield.get_yield(1.0)
+            orig_div = original_env.get_div_yield(1.0)
+            new_div = stressed_env.get_div_yield(1.0)
             summary["dividend_yield"] = {
                 "original": orig_div,
                 "stressed": new_div,
@@ -587,10 +455,10 @@ class StressApplicator:
                 "change_bps": (new_div - orig_div) * 10000,
             }
 
-        # Basis yield
-        if original_env.basis_yield and stressed_env.basis_yield:
-            orig_basis = original_env.basis_yield.get_basis_yield(1.0)
-            new_basis = stressed_env.basis_yield.get_basis_yield(1.0)
+        # Basis (carry) yield: derived from the carry object and the rate, r - q (0.19.0, D5)
+        if original_env.rate_curve and stressed_env.rate_curve:
+            orig_basis = original_env.get_basis_yield(1.0)
+            new_basis = stressed_env.get_basis_yield(1.0)
             summary["basis_yield"] = {
                 "original": orig_basis,
                 "stressed": new_basis,

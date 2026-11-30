@@ -302,7 +302,6 @@ class FIDynamicScenarioEngine(BaseDynamicScenarioEngine):
                 calendar=calendar,
                 rate_curve_quoting=env.rate_curve_quoting,
                 div_yield_quoting=env.div_yield_quoting,
-                basis_yield_quoting=None,  # the FI clone does not carry basis_yield
                 trading_clock_horizon=env.trading_clock_horizon,
             )
         

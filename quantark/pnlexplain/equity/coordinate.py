@@ -10,7 +10,7 @@ from quantark.pnlexplain.base import MARKET_FACTORS, Factor
 from quantark.pnlexplain.equity.fingerprints import MATURITY_FLOOR
 from quantark.util.exceptions import NumericalError, ValidationError
 
-_TERM_FACTORS = frozenset({Factor.VOL, Factor.RATE, Factor.DIVIDEND, Factor.BASIS})
+_TERM_FACTORS = frozenset({Factor.VOL, Factor.RATE, Factor.DIVIDEND})
 
 
 @dataclass(frozen=True)
@@ -75,7 +75,7 @@ def resolve_coordinate(product_t0: Any, spot_t0: float, product_alive_t1: Any, e
                                 applicable=frozenset({Factor.SPOT, Factor.MODEL}))
     if isinstance(product_t0, Futures):
         applicable = frozenset({Factor.TIME, Factor.SPOT, Factor.RATE, Factor.DIVIDEND,
-                                Factor.BASIS, Factor.MODEL})
+                                Factor.MODEL})
         strike = float(spot_t0)
     else:
         applicable = frozenset(MARKET_FACTORS)

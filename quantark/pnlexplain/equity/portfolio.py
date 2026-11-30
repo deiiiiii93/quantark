@@ -341,7 +341,8 @@ def explain_quoted_leg(leg_t0: Optional[QuotedLegSnapshot], leg_t1: QuotedLegSna
     d_price = leg_t1.price - leg_t0.price
     rows.append(shared(Factor.SPOT, "spot", leg_t0.units * d_spot,
                        {"spot_return": d_spot / leg_t0.spot}))
-    rows.append(shared(Factor.BASIS, "basis", leg_t0.units * (d_price - d_spot)))
+    # the quoted price move beyond spot is the futures carry: the carry object's factor (0.19.0, D15)
+    rows.append(shared(Factor.DIVIDEND, "carry", leg_t0.units * (d_price - d_spot)))
     trade_rows = _trade_rows(trades, leg_t1.price)
     rows.extend(trade_rows)
     v1 = 0.0 if leg_t1.tombstone else leg_t1.total

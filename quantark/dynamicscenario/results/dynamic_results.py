@@ -164,7 +164,7 @@ class MarketState:
         volatility: Implied volatility (by underlying)
         rate: Risk-free rate
         div_yield: Dividend yield (by underlying)
-        basis_yield: Basis yield (by underlying)
+        basis_yield: Carry (futures basis) yield r - q at 1y, derived from the carry object (by underlying)
     """
     spot: Dict[str, float] = field(default_factory=dict)
     volatility: Dict[str, float] = field(default_factory=dict)

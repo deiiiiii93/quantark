@@ -19,15 +19,8 @@ from quantark.param import (
     SpotQuote,
     FlatVolSurface,
     FlatRateCurve,
-    ContinuousDividendYield,
-    FlatBasisYield,
-    TermStructureDividendYield,
-    TermStructureBasisYield,
 )
-from quantark.param.basis.basis_yield import (
-    calculate_basis_from_rate_dividend,
-    calculate_dividend_from_rate_basis,
-)
+from quantark.param.carry import DividendCurve, FlatDividendYield
 from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.asset.equity.product.deltaone import SpotInstrument, Futures
 from quantark.asset.equity.engine.analytical import DeltaOneEngine
@@ -45,7 +38,7 @@ from quantark.dynamicscenario.results.dynamic_results import (
 from quantark.stresstest.stress.stress_types import (
     StressType,
     StressLevel,
-    BasisDividendRelationshipMode,
+    basis_carry_shock,
 )
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import pnl_pct_of_abs_baseline
@@ -369,22 +362,20 @@ class DynamicScenarioEngine:
         cloned_envs = {}
         for underlying, env in portfolio.pricing_environments.items():
             # one memo: a TradingClock wrapper's calendar stays the clone's own calendar object
-            rate_curve, spot_quote, vol_surface, div_yield, basis_yield, calendar = deepcopy(
-                (env.rate_curve, env.spot_quote, env.vol_surface, env.div_yield, env.basis_yield, env.calendar))
+            rate_curve, spot_quote, vol_surface, div_yield, calendar = deepcopy(
+                (env.rate_curve, env.spot_quote, env.vol_surface, env.div_yield, env.calendar))
             cloned_envs[underlying] = PricingEnvironment(
                 rate_curve=rate_curve,
                 valuation_date=env.valuation_date,
                 spot_quote=spot_quote if env.spot_quote else None,
                 vol_surface=vol_surface if env.vol_surface else None,
                 div_yield=div_yield if env.div_yield else None,
-                basis_yield=basis_yield if env.basis_yield else None,
                 day_count_convention=env.day_count_convention,
                 bus_days_in_year=env.bus_days_in_year,
                 holiday_time_adjustment=env.holiday_time_adjustment,
                 calendar=calendar,
                 rate_curve_quoting=env.rate_curve_quoting,
                 div_yield_quoting=env.div_yield_quoting,
-                basis_yield_quoting=env.basis_yield_quoting,
                 trading_clock_horizon=env.trading_clock_horizon,
             )
         
@@ -427,8 +418,8 @@ class DynamicScenarioEngine:
     #: The cash curve each scenario parameter moves (rate and dividend changes skip curve types they cannot shift).
     _CASH_PARAMETER_FIELDS = {"rate": "rate_curve", "dividend_yield": "div_yield", "div_yield": "div_yield",
                               "dividend": "div_yield"}
-    #: Changes followed by the configured basis<->dividend relationship.
-    _RELATIONSHIP_PARAMETERS = frozenset({"dividend_yield", "div_yield", "dividend", "basis"})
+    #: Carry changes read the carry object at a tenor (mapped onto the curves' axis, ``relationship_tenor``).
+    _TENOR_PARAMETERS = frozenset({"dividend_yield", "div_yield", "dividend", "basis"})
 
     def _apply_parameter_change(
         self,
@@ -445,10 +436,9 @@ class DynamicScenarioEngine:
         """
         param = change.parameter.lower()
         tenor = None
-        if param in self._RELATIONSHIP_PARAMETERS:
+        if param in self._TENOR_PARAMETERS:
             # the tenor on the curves' own axis, decided while the wrappers are visible (0.16.0 run D2)
-            tenor = relationship_tenor(env, self.config.basis_dividend_relationship_mode,
-                                       self._infer_time_to_maturity(change, portfolio, underlying, env))
+            tenor = relationship_tenor(env, self._infer_time_to_maturity(change, portfolio, underlying, env))
         field = self._CASH_PARAMETER_FIELDS.get(param)
         wrapped = getattr(env, field) if field is not None else None
         with calendar_quoted_view(env):
@@ -457,7 +447,7 @@ class DynamicScenarioEngine:
                 raise ValidationError(
                     f"cannot apply a {change.parameter!r} change to {type(wrapped.inner).__name__}, the "
                     f"calendar-quoted curve inside {type(wrapped).__name__}; the scenario moves only "
-                    "FlatRateCurve rates and ContinuousDividendYield yields"
+                    "FlatRateCurve rates and FlatDividendYield yields"
                 )
 
     def _apply_native_parameter_change(
@@ -502,47 +492,38 @@ class DynamicScenarioEngine:
                 env.rate_curve = FlatRateCurve(rate=new_value)
         
         elif param in ["dividend_yield", "div_yield", "dividend"]:
-            if env.div_yield and isinstance(env.div_yield, ContinuousDividendYield):
+            if env.div_yield and _plain_flat_dividend(env.div_yield):
                 current = env.div_yield.div_yield
                 new_value = change.apply(current)
                 if new_value < 0:
                     new_value = 0.0
-                env.div_yield = ContinuousDividendYield(div_yield=new_value)
+                env.div_yield = FlatDividendYield(div_yield=new_value)
             elif env.div_yield is None:
                 # Create dividend yield if it doesn't exist
                 new_value = change.apply(0.0)
                 if new_value < 0:
                     new_value = 0.0
-                env.div_yield = ContinuousDividendYield(div_yield=new_value)
-            if time_to_maturity is None:
-                time_to_maturity = self._infer_time_to_maturity(
-                    change, portfolio, underlying, env
-                )
-            self._apply_basis_dividend_relationship(
-                env,
-                change,
-                source_param="dividend",
-                time_to_maturity=time_to_maturity,
-            )
+                env.div_yield = FlatDividendYield(div_yield=new_value)
 
         elif param == "basis":
+            # params redesign 0.19.0 (D15 / A8): the basis is the carry view r - q of the one carry object, so a
+            # basis change h at the tenor T* moves the dividend view by -h with the rate held; the dividend update
+            # keeps the rebuild and the max(0, .) floors of the former dividend adjustment
             if time_to_maturity is None:
                 time_to_maturity = self._infer_time_to_maturity(
                     change, portfolio, underlying, env
                 )
-            current = (
-                env.basis_yield.get_basis_yield(time_to_maturity)
-                if env.basis_yield
-                else 0.0
-            )
-            new_value = change.apply(current)
-            env.basis_yield = FlatBasisYield(basis_yield=new_value)
-            self._apply_basis_dividend_relationship(
-                env,
-                change,
-                source_param="basis",
-                time_to_maturity=time_to_maturity,
-            )
+            current = float(env.get_basis_yield(time_to_maturity))
+            shock = basis_carry_shock(change.stress_type, change.stress_value, current)
+            if isinstance(env.div_yield, DividendCurve):
+                new_yields = [max(0.0, float(y) - shock) for y in env.div_yield.yields]
+                env.div_yield = env.div_yield.with_node_values(new_yields)
+            else:
+                current_div = float(env.get_div_yield(time_to_maturity)) if env.div_yield else 0.0
+                new_div = current_div - shock
+                if new_div < 0:
+                    new_div = 0.0
+                env.div_yield = FlatDividendYield(div_yield=new_div)
     
     def _get_market_data(self, portfolio: Portfolio) -> Dict[str, float]:
         """Get current market data from portfolio for strategy."""
@@ -554,8 +535,8 @@ class DynamicScenarioEngine:
             'spot': env.spot if env.spot_quote else 0.0,
             'volatility': env.vol_surface.volatility if isinstance(env.vol_surface, FlatVolSurface) else 0.0,
             'rate': env.rate_curve.get_rate(1.0) if env.rate_curve else 0.0,
-            'div_yield': env.div_yield.div_yield if isinstance(env.div_yield, ContinuousDividendYield) else 0.0,
-            'basis_yield': env.basis_yield.get_basis_yield(1.0) if env.basis_yield else 0.0,
+            'div_yield': env.div_yield.div_yield if _plain_flat_dividend(env.div_yield) else 0.0,
+            'basis_yield': float(env.get_basis_yield(1.0)) if env.rate_curve else 0.0,
         }
     
     def _execute_hedge(
@@ -701,11 +682,12 @@ class DynamicScenarioEngine:
             if isinstance(env.vol_surface, FlatVolSurface):
                 volatility[underlying] = env.vol_surface.volatility
             
-            if isinstance(env.div_yield, ContinuousDividendYield):
+            if _plain_flat_dividend(env.div_yield):
                 div_yield[underlying] = env.div_yield.div_yield
 
-            if env.basis_yield is not None:
-                basis_yield[underlying] = env.basis_yield.get_basis_yield(1.0)
+            # the carry view r - q of the carry object (0.19.0: derived; r(1) - 0 with no carry object)
+            if env.rate_curve is not None:
+                basis_yield[underlying] = float(env.get_basis_yield(1.0))
             
             # Use rate from first environment
             if env.rate_curve and rate == 0.0:
@@ -718,83 +700,6 @@ class DynamicScenarioEngine:
             div_yield=div_yield,
             basis_yield=basis_yield,
         )
-
-    def _apply_basis_dividend_relationship(
-        self,
-        env: PricingEnvironment,
-        change: ParameterChange,
-        source_param: str,
-        time_to_maturity: float,
-    ) -> None:
-        """Apply basis-dividend relationship adjustments based on config."""
-        relationship_mode = self.config.basis_dividend_relationship_mode
-        if time_to_maturity <= 0:
-            raise ValidationError(
-                f"time_to_maturity must be positive, got {time_to_maturity}"
-            )
-
-        rate = env.rate_curve.get_rate(time_to_maturity)
-
-        if source_param == "basis":
-            if relationship_mode == BasisDividendRelationshipMode.AUTO_ADJUST_DIVIDEND:
-                basis_val = env.basis_yield.get_basis_yield(time_to_maturity)
-                new_div = calculate_dividend_from_rate_basis(rate, basis_val)
-                if isinstance(env.div_yield, TermStructureDividendYield):
-                    current_div = env.div_yield.get_yield(time_to_maturity)
-                    shift = new_div - current_div
-                    new_yields = [max(0.0, float(y) + shift) for y in env.div_yield.yields]
-                    env.div_yield = TermStructureDividendYield(
-                        times=list(env.div_yield.times), yields=new_yields
-                    )
-                else:
-                    if new_div < 0:
-                        new_div = 0.0
-                    env.div_yield = ContinuousDividendYield(div_yield=new_div)
-            elif relationship_mode == BasisDividendRelationshipMode.SYNCHRONIZED:
-                current_div = env.div_yield.get_yield(time_to_maturity) if env.div_yield else 0.0
-                new_div = change.apply(current_div)
-                if isinstance(env.div_yield, TermStructureDividendYield):
-                    shift = new_div - current_div
-                    new_yields = [max(0.0, float(y) + shift) for y in env.div_yield.yields]
-                    env.div_yield = TermStructureDividendYield(
-                        times=list(env.div_yield.times), yields=new_yields
-                    )
-                else:
-                    if new_div < 0:
-                        new_div = 0.0
-                    env.div_yield = ContinuousDividendYield(div_yield=new_div)
-        elif source_param == "dividend":
-            if relationship_mode == BasisDividendRelationshipMode.AUTO_ADJUST_BASIS:
-                div_val = env.div_yield.get_yield(time_to_maturity) if env.div_yield else 0.0
-                new_basis = calculate_basis_from_rate_dividend(rate, div_val)
-                if isinstance(env.basis_yield, TermStructureBasisYield):
-                    current_basis = env.basis_yield.get_basis_yield(time_to_maturity)
-                    shift = new_basis - current_basis
-                    new_yields = [float(y) + shift for y in env.basis_yield.yields]
-                    if any(abs(y) > 0.50 for y in new_yields):
-                        raise ValidationError(
-                            "Stressed term-structure basis yields must be within +/-50%."
-                        )
-                    env.basis_yield = TermStructureBasisYield(
-                        times=list(env.basis_yield.times), yields=new_yields
-                    )
-                else:
-                    env.basis_yield = FlatBasisYield(basis_yield=new_basis)
-            elif relationship_mode == BasisDividendRelationshipMode.SYNCHRONIZED:
-                current_basis = env.basis_yield.get_basis_yield(time_to_maturity) if env.basis_yield else 0.0
-                new_basis = change.apply(current_basis)
-                if isinstance(env.basis_yield, TermStructureBasisYield):
-                    shift = new_basis - current_basis
-                    new_yields = [float(y) + shift for y in env.basis_yield.yields]
-                    if any(abs(y) > 0.50 for y in new_yields):
-                        raise ValidationError(
-                            "Stressed term-structure basis yields must be within +/-50%."
-                        )
-                    env.basis_yield = TermStructureBasisYield(
-                        times=list(env.basis_yield.times), yields=new_yields
-                    )
-                else:
-                    env.basis_yield = FlatBasisYield(basis_yield=new_basis)
 
     def _infer_time_to_maturity(
         self,
@@ -833,3 +738,8 @@ class DynamicScenarioEngine:
     
     def __repr__(self) -> str:
         return f"DynamicScenarioEngine(config={self.config})"
+
+
+def _plain_flat_dividend(div) -> bool:
+    """A flat dividend yield whose stored constant IS its dividend view (no ``q_shift``)."""
+    return isinstance(div, FlatDividendYield) and div.q_shift == 0.0
