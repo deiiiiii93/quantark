@@ -104,7 +104,7 @@ def exact_theta_components(
     Returns:
         Dictionary with convexity_theta, r_theta, q_theta (all per day)
     """
-    from quantark.param.div import ContinuousDividendYield
+    from quantark.param.carry import FlatDividendYield
     from quantark.param.rrf import FlatRateCurve
 
     time_bump_days = (
@@ -126,11 +126,11 @@ def exact_theta_components(
     env_no_r.rate_curve = FlatRateCurve(0.0)
 
     env_no_q = deepcopy(pricing_env)
-    env_no_q.div_yield = ContinuousDividendYield(0.0)
+    env_no_q.div_yield = FlatDividendYield(0.0)
 
     env_no_rq = deepcopy(pricing_env)
     env_no_rq.rate_curve = FlatRateCurve(0.0)
-    env_no_rq.div_yield = ContinuousDividendYield(0.0)
+    env_no_rq.div_yield = FlatDividendYield(0.0)
 
     # Calculate theta in each environment
     theta_no_rq = calc.calculate_numerical_theta(

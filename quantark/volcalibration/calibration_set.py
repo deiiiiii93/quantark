@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from quantark.param import GridVolSurface, SpotQuote
-from quantark.param.div import TermStructureDividendYield
+from quantark.param.carry import DividendCurve
 from quantark.param.rrf.rate_curve import LinearRateCurve
 from quantark.param.vol.surface_history import IvSurfaceArtifact, VolSurfaceHistory
 from quantark.priceenv import PricingEnvironment
@@ -189,7 +189,7 @@ class CalibrationSet:
             valuation_date=datetime(when.year, when.month, when.day),
             spot_quote=SpotQuote(spot=float(artifact.s0)),
             vol_surface=grid,
-            div_yield=TermStructureDividendYield(
+            div_yield=DividendCurve(
                 times=[float(p["T"]) for p in pillars],
                 yields=[float(p["q"]) for p in pillars],
             ),

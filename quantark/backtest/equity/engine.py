@@ -16,7 +16,7 @@ from quantark.backtest.strategy.multi_greek_strategy import MultiGreekHedgeStrat
 from quantark.portfolio import Portfolio
 from quantark.portfolio.equity.swap_position import EquitySwapPosition
 from quantark.priceenv import PricingEnvironment
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.asset.equity.lifecycle import PortfolioLifecycleManager
 from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.util.exceptions import ValidationError
@@ -166,7 +166,7 @@ class BacktestEngine:
             spot_quote=SpotQuote(spot=100.0, asset_name=self.config.underlying),
             vol_surface=FlatVolSurface(volatility=0.25),
             rate_curve=FlatRateCurve(rate=0.05),
-            div_yield=ContinuousDividendYield(div_yield=0.02),
+            div_yield=FlatDividendYield(div_yield=0.02),
             valuation_date=self.config.start_date,
         )
 
@@ -434,7 +434,7 @@ class BacktestEngine:
         self.pricing_env.rate_curve = FlatRateCurve(rate=rate_data["rate"])
 
         if div_data:
-            self.pricing_env.div_yield = ContinuousDividendYield(
+            self.pricing_env.div_yield = FlatDividendYield(
                 div_yield=div_data["div_yield"]
             )
 

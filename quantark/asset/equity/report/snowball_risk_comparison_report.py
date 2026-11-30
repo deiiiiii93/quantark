@@ -46,7 +46,7 @@ from quantark.asset.equity.report.plotting import save_heatmap
 from quantark.asset.equity.report.term_structure import SkewSmileVolSurface
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator
 from quantark.param import FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.param.rrf import FlatRateCurve
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import (
@@ -297,7 +297,7 @@ def _build_pricing_environment(
         spot_quote=SpotQuote(spot=config.initial_price),
         vol_surface=FlatVolSurface(volatility=config.volatility),
         rate_curve=FlatRateCurve(rate=config.rate),
-        div_yield=ContinuousDividendYield(div_yield=config.dividend_yield),
+        div_yield=FlatDividendYield(div_yield=config.dividend_yield),
         valuation_date=config.valuation_date,
         bus_days_in_year=config.business_days_in_year,
         calendar=calendar,
@@ -1602,7 +1602,7 @@ def _compute_greek_curves(
     for q_val in q_grid:
         env = _clone_env(
             pricing_env,
-            div_yield=ContinuousDividendYield(div_yield=float(q_val)),
+            div_yield=FlatDividendYield(div_yield=float(q_val)),
         )
         q_points.append((float(q_val), _values_per_label(env)))
     greek_q_frames = _frames_from_points("q", q_points)
@@ -1614,7 +1614,7 @@ def _compute_greek_curves(
             env = _clone_env(
                 pricing_env,
                 spot=float(slice_spot),
-                div_yield=ContinuousDividendYield(div_yield=float(q_val)),
+                div_yield=FlatDividendYield(div_yield=float(q_val)),
             )
             slice_points.append((float(q_val), _values_per_label(env)))
         q_slice_curves[slice_name] = _frames_from_points("q", slice_points)
@@ -1650,7 +1650,7 @@ def _compute_greek_curves(
         q_val = max(0.0, base_q + float(q_shift))
         env = _clone_env(
             pricing_env,
-            div_yield=ContinuousDividendYield(div_yield=float(q_val)),
+            div_yield=FlatDividendYield(div_yield=float(q_val)),
         )
         for label in labels:
             values = calculator.calculate(

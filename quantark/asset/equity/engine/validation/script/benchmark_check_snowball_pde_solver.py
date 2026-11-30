@@ -36,7 +36,7 @@ from quantark.asset.equity.param import PDEParams, MCParams
 from quantark.asset.equity.engine.pde.core.components import CrankNicolson
 from quantark.asset.equity.engine.pde.grid.config import GridConfig
 from quantark.priceenv import PricingEnvironment
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.util.enum.engine_enums import MonteCarloMethod
 
 
@@ -108,7 +108,7 @@ def create_pricing_env(
         spot_quote=SpotQuote(spot=spot),
         rate_curve=FlatRateCurve(rate=rate),
         vol_surface=FlatVolSurface(volatility=vol),
-        div_yield=ContinuousDividendYield(div_yield=div),
+        div_yield=FlatDividendYield(div_yield=div),
         valuation_date=val_date,
     )
 

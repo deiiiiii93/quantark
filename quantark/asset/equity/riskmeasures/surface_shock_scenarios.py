@@ -186,7 +186,7 @@ def _env_builder(base: SurfaceShockInputs):
             valuation_date=base.cleaned.valuation_date,
             day_count_convention=DayCountConvention.ACT_365,
         )
-        env.div_yield = base.carry_curve.to_dividend_yield(base.rate_curve)
+        env.div_yield = base.carry_curve  # carry input: the env derives q from base.rate_curve
         return env
 
     return build

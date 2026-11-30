@@ -27,7 +27,7 @@ below prove nothing beyond). What params declares today (A3), with its laws betw
 * ``TermStructureVolSurface``: total variance is linearly interpolated between
   its pillars and the vol is held flat outside them (so the two outer pieces are
   w = v^2 u through the origin). Breaks: every pillar.
-* ``FlatRateCurve`` / ``NoDividend`` / ``ContinuousDividendYield``: constant, degree 1.
+* ``FlatRateCurve`` / ``FlatDividendYield``: constant, degree 1.
 * ``LogLinearRateCurve``: ln DF is linear between pillars and extrapolates at the
   end pillars' zero rates -- degree 1. Breaks: every pillar.
 * ``LinearRateCurve``: the ZERO RATE is linear between pillars, so -ln DF = r(t) t
@@ -35,7 +35,7 @@ below prove nothing beyond). What params declares today (A3), with its laws betw
   the forward flat across it (pillars (0, 1%) and (T, 10%) have one piece whose
   zero rate is 5.5% at T/2); its midpoint is sampled as well (review 2026-09-16
   R2). Breaks: every pillar.
-* ``TermStructureDividendYield``: the yield is linearly interpolated and flat
+* ``DividendCurve`` (default menu): the yield is linearly interpolated and flat
   outside, so q(t) t is quadratic -- degree 2. Breaks: every pillar.
 * The parallel-shift wrappers add a constant to the rate or yield, i.e. a linear
   term to the cumulative quantity: same breaks, same degree -- with one exception:
@@ -43,13 +43,13 @@ below prove nothing beyond). What params declares today (A3), with its laws betw
   only when sigma is already constant. A shifted TERM surface is inadmissible.
 * The frozen-market roll wrappers of ``quantark.intraday.roll`` translate their
   inner family by the roll: ``ShiftedTradingVolSurface`` has w'(u) = w(u + du) -
-  w(du), ``ShiftedRateCurve`` and ``ShiftedDividendYield`` the cumulative carry
+  w(du), ``ShiftedRateCurve`` and the rolled carry (``Carry.rolled``) the cumulative carry
   C'(t) = C(t + s) - C(s). Each is the inner law restricted to the later window,
   so it keeps the inner degree and the inner breaks moved back by the roll. A
   local theta reprices exactly these (review 2026-09-16 R6).
 * Merged 0.19.0 classes declare what the class they replace declared (``ZeroCurve`` with
-  ``FLAT_ZERO_RATE``: log-linear degree 1, linear-zero degree 2; the ForwardCarryCurve dividend view / legacy
-  ``CarryCurve``: its node breaks with its rate's, degree 1, over a flat or log-linear rate).
+  ``FLAT_ZERO_RATE``: log-linear degree 1, linear-zero degree 2; a log-linear ``CarryCurve`` with a flat- or
+  zero-forward tail: its node breaks with its rate's, degree 1, over a flat or log-linear rate).
 
 Deliberately NOT admitted: ``CubicSplineRateCurve`` (equal pillar values do not
 make a spline flat between them), ``GridVolSurface`` and every smile surface

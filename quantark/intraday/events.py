@@ -181,7 +181,7 @@ def _schedule_env(product, template_env: PricingEnvironment) -> PricingEnvironme
         anchor = min(dates) - timedelta(days=1) if dates else template_env.valuation_date.replace(tzinfo=None)
     return PricingEnvironment(rate_curve=template_env.rate_curve, valuation_date=anchor,
                               spot_quote=template_env.spot_quote, vol_surface=template_env.vol_surface,
-                              div_yield=template_env.div_yield, basis_yield=template_env.basis_yield)
+                              div_yield=template_env.div_yield)
 
 
 def _contract_dates(product) -> List[datetime]:

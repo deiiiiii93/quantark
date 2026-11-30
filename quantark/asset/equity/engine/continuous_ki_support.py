@@ -27,7 +27,7 @@ def continuous_coefficient_model(env):
     Exact iff the rate, dividend and volatility each DECLARE a cumulative law (``-ln DF``, ``q(T) T``,
     ``sigma(T)^2 T``) of degree at most one between knots, i.e. a piecewise-constant coefficient. The knots are
     the union of what each declares (raw times; the caller keeps those inside its window). A dividend view that
-    reads a rate is asked under the env's rate (the removed ForwardCarryCurve view answers with its own bound rate).
+    reads a rate is asked under the env's rate (the removed 0.18 forward-carry-curve dividend view answers with its own bound rate).
     """
     rate, div, vol = env.rate_curve, env.div_yield, env.vol_surface
     exact = (_degree_at_most_one(log_discount_law(rate)) and _degree_at_most_one(dividend_law(div, rate))

@@ -63,7 +63,7 @@ from quantark.asset.equity.product.option import (
     SnowballOption,
 )
 from quantark.asset.equity.product.option.snowball_config import AirbagConfig
-from quantark.param import ContinuousDividendYield, FlatVolSurface, NoDividend
+from quantark.param import FlatDividendYield, FlatVolSurface
 from quantark.priceenv import PricingEnvironment
 from quantark.rfq.models import RFQEngineSpec, RFQUnknownSpec
 from quantark.util.exceptions import ValidationError
@@ -304,11 +304,11 @@ def resolve_unknown_adapter(
         )
     if adapter.field_path == "pricing_env.div_yield.div_yield":
         div_yield = pricing_env.div_yield
-        if div_yield not in (None,) and not isinstance(
-            div_yield, (ContinuousDividendYield, NoDividend)
+        if div_yield not in (None,) and not (
+            isinstance(div_yield, FlatDividendYield) and div_yield.q_shift == 0.0
         ):
             raise ValidationError(
-                "RFQ q solving only supports flat ContinuousDividendYield or NoDividend"
+                "RFQ q solving only supports a flat FlatDividendYield (no q_shift)"
             )
     if adapter.field_path == "pricing_env.vol_surface.volatility":
         vol_surface = pricing_env.vol_surface
@@ -574,16 +574,12 @@ def _register_default_unknowns() -> None:
             getter=lambda product, pricing_env: (
                 0.0
                 if pricing_env.div_yield is None
-                else (
-                    0.0
-                    if isinstance(pricing_env.div_yield, NoDividend)
-                    else float(pricing_env.div_yield.div_yield)
-                )
+                else float(pricing_env.div_yield.div_yield)
             ),
             setter=lambda product, pricing_env, candidate: setattr(
                 pricing_env,
                 "div_yield",
-                ContinuousDividendYield(div_yield=float(candidate)),
+                FlatDividendYield(div_yield=float(candidate)),
             ),
         ),
         "q",

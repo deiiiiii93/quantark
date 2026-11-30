@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any, Dict
 
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -43,13 +43,11 @@ def build_pricing_env_from_market_kwargs(market_kwargs: Dict[str, Any]) -> Prici
         "div_yield",
         "dividend_yield",
         "q",
-        "basis_yield",
         "day_count_convention",
         "bus_days_in_year",
         "calendar",
         "rate_curve_quoting",
         "div_yield_quoting",
-        "basis_yield_quoting",
         "trading_clock_horizon",
     }
     unknown = set(market_kwargs) - allowed
@@ -87,11 +85,11 @@ def build_pricing_env_from_market_kwargs(market_kwargs: Dict[str, Any]) -> Prici
     div_yield = market_kwargs.get("div_yield")
     if div_yield is None:
         if "dividend_yield" in market_kwargs:
-            div_yield = ContinuousDividendYield(
+            div_yield = FlatDividendYield(
                 div_yield=float(market_kwargs["dividend_yield"])
             )
         elif "q" in market_kwargs:
-            div_yield = ContinuousDividendYield(div_yield=float(market_kwargs["q"]))
+            div_yield = FlatDividendYield(div_yield=float(market_kwargs["q"]))
 
     return PricingEnvironment(
         rate_curve=rate_curve,
@@ -99,12 +97,10 @@ def build_pricing_env_from_market_kwargs(market_kwargs: Dict[str, Any]) -> Prici
         spot_quote=spot_quote,
         vol_surface=vol_surface,
         div_yield=div_yield,
-        basis_yield=market_kwargs.get("basis_yield"),
         day_count_convention=market_kwargs.get("day_count_convention"),
         bus_days_in_year=market_kwargs.get("bus_days_in_year", 252),
         calendar=market_kwargs.get("calendar"),
         rate_curve_quoting=market_kwargs.get("rate_curve_quoting"),
         div_yield_quoting=market_kwargs.get("div_yield_quoting"),
-        basis_yield_quoting=market_kwargs.get("basis_yield_quoting"),
         trading_clock_horizon=market_kwargs.get("trading_clock_horizon"),
     )

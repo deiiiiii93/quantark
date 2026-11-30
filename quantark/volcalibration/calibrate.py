@@ -32,7 +32,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from quantark.param import TermStructureDividendYield
+from quantark.param import DividendCurve
 from quantark.param.rrf import LinearRateCurve
 from quantark.param.term_sampling import forward_carry_on_grid, forward_rates_on_grid
 from quantark.util.exceptions import NumericalError, ValidationError
@@ -242,7 +242,7 @@ class VolModelCalibrator:
             artifact.grid_vol_surface(),
             spot=float(artifact.s0),
             rate_curve=rate_curve,
-            div_yield=div_curve.get_yield,
+            div_yield=div_curve.dividend_yield,
         )
         lv_grid = np.asarray(lv.lv_grid, dtype=float)
         params = {
@@ -286,7 +286,7 @@ class VolModelCalibrator:
             s0=s0,
             options=options,
             r=rate_curve.get_rate,
-            carry=div_curve.get_yield,
+            carry=div_curve.dividend_yield,
             initial=initial,
             bounds=preset["bounds"],
             target=preset["target"],
@@ -379,7 +379,7 @@ class VolModelCalibrator:
         # parity curves.
         t_grid = np.linspace(0.0, float(max(artifact.maturities)), n_steps + 1)
         r_fwd = forward_rates_on_grid(rate_curve, t_grid)
-        carry_fwd = forward_carry_on_grid(div_curve.get_yield, t_grid)
+        carry_fwd = forward_carry_on_grid(div_curve.dividend_yield, t_grid)
         leverage = calibrate_leverage_surface_fp(
             float(artifact.s0),
             heston_params,
@@ -425,7 +425,7 @@ class VolModelCalibrator:
     @staticmethod
     def _artifact_curves(
         artifact: IvSurfaceArtifact,
-    ) -> Tuple[LinearRateCurve, TermStructureDividendYield]:
+    ) -> Tuple[LinearRateCurve, DividendCurve]:
         """Rate/carry curves from the artifact's own parity pillars.
 
         Calibration deliberately uses the artifact's recorded ``r``/``q``
@@ -447,7 +447,7 @@ class VolModelCalibrator:
             carries.append(float(pillar["q"]))
         return (
             LinearRateCurve(list(zip(times, rates))),
-            TermStructureDividendYield(times=times, yields=carries),
+            DividendCurve(times=times, yields=carries),
         )
 
     @staticmethod

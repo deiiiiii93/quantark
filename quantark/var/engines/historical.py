@@ -507,7 +507,7 @@ class HistoricalVaREngine:
             div_yield_shift = scenario["div_yield_shift"]
             if base_env.div_yield is not None:
                 if hasattr(base_env.div_yield, "div_yield"):
-                    # ContinuousDividendYield case
+                    # FlatDividendYield case (mutable until the T9 op migration)
                     stressed_env.div_yield.div_yield = max(
                         0.0, base_env.div_yield.div_yield + div_yield_shift
                     )

@@ -19,7 +19,7 @@ from quantark.asset.equity.product.option import (  # noqa: E402
     ObservationSchedule,
 )
 from quantark.param import (  # noqa: E402
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -95,7 +95,7 @@ def create_pricing_env(spot=100.0, rate=0.03, vol=0.25, div=0.0):
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=div),
+        div_yield=FlatDividendYield(div_yield=div),
         valuation_date=datetime(2024, 1, 1),
     )
 

@@ -725,7 +725,11 @@ class _DCNLocalVolAdapterBase(LegacyPriceAdapter):
             def div_fn(t):
                 return 0.0
         else:
-            div_fn = div_obj.get_yield
+            rate_obj = inputs[2]
+
+            def div_fn(t):
+                # the carry object's dividend view under the captured rate (a carry-input object derives q from it)
+                return div_obj.dividend_yield(t, rate_obj)
 
         def builder():
             return build_dupire_local_vol(

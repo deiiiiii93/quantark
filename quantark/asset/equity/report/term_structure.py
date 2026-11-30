@@ -6,7 +6,10 @@ import math
 from dataclasses import dataclass
 from typing import ClassVar, List
 
-from quantark.param.div import DividendYield, ParallelShiftDividendYield
+import numpy as np
+
+from quantark.param.carry import Carry, CarryInput
+from quantark.param.carry.base import elementwise, rate_values, require_rate
 from quantark.param.vol import VolatilitySurface
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import safe_log, validate_positive
@@ -15,7 +18,7 @@ from quantark.util.numerical import safe_log, validate_positive
 def _check_carry_bound(q: float) -> float:
     """Enforce the signed-carry policy bound |q| <= 1.0 on bumped outputs.
 
-    Matches the TermStructureDividendYield node bound so a valid base plus a
+    Matches the DividendCurve node bound so a valid base plus a
     valid bump cannot produce a yield outside the library-wide sanity range.
     """
     if not math.isfinite(q) or abs(q) > 1.0:
@@ -95,11 +98,20 @@ class ScaledVolSurface(VolatilitySurface):
 
 
 @dataclass(frozen=True)
-class BucketedDividendYield(DividendYield):
-    base: DividendYield
+class BucketedDividendYield(Carry):
+    """The implied-dividend window step of bucketed rho-q: the base's dividend view raised by ``bump`` on
+    ``(bucket_start, bucket_end]`` (bounded by ``|q| <= 1``).
+
+    Params redesign 0.19.0 (A14): ported in place onto the ``Carry`` base -- the same window-step arithmetic on the
+    dividend view -- so bucketed rho-q stays bitwise; temporary, deleted by the bucketed-greeks task. The base is
+    read under the rate curve passed in (the environment's), so a carry-input base keeps its input kind.
+    """
+
+    base: Carry
     bucket_start: float
     bucket_end: float
     bump: float
+    q_shift: float = 0.0
 
     def __post_init__(self) -> None:
         if self.bucket_start < 0:
@@ -111,30 +123,25 @@ class BucketedDividendYield(DividendYield):
                 f"bump must be finite with magnitude <= 1.0, got {self.bump}"
             )
 
-    def get_yield(self, time_to_maturity: float) -> float:
-        base_yield = float(self.base.get_yield(time_to_maturity))
+    @property
+    def input_kind(self) -> CarryInput:
+        return self.base.input_kind
+
+    def _step(self, time_to_maturity: float, rate_curve) -> float:
+        base_yield = float(self.base.dividend_yield(time_to_maturity, rate_curve))
         if self.bucket_start < time_to_maturity <= self.bucket_end:
             return _check_carry_bound(base_yield + float(self.bump))
         return base_yield
 
+    def _dividend_view(self, time_to_maturity, rate_curve):
+        return elementwise(time_to_maturity, lambda t: self._step(t, rate_curve))
 
-@dataclass(frozen=True)
-class ShiftedDividendYield(ParallelShiftDividendYield):
-    """The report's parallel yield shift: the ``ParallelShiftDividendYield``
-    primitive plus the signed-carry policy bound |q| <= 1 on the output (and
-    on the shift itself). Signed: no zero floor (b410a30f)."""
-
-    def __post_init__(self) -> None:
-        if not math.isfinite(float(self.shift)) or abs(float(self.shift)) > 1.0:
-            raise ValidationError(
-                f"shift must be finite with magnitude <= 1.0, got {self.shift}"
-            )
-
-    def get_yield(self, time_to_maturity: float) -> float:
-        return _check_carry_bound(float(super().get_yield(time_to_maturity)))
-
-    def __repr__(self) -> str:
-        return f"ShiftedDividendYield(shift={self.shift:+.4%}, base={self.base!r})"
+    def _carry_view(self, time_to_maturity, rate_curve):
+        rate = require_rate(rate_curve, "the carry view of a bucketed carry-input object")
+        q = self._dividend_view(time_to_maturity, rate_curve)
+        if np.ndim(time_to_maturity) == 0:
+            return float(rate.get_rate(float(time_to_maturity))) - q
+        return rate_values(rate, np.asarray(time_to_maturity, dtype=float)) - q
 
 
 @dataclass(frozen=True)

@@ -23,7 +23,7 @@ from quantark.asset.equity.product.option.european_vanilla_option import (
     EuropeanVanillaOption,
 )
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -99,7 +99,7 @@ def make_environment(spec: Mapping[str, Any], spot: float | None = None) -> Pric
         spot_quote=SpotQuote(spot=float(spec["spot"] if spot is None else spot)),
         vol_surface=FlatVolSurface(volatility=float(spec["vol"])),
         rate_curve=FlatRateCurve(rate=float(spec["rate"])),
-        div_yield=ContinuousDividendYield(div_yield=float(spec["div_yield"])),
+        div_yield=FlatDividendYield(div_yield=float(spec["div_yield"])),
         valuation_date=VALUATION_DATE,
     )
 

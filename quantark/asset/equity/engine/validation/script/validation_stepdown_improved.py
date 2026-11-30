@@ -20,7 +20,7 @@ from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
 from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver
 from quantark.asset.equity.param import MCParams, PDEParams
 from quantark.priceenv import PricingEnvironment
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.util.enum import MonteCarloMethod
 
 def validate_stepdown_pricing():
@@ -47,7 +47,7 @@ def validate_stepdown_pricing():
         spot_quote=SpotQuote(S),
         rate_curve=FlatRateCurve(0.03),
         vol_surface=FlatVolSurface(0.20),
-        div_yield=ContinuousDividendYield(0.0)
+        div_yield=FlatDividendYield(0.0)
     )
 
     # 2. Run Benchmark MC (500k paths)

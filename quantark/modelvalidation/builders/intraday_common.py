@@ -29,7 +29,7 @@ from quantark.intraday.profile import VarianceProfile
 from quantark.intraday.request import IntradayValuationRequest
 from quantark.intraday.session import TradingSession, TradingSessionCalendar
 from quantark.intraday.timestamp import to_utc
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import CalendarType, create_calendar
 from quantark.util.enum.option_enums import ObservationType
@@ -218,7 +218,7 @@ def make_environment(env_spec: Mapping[str, Any], ts: datetime, spot: Optional[f
         rate_curve=FlatRateCurve(float(env_spec["rate"])), valuation_date=ts,
         spot_quote=SpotQuote(float(env_spec["spot"] if spot is None else spot), timestamp=ts),
         vol_surface=FlatVolSurface(float(env_spec["vol"])),
-        div_yield=ContinuousDividendYield(float(env_spec["div_yield"])),
+        div_yield=FlatDividendYield(float(env_spec["div_yield"])),
     )
 
 

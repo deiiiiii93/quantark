@@ -77,8 +77,6 @@ def _futures_central_points(
     calc, product, pricing_env, engine, request, div_bump
 ) -> List[BucketedGreekPoint]:
     from quantark.asset.equity.market import bump_term_yield_node
-    from quantark.asset.equity.report.term_structure import BucketedDividendYield
-    from quantark.param.div import ContinuousDividendYield
     from quantark.util.enum import FuturesCarryRiskMode
 
     futures_curve = request.futures_curve
@@ -168,11 +166,7 @@ def _futures_central_points(
 def _generic_points(
     calc, product, pricing_env, engine, request, mode, div_bump
 ) -> List[BucketedGreekPoint]:
-    from quantark.asset.equity.report.term_structure import (
-        BucketedDividendYield,
-        default_tenor_buckets,
-    )
-    from quantark.param.div import ContinuousDividendYield
+    from quantark.asset.equity.report.term_structure import default_tenor_buckets
 
     if mode not in (
         BucketedGreekDifferenceMode.ONE_SIDED_UP,
@@ -239,7 +233,7 @@ def _generic_points(
 def _node_aligned_points(
     calc, product, pricing_env, engine, mode, div_bump
 ) -> List[BucketedGreekPoint]:
-    """Central node bumps on a TermStructureDividendYield, one point per
+    """Central node bumps on a DividendCurve, one point per
     CALIBRATED node (spec WP3.3). The term curve's own interpolation
     rebuilds carry between nodes."""
     from quantark.asset.equity.market.index_futures_curve import (
@@ -294,19 +288,17 @@ def _bucket_bump(pricing_env, start: float, end: float, bump: float):
     * otherwise exactly the 0.15.0 curve.
     """
     from quantark.asset.equity.report.term_structure import BucketedDividendYield
-    from quantark.param.div import ContinuousDividendYield
+    from quantark.param.carry import FlatDividendYield, TradingClockDividendYield
     from quantark.priceenv.clock_validation import declared_time_map, is_clock_wrapped
 
     div = pricing_env.div_yield
     if is_clock_wrapped(div):
         inner, time_map, wrapper = div.inner, div.time_map, type(div)
     elif div is None and declared_time_map(pricing_env, "div_yield") is not None:
-        from quantark.param.div.trading_clock_yield import TradingClockDividendYield
-
-        inner, time_map, wrapper = (ContinuousDividendYield(0.0), declared_time_map(pricing_env, "div_yield"),
+        inner, time_map, wrapper = (FlatDividendYield(0.0), declared_time_map(pricing_env, "div_yield"),
                                     TradingClockDividendYield)
     else:
-        base = div if div is not None else ContinuousDividendYield(0.0)
+        base = div if div is not None else FlatDividendYield(0.0)
         return BucketedDividendYield(base=base, bucket_start=start, bucket_end=end, bump=bump)
     bucket = BucketedDividendYield(base=inner, bucket_start=_edge_to_calendar(time_map, start),
                                    bucket_end=_edge_to_calendar(time_map, end), bump=bump)
@@ -389,18 +381,14 @@ def calculate_futures_rhoq_buckets(
     ``calculate_numerical_dividend_rho`` convention; output scaled to
     per-1% yield change via ``* (0.01 / div_bump)``.
 
-    IMPLIED_FUTURES_CARRY: bumps one implied q(T_i) node at a time on the
-    curve rebuilt from ``futures_curve``. THEORETICAL_CARRY: bumps
+    IMPLIED_FUTURES_CARRY: bumps the dividend at one futures pillar at a time on the
+    carry curve rebuilt from ``futures_curve`` (carry input, A16). THEORETICAL_CARRY: bumps
     ``pricing_env.div_yield`` on the interval (T_{i-1}, T_i] via
     ``BucketedDividendYield`` (the futures curve supplies metadata only).
     MARKET_PRICE is rejected: a zero bucket table can look like a real
     hedge result.
     """
     from quantark.asset.equity.market import bump_term_yield_node
-    from quantark.asset.equity.report.term_structure import (
-        BucketedDividendYield,
-    )
-    from quantark.param.div import ContinuousDividendYield
     from quantark.util.enum import FuturesCarryRiskMode
 
     resolved_mode = mode if mode is not None else futures_curve.mode

@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent.parent.parent.
 from quantark.asset.equity.product.option.digital_option import CashOrNothingDigitalOption
 from quantark.asset.equity.engine.analytical.digital_option_engine import DigitalOptionAnalyticalEngine
 from quantark.priceenv import PricingEnvironment
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.util.enum import OptionType
 from quantark.util.exceptions import ValidationError, PricingError
 from datetime import datetime
@@ -67,7 +67,7 @@ def create_pricing_env(spot=100.0, rate=0.05, vol=0.20, div=0.0):
         spot_quote=SpotQuote(spot=spot),
         rate_curve=FlatRateCurve(rate=rate),
         vol_surface=FlatVolSurface(volatility=vol),
-        div_yield=ContinuousDividendYield(div_yield=div),
+        div_yield=FlatDividendYield(div_yield=div),
         valuation_date=datetime(2024, 1, 1),
     )
 

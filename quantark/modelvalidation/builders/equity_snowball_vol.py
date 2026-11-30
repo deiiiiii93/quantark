@@ -49,7 +49,7 @@ from quantark.asset.equity.product.option.snowball_config import (
 )
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -268,7 +268,7 @@ def make_environment(
             float(spec["spot"]), asset_name=str(spec.get("asset_name", "synthetic_index"))
         ),
         vol_surface=FlatVolSurface(representative_vol),
-        div_yield=ContinuousDividendYield(float(spec["div_yield"])),
+        div_yield=FlatDividendYield(float(spec["div_yield"])),
     )
 
 

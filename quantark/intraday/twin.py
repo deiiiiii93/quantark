@@ -24,7 +24,7 @@ from quantark.execution.errors import CapabilityError
 from quantark.intraday.events import ContractEvent, ContractTimeline, EventKind, EventPhase, phoenix_coupon_fractions
 from quantark.intraday.provisional import ASSUMED, DETERMINATION_TIMESTAMP, PAYMENT_TIMESTAMP, LifecycleReconstruction
 from quantark.intraday.timestamp import calendar_year_fraction, to_utc
-from quantark.param import FlatRateCurve, FlatVolSurface, NoDividend, SpotQuote
+from quantark.param import FlatRateCurve, FlatVolSurface, FlatDividendYield, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import is_close
@@ -82,7 +82,7 @@ def _cash_env(ts: datetime, product) -> PricingEnvironment:
     """Market-free environment used only to re-resolve the twin's own cash table."""
     return PricingEnvironment(rate_curve=FlatRateCurve(0.0), valuation_date=ts,
                               spot_quote=SpotQuote(float(getattr(product, "initial_price", 1.0)) or 1.0),
-                              vol_surface=FlatVolSurface(0.2), div_yield=NoDividend())
+                              vol_surface=FlatVolSurface(0.2), div_yield=FlatDividendYield(0.0))
 
 
 def _autocallable_twin(product, timeline: ContractTimeline, remaining, ts: datetime, state):

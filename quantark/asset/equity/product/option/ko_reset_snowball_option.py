@@ -211,13 +211,13 @@ class KnockOutResetSnowballOption(SnowballOption):
                 "note that ends with schedule 1 cannot come before it ends"
             )
         from quantark.asset.equity.engine.settlement_support import resolve_terminal_timing
-        from quantark.param import FlatRateCurve, FlatVolSurface, NoDividend, SpotQuote
+        from quantark.param import FlatRateCurve, FlatVolSurface, FlatDividendYield, SpotQuote
         from quantark.priceenv import PricingEnvironment
 
         # market-free: a numeric contract's times are on its own clock, and only times are read here
         env = PricingEnvironment(rate_curve=FlatRateCurve(0.0), valuation_date=datetime(2000, 1, 3),
                                  spot_quote=SpotQuote(float(self.initial_price) or 1.0),
-                                 vol_surface=FlatVolSurface(0.2), div_yield=NoDividend())
+                                 vol_surface=FlatVolSurface(0.2), div_yield=FlatDividendYield(0.0))
         terminal = resolve_terminal_timing(self, env)
         one_maturity = same_instant(pre_end, float(terminal.determination_time))
         if one_maturity and not same_instant(value, float(terminal.payment_time)):

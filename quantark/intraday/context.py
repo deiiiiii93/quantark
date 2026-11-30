@@ -63,11 +63,11 @@ def _iso_utc(ts):
 
 
 def market_snapshot_id(env: PricingEnvironment) -> str:
-    """Value identity of the market inputs (spot, its timestamp, vol, rate, dividend, basis)."""
+    """Value identity of the market inputs (spot, its timestamp, vol, rate, carry)."""
     from quantark.execution import greeks as summaries
     return fingerprint(value_tree((
         float(env.spot), _iso_utc(env.spot_quote.timestamp),
-        summaries._vol_summary(env), summaries._rate_summary(env), summaries._div_summary(env), env.basis_yield,
+        summaries._vol_summary(env), summaries._rate_summary(env), summaries._div_summary(env),
     )))
 
 
@@ -124,11 +124,11 @@ def _snapshot_request(request: IntradayValuationRequest) -> IntradayValuationReq
     snapshot_env = PricingEnvironment(
         rate_curve=deepcopy(env.rate_curve), valuation_date=env.valuation_date,
         spot_quote=deepcopy(env.spot_quote), vol_surface=deepcopy(env.vol_surface),
-        div_yield=deepcopy(env.div_yield), basis_yield=env.basis_yield,
+        div_yield=deepcopy(env.div_yield),
         day_count_convention=env.day_count_convention, bus_days_in_year=env.bus_days_in_year,
         calendar=env.calendar, holiday_time_adjustment=env.holiday_time_adjustment,
         rate_curve_quoting=env.rate_curve_quoting, div_yield_quoting=env.div_yield_quoting,
-        basis_yield_quoting=env.basis_yield_quoting, trading_clock_horizon=env.trading_clock_horizon)
+        trading_clock_horizon=env.trading_clock_horizon)
     return dataclasses.replace(request, product=deepcopy(request.product), pricing_env=snapshot_env,
                                session_calendar=request.session_calendar.snapshot(),
                                lifecycle_state=deepcopy(request.lifecycle_state))
@@ -158,7 +158,7 @@ def resolve_context(request: IntradayValuationRequest) -> IntradayValuationConte
     time_map = IntradayTimeMap(cal, profile, ts, horizon)
     numerical_env = PricingEnvironment(rate_curve=env.rate_curve, valuation_date=ts, spot_quote=env.spot_quote,
                                        vol_surface=TradingClockVolSurface(env.vol_surface, time_map),
-                                       div_yield=env.div_yield, basis_yield=env.basis_yield,
+                                       div_yield=env.div_yield,
                                        day_count_convention=DayCountConvention.CALENDAR_DAYS,
                                        bus_days_in_year=profile.days_per_year, calendar=cal.calendar)
     snapshot_id = market_snapshot_id(env)

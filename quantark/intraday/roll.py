@@ -25,7 +25,6 @@ from quantark.execution.errors import DeterminismViolation
 from quantark.intraday.events import ContractEvent, EventPhase
 from quantark.intraday.fixings import Fixing
 from quantark.intraday.timestamp import SECONDS_PER_YEAR, calendar_year_fraction, require_aware, to_utc
-from quantark.param.div.dividend_yield import DividendYield
 from quantark.param.rrf.rate_curve import RateCurve
 from quantark.param.vol.vol_surface import BlackImpliedVolSurface
 from quantark.util.exceptions import NumericalError, ValidationError
@@ -57,26 +56,6 @@ class ShiftedRateCurve(RateCurve):
 
     def _df_shift(self) -> float:
         return float(self.inner.get_discount_factor(self.shift)) if self.shift > 0.0 else 1.0
-
-
-@dataclass(frozen=True)
-class ShiftedDividendYield(DividendYield):
-    """Cumulative-carry preserving: q'(t) t = q(t + shift)(t + shift) - q(shift) shift."""
-
-    inner: DividendYield
-    shift: float
-
-    def get_yield(self, time_to_maturity: float) -> float:
-        t = float(time_to_maturity)
-        if t <= 0.0:
-            t = _INSTANT
-        return (self._carry(t + self.shift) - self._carry(self.shift)) / t
-
-    def parallel_shifted(self, shift: float) -> "ShiftedDividendYield":
-        return ShiftedDividendYield(self.inner.parallel_shifted(shift), self.shift)
-
-    def _carry(self, t: float) -> float:
-        return float(self.inner.get_yield(t)) * t if t > 0.0 else 0.0
 
 
 @dataclass(frozen=True)
@@ -153,7 +132,7 @@ def frozen_env(ctx, new_ts: datetime):
     d_u = float(ctx.time_map.to_trading(d_tau))
     return dataclasses.replace(
         env, valuation_date=new_ts, rate_curve=ShiftedRateCurve(env.rate_curve, d_tau),
-        div_yield=None if env.div_yield is None else ShiftedDividendYield(env.div_yield, d_tau),
+        div_yield=None if env.div_yield is None else env.div_yield.rolled(d_tau),
         vol_surface=ShiftedTradingVolSurface(env.vol_surface, d_u))
 
 

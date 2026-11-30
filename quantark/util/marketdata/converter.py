@@ -11,7 +11,7 @@ import pandas as pd
 # Add parent directories to path for imports
 
 from quantark.util.marketdata.models import MarketDataPoint, TimeSeriesData, MarketDataSet
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield, NoDividend
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
 from quantark.util.calendar import DayCountConvention
 from quantark.util.exceptions import ValidationError
@@ -35,7 +35,6 @@ class MarketDataConverter:
                                calendar=None,
                                rate_curve_quoting: Optional[CurveQuotingBasis] = None,
                                div_yield_quoting: Optional[CurveQuotingBasis] = None,
-                               basis_yield_quoting: Optional[CurveQuotingBasis] = None,
                                trading_clock_horizon: Optional[datetime] = None) -> PricingEnvironment:
         """
         Convert MarketDataPoint to PricingEnvironment.
@@ -47,7 +46,6 @@ class MarketDataConverter:
             calendar: Business-day calendar (required by BUSINESS_DAYS)
             rate_curve_quoting / div_yield_quoting: How the point's rate and dividend yield are quoted
                 (``CurveQuotingBasis``); a BUSINESS_DAYS environment refuses non-zero undeclared ones
-            basis_yield_quoting: Carried for a uniform environment surface (the point builds no basis yield)
             trading_clock_horizon: Horizon of the trading clock CALENDAR_YEAR curves are wrapped onto
             
         Returns:
@@ -68,9 +66,9 @@ class MarketDataConverter:
         
         # Create dividend yield
         if data_point.div_yield > 0:
-            div_yield = ContinuousDividendYield(div_yield=data_point.div_yield)
+            div_yield = FlatDividendYield(div_yield=data_point.div_yield)
         else:
-            div_yield = NoDividend()
+            div_yield = FlatDividendYield(0.0)
         
         # Create pricing environment
         return PricingEnvironment(
@@ -84,7 +82,6 @@ class MarketDataConverter:
             calendar=calendar,
             rate_curve_quoting=rate_curve_quoting,
             div_yield_quoting=div_yield_quoting,
-            basis_yield_quoting=basis_yield_quoting,
             trading_clock_horizon=trading_clock_horizon,
         )
     

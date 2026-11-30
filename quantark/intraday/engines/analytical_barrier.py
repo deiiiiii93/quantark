@@ -25,7 +25,7 @@ class AnalyticalBarrierRoute:
         from quantark.asset.equity.engine.analytical import BlackScholesEngine
         from quantark.asset.equity.product.option import EuropeanVanillaOption
         from quantark.asset.equity.settlement import SettlementConvention, SettlementLagUnit
-        from quantark.param import FlatRateCurve, FlatVolSurface, NoDividend
+        from quantark.param import FlatRateCurve, FlatVolSurface, FlatDividendYield
         from quantark.priceenv import PricingEnvironment
 
         num, env = ctx.numerical, ctx.pricing_env
@@ -65,7 +65,7 @@ class AnalyticalBarrierRoute:
         proxy.settlement_convention = SettlementConvention(lag=lag, lag_unit=SettlementLagUnit.YEAR_FRACTION) if lag > 0.0 else None
         sigma = sqrt(adm.total_variance / u_T)
         proxy_env = PricingEnvironment(rate_curve=FlatRateCurve(0.0), valuation_date=ctx.valuation_timestamp,
-                                       spot_quote=env.spot_quote, vol_surface=FlatVolSurface(sigma), div_yield=NoDividend())
+                                       spot_quote=env.spot_quote, vol_surface=FlatVolSurface(sigma), div_yield=FlatDividendYield(0.0))
         pv = float(engine.price(proxy, proxy_env))
         return EnginePriceOutcome(pv, "analytical_zero_carry_time_change",
                                   {"variance_time_maturity": u_T, "sigma_proxy": sigma, "total_variance": adm.total_variance},

@@ -124,13 +124,13 @@ class FIBacktestEngine:
     def _initialize(self):
         """Initialize portfolio, pricing environment, and hedge executor."""
         # Create initial pricing environment with default rate
-        from quantark.param import SpotQuote, FlatVolSurface, ContinuousDividendYield
+        from quantark.param import SpotQuote, FlatVolSurface, FlatDividendYield
         
         self.pricing_env = PricingEnvironment(
             spot_quote=SpotQuote(spot=100.0, asset_name=self.config.underlying),
             vol_surface=FlatVolSurface(volatility=0.01),  # Low vol for bonds
             rate_curve=FlatRateCurve(rate=0.05),
-            div_yield=ContinuousDividendYield(div_yield=0.0),
+            div_yield=FlatDividendYield(div_yield=0.0),
             valuation_date=self.config.start_date
         )
         

@@ -52,7 +52,8 @@ from quantark.asset.equity.riskmeasures import (
 from quantark.asset.equity.riskmeasures.greeks.theta_shift import bumped_value, shift_for_theta
 from quantark.param import FlatVolSurface, SpotQuote
 from quantark.param import TermStructureVolSurface
-from quantark.param.div import ContinuousDividendYield, DividendYield
+from quantark.param import capabilities
+from quantark.param.carry import Carry, FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.priceenv.clock_validation import apply_declared_quoting, is_clock_wrapped
 from quantark.util.enum import EquityGreek
@@ -60,7 +61,6 @@ from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import safe_divide, safe_log, safe_sqrt, same_instant
 from quantark.asset.equity.report.term_structure import (
     ScaledVolSurface,
-    ShiftedDividendYield,
     SkewSmileVolSurface,
 )
 from quantark.portfolio import Portfolio
@@ -107,14 +107,12 @@ def _clone_env(
         spot_quote=env.spot_quote,
         vol_surface=env.vol_surface,
         div_yield=env.div_yield,
-        basis_yield=env.basis_yield,
         day_count_convention=env.day_count_convention,
         bus_days_in_year=env.bus_days_in_year,
         holiday_time_adjustment=env.holiday_time_adjustment,
         calendar=env.calendar,
         rate_curve_quoting=env.rate_curve_quoting,
         div_yield_quoting=env.div_yield_quoting,
-        basis_yield_quoting=env.basis_yield_quoting,
         trading_clock_horizon=env.trading_clock_horizon,
     )
     if spot is not None:
@@ -126,7 +124,7 @@ def _clone_env(
     if div_yield is not None:
         new_env.div_yield = div_yield
     elif q is not None:
-        new_env.div_yield = ContinuousDividendYield(div_yield=float(q))
+        new_env.div_yield = FlatDividendYield(div_yield=float(q))
     if div_yield is not None or q is not None:
         # a scenario q is quoted like the environment's dividend yield (0.15.0 spec D16)
         apply_declared_quoting(new_env, "div_yield")
@@ -134,14 +132,13 @@ def _clone_env(
 
 
 def _shift_dividend_yield(
-    base_div_yield: DividendYield, shift: float
-) -> DividendYield:
-    """Parallel shift of the dividend yield through the report's bounded
-    wrapper (the ``parallel_shifted`` primitive + the |q| <= 1 policy).
+    base_div_yield: Carry, shift: float
+) -> Carry:
+    """Parallel shift of the dividend yield under the report's |q| <= 1 policy (``_shifted_div``).
 
     SIGNED: the ``max(0.0, .)`` zero floor that used to clamp continuous and
     term yields here had survived the library-wide removal in b410a30f and
-    contradicted this report's own direct ``ShiftedDividendYield`` paths, so a
+    contradicted this report's own direct shifted-yield paths, so a
     "q - 300bp" scenario on a 1% yield silently priced q = 0.
     """
     if shift == 0.0:
@@ -149,17 +146,23 @@ def _shift_dividend_yield(
     return _shifted_div(base_div_yield, shift)
 
 
-def _shifted_div(base_div_yield: DividendYield, shift: float) -> DividendYield:
-    """``ShiftedDividendYield(base, shift)``, through the calendar-quoted inner of a TradingClock wrapper.
+def _shifted_div(base_div_yield: Carry, shift: float) -> Carry:
+    """The carry object with its dividend view moved by ``shift`` (``Carry.adjusted``: ``q + shift``), under the
+    report's signed-carry policy ``|shift| <= 1`` and ``|q + shift| <= 1``.
 
-    The shift is per calendar year, so a wrapped yield moves its inner and keeps its own trading clock (spec D16);
-    shifting the wrapper itself would add a trading-axis shift and, on a declared environment, be wrapped a second
-    time. A native yield gets exactly ``ShiftedDividendYield(base, shift)``, as before.
+    The shift is per calendar year: a TradingClock wrapper's ``adjusted`` moves its calendar-quoted inner and keeps
+    its own trading clock (spec D16). The output bound is checked on the values the yield can take
+    (``capabilities.dividend_extremes``: a flat yield, the default term curve); a yield without a finite description
+    there (carry input, composites) is not bounded here -- the shifted values are exactly the old wrapper's.
     """
-    if is_clock_wrapped(base_div_yield):
-        return type(base_div_yield)(ShiftedDividendYield(base=base_div_yield.inner, shift=shift),
-                                    base_div_yield.time_map)
-    return ShiftedDividendYield(base=base_div_yield, shift=shift)
+    if not math.isfinite(float(shift)) or abs(float(shift)) > 1.0:
+        raise ValidationError(f"shift must be finite with magnitude <= 1.0, got {shift}")
+    inner = base_div_yield.inner if is_clock_wrapped(base_div_yield) else base_div_yield
+    # TODO(params 0.19.0): bound a carry-input / composite yield's shifted dividend view (needs its value range)
+    for q in capabilities.dividend_extremes(inner, float(shift)) or ():
+        if not math.isfinite(q) or abs(q) > 1.0:
+            raise ValidationError(f"bumped dividend yield magnitude must be <= 1.0, got {q}")
+    return base_div_yield.adjusted(float(shift))
 
 
 def _scale_vol_surface(base_surface: object, scale: float) -> object:
@@ -218,7 +221,7 @@ def _compute_pv_surface_sq(
     engine: BaseEngine,
     spot_grid: np.ndarray,
     q_grid: np.ndarray,
-    base_div_yield: DividendYield,
+    base_div_yield: Carry,
     base_q: float,
     theta_step: Optional[Tuple[float, datetime]] = None,
 ) -> np.ndarray:
@@ -248,7 +251,7 @@ def _compute_point_surfaces_sq(
     greeks_calculator: GreeksCalculator,
     spot_grid: np.ndarray,
     q_grid: np.ndarray,
-    base_div_yield: DividendYield,
+    base_div_yield: Carry,
     base_q: float,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     pv = np.zeros((spot_grid.size, q_grid.size), dtype=float)
@@ -285,7 +288,7 @@ def _compute_pv_surface_sv(
     vol_grid: np.ndarray,
     q: float,
     base_vol: float,
-    base_div_yield: DividendYield,
+    base_div_yield: Carry,
     base_q: float,
 ) -> np.ndarray:
     if pricing_env.vol_surface is None:
@@ -319,7 +322,7 @@ def _compute_point_surfaces_sv(
     vol_grid: np.ndarray,
     q: float,
     base_vol: float,
-    base_div_yield: DividendYield,
+    base_div_yield: Carry,
     base_q: float,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     if pricing_env.vol_surface is None:
@@ -366,7 +369,7 @@ def _compute_delta_surface_sq(
     greeks_calculator: GreeksCalculator,
     spot_grid: np.ndarray,
     q_grid: np.ndarray,
-    base_div_yield: DividendYield,
+    base_div_yield: Carry,
     base_q: float,
     theta_step: Optional[Tuple[float, datetime]] = None,
 ) -> np.ndarray:
@@ -800,7 +803,7 @@ def _compute_barrier_zoom_surfaces(
     barrier_level: float,
     vol_grid: np.ndarray,
     base_vol: float,
-    base_div_yield: DividendYield,
+    base_div_yield: Carry,
     spot_nodes: int = 21,
     band_width: float = 0.02,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -976,7 +979,7 @@ def _compute_simple_stress_table(
     engine: BaseEngine,
     base_pv: float,
     base_q: float,
-    base_div_yield: DividendYield,
+    base_div_yield: Carry,
 ) -> pd.DataFrame:
     if pricing_env.vol_surface is None:
         return pd.DataFrame()
@@ -1054,9 +1057,9 @@ def build_snowball_risk_snapshot(
     base_spot = pricing_env.spot
     base_q = pricing_env.get_div_yield(maturity)
     base_vol = pricing_env.get_vol(product.strike, maturity)
-    base_div_yield: DividendYield
+    base_div_yield: Carry
     if pricing_env.div_yield is None:
-        base_div_yield = ContinuousDividendYield(div_yield=0.0)
+        base_div_yield = FlatDividendYield(div_yield=0.0)
     else:
         base_div_yield = pricing_env.div_yield
 
@@ -1160,7 +1163,7 @@ def build_snowball_risk_snapshot(
             pv_bumped = bumped_value(engine, shift_for_theta(product, pricing_env, *theta_step))
             theta_base = (pv_bumped - float(engine.price(product, pricing_env))) / time_bump
             bumped_div_yield = (
-                ContinuousDividendYield(div_yield=0.0)
+                FlatDividendYield(div_yield=0.0)
                 if bumped_env.div_yield is None
                 else bumped_env.div_yield
             )
@@ -1503,7 +1506,7 @@ def generate_snowball_risk_report(
     base_q = pricing_env.get_div_yield(maturity)
     base_vol = pricing_env.get_vol(product.strike, maturity)
     if pricing_env.div_yield is None:
-        base_div_yield: DividendYield = ContinuousDividendYield(div_yield=0.0)
+        base_div_yield: Carry = FlatDividendYield(div_yield=0.0)
     else:
         base_div_yield = pricing_env.div_yield
     if stress_scenarios is None or len(stress_scenarios) == 0:
@@ -1688,7 +1691,7 @@ def generate_snowball_risk_report(
             pv_bumped = bumped_value(engine, shift_for_theta(product, pricing_env, *theta_step))
             theta_base = (pv_bumped - base_pv) / time_bump
             if bumped_env.div_yield is None:
-                bumped_div_yield: DividendYield = ContinuousDividendYield(div_yield=0.0)
+                bumped_div_yield: Carry = FlatDividendYield(div_yield=0.0)
             else:
                 bumped_div_yield = bumped_env.div_yield
             bumped_q = bumped_env.get_div_yield(bumped_maturity)

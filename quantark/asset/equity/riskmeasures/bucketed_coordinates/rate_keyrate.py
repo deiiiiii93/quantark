@@ -66,11 +66,20 @@ def calculate_points(
     base_price = bump_engine.price(product, pricing_env)
 
     def _rate_bumped_env(bumped_curve):
+        from quantark.param.carry import CarryInput, FlatDividendYield
+
         env = deepcopy(pricing_env)
         env.rate_curve = bumped_curve
+        base_div = pricing_env.div_yield
         if convention is RateKeyrateConvention.DIVIDEND_HELD:
             # the dividend yield is held: only the rate curve moves, so the
-            # forward moves with it (the PnL-explain factor model's rate step)
+            # forward moves with it (the PnL-explain factor model's rate step).
+            # A dividend-input object already holds q under the env's rate (D6):
+            # replacing the rate curve is the whole bump (bitwise). A carry-input
+            # object would hold the forward, so its dividend view is frozen under
+            # the base rate (A5 ``dividend_held``).
+            if base_div is not None and base_div.input_kind is CarryInput.CARRY:
+                env.div_yield = base_div.dividend_held(curve)
             return env
         # desk convention (spec WP3.3): carry B(T) is the invariant, so
         # a discount bump re-derives q pointwise and F(0,T) is unchanged
@@ -78,21 +87,11 @@ def calculate_points(
         # div_yield is None (PricingEnvironment treats None as zero
         # yield): wrap an explicit zero-yield base, otherwise the
         # forward would move and the F-unchanged metadata would be false.
-        from quantark.param.div import ContinuousDividendYield
-        from quantark.param.div.dividend_yield import (
-            CarryInvariantDividendYield,
-        )
-
-        base_div = (
-            pricing_env.div_yield
-            if pricing_env.div_yield is not None
-            else ContinuousDividendYield(0.0)
-        )
-        env.div_yield = CarryInvariantDividendYield(
-            base=base_div,
-            base_rate_curve=curve,
-            bumped_rate_curve=bumped_curve,
-        )
+        # ``carry_invariant`` is the A5 operation: q_base(T) + (r(T) - r_base(T))
+        # under the env's (bumped) rate.
+        if base_div is None:
+            base_div = FlatDividendYield(0.0)
+        env.div_yield = base_div.carry_invariant(curve)
         return env
 
     points: List[BucketedGreekPoint] = []

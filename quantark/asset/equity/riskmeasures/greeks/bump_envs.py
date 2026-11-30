@@ -185,17 +185,17 @@ def build_div_bumped_env(
 
 
 def shift_dividend_yield(div_yield, shift: float):
-    """``div_yield.parallel_shifted(shift)``; ``None`` (PricingEnvironment reads
-    it as a zero yield) becomes the legacy continuous constant."""
-    from quantark.param.div import (
-        ContinuousDividendYield, DividendYield, ParallelShiftDividendYield,
-    )
+    """``div_yield.parallel_shifted(shift)`` (a params ``Carry``: native where the class shifts natively, the
+    ``q_shift`` field otherwise); ``None`` (PricingEnvironment reads it as a zero yield) becomes the flat
+    constant ``FlatDividendYield(0.0 + shift)``."""
+    from quantark.param.carry import Carry, FlatDividendYield
+    from quantark.util.exceptions import ValidationError
 
     if div_yield is None:
-        return ContinuousDividendYield(0.0 + shift)
-    if isinstance(div_yield, DividendYield):
-        return div_yield.parallel_shifted(shift)
-    return ParallelShiftDividendYield(div_yield, shift)
+        return FlatDividendYield(0.0 + shift)
+    if not isinstance(div_yield, Carry):
+        raise ValidationError(f"div_yield must be a params Carry, got {type(div_yield).__name__}")
+    return div_yield.parallel_shifted(shift)
 
 
 def build_rate_bumped_env(

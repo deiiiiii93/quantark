@@ -274,18 +274,22 @@ def _unadjusted_rate_curve_summary(curve):
 
 
 def _div_summary(env):
-    """Fingerprintable VALUE identity of the dividend yield (see _rate_summary);
-    no dividend, NoDividend and a zero continuous yield are the same value."""
-    from quantark.param.div.dividend_yield import (
-        ContinuousDividendYield, NoDividend, TermStructureDividendYield,
-    )
+    """Fingerprintable VALUE identity of the carry object (see _rate_summary);
+    no dividend and a zero flat yield are the same value. A flat yield is its
+    constant and a default-menu dividend curve its nodes (the values the
+    pre-0.19.0 classes summarised to); anything else is the object itself."""
+    from quantark.param.carry import DividendCurve, FlatDividendYield
+    from quantark.param.curve.interpolation import CurveInterpolation
+    from quantark.param.extrapolation import CarryExtrapolation
 
     dy = env.div_yield
-    if dy is None or isinstance(dy, NoDividend):
+    if dy is None:
         return 0.0
-    if isinstance(dy, ContinuousDividendYield):
+    if isinstance(dy, FlatDividendYield) and dy.q_shift == 0.0:
         return float(dy.div_yield)
-    if isinstance(dy, TermStructureDividendYield):
+    if (isinstance(dy, DividendCurve) and dy.q_shift == 0.0
+            and dy.interpolation is CurveInterpolation.LINEAR_ZERO
+            and dy.extrapolation is CarryExtrapolation.FLAT_CARRY_YIELD):
         return (tuple(float(t) for t in dy.times),
                 tuple(float(y) for y in dy.yields))
     return dy

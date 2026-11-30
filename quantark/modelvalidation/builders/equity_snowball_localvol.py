@@ -43,7 +43,7 @@ from quantark.asset.equity.engine.pde.snowball_vol_pde_solvers import (
 )
 from quantark.asset.equity.param import MCParams, PDEParams
 from quantark.param import FlatRateCurve, GridVolSurface, SpotQuote
-from quantark.param.div import TermStructureDividendYield
+from quantark.param.carry import DividendCurve
 from quantark.param.vol.surface_history import IvSurfaceArtifact
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum.engine_enums import MonteCarloMethod
@@ -102,7 +102,7 @@ class _Surface:
     artifact: IvSurfaceArtifact
     grid: GridVolSurface
     rate_curve: FlatRateCurve
-    div_yield: TermStructureDividendYield
+    div_yield: DividendCurve
     local_vol: LocalVolSurface
 
 
@@ -151,7 +151,7 @@ def load_surface(surface: str, rate: float) -> _Surface:
         grid,
         spot=float(artifact.s0),
         rate_curve=rate_curve,
-        div_yield=div_yield.get_yield,
+        div_yield=div_yield.dividend_yield,  # dividend input: no rate needed
     )
     return _Surface(artifact, grid, rate_curve, div_yield, local_vol)
 

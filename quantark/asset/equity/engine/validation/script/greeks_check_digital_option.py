@@ -13,7 +13,7 @@ from quantark.asset.equity.product.option.digital_option import CashOrNothingDig
 from quantark.asset.equity.engine.analytical.digital_option_engine import DigitalOptionAnalyticalEngine
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator
 from quantark.priceenv import PricingEnvironment
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.util.enum import OptionType
 from datetime import datetime
 
@@ -27,7 +27,7 @@ def create_pricing_env(spot=100.0, rate=0.05, vol=0.20, div=0.0):
         spot_quote=SpotQuote(spot=spot),
         rate_curve=FlatRateCurve(rate=rate),
         vol_surface=FlatVolSurface(volatility=vol),
-        div_yield=ContinuousDividendYield(div_yield=div),
+        div_yield=FlatDividendYield(div_yield=div),
         valuation_date=datetime(2024, 1, 1),
     )
 
@@ -68,7 +68,7 @@ def calculate_numerical_greeks(option, pricing_env, bump=0.001):
         spot_quote=SpotQuote(spot=original_spot * (1 + bump)),
         rate_curve=FlatRateCurve(rate=original_r),
         vol_surface=FlatVolSurface(volatility=original_vol),
-        div_yield=ContinuousDividendYield(div_yield=original_q),
+        div_yield=FlatDividendYield(div_yield=original_q),
         valuation_date=datetime(2024, 1, 1),
     )
     price_up = engine.price(option, env_up)
@@ -77,7 +77,7 @@ def calculate_numerical_greeks(option, pricing_env, bump=0.001):
         spot_quote=SpotQuote(spot=original_spot * (1 - bump)),
         rate_curve=FlatRateCurve(rate=original_r),
         vol_surface=FlatVolSurface(volatility=original_vol),
-        div_yield=ContinuousDividendYield(div_yield=original_q),
+        div_yield=FlatDividendYield(div_yield=original_q),
         valuation_date=datetime(2024, 1, 1),
     )
     price_down = engine.price(option, env_down)
@@ -92,7 +92,7 @@ def calculate_numerical_greeks(option, pricing_env, bump=0.001):
         spot_quote=SpotQuote(spot=original_spot),
         rate_curve=FlatRateCurve(rate=original_r),
         vol_surface=FlatVolSurface(volatility=original_vol * (1 + bump)),
-        div_yield=ContinuousDividendYield(div_yield=original_q),
+        div_yield=FlatDividendYield(div_yield=original_q),
         valuation_date=datetime(2024, 1, 1),
     )
     price_vol_up = engine.price(option, env_vol_up)
@@ -101,7 +101,7 @@ def calculate_numerical_greeks(option, pricing_env, bump=0.001):
         spot_quote=SpotQuote(spot=original_spot),
         rate_curve=FlatRateCurve(rate=original_r),
         vol_surface=FlatVolSurface(volatility=original_vol * (1 - bump)),
-        div_yield=ContinuousDividendYield(div_yield=original_q),
+        div_yield=FlatDividendYield(div_yield=original_q),
         valuation_date=datetime(2024, 1, 1),
     )
     price_vol_down = engine.price(option, env_vol_down)
@@ -138,7 +138,7 @@ def calculate_numerical_greeks(option, pricing_env, bump=0.001):
         spot_quote=SpotQuote(spot=original_spot),
         rate_curve=FlatRateCurve(rate=original_r + bump),
         vol_surface=FlatVolSurface(volatility=original_vol),
-        div_yield=ContinuousDividendYield(div_yield=original_q),
+        div_yield=FlatDividendYield(div_yield=original_q),
         valuation_date=datetime(2024, 1, 1),
     )
     price_r_up = engine.price(option, env_r_up)
@@ -147,7 +147,7 @@ def calculate_numerical_greeks(option, pricing_env, bump=0.001):
         spot_quote=SpotQuote(spot=original_spot),
         rate_curve=FlatRateCurve(rate=max(0, original_r - bump)),
         vol_surface=FlatVolSurface(volatility=original_vol),
-        div_yield=ContinuousDividendYield(div_yield=original_q),
+        div_yield=FlatDividendYield(div_yield=original_q),
         valuation_date=datetime(2024, 1, 1),
     )
     price_r_down = engine.price(option, env_r_down)

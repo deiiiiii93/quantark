@@ -13,7 +13,7 @@ from enum import Enum
 import numpy as np
 
 from quantark.param import GridVolSurface
-from quantark.param.div import TermStructureDividendYield
+from quantark.param.carry import DividendCurve
 from quantark.param.rrf.rate_curve import LinearRateCurve
 from quantark.util.exceptions import NumericalError, QuantArkException
 from quantark.util.numerical import fd1_nonuniform, fd2_nonuniform
@@ -70,7 +70,7 @@ def validate_static_arbitrage(surface: dict) -> str:
     pe = surface["per_expiry"]
     ts = [float(p["T"]) for p in pe]
     rate_curve = LinearRateCurve([(float(p["T"]), float(p["r"])) for p in pe])
-    div = TermStructureDividendYield(
+    div = DividendCurve(
         times=ts, yields=[float(p["q"]) for p in pe]
     )
     surf = GridVolSurface(
@@ -78,7 +78,7 @@ def validate_static_arbitrage(surface: dict) -> str:
     )
     if len(ts) >= 3:
         build_dupire_local_vol(
-            surf, spot=s0, rate_curve=rate_curve, div_yield=div.get_yield
+            surf, spot=s0, rate_curve=rate_curve, div_yield=div.dividend_yield
         )
         return "build_dupire_local_vol(validate_arbitrage=True)"
 
@@ -88,7 +88,7 @@ def validate_static_arbitrage(surface: dict) -> str:
     iv = np.asarray(surf.iv_grid, dtype=float)
     ln_k = np.log(K)
     r_zero = np.array([rate_curve.get_rate(t) for t in T])
-    q_zero = np.array([div.get_yield(t) for t in T])
+    q_zero = np.array([div.dividend_yield(t) for t in T])
     fwd = s0 * np.exp((r_zero - q_zero) * T)
     w = iv**2 * T[:, None]
     y = ln_k[None, :] - np.log(fwd)[:, None]

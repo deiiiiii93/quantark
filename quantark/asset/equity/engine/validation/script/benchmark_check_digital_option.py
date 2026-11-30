@@ -15,7 +15,7 @@ from quantark.asset.equity.engine.analytical.digital_option_engine import Digita
 from quantark.asset.equity.engine.mc.digital_option_mc_engine import DigitalOptionMCEngine
 from quantark.asset.equity.param import MCParams
 from quantark.priceenv import PricingEnvironment
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.util.enum import OptionType
 from quantark.util.enum.engine_enums import MonteCarloMethod
 from datetime import datetime
@@ -78,7 +78,7 @@ def create_pricing_env(spot=100.0, rate=0.05, vol=0.20, div=0.0):
         spot_quote=SpotQuote(spot=spot),
         rate_curve=FlatRateCurve(rate=rate),
         vol_surface=FlatVolSurface(volatility=vol),
-        div_yield=ContinuousDividendYield(div_yield=div),
+        div_yield=FlatDividendYield(div_yield=div),
         valuation_date=datetime(2024, 1, 1),
     )
 

@@ -102,7 +102,7 @@ def calculate_carry_curve_buckets(
     """Pillar-bucket delta / rho_q of ``product`` priced on ``carry_curve``.
 
     Every price (base included) uses a deep copy of ``pricing_env`` whose
-    ``div_yield`` is ``carry_curve.to_dividend_yield(pricing_env.rate_curve)``;
+    ``div_yield`` is ``carry_curve`` itself (carry input: the env derives q from its own rate);
     ``pricing_env.div_yield`` is ignored and the caller's env is never mutated.
     All prices go through ``resolve_bump_engine`` so engines with a bump context
     (PDE) keep one frozen layout across the bumps.
@@ -151,7 +151,6 @@ def calculate_carry_curve_buckets(
 
     if pricing_env.spot_quote is None:
         raise ValidationError("pricing_env.spot_quote is required")
-    rate_curve = pricing_env.rate_curve
     spot = float(pricing_env.spot_quote.spot)
 
     def env_for(div_yield, spot_value: float = spot) -> PricingEnvironment:
@@ -165,7 +164,7 @@ def calculate_carry_curve_buckets(
         moved[i] = (moved[i][0], new_b)
         return carry_curve.with_nodes(moved)
 
-    base_div = carry_curve.to_dividend_yield(rate_curve)
+    base_div = carry_curve
     base_env = env_for(base_div)
     bump_engine = resolve_bump_engine(product, base_env, engine)
 
@@ -181,7 +180,7 @@ def calculate_carry_curve_buckets(
     # pinned-forward delta: every F_i held, B_i' = B_i − log(S'/S)
     def pinned(s_new: float):
         shift = float(safe_log(s_new / spot))
-        return carry_curve.with_nodes([(t, b - shift) for t, b in nodes]).to_dividend_yield(rate_curve)
+        return carry_curve.with_nodes([(t, b - shift) for t, b in nodes])
 
     pinned_forward_delta = (pv(pinned(s_up), s_up) - pv(pinned(s_dn), s_dn)) / (s_up - s_dn)
 
@@ -190,11 +189,11 @@ def calculate_carry_curve_buckets(
     buckets: List[CarryPillarBucket] = []
     for i, (t_i, b_i) in enumerate(nodes):
         f_i = spot * float(safe_exp(b_i))
-        p_up = pv(curve_with(i, b_i + up_log).to_dividend_yield(rate_curve))
-        p_dn = pv(curve_with(i, b_i + dn_log).to_dividend_yield(rate_curve))
+        p_up = pv(curve_with(i, b_i + up_log))
+        p_dn = pv(curve_with(i, b_i + dn_log))
         delta = (p_up - p_dn) / (2.0 * forward_bump_rel * f_i)
-        q_up = pv(curve_with(i, b_i - q_bump * t_i).to_dividend_yield(rate_curve))
-        q_dn = pv(curve_with(i, b_i + q_bump * t_i).to_dividend_yield(rate_curve))
+        q_up = pv(curve_with(i, b_i - q_bump * t_i))
+        q_dn = pv(curve_with(i, b_i + q_bump * t_i))
         rho_q = (q_up - q_dn) / (2.0 * q_bump) * RHO_Q_REPORT_UNIT
         lots = None if lot_multipliers is None else -delta / float(lot_multipliers[i])
         buckets.append(

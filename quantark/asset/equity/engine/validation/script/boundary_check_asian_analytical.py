@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent.parent.parent.
 from quantark.asset.equity.product.option import AsianOption, EuropeanVanillaOption
 from quantark.asset.equity.engine.analytical import AsianOptionAnalyticalEngine, BlackScholesEngine
 from quantark.asset.equity.engine.mc import AsianOptionMCEngine
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType, AveragingType, AsianStrikeType
 from quantark.util.enum.engine_enums import AsianAnalyticalMethod, MonteCarloMethod, EngineType
@@ -67,7 +67,7 @@ def create_pricing_env(spot=100.0, rate=0.05, vol=0.20, div=0.0, valuation_date=
         spot_quote=SpotQuote(spot=spot),
         vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=rate),
-        div_yield=ContinuousDividendYield(div_yield=div),
+        div_yield=FlatDividendYield(div_yield=div),
         valuation_date=valuation_date,
     )
 
