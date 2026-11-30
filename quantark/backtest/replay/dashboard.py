@@ -28,7 +28,7 @@ from quantark.util.enum.option_enums import PostKOScheduleMode
 from quantark.util.exceptions import ValidationError
 
 from .engine_factory import create_surface_engine
-from .market import ImpliedBasisYield, SignedDividendYield
+from quantark.param.carry import FlatDividendYield
 
 
 DEFAULT_ROLE_LAYOUTS = ("executive", "trader", "risk_manager", "quant")
@@ -235,7 +235,6 @@ class AutocallableBacktestDashboard:
         market = self.results.config.market_data.get_market_row(date)
         state = states.loc[date]
         implied_q = float(_row_value(state, "implied_q", 0.0))
-        basis_yield = float(_row_value(state, "basis_yield", 0.0))
         return PricingEnvironment(
             spot_quote=SpotQuote(
                 spot=float(market["spot"]),
@@ -243,8 +242,7 @@ class AutocallableBacktestDashboard:
             ),
             vol_surface=FlatVolSurface(volatility=float(market["volatility"])),
             rate_curve=FlatRateCurve(rate=float(market["rate"])),
-            div_yield=SignedDividendYield(implied_q),
-            basis_yield=ImpliedBasisYield(basis_yield),
+            div_yield=FlatDividendYield(implied_q, bound=None),
             valuation_date=date.to_pydatetime(),
         )
 

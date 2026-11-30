@@ -11,8 +11,7 @@ import math
 from typing import Any, Optional, Sequence
 
 from quantark.asset.equity.market import IndexFuturesCurve, IndexFuturesQuote
-from quantark.param.div import ContinuousDividendYield
-from quantark.param.div.forward_carry_curve import ForwardCarryCurve
+from quantark.param.carry import CarryCurve
 from quantark.util.exceptions import ValidationError
 
 EXTRAPOLATIONS = ("flat_q", "flat_forward_carry", "surface_forward_carry")
@@ -27,7 +26,8 @@ def term_dividend_yield(
     underlying: str = "index",
     artifact: Optional[Any] = None,
 ):
-    """Dividend object for the ``futures_curve`` source from eligible quotes.
+    """Carry object for the ``futures_curve`` source from eligible quotes (carry input: a ``CarryCurve`` the
+    environment derives q from with its own rate curve, params redesign 0.19.0 A16).
 
     ``surface_forward_carry``: the chain in log-forward space continued past
     its last node with ``artifact.implied_q_pillars``' forward carry.  One
@@ -54,11 +54,10 @@ def term_dividend_yield(
             rate_curve=rate_curve,
         )
     if len(quotes) == 1:
+        # the one-node limit of both conventions: the flat carry ln(F/S)/T at every tenor
         q = quotes[0]
-        return ContinuousDividendYield(
-            float(rate_curve.get_rate(q.maturity)) - math.log(q.price / float(spot)) / q.maturity
-        )
+        return CarryCurve([(float(q.maturity), math.log(q.price / float(spot)))])
     curve = IndexFuturesCurve(underlying=underlying or "index", spot=float(spot), quotes=list(quotes))
     if extrapolation == "flat_forward_carry":
-        return ForwardCarryCurve.from_index_futures(curve, rate_curve).to_dividend_yield(rate_curve)
+        return CarryCurve.from_index_futures(curve, rate_curve)
     return curve.to_dividend_yield_curve(rate_curve)

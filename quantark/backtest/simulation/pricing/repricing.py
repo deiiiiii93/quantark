@@ -22,7 +22,7 @@ from quantark.asset.equity.lifecycle import AutocallableLifecycleTracker, snap_c
 from quantark.asset.equity.lifecycle.state import AutocallableLifecycleState
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.backtest.replay.engine_factory import create_pricing_engine
-from quantark.backtest.replay.market import ImpliedBasisYield, SignedDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum.engine_enums import EngineType
@@ -359,7 +359,7 @@ class RepricingPricer:
                 date, knocked_in=bool(states.knocked_in[n]), initial=key.initial, knock_in_day=key.knock_in_day,
                 key=key, spot=float(node_spot[r]),
                 vol=float(vol_c[n]), rate=float(states.rate[n]),
-                div_yield=SignedDividendYield(float(q_c[n])), basis_yield=None,
+                div_yield=FlatDividendYield(float(q_c[n]), bound=None),
                 label=f"ladder node {int(node_j[r])}",
             )
             self.cache.put(key, *values)
@@ -429,13 +429,12 @@ class RepricingPricer:
             date, knocked_in=bool(states.knocked_in[n]), initial=key.initial, knock_in_day=key.knock_in_day,
             key=key, spot=float(states.spot[n]),
             vol=float(states.vol[n]), rate=float(states.rate[n]), div_yield=states.div_yield[n],
-            basis_yield=ImpliedBasisYield(float(states.basis_yield[n])),
             label=f"day {states.day_index} path {int(states.path_index[n])}",
         )
 
     def _price_env(
         self, date: pd.Timestamp, *, knocked_in: bool, key: StateKey, spot: float, vol: float,
-        rate: float, div_yield: Any, basis_yield: Any, label: str, initial: bool = False,
+        rate: float, div_yield: Any, label: str, initial: bool = False,
         knock_in_day: int = -1,
     ) -> Tuple[float, float, float]:
         """One state: on the flat-vol PDE engine one calculate_greeks call (price read off the same solve); otherwise price then calculate_greeks, as the replay calls them."""
@@ -444,7 +443,7 @@ class RepricingPricer:
         env = PricingEnvironment(
             spot_quote=SpotQuote(spot=spot, asset_name=self.underlying),
             vol_surface=FlatVolSurface(volatility=vol), rate_curve=FlatRateCurve(rate=rate),
-            div_yield=div_yield, basis_yield=basis_yield,
+            div_yield=div_yield,
             valuation_date=pd.Timestamp(date).to_pydatetime(),
         )
         try:
@@ -513,7 +512,7 @@ class RepricingPricer:
         values = self._price_env(
             date, knocked_in=bool(row.knocked_in[0]), initial=key.initial, knock_in_day=key.knock_in_day, key=key,
             spot=float(row.spot[0]), vol=float(row.vol[0]), rate=float(row.rate[0]),
-            div_yield=row.div_yield[0], basis_yield=ImpliedBasisYield(float(row.basis_yield[0])),
+            div_yield=row.div_yield[0],
             label=f"gate sample day {row.day_index} path {int(row.path_index[0])}",
         )
         self.cache.put(key, *values)

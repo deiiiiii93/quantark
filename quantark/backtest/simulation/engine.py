@@ -16,7 +16,7 @@ import pandas as pd
 from quantark.asset.equity.lifecycle import AutocallableLifecycleTracker, tracker_for
 from quantark.asset.equity.lifecycle.ko_reset import KOResetCalendarSchedule
 from quantark.asset.equity.lifecycle.state import AutocallableLifecycleState
-from quantark.backtest.replay.market import ImpliedBasisYield, derive_implied_dividend_yield
+from quantark.backtest.replay.market import derive_implied_dividend_yield
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import ValidationError
@@ -105,7 +105,7 @@ class EnsembleBacktestEngine:
                 paths, d, chain, column, code, rate
             )
             dividend_builds += builds
-            q_T = self._pricing_q(pricers[0], day, div_yield, implied_q)
+            q_T = self._pricing_q(pricers[0], day, div_yield, implied_q, rate)
 
             if d == 0:
                 # Day 0's states are gated BEFORE the run prices anything:
@@ -302,12 +302,13 @@ class EnsembleBacktestEngine:
             builds += 1
         return env_key, tuple(div_yield), basis, implied_q, builds
 
-    def _pricing_q(self, pricer, day, div_yield, implied_q) -> np.ndarray:
+    def _pricing_q(self, pricer, day, div_yield, implied_q, rate) -> np.ndarray:
         """The scalar the cube records, per ``ProductReplay.recorded_pricing_q``.
 
         A legacy channel records the flat yield the pricer received; a term
         source has no single number, so the row carries the zero yield at
-        the first product's remaining maturity.
+        the first product's remaining maturity -- the dividend view under the
+        path's own flat rate (the rate the day env prices with).
         """
         source = getattr(self.config.engine_config, "dividend_source", None)
         if source not in ("futures_curve", "surface_forwards"):
@@ -321,7 +322,8 @@ class EnsembleBacktestEngine:
         else:
             if is_zero(remaining) and getattr(product, "exercise_date", None) is not None:
                 remaining = 1e-8  # ON it (0.0 since 2026-10-09, it used to raise): the same pillar, readout unchanged
-        return np.array([float(div.get_yield(remaining)) for div in div_yield])
+        return np.array([float(div.dividend_yield(remaining, FlatRateCurve(rate=float(r))))
+                         for div, r in zip(div_yield, rate)])
 
     # -- pricing -------------------------------------------------------
 
@@ -395,7 +397,6 @@ class EnsembleBacktestEngine:
                 vol_surface=FlatVolSurface(volatility=float(vol[i])),
                 rate_curve=FlatRateCurve(rate=float(rate[i])),
                 div_yield=div_yield[i],
-                basis_yield=ImpliedBasisYield(float(basis[i])),
                 valuation_date=pd.Timestamp(day).to_pydatetime(),
             )
             out[n] = float(product.get_payoff(float(spot[i]), env, knocked_in=bool(knocked_in[n])))
@@ -410,7 +411,6 @@ class EnsembleBacktestEngine:
                 vol_surface=FlatVolSurface(volatility=float(vol[i])),
                 rate_curve=FlatRateCurve(rate=float(rate[i])),
                 div_yield=div_yield[i],
-                basis_yield=ImpliedBasisYield(float(basis[i])),
                 valuation_date=pd.Timestamp(day).to_pydatetime(),
             )
             pay = product.get_maturity_payoff_v1 if bool(knocked_in[n]) else product.get_maturity_payoff_v0

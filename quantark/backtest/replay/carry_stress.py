@@ -22,7 +22,8 @@ shape
     middle, including on the first interval ``[0, T_1]``.  At ``t = 0`` with
     ``A = 0`` the yield increment has the finite limit ``-4 epsilon / B``.
 
-Both adapters wrap the base dividend object and evaluate the displacement at
+Both are params operations on the base carry object (``Carry.tail_stressed`` /
+``Carry.shape_stressed``, params redesign 0.19.0) that evaluate the displacement at
 each pricing time.  They must not be sampled at a few tenors and rebuilt
 through the interpolator: re-fitting a stress that vanishes at every anchor
 would erase it, and the scenario would silently become a no-op.
@@ -37,12 +38,9 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
-
-import numpy as np
+from typing import Any, Dict, Mapping, Optional, Tuple
 
 from quantark.backtest.replay.carry_context import CarryCurveContext
-from quantark.param.div.dividend_yield import DividendYield
 from quantark.util.exceptions import ValidationError
 
 #: Every scenario family the recorder knows how to run.
@@ -59,112 +57,10 @@ __all__ = [
     "SCENARIO_FAMILIES",
     "CarryScenario",
     "ScenarioResult",
-    "ShapeStressedDividendYield",
-    "TailStressedDividendYield",
     "run_scenario",
     "shape_scenario",
     "tail_scenario",
 ]
-
-
-def _as_array(time_to_maturity):
-    return np.asarray(time_to_maturity, dtype=float)
-
-
-class _DisplacedDividendYield(DividendYield):
-    """``q(t) = q_base(t) - L(t)/t`` for a log-forward displacement ``L``."""
-
-    def __init__(self, base: DividendYield):
-        self._base = base
-
-    # subclasses implement the displacement
-    def _displacement(self, t: np.ndarray) -> np.ndarray:  # pragma: no cover
-        raise NotImplementedError
-
-    def _limit_at_zero(self) -> float:
-        """Finite value of ``-L(t)/t`` as ``t -> 0``; defaults to zero."""
-        return 0.0
-
-    def get_yield(self, time_to_maturity):
-        t = _as_array(time_to_maturity)
-        displacement = self._displacement(t)
-        increment = np.zeros_like(t)
-        np.divide(-displacement, t, out=increment, where=t > 0.0)
-        limit = self._limit_at_zero()
-        if limit != 0.0:
-            increment = np.where(t > 0.0, increment, limit)
-        base = self._base.get_yield(t if t.ndim else float(t))
-        out = np.asarray(base, dtype=float) + increment
-        if t.ndim == 0:
-            return float(out)
-        return out
-
-    def parallel_shifted(self, shift: float) -> DividendYield:
-        from quantark.param.div.dividend_yield import ParallelShiftDividendYield
-
-        return ParallelShiftDividendYield(self, float(shift))
-
-
-class TailStressedDividendYield(_DisplacedDividendYield):
-    """Extra instantaneous carry yield beyond the last listed tenor."""
-
-    def __init__(self, base: DividendYield, last_tenor: float, rate_shift: float):
-        super().__init__(base)
-        if not math.isfinite(float(last_tenor)) or float(last_tenor) <= 0.0:
-            raise ValidationError("last_tenor must be finite and positive")
-        if not math.isfinite(float(rate_shift)):
-            raise ValidationError("rate_shift must be finite")
-        self.last_tenor = float(last_tenor)
-        self.rate_shift = float(rate_shift)
-
-    def _displacement(self, t: np.ndarray) -> np.ndarray:
-        return -self.rate_shift * np.maximum(t - self.last_tenor, 0.0)
-
-    def __repr__(self) -> str:
-        return (
-            f"TailStressedDividendYield(lambda={self.rate_shift:+.4%}, "
-            f"T_n={self.last_tenor:.4f})"
-        )
-
-
-class ShapeStressedDividendYield(_DisplacedDividendYield):
-    """Log-forward bump inside one interval, vanishing at both anchors."""
-
-    def __init__(
-        self, base: DividendYield, start: float, end: float, log_forward_shift: float
-    ):
-        super().__init__(base)
-        start, end = float(start), float(end)
-        if not math.isfinite(start) or start < 0.0:
-            raise ValidationError("shape interval start must be finite and >= 0")
-        if not math.isfinite(end) or end <= start:
-            raise ValidationError("shape interval must have positive width")
-        if not math.isfinite(float(log_forward_shift)):
-            raise ValidationError("log_forward_shift must be finite")
-        self.start = start
-        self.end = end
-        self.log_forward_shift = float(log_forward_shift)
-
-    def _displacement(self, t: np.ndarray) -> np.ndarray:
-        u = np.zeros_like(t)
-        inside = (t > self.start) & (t < self.end)
-        np.divide(
-            t - self.start, self.end - self.start, out=u, where=inside
-        )
-        return np.where(inside, self.log_forward_shift * 4.0 * u * (1.0 - u), 0.0)
-
-    def _limit_at_zero(self) -> float:
-        # L(t) = eps * 4u(1-u) with u = t/B near zero, so L(t)/t -> 4 eps / B
-        # and the yield increment -L/t tends to -4 eps / B.
-        if self.start != 0.0:
-            return 0.0
-        return -4.0 * self.log_forward_shift / self.end
-
-    def __repr__(self) -> str:
-        return (
-            f"ShapeStressedDividendYield(eps={self.log_forward_shift:+.4%}, "
-            f"[{self.start:.4f}, {self.end:.4f}])"
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -321,15 +217,13 @@ def stressed_dividend(
         moved = moved.bump_node_yield(contract, shift)
     dividend = moved.dividend()
     if scenario.tail_rate_shift:
-        dividend = TailStressedDividendYield(
-            dividend,
+        dividend = dividend.tail_stressed(
             last_tenor=float(moved.quotes[-1].maturity),
             rate_shift=scenario.tail_rate_shift,
         )
     if scenario.shape_interval is not None and scenario.shape_log_forward_shift:
         start, end = scenario.shape_interval
-        dividend = ShapeStressedDividendYield(
-            dividend,
+        dividend = dividend.shape_stressed(
             start=start,
             end=end,
             log_forward_shift=scenario.shape_log_forward_shift,

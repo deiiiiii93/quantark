@@ -172,7 +172,7 @@ class AutocallableEngineConfig:
       in nodal q.  Beyond the last listed tenor ``futures_curve_extrapolation``
       picks ``"flat_q"`` (the endpoint zero yield is held) or
       ``"flat_forward_carry"`` (the last segment's forward carry continues,
-      via ``ForwardCarryCurve``) or ``"surface_forward_carry"`` (the chain is
+      via a log-linear ``CarryCurve``) or ``"surface_forward_carry"`` (the chain is
       held in log-forward space and continued past its last contract with
       the admitted IV-surface artifact's option-implied FORWARD carry, level
       matched at the join, then flat forward carry; needs
@@ -186,7 +186,7 @@ class AutocallableEngineConfig:
       yield at the product's remaining maturity (for a multi-product book:
       the FIRST product's; pricing itself samples each product's own).
     - ``"surface_forwards"``: the admitted IV-surface artifact's parity
-      forward pillars as a ``TermStructureDividendYield``, usable with the
+      forward pillars as a ``DividendCurve``, usable with the
       scalar vol channel (requires ``market_data.surface_history``).
 
     The two term sources are incompatible with ``fixed_dividend_yield`` and

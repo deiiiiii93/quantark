@@ -20,7 +20,7 @@ import pandas as pd
 from quantark.asset.equity.lifecycle import snap_contract
 from quantark.asset.equity.lifecycle.autocallable import lifecycle_clock_origin
 from quantark.backtest.replay.engine_factory import create_pricing_engine
-from quantark.backtest.replay.market import SignedDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import ValidationError
@@ -276,7 +276,7 @@ class LifeSurfacePricer:
         env = PricingEnvironment(
             spot_quote=SpotQuote(spot=float(self.product.initial_price), asset_name=self.underlying),
             vol_surface=FlatVolSurface(volatility=float(vol)), rate_curve=FlatRateCurve(rate=float(rate)),
-            div_yield=SignedDividendYield(float(q)), valuation_date=self.clock_origin.to_pydatetime(),
+            div_yield=FlatDividendYield(float(q), bound=None), valuation_date=self.clock_origin.to_pydatetime(),
         )
         try:
             sol = self._engine.solve_life_surface(self.product, env, extra_times=self._extra_times)
@@ -503,7 +503,7 @@ class LifeSurfacePricer:
             day_index=int(day), date=self.dates[int(day)],
             path_index=np.zeros(1, dtype=np.int64), spot=np.array([float(spot)]),
             vol=np.array([float(vol)]), rate=np.array([float(rate)]), q_T=np.array([float(q)]),
-            div_yield=(SignedDividendYield(float(q)),), basis_yield=np.zeros(1),
+            div_yield=(FlatDividendYield(float(q), bound=None),), basis_yield=np.zeros(1),
             env_key=float_key(np.array([float(rate)])),
             knocked_in=np.array([bool(knocked_in)]),
         )
@@ -597,7 +597,7 @@ class LifeSurfacePricer:
         q = bucket_centre(row.q_T, self.q_step)
         rate = bucket_centre(row.rate, self.q_step)
         return _replaced(row, vol=vol, q_T=q, rate=rate, env_key=float_key(rate),
-                         div_yield=(SignedDividendYield(float(q[0])),))
+                         div_yield=(FlatDividendYield(float(q[0]), bound=None),))
 
     def _node_row(self, row: DayStates) -> DayStates:
         """The same state moved to the surface's nearest grid node in spot."""

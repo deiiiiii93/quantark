@@ -9,8 +9,8 @@ import numpy as np
 from quantark.asset.equity.market import IndexFuturesQuote
 from quantark.backtest.replay.config import AutocallableEngineConfig
 from quantark.backtest.replay.dividend_source import term_dividend_yield
-from quantark.backtest.replay.market import SignedDividendYield, derive_implied_dividend_yield
-from quantark.param import FlatRateCurve
+from quantark.backtest.replay.market import derive_implied_dividend_yield
+from quantark.param import FlatDividendYield, FlatRateCurve
 from quantark.util.exceptions import ValidationError
 
 from .carry import DayChain
@@ -57,7 +57,7 @@ def dividend_yield_for_day(
     """The dividend object the pricer receives under ``engine_config.dividend_source``.
 
     ``None`` / ``"active_contract"``: the floored simple-compounded yield of
-    ``active_contract`` (``SignedDividendYield``).  ``"futures_curve"``:
+    ``active_contract`` (``FlatDividendYield(q, bound=None)``).  ``"futures_curve"``:
     every listed contract with at least ``futures_curve_min_tenor_days`` to
     expiry through the shared ``term_dividend_yield``; for
     ``surface_forward_carry`` the path's own curve supplies the tail.
@@ -69,7 +69,7 @@ def dividend_yield_for_day(
         if active_contract not in chain.contracts:
             raise ValidationError(f"active contract {active_contract!r} is not listed on {chain.date.date()}")
         j = chain.contracts.index(active_contract)
-        return SignedDividendYield(legacy_implied_q(spot, prices[j], chain.tenors[j], rate))
+        return FlatDividendYield(legacy_implied_q(spot, prices[j], chain.tenors[j], rate), bound=None)
     if source == "futures_curve":
         min_days = int(engine_config.futures_curve_min_tenor_days)
         quotes = [

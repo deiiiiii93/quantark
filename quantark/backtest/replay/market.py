@@ -1,99 +1,20 @@
 """
 Market data helpers for OTC autocallable backtests.
+
+The replay's simple-basis data convention ``b = (F - S) / S / T`` and its implied ``q = max(0, r - b)`` live here
+(``calculate_basis_yield`` / ``derive_implied_dividend_yield``); the pricing environment receives params carry
+objects built through public constructors (``FlatDividendYield(q, bound=None)``), never a replay-local market class
+(params redesign 0.19.0, D16 / A7).
 """
 
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
-import math
 
 import pandas as pd
 
 from quantark.util.exceptions import ValidationError
 
-from quantark.param.basis.basis_yield import BasisYield
-from quantark.param.div.dividend_yield import DividendYield
 from quantark.param.vol.surface_history import VolSurfaceHistory
-
-
-@dataclass(frozen=True)
-class SignedDividendYield:
-    """
-    Pricing-environment compatible dividend/carry yield adapter.
-
-    The OTC backtest derives a non-negative implied ``q`` by default. This
-    adapter only enforces finiteness so callers can still run explicit signed
-    sensitivity scenarios when needed.
-    """
-
-    div_yield: float
-
-    def __post_init__(self) -> None:
-        if not math.isfinite(float(self.div_yield)):
-            raise ValidationError(f"div_yield must be finite, got {self.div_yield}")
-
-    def get_yield(self, time_to_maturity: float) -> float:
-        return float(self.div_yield)
-
-
-@dataclass(frozen=True)
-class ImpliedBasisYield:
-    """Annualized futures basis yield compatible with PricingEnvironment."""
-
-    basis_yield: float
-
-    def __post_init__(self) -> None:
-        if not math.isfinite(float(self.basis_yield)):
-            raise ValidationError(f"basis_yield must be finite, got {self.basis_yield}")
-
-    def get_basis_yield(self, time_to_maturity: float) -> float:
-        return float(self.basis_yield)
-
-
-@dataclass(frozen=True)
-class ClockSignedDividendYield(DividendYield):
-    """The replay's flat signed dividend/carry yield as a library ``DividendYield`` (run 7 D3).
-
-    Used on the business-day clock path (``AutocallableEngineConfig.trading_clock``) wherever replay builds a flat
-    dividend for an environment: being a ``DividendYield``, the environment can wrap it onto its trading clock under
-    the ``CALENDAR_YEAR`` declaration (``SignedDividendYield`` cannot be wrapped). Finiteness is the only check -- no
-    library sanity bound, since the implied carry grows near the hedge contract's expiry. The calendar-day path keeps
-    ``SignedDividendYield`` (bitwise).
-    """
-
-    div_yield: float
-
-    def __post_init__(self) -> None:
-        if not math.isfinite(float(self.div_yield)):
-            raise ValidationError(f"div_yield must be finite, got {self.div_yield}")
-
-    def get_yield(self, time_to_maturity: float) -> float:
-        return float(self.div_yield)
-
-    def parallel_shifted(self, shift: float) -> "ClockSignedDividendYield":
-        return ClockSignedDividendYield(float(self.div_yield) + float(shift))
-
-    def is_identically_zero(self) -> bool:
-        return float(self.div_yield) == 0.0
-
-
-@dataclass(frozen=True)
-class ClockImpliedBasisYield(BasisYield):
-    """The replay's flat futures basis yield as a library ``BasisYield`` (run 7 D3); see ``ClockSignedDividendYield``.
-
-    The calendar-day path keeps ``ImpliedBasisYield`` (bitwise).
-    """
-
-    basis_yield: float
-
-    def __post_init__(self) -> None:
-        if not math.isfinite(float(self.basis_yield)):
-            raise ValidationError(f"basis_yield must be finite, got {self.basis_yield}")
-
-    def get_basis_yield(self, time_to_maturity: float) -> float:
-        return float(self.basis_yield)
-
-    def is_identically_zero(self) -> bool:
-        return float(self.basis_yield) == 0.0
 
 
 def calculate_basis_yield(

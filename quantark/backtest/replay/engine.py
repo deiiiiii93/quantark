@@ -408,8 +408,6 @@ class ReplayBacktestEngine:
                     # a field assigned after construction follows the env's declaration (business-day clock: wrapped
                     # onto its trading clock; calendar-day env: left as assigned)
                     apply_declared_quoting(env, "div_yield")
-                env.basis_yield = self._replays[0].flat_basis(0.0)
-                apply_declared_quoting(env, "basis_yield")
             pricing_q = self._replays[0].recorded_pricing_q(
                 env, date, market, implied_q
             )

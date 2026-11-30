@@ -2,7 +2,7 @@
 
 ``B(T) = ln(F(T)/S)`` on a fixed tenor grid, piecewise-linear in ``T``
 with ``B(0) = 0`` and the last segment's slope continued beyond the last
-node -- the ``ForwardCarryCurve`` rules, vectorised over paths and days.
+node -- the log-linear ``CarryCurve`` rules (flat forward carry), vectorised over paths and days.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, List, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-from quantark.param.div.forward_carry_curve import ForwardCarryCurve
+from quantark.param.carry import CarryCurve
 from quantark.util.exceptions import ValidationError
 
 if TYPE_CHECKING:  # the curve layer is below the batch type: annotation only,
@@ -49,7 +49,7 @@ def curve_from_chain(
 
     Contracts with a non-positive tenor (expiring today or earlier) are
     dropped; the remaining ``(T_i, ln(F_i/spot))`` nodes form a
-    ``ForwardCarryCurve`` sampled at ``tenor_grid``.
+    ``CarryCurve`` (log-linear, flat forward carry beyond the last node) sampled at ``tenor_grid``.
     """
     if spot <= 0.0:
         raise ValidationError("spot must be positive")
@@ -61,7 +61,7 @@ def curve_from_chain(
     if not nodes:
         raise ValidationError("curve_from_chain needs at least one contract with a positive tenor")
     nodes.sort()
-    curve = ForwardCarryCurve(nodes)
+    curve = CarryCurve(nodes)
     return np.array([curve.carry(float(t)) for t in np.asarray(tenor_grid, dtype=float)])
 
 

@@ -32,7 +32,7 @@ from quantark.asset.equity.engine.event_stats import EventStatistics, Statistics
 from quantark.asset.equity.lifecycle import DCNLifecycleState, ValuationPoint, tracker_for
 from quantark.asset.equity.market import IndexFuturesQuote
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div.forward_carry_curve import ForwardCarryCurve
+from quantark.param.carry import CarryCurve, FlatDividendYield
 from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
 from quantark.priceenv.clock_validation import is_clock_wrapped
 from quantark.util.calendar import BusinessDayConvention, DayCountConvention
@@ -45,10 +45,6 @@ from .carry_context import SUPPORTED_EXTRAPOLATIONS, CarryCurveContext
 from .dividend_source import term_dividend_yield
 from .engine_factory import create_mc_event_stats_engine
 from .market import (
-    ClockImpliedBasisYield,
-    ClockSignedDividendYield,
-    ImpliedBasisYield,
-    SignedDividendYield,
     derive_implied_dividend_yield,
 )
 
@@ -82,8 +78,8 @@ def _env_with(
     div_yield: Any = None,
     underlying: str = "",
 ) -> PricingEnvironment:
-    """Shallow env variant: shares the (immutable-by-convention) vol surface,
-    rate curve, and basis yield; replaces only spot/dividend. Replaces the
+    """Shallow env variant: shares the (immutable-by-convention) vol surface
+    and rate curve; replaces only spot/dividend. Replaces the
     deepcopy-per-node pattern, which cloned entire smile-grid surfaces.
 
     ``dataclasses.replace`` keeps every other field -- the whole clock included (run 7 D4): on a business-day env the
@@ -110,7 +106,6 @@ class _EnvClock(NamedTuple):
     holiday_time_adjustment: BusinessDayConvention
     rate_curve_quoting: Optional[CurveQuotingBasis]
     div_yield_quoting: Optional[CurveQuotingBasis]
-    basis_yield_quoting: Optional[CurveQuotingBasis]
     trading_clock_horizon: Optional[datetime]
 
 
@@ -179,27 +174,27 @@ def surface_tail_carry_yield(
     artifact,
     rate_curve,
 ):
-    """Dividend view of the IM chain in log-forward space with an option-forward tail.
+    """The IM chain in log-forward space with an option-forward tail, as a carry-input ``CarryCurve``.
 
     ``forward_nodes`` are the eligible contracts' ``(T_i, F_i)``; they become
-    ``B(T_i) = ln(F_i / spot)`` nodes of a ``ForwardCarryCurve`` (piecewise
+    ``B(T_i) = ln(F_i / spot)`` nodes of a ``CarryCurve`` (LOG_LINEAR_DF: piecewise
     linear in B, i.e. piecewise-constant forward carry between contracts:
     the calendar-spread slope).  Beyond the last contract the artifact's
     parity-forward pillars supply the forward carry, level matched at the
-    join (``ForwardCarryCurve.extended_with``), then the last option segment's
-    carry continues flat.  Shared by the replay engine and the standalone
+    join (``CarryCurve.extended_with``), then the last option segment's
+    carry continues flat.  The curve goes into ``div_yield`` as is: the environment derives q with its own rate.  Shared by the replay engine and the standalone
     study so the two can never drift.
     """
-    im = ForwardCarryCurve.from_forward_nodes(spot, forward_nodes)
+    im = CarryCurve.from_forward_nodes(spot, forward_nodes)
     # the pillars come back as q_j = r0 - ln(F_j/s0)/T_j for the flat r0 we
     # pass, so (r0 - q_j) * T_j is exactly ln(F_j/s0) whatever r0 is: the
     # option curve is pure forward carry, independent of the rate channel
     r0 = float(rate_curve.get_rate(1.0))
     times, yields = artifact.implied_q_pillars(rate=r0)
-    option = ForwardCarryCurve(
+    option = CarryCurve(
         [(float(t), (r0 - float(q)) * float(t)) for t, q in zip(times, yields)]
     )
-    return im.extended_with(option).to_dividend_yield(rate_curve)
+    return im.extended_with(option)
 
 
 class ProductReplay:
@@ -395,22 +390,15 @@ class ProductReplay:
             holiday_time_adjustment=clock.holiday_time_adjustment,
             rate_curve_quoting=quoted,
             div_yield_quoting=quoted,
-            basis_yield_quoting=quoted,
             trading_clock_horizon=self.trading_clock_horizon,
         )
 
     def flat_dividend(self, q: float, *, on_calendar: bool = False):
-        """A flat signed dividend for a day env: ``SignedDividendYield`` on the calendar-day path (bitwise),
-        ``ClockSignedDividendYield`` (a wrappable ``DividendYield``) on the business-day clock (D3)."""
-        if self._trading_clock() is None or on_calendar:
-            return SignedDividendYield(q)
-        return ClockSignedDividendYield(q)
-
-    def flat_basis(self, b: float, *, on_calendar: bool = False):
-        """A flat basis for a day env (see ``flat_dividend``)."""
-        if self._trading_clock() is None or on_calendar:
-            return ImpliedBasisYield(b)
-        return ClockImpliedBasisYield(b)
+        """A flat signed dividend for a day env: ``FlatDividendYield(q, bound=None)`` -- finiteness is the only
+        check, since the implied carry grows near the hedge contract's expiry (params redesign 0.19.0, A7). The
+        same params object on both clocks: on the business-day clock the environment wraps it under the
+        ``CALENDAR_YEAR`` declaration (D3). ``on_calendar`` is kept for call-site symmetry."""
+        return FlatDividendYield(q, bound=None)
 
     def _clock_vol(self, vol_surface: Any, date: pd.Timestamp) -> Any:
         """The day's vol on the env clock (D2): a calendar-quoted vol is presented on the trading axis through a
@@ -498,7 +486,6 @@ class ProductReplay:
             vol_surface=self._clock_vol(vol_surface, date),
             rate_curve=rate_curve,
             div_yield=div_yield,
-            basis_yield=self.flat_basis(basis_yield),
             valuation_date=date.to_pydatetime(),
             day_count_convention=clock.day_count_convention,
             bus_days_in_year=clock.bus_days_in_year,
@@ -506,7 +493,6 @@ class ProductReplay:
             holiday_time_adjustment=clock.holiday_time_adjustment,
             rate_curve_quoting=clock.rate_curve_quoting,
             div_yield_quoting=clock.div_yield_quoting,
-            basis_yield_quoting=clock.basis_yield_quoting,
             trading_clock_horizon=clock.trading_clock_horizon,
         )
         return env, basis_yield, implied_q, futures_ttm
@@ -527,9 +513,10 @@ class ProductReplay:
         with continuous compounding, signed (strictly increasing maturities,
         fail-closed).  ``flat_q`` holds the endpoint zero yield beyond the
         last node; ``flat_forward_carry`` continues the last segment's
-        forward carry through the ``ForwardCarryCurve`` view.  One eligible
+        forward carry (a log-linear ``CarryCurve``).  One eligible
         contract is the one-node limit of both conventions: a flat
-        continuous signed yield at that node.  None fails closed.
+        carry at that node.  None fails closed.  Every futures-built object is
+        carry input (A16): q is derived from the environment's rate.
 
         ``surface_forwards``: the admitted artifact's parity forward pillars,
         recorded with the same provenance fields surface vol mode writes.
@@ -635,11 +622,12 @@ class ProductReplay:
             # D5: the column keeps its calendar meaning -- the calendar-quoted curve (the env wrapper's inner) read
             # at the CALENDAR tenor to the product's maturity, the same number the calendar-day replay records
             remaining = self._remaining_maturity_years(date, market, on_calendar=True)
-            div = env.div_yield
+            div, rate = env.div_yield, env.rate_curve
             quoted = div.inner if is_clock_wrapped(div) else div
-            return float(quoted.get_yield(remaining))
+            calendar_rate = rate.inner if is_clock_wrapped(rate) else rate
+            return float(quoted.dividend_yield(remaining, calendar_rate))
         remaining = self._remaining_maturity_years(date, market)
-        return float(env.div_yield.get_yield(remaining))
+        return float(env.get_div_yield(remaining))
 
     def _vol_source(self) -> str:
         return getattr(self.engine_config, "vol_source", "scalar")
@@ -669,7 +657,7 @@ class ProductReplay:
         dividend curve is derived from the artifact's parity forward pillars,
         ``q(T_i) = rate - ln(F_i / s0) / T_i`` (the flat rate is kept fixed
         while carry comes from the option-implied forwards), as a
-        ``TermStructureDividendYield`` — internally consistent with the
+        ``DividendCurve`` — internally consistent with the
         smile.  ``fixed_dividend_yield`` is a scalar-mode knob and does not
         override this term structure.  Extrapolation beyond the artifact's
         ``max_listed_T`` relies on each class's native edge behavior: the vol
@@ -742,7 +730,6 @@ class ProductReplay:
             vol_surface=FlatVolSurface(volatility=market["volatility"]),
             rate_curve=FlatRateCurve(rate=market["rate"]),
             div_yield=self.flat_dividend(0.0, on_calendar=on_calendar),
-            basis_yield=self.flat_basis(0.0, on_calendar=on_calendar),
             valuation_date=date.to_pydatetime(),
             day_count_convention=clock.day_count_convention,
             bus_days_in_year=clock.bus_days_in_year,
@@ -750,7 +737,6 @@ class ProductReplay:
             holiday_time_adjustment=clock.holiday_time_adjustment,
             rate_curve_quoting=clock.rate_curve_quoting,
             div_yield_quoting=clock.div_yield_quoting,
-            basis_yield_quoting=clock.basis_yield_quoting,
             trading_clock_horizon=clock.trading_clock_horizon,
         )
         remaining_of = getattr(self._tracker, "remaining_maturity", None)
