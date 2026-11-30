@@ -59,7 +59,7 @@ env = PricingEnvironment(
         inner=FlatVolSurface(0.20),                    # σ per √trading-year
         time_map=time_map,
     ),
-    div_yield=ContinuousDividendYield(0.01),           # calendar-quoted, native
+    div_yield=FlatDividendYield(0.01),           # calendar-quoted, native
 )
 ```
 
@@ -85,12 +85,12 @@ below uses a `BusinessTimeMap`, which keeps the 0.15.0 lag after non-trading day
 
 ```python
 from quantark.param.rrf import TradingClockRateCurve
-from quantark.param.div import TradingClockDividendYield
+from quantark.param.carry import TradingClockDividendYield
 
 env = PricingEnvironment(
     rate_curve=TradingClockRateCurve(FlatRateCurve(0.02), time_map),
     vol_surface=FlatVolSurface(0.20),                  # native trading-quoted
-    div_yield=TradingClockDividendYield(ContinuousDividendYield(0.01), time_map),
+    div_yield=TradingClockDividendYield(FlatDividendYield(0.01), time_map),
     day_count_convention=DayCountConvention.BUSINESS_DAYS,
     bus_days_in_year=244,                              # must match the clock
     calendar=cal,                                      # required — no fallback
@@ -132,7 +132,7 @@ from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
 
 env = PricingEnvironment(
     rate_curve=FlatRateCurve(0.02),                    # quoted per calendar year (ACT/365)
-    div_yield=ContinuousDividendYield(0.01),
+    div_yield=FlatDividendYield(0.01),
     vol_surface=FlatVolSurface(0.20),                  # native trading-quoted
     day_count_convention=DayCountConvention.BUSINESS_DAYS,
     bus_days_in_year=244,
@@ -152,7 +152,8 @@ env = PricingEnvironment(
 | none | refused unless the curve is exactly zero or already wrapped (a wrapper is re-anchored at the valuation date) | read as is (a wrapper is re-anchored at the valuation date) |
 
 - **The environment's map reads the actual date (0.16.0).** The environment wraps declared curves
-  (`TradingClockRateCurve` / `TradingClockDividendYield` / `TradingClockBasisYield`) over
+  (`TradingClockRateCurve` / `TradingClockDividendYield`; 0.19.0: the basis is the carry object's carry view,
+  read through the same carry wrapper) over
   `DateKnotTimeMap(TradingClock(calendar, bus_days_in_year), valuation_date, trading_clock_horizon,
   holiday_time_adjustment)`. That map has one knot per business date: the date's env time against its actual
   ACT/365 calendar time, linear between knots.
@@ -192,8 +193,8 @@ env = PricingEnvironment(
   bucket windows are mapped onto the inner's calendar axis. A window edge past the clock's horizon is placed past
   the last calendar knot; the wrapper refuses reads there, so the placement is exact. FX environments have no
   trading clock and are unchanged.
-- Exactly zero (`FlatRateCurve(0.0)`, `ContinuousDividendYield(0.0)`, `NoDividend`, `FlatBasisYield(0.0)`,
-  `ZeroBasis`, `None`) means the same on both clocks and needs no declaration.
+- Exactly zero (`FlatRateCurve(0.0)`, `FlatDividendYield(0.0)`, `None`) means the same on both clocks and needs
+  no declaration.
 
 ## Unit conventions (documented consequence, not a defect)
 

@@ -6,9 +6,10 @@ Demo: `python example/param/curve_construction_demo.py` writes
 
 Everything described here lives in `quantark/param/curve/` and is re-exported
 from `quantark.param`. It is strictly additive: `FlatRateCurve`,
-`InterpolatedRateCurve`, `ForwardCarryCurve`, `TermStructureDividendYield` and
-every engine keep their old behaviour, with one deliberate exception — the
-floating-rate projection convention of the rate engines, described at the end.
+`InterpolatedRateCurve`, `DividendCurve` and every engine keep their old behaviour, with one deliberate
+exception — the floating-rate projection convention of the rate engines, described at the end.
+(0.19.0: the 0.18 forward carry curve is the default `CarryCurve`; the carry family is described in the
+CHANGELOG migration table.)
 
 ## One kernel, two curves
 
@@ -98,7 +99,7 @@ schemes (the shift is exact there) and an `AnchoredParallelShiftRateCurve`
 wrapper for `MONOTONE_CONVEX`, whose clipping is not linear in the pillars.
 The wrapper keeps the `valuation_date` anchor and accepts arrays.
 
-## `CarryCurve` and the dividend-yield view
+## `CarryCurve` and its dividend view
 
 ```python
 from quantark.param import CarryCurve
@@ -110,16 +111,15 @@ cc.carry(0.75)                   # B(T)
 cc.forward(s0=4000.0, T=0.75)    # S·exp(B)
 cc.forward_carry(0.75)           # dB/dT⁺
 cc.interval_carry(0.5, 1.0)      # (B(1) − B(0.5)) / 0.5
-q = cc.to_dividend_yield(zc)     # CarryImpliedDividendYield: q(T) = r(T) − B(T)/T, a live view
+cc.dividend_yield(0.75, zc)      # q(T) = r(T) − B(T)/T under the rate curve passed in
+# 0.19.0: the curve itself is the carry object -- PricingEnvironment(div_yield=cc, rate_curve=zc, ...)
 ```
 
-With the defaults `CarryCurve(nodes)` is numerically identical to
-`ForwardCarryCurve(nodes)` (the legacy class implements only the first two
-carry rules and rejects `FLAT_CARRY_YIELD`). `MONOTONE_CONVEX` is refused for carry (its
-positivity clip has no meaning for a signed basis). The view's
-`parallel_shifted(s)` shifts the nodes exactly under `FLAT_FORWARD_CARRY` and
-`FLAT_CARRY_YIELD` and falls back to the exact `ParallelShiftDividendYield` wrapper under
-`ZERO_FORWARD_CARRY`, whose flat tail cannot represent `q + s`.
+With the defaults `CarryCurve(nodes)` is numerically identical to the 0.18 forward carry curve (which
+implemented only the first two carry rules and rejected `FLAT_CARRY_YIELD`). `MONOTONE_CONVEX` is refused for
+carry (its positivity clip has no meaning for a signed basis). `parallel_shifted(s)` shifts the nodes exactly
+under `FLAT_FORWARD_CARRY` and `FLAT_CARRY_YIELD` (other schemes than `LOG_LINEAR_DF`) and otherwise sets the
+exact `q_shift` field (`ZERO_FORWARD_CARRY`'s flat tail cannot represent `q + s` by nodes).
 
 ## Quotes and the clock rule
 
@@ -176,7 +176,7 @@ projection = bootstrap_projection_curve(deposits + swaps, discount_curve=ois, co
 
 # carry curve from futures (or option pairs), with the rate curve as input
 carry = build_carry_curve(spot, FuturesQuote.from_index_futures_curve(fut_curve), discount)
-q_view = carry.to_dividend_yield(discount)
+env = PricingEnvironment(rate_curve=discount, div_yield=carry, ...)   # q read under the env's rate
 ```
 
 The algorithm is an **iterative sequential bootstrap**. One pillar per quote,
@@ -272,7 +272,7 @@ shortcut and were reconciled to the exact formulas.
   the omitted term is roughly `F²σ²Tτ/(1 + Fτ)`: sub-bp short-dated, several
   bp on long-dated in-arrears legs.
 - SA-CVA as-of roll-down rolls the rate curve only: a term-structure dividend
-  yield (incl. a `CarryImpliedDividendYield` view) is read off the un-rolled
+  yield (incl. a `CarryCurve`) is read off the un-rolled
   base at the future date (pre-existing for `InterpolatedRateCurve` envs).
   SA-CVA has no trading-clock handling: a `TradingClockRateCurve` env is now
   rolled on its trading axis with a calendar `t0` (unsupported before and

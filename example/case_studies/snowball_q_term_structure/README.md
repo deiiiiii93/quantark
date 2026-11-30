@@ -26,7 +26,7 @@ run when a file is missing.
 | `flat_from_hedge` | the engine default: flat `q = max(0, r − basis)` from **whichever contract the hedge currently holds**, simple compounding |
 | `flat_from_far` | the same flat channel, always inverted from the **longest listed contract**, whatever the hedge holds |
 | `term_flat_q` | every listed contract with ≥ 7 days to expiry inverted to `q(T_i) = r − ln(F_i/S)/T_i`, linear in `q` between nodes, endpoint **zero yield held** beyond the last tenor |
-| `term_flat_fwd` | same nodes, the last segment's **forward carry held** beyond the last tenor (`ForwardCarryCurve`) |
+| `term_flat_fwd` | same nodes, the last segment's **forward carry held** beyond the last tenor (the default `CarryCurve`) |
 | `surface_fwd` | the MO option-implied parity forwards of the admitted IV surface (cross-market control) |
 | `term_opt_tail` | every listed contract with ≥ 1 day to expiry as `ln(F_i/S)` (bounded, so no annualisation blow-up), carry **piecewise-linear in log-forward** between contracts (the calendar-spread slope), and beyond the last contract the MO surface's **option-implied forward carry** continues the curve, level-matched at the join, then flat |
 
@@ -335,7 +335,7 @@ behaviour, byte-identical, replay goldens unchanged):
   `"surface_forward_carry"`, the last one holding the chain in log-forward
   space and continuing it past the last contract with the admitted IV
   artifact's option-implied forward carry, level-matched, via
-  `ForwardCarryCurve.extended_with`; needs `market_data.surface_history`) and
+  `CarryCurve.extended_with`; needs `market_data.surface_history`) and
   `futures_curve_min_tenor_days` (default 7, at least 1: a contract inside
   its delivery week has no measurable annualised carry — a 1% basis two days
   out reads as a 180% yield; one eligible contract is priced as a flat

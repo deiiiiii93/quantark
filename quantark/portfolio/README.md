@@ -47,7 +47,7 @@ from portfolio import Portfolio, PortfolioExporter
 from asset.equity.product.option import EuropeanVanillaOption
 from asset.equity.engine.analytical import BlackScholesEngine
 from asset.equity.riskmeasures import GreeksCalculator
-from param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from priceenv import PricingEnvironment
 from util.enum import OptionType
 from datetime import datetime
@@ -57,7 +57,7 @@ pricing_env = PricingEnvironment(
     spot_quote=SpotQuote(spot=100.0, asset_name="AAPL"),
     vol_surface=FlatVolSurface(volatility=0.20),
     rate_curve=FlatRateCurve(rate=0.05),
-    div_yield=ContinuousDividendYield(div_yield=0.02),
+    div_yield=FlatDividendYield(div_yield=0.02),
     valuation_date=datetime(2024, 1, 1)
 )
 

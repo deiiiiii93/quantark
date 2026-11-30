@@ -152,7 +152,7 @@ arms: flattening the carry there would compare a flattened term model
 against a flat model, which measures nothing.
 
 The root cause is the cache key, not the solver.  `solve_life_surface`
-accepts a `TermStructureDividendYield` and prices it correctly — the
+accepts a `DividendCurve` and prices it correctly — the
 surface's day-0 column equals `PDEEngine.price` to the digit under both a
 flat and a term object, and at day 0 the term object behaves like a flat
 14.6603% against the scalar's 14.6554%, worth 0.34 bp.  What the surface

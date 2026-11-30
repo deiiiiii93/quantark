@@ -131,7 +131,7 @@ from datetime import datetime
 
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.riskmeasures import GreeksCalculator
-from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, ContinuousDividendYield
+from quantark.param import SpotQuote, FlatVolSurface, FlatRateCurve, FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
 
@@ -139,7 +139,7 @@ from quantark.util.enum import OptionType
 spot = SpotQuote(spot=100.0)
 vol = FlatVolSurface(volatility=0.20)  # 20% vol
 rate = FlatRateCurve(rate=0.05)  # 5% risk-free rate
-div = ContinuousDividendYield(div_yield=0.02)  # 2% dividend yield
+div = FlatDividendYield(div_yield=0.02)  # 2% dividend yield
 
 pricing_env = PricingEnvironment(
     spot_quote=spot,
@@ -599,10 +599,10 @@ assert max(abs(r) for r in reprice_quotes(quotes, discount)) < 1e-12      # roun
 
 projection = bootstrap_projection_curve(quotes[:4], discount_curve=ois_curve, config=cfg)   # dual-curve
 carry = build_carry_curve(spot, FuturesQuote.from_index_futures_curve(futures), discount)  # futures / option pairs
-q = carry.to_dividend_yield(discount)       # live view q(T) = r(T) − B(T)/T for any PricingEnvironment
+env = PricingEnvironment(rate_curve=discount, div_yield=carry, ...)  # q(T) = r(T) − B(T)/T under the env rate
 ```
 
-`ZeroCurve` is a `RateCurve` and `CarryImpliedDividendYield` a `DividendYield`, so every pricing engine,
+`ZeroCurve` is a `RateCurve` and `CarryCurve` a `Carry` (placed in `div_yield` itself), so every pricing engine,
 `TradingClockRateCurve`, the key-rate buckets and the risk stack take them unchanged: stress applicators
 (equity, FX, credit), FX VaR revaluation, SA-CVA IR delta and as-of roll-down, PnL-explain bucketing and
 execution fingerprints dispatch on the pillar-curve protocol (`pillars` + `with_pillars`,

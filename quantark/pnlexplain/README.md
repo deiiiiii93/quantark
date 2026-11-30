@@ -35,7 +35,7 @@ from datetime import datetime
 from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackScholesEngine
 from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.div import ContinuousDividendYield
+from quantark.param.carry import FlatDividendYield
 from quantark.pnlexplain import ExplainMethod, ValuationSnapshot, explain
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
@@ -43,7 +43,7 @@ from quantark.util.enum import OptionType
 def env(spot, vol, date):
     return PricingEnvironment(spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(vol),
                               rate_curve=FlatRateCurve(rate=0.03),
-                              div_yield=ContinuousDividendYield(div_yield=0.01), valuation_date=date)
+                              div_yield=FlatDividendYield(div_yield=0.01), valuation_date=date)
 
 engine = BlackScholesEngine()                       # ONE engine object on both sides
 fri, mon = datetime(2026, 6, 26), datetime(2026, 6, 29)
@@ -202,7 +202,7 @@ stays informational with its `sum_of_buckets` / `reconciles` view.
 ## TradingClock-wrapped environments
 
 `TradingClockVolSurface` / `TradingClockRateCurve` /
-`TradingClockDividendYield` / `TradingClockBasisYield` are supported on the
+`TradingClockDividendYield` (0.19.0: the one carry wrapper; the basis is its carry view) are supported on the
 waterfall: wrappers compare by (class, inner, clock), each scenario state
 re-anchors its maps at its own valuation date (TIME = the same inner objects
 seen from the new date), and a wrapper on one side only, two clocks, or a

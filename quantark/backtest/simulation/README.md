@@ -46,7 +46,7 @@ The carry channel is a *constant-maturity* curve: `carry[i, d, k]` is
 `B(T_k) = ln(F(T_k) / S)` for a contract maturing `tenor_grid[k]` years
 after day `d`, not for a fixed listed contract.  `B(0) = 0` is implicit and
 the curve interpolates piecewise-linearly in `B`, continuing the last
-segment's slope beyond the last node — the `ForwardCarryCurve` conventions,
+segment's slope beyond the last node — the default `CarryCurve` conventions,
 vectorised by `carry_at`.  Quoting carry this way is what lets a listed
 contract's basis converge to zero as it approaches expiry without anyone
 modelling the convergence: the chain builder simply reads the curve at the
@@ -215,7 +215,7 @@ a node takes that node's value).  `vol_step` and `q_step` bucket the vol
 and the flat dividend yield to their centres, `np.round(v / step) · step`,
 half-to-even on every machine; a step of 0 keeps that input exact.  A node's
 environment carries the path's exact rate, a flat vol and a flat
-`SignedDividendYield` and no basis, because nothing under `asset/equity`
+`FlatDividendYield(q, bound=None)` and no basis, because nothing under `asset/equity`
 reads one.  The ladder's keys are `(node index, vol bucket, rate and q
 centre)`, so two cells that differ in their hedge, or two runs on different
 path batches, share every node they both visit.  The gap the ladder opens

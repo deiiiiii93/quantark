@@ -18,7 +18,7 @@ tail conventions.
 | Chain | spot + IM2611/2612/2703/2706 closes (index-dashboard DB, read-only) + MO2709 C/P 6600 at the CFFEX settlement 464.6 / 840.0 |
 | Rate, vol | flat r = 1.4%; flat vol 27.62% = Black-76 IV of the MO2709 settlement pair at K = 6200 (nearest the pillar forward) |
 | Curve model | `CarryCurve` (LOG_LINEAR_DF) through the five pillars, tail = `FLAT_FORWARD_CARRY` (hold forward carry, default), `FLAT_CARRY_YIELD` (hold zero carry yield) or `ZERO_FORWARD_CARRY` (zero carry past the last node) |
-| Flat model | `ContinuousDividendYield(q(T_mat))` read off the same curve and tail, so both models agree on F(T_mat) |
+| Flat model | `FlatDividendYield(q(T_mat))` read off the same curve and tail, so both models agree on F(T_mat) |
 | Engine | `SnowballQuadEngine`, readout `transition`, resolved grid 2075 (doubled to 4151 as a check); PDE accuracy `high` cross-check |
 
 ## Headline numbers

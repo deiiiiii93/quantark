@@ -25,7 +25,7 @@ from quantark.asset.equity.engine.pde.grid.config import GridConfig
 from quantark.asset.equity.param import MCParams, PDEParams
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
 from quantark.param.vol.surface_history import IvSurfaceArtifact
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType
@@ -48,7 +48,7 @@ BRIDGE_FREE_PATHS = 1 << 16
 def heston_env():
     return PricingEnvironment(rate_curve=FlatRateCurve(0.02), valuation_date=datetime(2026, 1, 1),
                               spot_quote=SpotQuote(100.0), vol_surface=FlatVolSurface(math.sqrt(HESTON.v0)),
-                              div_yield=ContinuousDividendYield(0.0))
+                              div_yield=FlatDividendYield(0.0))
 
 
 def leverage():
@@ -124,7 +124,7 @@ def fixture():
     grid, spot = art.grid_vol_surface(), float(art.s0)
     env = PricingEnvironment(rate_curve=FlatRateCurve(R_FIXTURE), valuation_date=datetime(2024, 2, 8),
                              spot_quote=SpotQuote(spot), vol_surface=grid,
-                             div_yield=ContinuousDividendYield(div_yield=q))
+                             div_yield=FlatDividendYield(div_yield=q))
     surfaces = {
         "AH": calibrate_andreasen_huge(grid, spot, FlatRateCurve(R_FIXTURE), lambda t: q).to_local_vol_surface(),
         "Dupire": build_dupire_local_vol(grid, spot=spot, rate_curve=FlatRateCurve(R_FIXTURE),
