@@ -501,3 +501,25 @@ def test_trading_clock_wrapper_declares_no_law():
     tmap = BusinessTimeMap(TradingClock(cal, 244), datetime(2026, 11, 5), datetime(2027, 11, 5))
     wrapped = TradingClockRateCurve(LogLinearRateCurve(PILLARS), tmap)
     assert wrapped.log_discount_law() is None and wrapped.knots() == ()
+
+
+# ---- controller follow-ups to T1 concerns 1 and 2 (behaviour of the removed wrappers kept)
+
+def test_shifted_curve_is_not_a_pillar_curve():
+    from quantark.param.rrf.rate_curve import is_pillar_curve
+    from quantark.param.curve.interpolation import CurveInterpolation
+    from quantark.param.curve.zero_curve import ZeroCurve
+    pillars = [(0.5, 0.02), (1.0, 0.025), (2.0, 0.03)]
+    zc = ZeroCurve(pillars)
+    assert is_pillar_curve(zc)
+    assert not is_pillar_curve(zc.adjusted(1e-4))
+    mc = ZeroCurve(pillars, interpolation=CurveInterpolation.MONOTONE_CONVEX)
+    assert is_pillar_curve(mc) and not is_pillar_curve(mc.parallel_shifted(1e-4))
+
+
+def test_anchored_shift_hides_knots_like_the_removed_wrapper():
+    from quantark.param.curve.interpolation import CurveInterpolation
+    from quantark.param.curve.zero_curve import ZeroCurve
+    mc = ZeroCurve([(0.5, 0.02), (1.0, 0.025), (2.0, 0.03)], interpolation=CurveInterpolation.MONOTONE_CONVEX)
+    assert mc.knots() == (0.5, 1.0, 2.0)
+    assert mc.parallel_shifted(1e-4).knots() == ()

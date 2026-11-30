@@ -654,9 +654,16 @@ def is_pillar_curve(curve) -> bool:
     This is the protocol the risk stack (stress applicators, FX VaR revaluation,
     SA-CVA IR delta, PnL-explain bucketing, execution fingerprints) dispatches on:
     ``InterpolatedRateCurve`` and its subclasses, and ``quantark.param.curve.ZeroCurve``.
-    A flat curve or a wrapper is not a pillar curve.
+    A flat curve or a wrapper is not a pillar curve, and neither is a curve carrying a non-zero
+    ``zero_shift`` (spec A1): its ``pillars`` exclude the shift, so a consumer that reads or rebuilds the
+    pillar rates would drop it -- exactly as the removed ``ParallelShiftRateCurve`` wrapper was not one.
     """
-    return curve is not None and hasattr(curve, "pillars") and callable(getattr(curve, "with_pillars", None))
+    return (
+        curve is not None
+        and hasattr(curve, "pillars")
+        and callable(getattr(curve, "with_pillars", None))
+        and getattr(curve, "zero_shift", 0.0) == 0.0
+    )
 
 
 def is_flat_rate_curve(curve) -> bool:

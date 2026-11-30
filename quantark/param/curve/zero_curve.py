@@ -541,7 +541,13 @@ class ZeroCurve(RateCurve):
     # ----------------------------------------------------------------- capabilities (C6 / A3)
 
     def knots(self) -> Tuple[float, ...]:
-        """The raw pillar times (a ``T = 0`` pillar included)."""
+        """The raw pillar times (a ``T = 0`` pillar included).
+
+        A ``MONOTONE_CONVEX`` curve shifted by :meth:`parallel_shifted` (the anchored arithmetic) declares
+        none: it replaces the removed ``AnchoredParallelShiftRateCurve``, which exposed no pillars, so the
+        continuous-KI refinement grid of a rate-bumped market stays as it was."""
+        if self._anchored_shift:
+            return ()
         return tuple(p[0] for p in self._pillars)
 
     def log_discount_law(self) -> Optional[CumulativeLaw]:
