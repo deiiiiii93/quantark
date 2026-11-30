@@ -260,6 +260,50 @@ def transition_readout_weights(math_utils, prefactor: float, alpha: float, beta:
     return row
 
 
+#: clear-all bound of ``_probe_tables`` (one entry per lattice size; a run uses one or two sizes)
+_PROBE_TABLES_MAX_ENTRIES = 16
+_probe_tables: dict = {}
+
+
+def _banded_tables(n: int) -> dict:
+    """The probe surfaces, band-check vectors and gather tables of ``_BandedEvent`` on ``n`` nodes. They depend on
+    ``n`` alone, so they are built once per ``n`` (read-only arrays; the probes are copied before the event code
+    sees them). The check vectors are the same draws of ``default_rng(12345)`` every time."""
+    tables = _probe_tables.get(n)
+    if tables is not None:
+        return tables
+    p = _COLOURS
+    index = np.arange(n)
+    colours = np.zeros((p, n), dtype=float)
+    for c in range(p):
+        colours[c, c::p] = 1.0
+    rng = np.random.default_rng(12345)
+    check_out, check_in = rng.uniform(0.5, 1.5, n), rng.uniform(0.5, 1.5, n)
+    zero = np.zeros((p, n))
+    v_out = np.vstack([colours, zero, check_out[None, :], np.zeros((1, n))])
+    v_in = np.vstack([zero, colours, np.zeros((1, n)), check_in[None, :]])
+    # colour c's input of output i is j = i + off, the node = c (mod p) within the band; transposed, input j
+    # collects outputs i = j - b .. j + b of colour j mod p. Both maps are dense p x n tables, summed on axis 0
+    # (numpy reduces an outer axis row by row: the loop's additions, in its order)
+    j = index[None, :] + ((np.arange(p)[:, None] - index[None, :] + _HALF_BAND) % p) - _HALF_BAND
+    apply_valid = (j >= 0) & (j < n)
+    apply_cols = np.where(apply_valid, j, 0)
+    i = index[None, :] + np.arange(-_HALF_BAND, _HALF_BAND + 1)[:, None]
+    transpose_valid = (i >= 0) & (i < n)
+    transpose_rows = np.where(transpose_valid, i, 0)
+    # the transpose's gather ``block[index % p, rows]`` as one flat index into the p x n block (the same elements)
+    transpose_flat = np.broadcast_to(index % p, i.shape) * n + transpose_rows
+    tables = dict(v_out=v_out, v_in=v_in, check_out=check_out, check_in=check_in, apply_valid=apply_valid,
+                  apply_cols=apply_cols, transpose_valid=transpose_valid, transpose_rows=transpose_rows,
+                  transpose_flat=transpose_flat)
+    for array in tables.values():
+        array.setflags(write=False)
+    if len(_probe_tables) >= _PROBE_TABLES_MAX_ENTRIES:
+        _probe_tables.clear()
+    _probe_tables[n] = tables
+    return tables
+
+
 class _BandedEvent:
     """The linear part of one event map, read off the engine's event code by coloured unit probes.
 
@@ -269,32 +313,20 @@ class _BandedEvent:
 
     def __init__(self, event: Callable, n: int, time: float):
         self.n = n
-        index = np.arange(n)
-        colours = np.zeros((_COLOURS, n), dtype=float)
-        for c in range(_COLOURS):
-            colours[c, c::_COLOURS] = 1.0
-        rng = np.random.default_rng(12345)
-        check_out, check_in = rng.uniform(0.5, 1.5, n), rng.uniform(0.5, 1.5, n)
-        zero = np.zeros((_COLOURS, n))
-        v_out = np.vstack([colours, zero, check_out[None, :], np.zeros((1, n))])
-        v_in = np.vstack([zero, colours, np.zeros((1, n)), check_in[None, :]])
-        w_out, w_in = event(v_out, v_in, None)
+        tables = _banded_tables(n)
+        check_out, check_in = tables["check_out"], tables["check_in"]
+        w_out, w_in = event(tables["v_out"].copy(), tables["v_in"].copy(), None)
         w_out, w_in = np.asarray(w_out, dtype=float), np.asarray(w_in, dtype=float)
         p = _COLOURS
         self.blocks = {
             ("out", "out"): w_out[:p], ("out", "in"): w_in[:p],
             ("in", "out"): w_out[p:2 * p], ("in", "in"): w_in[p:2 * p],
         }
-        # colour c's input of output i is j = i + off, the node = c (mod p) within the band; transposed, input j
-        # collects outputs i = j - b .. j + b of colour j mod p. Both maps are dense p x n tables, summed on axis 0
-        # (numpy reduces an outer axis row by row: the loop's additions, in its order)
-        j = index[None, :] + ((np.arange(p)[:, None] - index[None, :] + _HALF_BAND) % p) - _HALF_BAND
-        self._apply_valid = (j >= 0) & (j < n)
-        self._apply_cols = np.where(self._apply_valid, j, 0)
-        i = index[None, :] + np.arange(-_HALF_BAND, _HALF_BAND + 1)[:, None]
-        self._transpose_valid = (i >= 0) & (i < n)
-        self._transpose_rows = np.where(self._transpose_valid, i, 0)
-        self._transpose_colours = np.broadcast_to(index % p, i.shape)
+        self._apply_valid = tables["apply_valid"]
+        self._apply_cols = tables["apply_cols"]
+        self._transpose_valid = tables["transpose_valid"]
+        self._transpose_rows = tables["transpose_rows"]
+        self._transpose_flat = tables["transpose_flat"]
         # the band check: the recovered map applied to random surfaces against the event code itself
         for state, check, row in (("out", check_out, 2 * p), ("in", check_in, 2 * p + 1)):
             for target, response in (("out", w_out[row]), ("in", w_in[row])):
@@ -311,7 +343,7 @@ class _BandedEvent:
 
     def transpose(self, state: str, target: str, dual: np.ndarray) -> np.ndarray:
         """``A^T dual`` of the block from ``state`` (input) to ``target`` (output)."""
-        responses = self.blocks[(state, target)][self._transpose_colours, self._transpose_rows]
+        responses = np.take(self.blocks[(state, target)], self._transpose_flat)
         return np.add.reduce(np.where(self._transpose_valid, responses * dual[self._transpose_rows], 0.0), axis=0)
 
 

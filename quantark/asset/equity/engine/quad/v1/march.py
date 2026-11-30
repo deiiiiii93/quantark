@@ -22,6 +22,15 @@ from typing import Any, Callable, Optional, Tuple
 
 import numpy as np
 
+from quantark.asset.equity.product.option.accrual import accrual_guard_once
+
+
+def _node_sweep(product, spot_values, payoff: Callable[[float], float]) -> np.ndarray:
+    """``np.array([payoff(s) for s in spot_values], dtype=float)``, with ``product``'s accrual staleness guard checked
+    once for the whole sweep (``accrual_guard_once``: nothing mutates the product between two node calls)."""
+    with accrual_guard_once(product):
+        return np.array([payoff(spot_value) for spot_value in spot_values], dtype=float)
+
 
 class V1MarchMixin:
     """The backward march of the QUAD V1 autocallable engines (a base of ``SnowballQuadEngine``)."""
@@ -71,18 +80,16 @@ class V1MarchMixin:
 
     def _maturity_payoff_v1_cash(self, product, pricing_env, spot_values) -> np.ndarray:
         """The knocked-in maturity redemption ``product.get_maturity_payoff_v1`` at each of ``spot_values``."""
-        return self._terminal_cash("v1", product, pricing_env, spot_values, {}, lambda: np.array(
-            [product.get_maturity_payoff_v1(spot_value, pricing_env=pricing_env) for spot_value in spot_values],
-            dtype=float,
+        return self._terminal_cash("v1", product, pricing_env, spot_values, {}, lambda: _node_sweep(
+            product, spot_values, lambda spot_value: product.get_maturity_payoff_v1(spot_value, pricing_env=pricing_env)
         ))
 
     def _maturity_payoff_v0_cash(self, product, pricing_env, spot_values, **v0_kwargs) -> np.ndarray:
         """The not-knocked-in maturity redemption ``product.get_maturity_payoff_v0`` at each of ``spot_values``
         (``v0_kwargs``: the product's extra keywords, e.g. Phoenix's ``accumulated_coupons=0.0``)."""
-        return self._terminal_cash("v0", product, pricing_env, spot_values, v0_kwargs, lambda: np.array(
-            [product.get_maturity_payoff_v0(spot_value, **v0_kwargs, pricing_env=pricing_env)
-             for spot_value in spot_values],
-            dtype=float,
+        return self._terminal_cash("v0", product, pricing_env, spot_values, v0_kwargs, lambda: _node_sweep(
+            product, spot_values,
+            lambda spot_value: product.get_maturity_payoff_v0(spot_value, **v0_kwargs, pricing_env=pricing_env),
         ))
 
     def _maturity_payoff_arrays(self, product, pricing_env, spot_values, **v0_kwargs):

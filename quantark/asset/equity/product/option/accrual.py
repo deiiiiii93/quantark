@@ -7,12 +7,14 @@ The functions at the bottom of this module are the only place accrual is compute
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from math import isfinite
-from typing import Optional, Union
+from typing import Iterator, Optional, Union
 
 from quantark.util.calendar import calculate_day_count_fraction, calculate_year_fraction
 from quantark.util.calendar.business_calendar import Calendar
@@ -293,8 +295,40 @@ def _initial_date_matters(product, built: tuple, current: tuple) -> bool:
     return any(p.kind is not AccrualKind.TIME and p.cumulative_fraction is None for p in periods)
 
 
+#: ``[product, checked]`` of the innermost ``accrual_guard_once`` scope, ``None`` outside every scope
+_GUARD_SCOPE: ContextVar[Optional[list]] = ContextVar("accrual_guard_scope", default=None)
+
+
+@contextmanager
+def accrual_guard_once(product) -> Iterator[None]:
+    """Within the scope, ``product``'s accrual staleness guard runs on its first passing check only.
+
+    For an engine's per-node payoff sweep: nothing mutates the product between two node calls of one sweep, so the
+    guard (``_stale`` re-derives the accrual terms key) cannot change its verdict inside it. A stale product still
+    raises at the first call, which re-raises every time (``checked`` is set only after a check passes). Other
+    products are checked as usual. Scopes nest and are per thread / per task (a ``ContextVar``).
+    """
+    token = _GUARD_SCOPE.set([product, False])
+    try:
+        yield
+    finally:
+        _GUARD_SCOPE.reset(token)
+
+
 def _guard_current(product, period: AccrualPeriod) -> None:
-    """Accrual terms changed on a built product without ``validate()`` would pay the old cash: refuse instead."""
+    """Accrual terms changed on a built product without ``validate()`` would pay the old cash: refuse instead.
+    Inside ``accrual_guard_once(product)`` the check runs until it first passes, then not again in that scope."""
+    scope = _GUARD_SCOPE.get()
+    if scope is not None and scope[0] is product:
+        if scope[1]:
+            return
+        _check_current(product)
+        scope[1] = True
+        return
+    _check_current(product)
+
+
+def _check_current(product) -> None:
     if _stale(product):
         raise ValidationError("the contract's accrual terms changed after its periods were derived: call "
                               "product.validate() to derive them again")

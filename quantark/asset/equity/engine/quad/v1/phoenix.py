@@ -13,7 +13,7 @@ from typing import Optional, Sequence
 import numpy as np
 
 from quantark.asset.equity.engine.event_stats import CouponTable
-from quantark.asset.equity.engine.pde.grid.events import project_piecewise_event
+from quantark.asset.equity.engine.quad.v1.projection_plans import project_piecewise_event
 from quantark.asset.equity.engine.quad.v1.first_step import pointwise_piecewise_event
 from quantark.asset.equity.engine.quad.v1.adapters import (
     resolve_structured_payment_timings,

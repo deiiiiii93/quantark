@@ -21,10 +21,8 @@ from quantark.asset.equity.engine.capabilities import SettlementSupport
 from quantark.asset.equity.engine.event_stats import EventStatistics
 from quantark.asset.equity.engine.pde.grid.events import (
     _dual_cell_edges,
-    _pl_integral,
     _straddle_cell,
     breach_fractions,
-    project_piecewise_event as _project_piecewise_event,
 )
 from quantark.asset.equity.engine.quad.v1.first_step import (
     GaussianFirstStep,
@@ -33,6 +31,11 @@ from quantark.asset.equity.engine.quad.v1.first_step import (
 )
 from quantark.asset.equity.engine.quad.v1.kernels import V1KernelMixin
 from quantark.asset.equity.engine.quad.v1.local_step import UnderResolvedStepError
+from quantark.asset.equity.engine.quad.v1.projection_plans import (
+    pl_eval,
+    pl_plan,
+    project_piecewise_event as _project_piecewise_event,
+)
 from quantark.asset.equity.engine.quad.v1.march import V1MarchMixin
 from quantark.asset.equity.engine.quad.v1.quad_math import QuadratureMath
 from quantark.asset.equity.engine.quad.v1.setup import (
@@ -2252,12 +2255,18 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             projected = self._project_event_on_geometry(grid, b_x, survive, breach, breach_up)
         return np.moveaxis(projected, 0, -1) if stacked else projected
 
-    #: clear-all bound of ``_event_geometry_cache`` (each entry: two lattice-length arrays)
+    #: clear-all bound of ``_event_geometry_cache`` (each entry: a lattice-length array and two short PL plans)
     _EVENT_GEOMETRY_MAX_ENTRIES = 64
 
     def _event_geometry(self, grid: np.ndarray, b_x: float, breach_up: bool) -> tuple:
         """``(breach fractions, straddling dual cell)`` of a one-threshold event: fixed for a solve's lattice (held,
         matched by identity) and the exact level, so kept on the engine rather than rebuilt at every observation."""
+        hit = self._event_geometry_entry(grid, b_x, breach_up)
+        return hit[1], hit[2]
+
+    def _event_geometry_entry(self, grid: np.ndarray, b_x: float, breach_up: bool) -> tuple:
+        """The cache entry ``(grid, breach fractions, straddling dual cell, straddle PL plans)``; the plans are
+        ``(plan of [e_lo, b_x], plan of [b_x, e_hi])`` (``projection_plans.pl_plan``), ``None`` with no straddle."""
         cache = self._event_geometry_cache
         if cache and next(iter(cache.values()))[0] is not grid:
             # a new solve's lattice: the previous lattice's geometry can never hit again, so it is not kept alive
@@ -2270,24 +2279,29 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
                 cache.clear()
             fractions = breach_fractions(x, b_x, breach_up)
             fractions.setflags(write=False)  # shared by every later hit: never written in place
-            hit = cache[key] = (grid, fractions, _straddle_cell(x, _dual_cell_edges(x), b_x))
-        return hit[1], hit[2]
+            straddle = _straddle_cell(x, _dual_cell_edges(x), b_x)
+            plans = None
+            if straddle is not None:
+                _, e_lo, e_hi = straddle
+                plans = (pl_plan(x, e_lo, b_x), pl_plan(x, b_x, e_hi))
+            hit = cache[key] = (grid, fractions, straddle, plans)
+        return hit
 
     def _project_event_on_geometry(self, grid, b_x, v_survive, v_breach, breach_up: bool) -> np.ndarray:
         """``project_event_values`` (the dual-cell projection, spot on axis 0) on the cached ``_event_geometry``: the
-        same arithmetic, bitwise."""
-        frac, straddle = self._event_geometry(grid, b_x, breach_up)
-        x = np.asarray(grid, dtype=float)
+        same arithmetic, bitwise (the straddling cell's two ``_pl_integral`` calls replayed from the cached plans)."""
+        _, frac, straddle, plans = self._event_geometry_entry(grid, b_x, breach_up)
         v_s, v_b = np.asarray(v_survive, dtype=float), np.asarray(v_breach, dtype=float)
         if v_s.ndim == 0 and v_b.ndim == 0:
-            v_s, v_b = np.full(x.shape[0], float(v_s)), np.full(x.shape[0], float(v_b))
-        else:
-            v_s, v_b = (np.array(a, dtype=float) for a in np.broadcast_arrays(v_s, v_b))
+            n = np.shape(grid)[0]
+            v_s, v_b = np.full(n, float(v_s)), np.full(n, float(v_b))
+        elif v_s.shape != v_b.shape:
+            v_s, v_b = np.broadcast_arrays(v_s, v_b)  # read only below: no copies needed
         out = v_s + (v_b - v_s) * (frac if v_s.ndim == 1 else frac[:, None])
         if straddle is not None:
             i, e_lo, e_hi = straddle
             lower, upper = (v_s, v_b) if breach_up else (v_b, v_s)
-            out[i] = (_pl_integral(x, lower, e_lo, b_x) + _pl_integral(x, upper, b_x, e_hi)) / (e_hi - e_lo)
+            out[i] = (pl_eval(plans[0], lower) + pl_eval(plans[1], upper)) / (e_hi - e_lo)
         return out
 
     def _smooth_step_weight(
