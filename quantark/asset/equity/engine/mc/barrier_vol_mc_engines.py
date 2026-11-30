@@ -47,6 +47,7 @@ from quantark.volmodels.heston import HestonParams
 from quantark.volmodels.heston.mc_kernel import price_barrier_heston_mc
 from quantark.volmodels.slv.leverage import LeverageSurface
 from quantark.volmodels.slv.slv_mc_kernel import price_barrier_slv_mc
+from quantark.param.vol.vol_surface import require_unadjusted_model_surface
 
 
 def _reject_nonuniform_schedule(product) -> None:
@@ -232,6 +233,7 @@ class LocalVolBarrierMCEngine(_StdErrMixin, BaseEngine):
         carry_fwd = forward_carry_on_grid(env.get_div_yield, t_grid)
         lv = self._prebuilt
         if lv is None:
+            require_unadjusted_model_surface(env.vol_surface, 'barrier_vol_mc_engines')
             if not isinstance(env.vol_surface, GridVolSurface):
                 raise PricingError("LocalVolBarrierMCEngine needs a GridVolSurface or a prebuilt LocalVolSurface")
             lv = build_dupire_local_vol(env.vol_surface, spot=env.spot, rate_curve=env.rate_curve,

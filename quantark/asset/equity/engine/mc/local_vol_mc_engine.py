@@ -27,6 +27,7 @@ from quantark.util.exceptions import PricingError, ValidationError
 from quantark.volmodels.curves import forward_carry_on_grid, forward_rates_on_grid
 from quantark.volmodels.localvol import LocalVolSurface, build_dupire_local_vol
 from quantark.volmodels.localvol.mc_kernel import price_european_lv_mc
+from quantark.param.vol.vol_surface import require_unadjusted_model_surface
 
 
 class LocalVolMCEngine(BaseEngine):
@@ -49,6 +50,7 @@ class LocalVolMCEngine(BaseEngine):
     def _build_surface(self, env: PricingEnvironment) -> LocalVolSurface:
         if self._prebuilt is not None:
             return self._prebuilt
+        require_unadjusted_model_surface(env.vol_surface, 'local_vol_mc_engine')
         if not isinstance(env.vol_surface, GridVolSurface):
             raise PricingError(
                 "LocalVolMCEngine requires a GridVolSurface (market IV grid) or a "

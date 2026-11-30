@@ -28,6 +28,7 @@ from quantark.volmodels.curves import forward_carry_on_grid, forward_rates_on_gr
 from quantark.volmodels.heston import HestonParams
 from quantark.volmodels.localvol import LocalVolSurface, build_dupire_local_vol
 from quantark.volmodels.slv import BinMethod, LeverageSurface, price_european_slv_mc
+from quantark.param.vol.vol_surface import require_unadjusted_model_surface
 
 
 class HestonSLVMCEngine(BaseEngine):
@@ -62,6 +63,7 @@ class HestonSLVMCEngine(BaseEngine):
     def _build_surface(self, env: PricingEnvironment) -> LocalVolSurface:
         if self._prebuilt is not None:
             return self._prebuilt
+        require_unadjusted_model_surface(env.vol_surface, 'heston_slv_mc_engine')
         if not isinstance(env.vol_surface, GridVolSurface):
             raise PricingError("HestonSLVMCEngine requires a GridVolSurface or prebuilt LocalVolSurface")
         return build_dupire_local_vol(env.vol_surface, spot=env.spot,

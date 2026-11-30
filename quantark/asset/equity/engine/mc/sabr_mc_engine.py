@@ -15,6 +15,7 @@ from quantark.param.vol import SABRVolSurface
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum.engine_enums import SABRMCScheme
 from quantark.util.exceptions import MarketDataError, PricingError
+from quantark.param.vol.vol_surface import require_unadjusted_model_surface
 
 
 class SABRMCEngine:
@@ -43,6 +44,7 @@ class SABRMCEngine:
                 f"SABRMCEngine only supports EuropeanVanillaOption, got {type(product).__name__}"
             )
         surface = pricing_env.vol_surface
+        require_unadjusted_model_surface(surface, 'sabr_mc_engine')
         if not isinstance(surface, SABRVolSurface):
             raise MarketDataError(
                 f"SABRMCEngine requires a SABRVolSurface, got {type(surface).__name__}"

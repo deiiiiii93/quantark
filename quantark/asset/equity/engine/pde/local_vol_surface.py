@@ -14,6 +14,7 @@ from quantark.param import GridVolSurface
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import PricingError
 from quantark.volmodels.localvol import LocalVolSurface, build_dupire_local_vol
+from quantark.param.vol.vol_surface import require_unadjusted_model_surface
 
 
 class LocalVolSurfaceMixin:
@@ -30,6 +31,7 @@ class LocalVolSurfaceMixin:
     def _build_surface(self, env: PricingEnvironment) -> LocalVolSurface:
         if self._prebuilt is not None:
             return self._prebuilt
+        require_unadjusted_model_surface(env.vol_surface, 'local_vol_surface')
         if not isinstance(env.vol_surface, GridVolSurface):
             raise PricingError(
                 f"{type(self).__name__} needs a GridVolSurface or a prebuilt LocalVolSurface"

@@ -35,6 +35,7 @@ from quantark.volmodels.slv.leverage import (
     bin_conditional,
     eval_binned,
 )
+from quantark.param.vol.vol_surface import require_unadjusted_model_surface
 
 _VAR_FLOOR = 1e-8
 _QE_KMIN = 1e-12
@@ -872,6 +873,7 @@ class LocalVolSnowballMCEngine(_VolModelSnowballMCBase):
     def _build_surface(self, env: PricingEnvironment) -> LocalVolSurface:
         if self._prebuilt is not None:
             return self._prebuilt
+        require_unadjusted_model_surface(env.vol_surface, 'snowball_vol_mc_engines')
         if not isinstance(env.vol_surface, GridVolSurface):
             raise PricingError(
                 "LocalVolSnowballMCEngine needs a GridVolSurface or a prebuilt LocalVolSurface"
@@ -1661,6 +1663,7 @@ class HestonSLVSnowballMCEngine(_VolModelSnowballMCBase):
     def _build_surface(self, env: PricingEnvironment) -> LocalVolSurface:
         if self._prebuilt is not None:
             return self._prebuilt
+        require_unadjusted_model_surface(env.vol_surface, 'snowball_vol_mc_engines')
         if not isinstance(env.vol_surface, GridVolSurface):
             raise PricingError(
                 "HestonSLVSnowballMCEngine needs a GridVolSurface or a prebuilt LocalVolSurface"

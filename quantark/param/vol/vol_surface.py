@@ -49,6 +49,23 @@ def _iv_identity(surface) -> bool:
     return getattr(surface, "iv_scale", 1.0) == 1.0 and getattr(surface, "iv_shift", 0.0) == 0.0
 
 
+def require_unadjusted_model_surface(surface, consumer: str) -> None:
+    """Refuse a surface carrying ``iv_scale`` / ``iv_shift`` adjustment fields (spec A1) where ``consumer``
+    reads the model's own data (SABR parameters, Vanna-Volga quotes, a grid's ``iv_grid``) instead of
+    ``get_vol``: it would silently price the UNADJUSTED model. Before 0.19.0 such a surface was a wrapper
+    these consumers refused by type; this keeps that refusal. No-op for an unadjusted surface or any other
+    type (the consumer's own type check still applies)."""
+    from quantark.util.exceptions import MarketDataError
+
+    if surface is not None and not _iv_identity(surface):
+        raise MarketDataError(
+            f"{consumer} reads the {type(surface).__name__}'s model data directly and cannot apply its "
+            f"adjustment fields (iv_scale={getattr(surface, 'iv_scale', 1.0)!r}, "
+            f"iv_shift={getattr(surface, 'iv_shift', 0.0)!r}); pass an unadjusted surface or use an engine "
+            "that prices through get_vol"
+        )
+
+
 def _apply_iv(vol, iv_scale: float, iv_shift: float):
     """``vol * iv_scale + iv_shift`` (scalar or ndarray), positive-checked.
 

@@ -9,6 +9,7 @@ from quantark.priceenv import FxPricingEnvironment
 from quantark.util.numerical import is_close
 from quantark.util.exceptions import PricingError
 from quantark.volmodels.localvol import LocalVolSurface, build_dupire_local_vol
+from quantark.param.vol.vol_surface import require_unadjusted_model_surface
 
 
 def check_fx_v1_restrictions(product, fx_env: FxPricingEnvironment) -> None:
@@ -30,6 +31,7 @@ def build_fx_local_vol(
 ) -> LocalVolSurface:
     if prebuilt is not None:
         return prebuilt
+    require_unadjusted_model_surface(fx_env.vol_surface, 'localvol_common')
     if not isinstance(fx_env.vol_surface, GridVolSurface):
         raise PricingError(
             "FX local-vol engine requires a GridVolSurface (market IV grid) or a "

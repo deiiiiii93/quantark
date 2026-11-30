@@ -40,6 +40,7 @@ from quantark.volmodels.slv.leverage import (
     bin_conditional,
     eval_binned,
 )
+from quantark.param.vol.vol_surface import require_unadjusted_model_surface
 
 
 class _VolModelPhoenixMCBase(_SubstepRefinementMixin, PhoenixMCEngine):
@@ -116,6 +117,7 @@ class LocalVolPhoenixMCEngine(_VolModelPhoenixMCBase):
     def _build_surface(self, env: PricingEnvironment) -> LocalVolSurface:
         if self._prebuilt is not None:
             return self._prebuilt
+        require_unadjusted_model_surface(env.vol_surface, 'phoenix_vol_mc_engines')
         if not isinstance(env.vol_surface, GridVolSurface):
             raise PricingError(
                 "LocalVolPhoenixMCEngine needs a GridVolSurface or a prebuilt LocalVolSurface"
@@ -490,6 +492,7 @@ class HestonSLVPhoenixMCEngine(_VolModelPhoenixMCBase):
     def _build_surface(self, env: PricingEnvironment) -> LocalVolSurface:
         if self._prebuilt is not None:
             return self._prebuilt
+        require_unadjusted_model_surface(env.vol_surface, 'phoenix_vol_mc_engines')
         if not isinstance(env.vol_surface, GridVolSurface):
             raise PricingError(
                 "HestonSLVPhoenixMCEngine needs a GridVolSurface or a prebuilt LocalVolSurface"

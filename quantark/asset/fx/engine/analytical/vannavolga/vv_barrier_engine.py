@@ -17,6 +17,7 @@ from quantark.util.exceptions import MarketDataError, PricingError
 
 from .vv_barrier import VVBarrierResult, price_vv_one_touch
 from .vv_vanilla_barrier import price_vv_barrier
+from quantark.param.vol.vol_surface import require_unadjusted_model_surface
 
 
 class VannaVolgaBarrierEngine(BaseFxEngine):
@@ -41,6 +42,7 @@ class VannaVolgaBarrierEngine(BaseFxEngine):
 
     def _surface(self, fx_env: FxPricingEnvironment) -> VannaVolgaVolSurface:
         surface = fx_env.vol_surface
+        require_unadjusted_model_surface(surface, 'vv_barrier_engine')
         if not isinstance(surface, VannaVolgaVolSurface):
             raise MarketDataError(
                 "VannaVolgaBarrierEngine requires a VannaVolgaVolSurface "

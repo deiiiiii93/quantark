@@ -26,6 +26,7 @@ from quantark.util.exceptions import PricingError, ValidationError
 from quantark.volmodels.heston import HestonParams
 from quantark.volmodels.heston.mc_kernel import simulate_heston_spot_nodes
 from quantark.volmodels.localvol import LocalVolSurface, build_dupire_local_vol
+from quantark.param.vol.vol_surface import require_unadjusted_model_surface
 
 
 _DCN_HESTON_SCHEMES = (
@@ -76,6 +77,7 @@ class LocalVolDCNMCEngine(DCNMCEngine):
     def _build_surface(self, env) -> LocalVolSurface:
         if self._prebuilt is not None:
             return self._prebuilt
+        require_unadjusted_model_surface(env.vol_surface, 'dcn_vol_mc_engines')
         if not isinstance(env.vol_surface, GridVolSurface):
             raise PricingError(
                 "LocalVolDCNMCEngine needs a GridVolSurface or a prebuilt "
