@@ -23,6 +23,7 @@ entries at ``T <= 0`` are ``0.0`` (grid samplers weight by ``q T``).
 """
 from __future__ import annotations
 
+import copy
 import dataclasses
 from datetime import datetime
 from typing import List, Optional, Sequence, Tuple
@@ -507,9 +508,12 @@ class CarryCurve(Carry):
         return self.with_nodes([(t, b - s * t) for t, b in self._nodes])
 
     def _with_q_shift(self, q_shift: float) -> "CarryCurve":
-        # same nodes: the levels are kept too (a from_yields curve's carry view stays its exact np.interp)
-        return CarryCurve(self._nodes, self.interpolation, self.extrapolation, self.node_roles,
-                          self.last_observable_tenor, self.valuation_date, q_shift, _levels=self._levels)
+        # a shallow copy with the new shift: the same nodes and levels (a from_yields curve's carry view stays its
+        # exact np.interp), and a subclass keeps its own type and state (e.g. a study's converging tail beyond the
+        # last node) -- the removed 0.18 shift wrapper read the subclass's carry, so the shift field must too
+        new = copy.copy(self)
+        new._q_shift = finite(q_shift, "q_shift")
+        return new
 
     def parallel_shifted(self, shift: float) -> "CarryCurve":
         """The dividend moved by ``shift`` at every tenor.
