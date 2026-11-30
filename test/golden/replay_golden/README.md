@@ -20,7 +20,7 @@ pattern `price()` already uses.
 
 **Which goldens moved and why.** `fixtures.make_scalar_bsm_config()` and
 `fixtures.make_localvol_config()` both set `pricing_engine_type=EngineType.PDE`
-with `event_stats_fallback="mc"`. Before the fix, the primary engine
+with `event_stats_fallback="mc"` (the option was removed in 0.18.2 and the fixtures no longer pass it; every golden row is `primary`). Before the fix, the primary engine
 (`PDEEngine`) returned `None`, so every event-stats row in these two goldens
 was actually produced by the **MC fallback** — the `event_stats_engine`
 column read `mc_fallback` throughout. After the fix, the primary PDE path

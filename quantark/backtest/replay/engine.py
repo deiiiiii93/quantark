@@ -501,7 +501,7 @@ class ReplayBacktestEngine:
                     price = float(engine.price(product, env))
                     greeks = replay.calculate_greeks(product, env, engine=engine)
                     if self.config.calculate_event_probabilities:
-                        replay.record_event_probabilities(date, product, env)
+                        replay.record_event_probabilities(date, product, env, price=price)
                     if self.config.calculate_surfaces:
                         replay.record_surfaces(
                             date,
@@ -724,6 +724,11 @@ class ReplayBacktestEngine:
             "all_settled": bool(all_settled),
             "outstanding_receivable": self._outstanding_receivable(),
         }
+        unsupported = [
+            r.position_id for r in self._replays if r.event_stats_unsupported_signal is not None
+        ]
+        if unsupported:
+            info["event_stats_unsupported"] = unsupported
         if self._trading_clock is not None:
             info["trading_clock"] = self._trading_clock_info()
         return info

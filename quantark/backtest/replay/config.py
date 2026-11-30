@@ -3,7 +3,7 @@ Configuration objects for OTC autocallable backtests.
 """
 
 from collections.abc import MutableMapping
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from datetime import datetime
 import math
 from typing import Any, Literal, Optional
@@ -116,6 +116,9 @@ def validate_engine_config_trading_clock(engine_config) -> None:
         )
 
 
+_REMOVED_UNSET: Any = object()
+
+
 @dataclass
 class AutocallableEngineConfig:
     """
@@ -210,7 +213,8 @@ class AutocallableEngineConfig:
     vol_model_solver: Literal["pde", "mc"] = "pde"
     vol_model_calibration: Optional[VolModelCalibrationConfig] = None
     vol_model_engine_options: dict[str, Any] = field(default_factory=dict)
-    event_stats_fallback: Literal["none", "mc"] = "none"
+    # Removed in 0.18.2: passing it raises (see ``__post_init__``). The sentinel default tells "not passed" from any value.
+    event_stats_fallback: InitVar[Any] = _REMOVED_UNSET
     dividend_source: Optional[
         Literal["active_contract", "futures_curve", "surface_forwards"]
     ] = None
@@ -226,7 +230,14 @@ class AutocallableEngineConfig:
         ``dividend_source`` (as opposed to the legacy scalar channel)."""
         return self.dividend_source in ("futures_curve", "surface_forwards")
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, event_stats_fallback: Any = _REMOVED_UNSET) -> None:
+        if event_stats_fallback is not _REMOVED_UNSET:
+            raise ValidationError(
+                "AutocallableEngineConfig(event_stats_fallback=...) was removed in 0.18.2: event statistics an "
+                "engine cannot produce are now reported as unsupported (event_stats_engine='unsupported', NaN "
+                "probabilities, one warning per product, listed in get_summary()['event_stats_unsupported']) "
+                "and the replay continues; there is no MC fallback"
+            )
         supported = {
             EngineType.ANALYTICAL,
             EngineType.PDE,
@@ -270,8 +281,6 @@ class AutocallableEngineConfig:
                 f"trading_clock must be a TradingClockConfig or None, got {type(self.trading_clock).__name__}"
             )
         validate_engine_config_trading_clock(self)
-        if self.event_stats_fallback not in ("none", "mc"):
-            raise ValidationError("event_stats_fallback must be 'none' or 'mc'")
         if self.dividend_source not in (
             None,
             "active_contract",

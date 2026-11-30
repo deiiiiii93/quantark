@@ -94,7 +94,6 @@ class _Producer(BaseEngine):
 
 def _record(stats):
     config = fixtures.make_scalar_bsm_config()
-    config.engine_config.event_stats_fallback = "none"
     replay = AutocallableBacktestEngine(config)._inner._replays[0]
     replay.event_stats_engine = _Producer(stats)
     replay.daily_event_sink.clear()

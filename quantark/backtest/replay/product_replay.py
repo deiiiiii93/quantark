@@ -17,6 +17,7 @@ book-level accounting for itself.  The engine passes in its own output lists as
 from __future__ import annotations
 
 import logging
+import warnings
 
 import dataclasses
 from copy import deepcopy
@@ -43,7 +44,6 @@ from quantark.util.run_fixings import participates, step_fixings, update_live
 
 from .carry_context import SUPPORTED_EXTRAPOLATIONS, CarryCurveContext
 from .dividend_source import term_dividend_yield
-from .engine_factory import create_mc_event_stats_engine
 from .market import (
     derive_implied_dividend_yield,
 )
@@ -260,6 +260,8 @@ class ProductReplay:
         self.position_id = position_id
         self.surface_engine = surface_engine
         self.event_stats_engine = event_stats_engine
+        # why the event-stats engine is unsupported on this run (None while it is supported); one warning per run
+        self.event_stats_unsupported_signal: Optional[str] = None
         self.engine_config = engine_config
         self.market_data = market_data
         self.underlying = underlying
@@ -923,7 +925,8 @@ class ProductReplay:
                 self.surfaces_sink.append(row)
 
     def record_event_probabilities(
-        self, date: pd.Timestamp, product: Any, env: PricingEnvironment
+        self, date: pd.Timestamp, product: Any, env: PricingEnvironment,
+        price: Optional[float] = None,
     ) -> None:
         """One daily summary row and the KO / KI event rows of ``product`` on ``date``.
 
@@ -933,8 +936,25 @@ class ProductReplay:
         rows, KI rows the per-date KI table's. Every statistic is read through ``EventStatistics.require``: one
         the producer lists in ``unavailable`` is recorded as NaN (an unavailable KO or KI table records no rows
         of that kind), never as the flagged number or a stand-in. ``pv`` is the engine's price, never flagged.
+
+        An engine that cannot produce statistics (see ``_calculate_event_stats``) leaves one daily row with
+        ``pv`` = ``price`` (the pricing engine's), ``event_stats_engine="unsupported"`` and NaN everywhere
+        else, and no event-probability rows.
         """
         produced, stats_engine = self._calculate_event_stats(product, env)
+        if produced is None:
+            nan = float("nan")
+            self.daily_event_sink.append(
+                {
+                    "date": date, "next_ko_date": pd.NaT, "next_ko_probability": nan,
+                    "total_remaining_ko_probability": nan, "ki_probability_to_maturity": nan,
+                    "survival_probability": nan, "expected_discounted_ko_cashflow": nan,
+                    "expected_discounted_maturity_cashflow": nan,
+                    "pv": nan if price is None else float(price),
+                    "event_stats_engine": stats_engine,
+                }
+            )
+            return
         stats = checked_event_statistics(produced)
 
         ko_rows = _available(stats, "observations.is_ko_obs")
@@ -1016,51 +1036,36 @@ class ProductReplay:
             )
 
     def _calculate_event_stats(self, product: Any, env: PricingEnvironment):
-        """Event stats from the primary engine, fail-closed.
+        """Event stats from the event-stats engine, or ``(None, "unsupported")``.
 
-        A ``None`` return is the engine layer's "unsupported" signal; when
-        event probabilities were requested that is a failure, not a silent
-        no-op. ``event_stats_fallback="mc"`` opts into the MC fallback, which
-        is logged and recorded in the rows' ``event_stats_engine`` column.
+        Unsupported is the engine's own declaration that it cannot produce them: it has no
+        ``calculate_event_stats``, returns ``None``, or raises ``StatisticsRefused``. The replay continues
+        (0.18.2; there is no MC fallback) after one ``logger.warning`` and one ``UserWarning`` per product
+        per run. Every other exception propagates, a clock ``ValidationError`` included.
         """
-        mode = getattr(self.engine_config, "event_stats_fallback", "none")
-        primary_failure: Optional[BaseException] = None
-        stats = None
-        try:
-            stats = self.event_stats_engine.calculate_event_stats(product, env)
-        except StatisticsRefused:
-            # a 2D solver's refusal is a configuration decision (spec 3B decision 8): the MC fallback
-            # would silently swap the model, so it never masks one
-            raise
-        except Exception as exc:
-            if mode != "mc":
-                raise
-            if self._trading_clock() is not None and isinstance(exc, ValidationError):
-                # run 7 D7: on the business-day clock a refusal is a clock decision (an unsupported surface, a
-                # date past the horizon, ...): the MC fallback would silently swap the model, so it never masks one
-                raise
-            primary_failure = exc
-        if stats is not None:
-            return stats, "primary"
-        if mode != "mc":
-            raise PricingError(
-                "event-stats engine "
-                f"{type(self.event_stats_engine).__name__} returned no stats "
-                "while event probabilities were requested; set "
-                "event_stats_fallback='mc' to opt into the MC fallback"
+        engine = self.event_stats_engine
+        name = type(engine).__name__
+        calculate = getattr(engine, "calculate_event_stats", None)
+        if calculate is None:
+            signal = "has no calculate_event_stats"
+        else:
+            try:
+                stats = calculate(product, env)
+            except StatisticsRefused as refusal:
+                signal = f"refused event statistics: {refusal}"
+            else:
+                if stats is not None:
+                    return stats, "primary"
+                signal = "returned None"
+        if self.event_stats_unsupported_signal is None:
+            self.event_stats_unsupported_signal = signal
+            message = (
+                f"event-stats engine {name} {signal}; event statistics are reported as unsupported "
+                f"for position {self.position_id!r} and the replay continues"
             )
-        logger.warning(
-            "primary event-stats engine %s unavailable (%s); using MC fallback",
-            type(self.event_stats_engine).__name__,
-            primary_failure if primary_failure is not None else "returned None",
-        )
-        fallback = create_mc_event_stats_engine(product, self.engine_config)
-        stats = fallback.calculate_event_stats(product, env)
-        if stats is None:
-            raise PricingError(
-                "MC event-stats fallback returned no stats (fail-closed)"
-            )
-        return stats, "mc_fallback"
+            logger.warning(message)
+            warnings.warn(message, UserWarning, stacklevel=2)
+        return None, "unsupported"
 
     def settle_pending_if_due(self, date: pd.Timestamp) -> float:
         """Post a pending terminal receivable once its settlement date is

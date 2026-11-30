@@ -21,7 +21,6 @@ from .engine import BookAutocallableBacktestEngine, ReplayBacktestEngine
 from .engine_factory import (
     create_autocallable_engine,
     create_event_stats_engine,
-    create_mc_event_stats_engine,
     create_pricing_engine,
     create_surface_engine,
     create_vol_model_engine,
@@ -93,7 +92,6 @@ __all__ = [
     "calculate_basis_yield",
     "create_autocallable_engine",
     "create_event_stats_engine",
-    "create_mc_event_stats_engine",
     "create_pricing_engine",
     "create_surface_engine",
     "create_vol_model_engine",

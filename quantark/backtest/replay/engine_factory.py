@@ -224,18 +224,6 @@ def create_event_stats_engine(product: Any, config: AutocallableEngineConfig) ->
     )
 
 
-def create_mc_event_stats_engine(product: Any, config: AutocallableEngineConfig) -> BaseEngine:
-    fallback = AutocallableEngineConfig(
-        pricing_engine_type=EngineType.MONTE_CARLO,
-        mc_params=config.mc_params or MCParams(num_paths=5000, seed=42),
-    )
-    return create_autocallable_engine(
-        product=product,
-        engine_type=EngineType.MONTE_CARLO,
-        config=fallback,
-    )
-
-
 def create_vol_model_engine(
     *,
     vol_model: str,

@@ -315,7 +315,7 @@ def test_a_replay_day_off_the_clock_calendar_is_refused():
         engine.run()
 
 
-def test_the_mc_event_stats_fallback_lets_a_clock_refusal_through():
+def test_a_clock_refusal_from_the_event_stats_engine_always_propagates():
     from quantark.backtest.replay.product_replay import ProductReplay
 
     class Refusing:
@@ -324,21 +324,17 @@ def test_the_mc_event_stats_fallback_lets_a_clock_refusal_through():
 
     t0 = SSE_WINDOW[0]
     product = dated_snowball(SSE, t0)
-    for clock, expect_raise in ((_clock(), True), (None, False)):
+    for clock in (_clock(), None):
         replay = ProductReplay(
             product=product, product_quantity=-1.0, has_lifecycle=True, lifecycle=None, surface_engine=None,
-            event_stats_engine=Refusing(), engine_config=_engine_config("quad", clock, event_stats_fallback="mc"),
+            event_stats_engine=Refusing(), engine_config=_engine_config("quad", clock),
             market_data=_market(SSE_WINDOW), start_date=pd.Timestamp(t0), underlying=UNDERLYING, actions_sink=[],
             event_prob_sink=[], daily_event_sink=[], surfaces_sink=[])
         day = pd.Timestamp(SSE_WINDOW[1])
         market = replay.market_data
         env, *_ = replay.build_env(day, market.get_market_row(day), market.get_futures_slice(day).iloc[0])
-        if expect_raise:
-            with pytest.raises(ValidationError, match="clock refusal"):
-                replay._calculate_event_stats(product, env)
-        else:
-            _, source = replay._calculate_event_stats(product, env)
-            assert source == "mc_fallback"
+        with pytest.raises(ValidationError, match="clock refusal"):
+            replay._calculate_event_stats(product, env)
 
 
 def test_the_dashboard_refuses_to_reprice_a_trading_clock_result():

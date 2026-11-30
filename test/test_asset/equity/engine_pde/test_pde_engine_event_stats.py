@@ -145,7 +145,7 @@ def test_pde_engine_calculate_event_stats_propagates_unsupported_product_type(
     calculate_event_stats swallow it into a bare None would look identical
     to a *supported* product with no event-stats implementation (e.g. a
     EuropeanVanillaOption through EuropeanPDESolver), silently inviting a
-    caller with event_stats_fallback='mc' into an MC fallback for a product
+    caller into treating it as merely unsupported event statistics for a product
     this engine was never asked to price in the first place.
     """
     unsupported_product = AsianOption(
