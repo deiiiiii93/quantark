@@ -141,7 +141,7 @@ class FlatCarryYield(Carry):
         ``CarryCurve`` (``LOG_LINEAR_DF`` + ``FLAT_FORWARD_CARRY``) with nodes ``B = b T`` at the bucket ends and
         ``horizon``, then bumps (the carry falls by ``bump`` over the bucket)."""
         start, end, bump = check_bucket(start, end, bump)
-        pillars = flat_bucket_pillars(start, end, horizon, minimum=1)
+        pillars = flat_bucket_pillars(start, end, horizon, minimum=2)
         curve = CarryCurve([(t, float(self._level) * t) for t in pillars])._with_q_shift(self._q_shift)
         return curve.forward_bucket_bumped(start, end, bump)
 

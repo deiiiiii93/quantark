@@ -67,12 +67,21 @@ def _bumped_grid(values: np.ndarray, bump: SurfaceBump, direction: int, relative
 def bump_grid_vol_surface(
     surface: GridVolSurface, bump: SurfaceBump, direction: int
 ) -> GridVolSurface:
-    """Apply an absolute sticky-strike IV quote bump."""
+    """Apply an absolute sticky-strike IV quote bump.
+
+    ``iv_shift`` carries over (the bump moves the model grid, the shift stays on top); a non-identity
+    ``iv_scale`` would scale the bump, so it is refused.
+    """
+    if surface.iv_scale != 1.0:
+        raise ValidationError(
+            f"cannot bump a GridVolSurface with iv_scale={surface.iv_scale!r}: the bump would be scaled"
+        )
     return GridVolSurface(
         strikes=list(surface.strikes),
         maturities=list(surface.maturities),
         iv_grid=_bumped_grid(surface.iv_grid, bump, direction, relative=False),
         strike_interpolation=surface.strike_interpolation,
+        iv_shift=surface.iv_shift,
     )
 
 

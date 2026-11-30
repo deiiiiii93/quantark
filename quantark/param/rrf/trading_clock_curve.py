@@ -55,6 +55,10 @@ class TradingClockRateCurve(RateCurve):
         the bump is per calendar year) and re-expose it through the same map."""
         return TradingClockRateCurve(self.inner.parallel_shifted(shift), self.time_map)
 
+    def adjusted(self, shift: float = 0.0) -> "TradingClockRateCurve":
+        """The adjustment lives on the CALENDAR-quoted inner (like ``parallel_shifted``); stays clock-wrapped."""
+        return TradingClockRateCurve(self.inner.adjusted(shift), self.time_map)
+
     def to_inner_time(self, time_to_maturity: float) -> float:
         """A time on THIS curve's axis (trading) expressed on the inner's axis
         (calendar). Lets a caller read the inner at one shared coordinate

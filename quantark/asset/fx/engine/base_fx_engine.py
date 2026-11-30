@@ -195,7 +195,8 @@ class BaseFxEngine(ABC):
         env = deepcopy(fx_env)
         surface = fx_env.vol_surface
         if isinstance(surface, FlatVolSurface):
-            env.vol_surface = FlatVolSurface(volatility=surface.volatility * factor)
+            # scaled() keeps iv_scale / iv_shift (identity: FlatVolSurface(volatility * factor), bitwise)
+            env.vol_surface = surface.scaled(factor)
         elif isinstance(surface, TermStructureVolSurface):
             env.vol_surface = TermStructureVolSurface(
                 times=list(surface.times),

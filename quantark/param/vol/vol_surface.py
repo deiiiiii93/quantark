@@ -44,6 +44,16 @@ def _validated_iv_fields(iv_scale: float, iv_shift: float) -> Tuple[float, float
     return scale, shift
 
 
+def _refuse_iv_scale_bump(surface, op: str) -> None:
+    """A node bump edits the MODEL values, which a non-identity ``iv_scale`` would then scale: refuse
+    (a shift-only surface is fine, the shift is added after the bump)."""
+    if surface.iv_scale != 1.0:
+        raise ValidationError(
+            f"{op} on a {type(surface).__name__} with iv_scale={surface.iv_scale!r} would scale the bump; "
+            "bump the unscaled surface and re-apply the scale"
+        )
+
+
 def _iv_identity(surface) -> bool:
     """True when a surface carries no (or identity) adjustment fields."""
     return getattr(surface, "iv_scale", 1.0) == 1.0 and getattr(surface, "iv_shift", 0.0) == 0.0
@@ -178,6 +188,9 @@ class VolFamilyOperations:
             return ParallelShiftVolSurface(self, shift_f)
         new_scale, new_shift = _validated_iv_fields(self.iv_scale * scale_f, self.iv_shift * scale_f + shift_f)
         out = copy.copy(self)
+        for name, value in vars(out).items():  # the copy must not share mutable containers with the original
+            if isinstance(value, (list, dict, set, np.ndarray)):
+                object.__setattr__(out, name, copy.copy(value))
         object.__setattr__(out, "iv_scale", new_scale)
         object.__setattr__(out, "iv_shift", new_shift)
         return out
@@ -444,7 +457,11 @@ class FlatVolSurface(BlackImpliedVolSurface):
         return base.forward_bucket_bumped(start, end, bump)
 
     def _model_deterministic_variance(self) -> bool:
-        return True
+        # exact type only (QUAD V2's _validate_market): a subclass may be strike-dependent; it falls back to
+        # the legacy ``quad_v2_deterministic_variance is True`` declaration
+        if type(self) is FlatVolSurface:
+            return True
+        return getattr(self, "quad_v2_deterministic_variance", False) is True
 
     def _model_total_variance_law(self) -> Optional[CumulativeLaw]:
         return _FLAT_LAW if type(self) is FlatVolSurface else None
@@ -520,7 +537,9 @@ class TermStructureVolSurface(BlackImpliedVolSurface):
         ).adjusted(shift=shift, scale=scale)
 
     def _model_deterministic_variance(self) -> bool:
-        return True
+        if type(self) is TermStructureVolSurface:
+            return True
+        return getattr(self, "quad_v2_deterministic_variance", False) is True
 
     def _model_knots(self) -> Tuple[float, ...]:
         return tuple(float(t) for t in self.times)
@@ -534,7 +553,7 @@ class TermStructureVolSurface(BlackImpliedVolSurface):
         return "TermStructureVolSurface(points=%d)" % len(self.times)
 
 
-@dataclass
+@dataclass(frozen=True)
 class TermVolSurface(BlackImpliedVolSurface):
     """ATM term-vol curve (strike ignored) with an interpolation and a long-end extrapolation (spec C2).
 
@@ -570,6 +589,11 @@ class TermVolSurface(BlackImpliedVolSurface):
     _has_iv_fields: ClassVar[bool] = True
 
     def __post_init__(self) -> None:
+        # frozen (market data is immutable): own the lists so no caller / operation result shares them
+        object.__setattr__(self, "times", list(self.times))
+        object.__setattr__(self, "vols", list(self.vols))
+        if self.node_roles is not None:
+            object.__setattr__(self, "node_roles", list(self.node_roles))
         if len(self.times) != len(self.vols):
             raise ValidationError("times and vols must have the same length.")
         if len(self.times) < 2:
@@ -589,7 +613,9 @@ class TermVolSurface(BlackImpliedVolSurface):
                 "negative forward variance at the long end (calendar arbitrage in the input surface); "
                 "FLAT_FORWARD_VOL cannot continue it"
             )
-        self.iv_scale, self.iv_shift = _validated_iv_fields(self.iv_scale, self.iv_shift)
+        scale, shift = _validated_iv_fields(self.iv_scale, self.iv_shift)
+        object.__setattr__(self, "iv_scale", scale)
+        object.__setattr__(self, "iv_shift", shift)
 
     # ------------------------------------------------------------------ pricing
 
@@ -671,6 +697,7 @@ class TermVolSurface(BlackImpliedVolSurface):
     def pillar_bumped(self, tenor: float, bump: float) -> "TermVolSurface":
         """The node vol at ``tenor`` (exact match, atol 1e-12) raised by ``bump``; any other tenor raises
         ``ValidationError``. Bitwise ``bump_term_vol_node`` (bucketed vega's node bump)."""
+        _refuse_iv_scale_bump(self, "pillar_bumped")
         i = _pillar_index(self.times, tenor, "pillar")
         vols = [float(v) for v in self.vols]
         vols[i] += float(bump)
@@ -678,6 +705,7 @@ class TermVolSurface(BlackImpliedVolSurface):
 
     def with_node_values(self, values: Sequence[float]) -> "TermVolSurface":
         """The same pillars with new node vols (one per pillar)."""
+        _refuse_iv_scale_bump(self, "with_node_values")
         vals = [float(v) for v in values]
         if len(vals) != len(self.times):
             raise ValidationError(f"with_node_values needs {len(self.times)} values, got {len(vals)}")
@@ -802,7 +830,9 @@ class TermVolSurface(BlackImpliedVolSurface):
     # ------------------------------------------------------------------ capabilities (A3)
 
     def _model_deterministic_variance(self) -> bool:
-        return True
+        if type(self) is TermVolSurface:
+            return True
+        return getattr(self, "quad_v2_deterministic_variance", False) is True
 
     def _model_knots(self) -> Tuple[float, ...]:
         return tuple(float(t) for t in self.times)
@@ -922,6 +952,7 @@ class GridVolSurface(BlackImpliedVolSurface):
     def pillar_bumped(self, maturity: float, bump: float) -> "GridVolSurface":
         """The maturity row at ``maturity`` (exact match, atol 1e-12) raised by ``bump`` in every strike
         column (spec A6 / A10); any other maturity raises ``ValidationError``."""
+        _refuse_iv_scale_bump(self, "pillar_bumped")
         i = _pillar_index(self.maturities, maturity, "maturity")
         grid = self.iv_grid.copy()
         grid[i, :] = grid[i, :] + float(bump)

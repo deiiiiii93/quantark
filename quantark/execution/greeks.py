@@ -207,7 +207,10 @@ def _vol_summary(env):
 
     surface = env.vol_surface
     if isinstance(surface, FlatVolSurface):
-        return float(surface.volatility)
+        if surface.iv_scale == 1.0 and surface.iv_shift == 0.0:
+            return float(surface.volatility)
+        # an adjusted surface is a different value: never the same summary as its unadjusted base
+        return ("iv_adjusted", float(surface.volatility), float(surface.iv_scale), float(surface.iv_shift))
     if isinstance(surface, TermStructureVolSurface):
         return (tuple(float(t) for t in surface.times),
                 tuple(float(v) for v in surface.vols))
@@ -236,6 +239,16 @@ def _rate_summary(env):
 
 
 def _rate_curve_summary(curve):
+    """See ``_rate_summary``. A non-zero ``zero_shift`` field (A1: Flat / Zero / Rolled curves) wraps the
+    unadjusted summary as ``("zero_shift", summary, shift)``; at zero the summary is byte-identical to the
+    pre-adjustment one."""
+    shift = getattr(curve, "zero_shift", 0.0)
+    if isinstance(shift, (int, float)) and shift != 0.0:
+        return ("zero_shift", _unadjusted_rate_curve_summary(curve), float(shift))
+    return _unadjusted_rate_curve_summary(curve)
+
+
+def _unadjusted_rate_curve_summary(curve):
     from quantark.param.rrf.rate_curve import (
         FlatRateCurve, InterpolatedRateCurve, ParallelShiftRateCurve, is_pillar_curve,
     )

@@ -106,7 +106,7 @@ class BasketCDSEngine(BaseCreditEngine):
     @staticmethod
     def _discount(env: BasketCreditPricingEnvironment, t: np.ndarray) -> np.ndarray:
         dc = env.discount_curve
-        if isinstance(dc, FlatRateCurve):
+        if isinstance(dc, FlatRateCurve) and dc.zero_shift == 0.0:
             return np.exp(-dc.rate * np.asarray(t, dtype=float))
         return np.array([dc.get_discount_factor(float(x)) for x in np.atleast_1d(t)])
 
