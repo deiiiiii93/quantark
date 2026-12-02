@@ -10,6 +10,7 @@ from typing import Dict, Optional, Tuple
 
 from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
+from quantark.asset.equity.product.deltaone import BaseDeltaOneProduct
 from quantark.asset.equity.riskmeasures.greeks import bump_envs
 from quantark.asset.equity.riskmeasures.greeks.registry import REGISTRY
 from quantark.asset.equity.riskmeasures.greeks.theta_shift import bumped_value, shift_for_theta
@@ -84,6 +85,8 @@ def numerical_vega(
     vol_bump: Optional[float] = None,
 ) -> float:
     """Numerical vega from a vol bump."""
+    if isinstance(product, BaseDeltaOneProduct):
+        return 0.0
     engine = bump_envs.resolve_bump_engine(product, pricing_env, engine)
     vol_bump = vol_bump if vol_bump is not None else calc._bump_config.vol_bump
     base_price = bump_envs.ensure_base_price(product, pricing_env, engine, base_price)
@@ -108,6 +111,8 @@ def numerical_volga(
     vol_bump: Optional[float] = None,
 ) -> float:
     """Numerical volga (second derivative wrt vol) using vol bumps."""
+    if isinstance(product, BaseDeltaOneProduct):
+        return 0.0
     engine = bump_envs.resolve_bump_engine(product, pricing_env, engine)
     vol_bump = vol_bump if vol_bump is not None else calc._bump_config.vol_bump
     base_price = bump_envs.ensure_base_price(product, pricing_env, engine, base_price)
@@ -149,6 +154,8 @@ def numerical_vanna(
     vol_bump: Optional[float] = None,
 ) -> float:
     """Numerical vanna (cross derivative wrt spot and vol)."""
+    if isinstance(product, BaseDeltaOneProduct):
+        return 0.0
     engine = bump_envs.resolve_bump_engine(product, pricing_env, engine)
     vol_bump = vol_bump if vol_bump is not None else calc._bump_config.vol_bump
     base_price = bump_envs.ensure_base_price(product, pricing_env, engine, base_price)
@@ -410,6 +417,8 @@ def numerical_zomma(
     grid readout is honored. Falls back to a one-sided-up difference when
     sigma - vol_bump would be non-positive (same guard as vanna/volga).
     """
+    if isinstance(product, BaseDeltaOneProduct):
+        return 0.0
     engine = bump_envs.resolve_bump_engine(product, pricing_env, engine)
     vol_bump = vol_bump if vol_bump is not None else calc._bump_config.vol_bump
     base_price = bump_envs.ensure_base_price(product, pricing_env, engine, base_price)
@@ -791,6 +800,8 @@ def numerical_gamma_theta(
     # crosses maturity or drops every observation zeroes the whole family.
     scenario = time_scenario(calc, product, pricing_env, clock, memo)
     if scenario["zero"]:
+        return 0.0
+    if isinstance(product, BaseDeltaOneProduct):
         return 0.0
     if gamma is None:
         engine = bump_envs.resolve_bump_engine(product, pricing_env, engine)

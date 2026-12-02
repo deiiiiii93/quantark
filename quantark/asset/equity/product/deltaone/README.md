@@ -11,25 +11,31 @@ This module provides complete support for delta one products (stocks, indices, E
 
 ### 2. Futures
 - Full futures contract with basis handling
-- Contract multiplier support
-- Optional market price for mark-to-market valuation
-- Theoretical pricing: `F(t,T) = S(t) * exp((r - q) * T) + basis(t) * exp(-λ * T)`
-- Basis converges to zero at maturity
+- Per-contract `multiplier` scaling (also exposed as `contract_multiplier`, aligned with `BaseEquityOption`)
+- Optional `market_price` (per index point) for mark-to-market valuation
+- Theoretical per-contract pricing: `M * [S(t) * exp((r - q) * T) + basis * exp(-λ * T)]`
+- Mark-to-market per-contract pricing: `M * market_price`
 
 ## Key Features
 
 ### Pricing Capabilities
-- **Spot instruments**: Current spot value and forward pricing
-- **Futures**: Theoretical pricing with basis OR mark-to-market from observed prices
+- **Spot instruments**: Current spot value (`S`) and forward pricing
+- **Futures**: Per-contract theoretical pricing with basis OR mark-to-market (`market_price * multiplier`)
 - Full term structure support with rate and dividend yield curves
 
 ### Greeks Calculation
-All delta one products provide:
-- **Delta**: ~1.0 (tracks underlying directly)
-- **Gamma**: 0 (linear payoff)
-- **Vega**: 0 (no volatility exposure)
-- **Theta**: Carry costs
-- **Rho**: Rate sensitivity
+All Greeks are reported in standard `EquityGreek` units and agree across `DeltaOneEngine.calculate_greeks()`, `GreeksCalculator`, `EquityPortfolio`, `quantark.execution.greeks`, and `pnlexplain`:
+- **SpotInstrument** (`is_linear=True`): `delta = 1.0`, all other Greeks `0.0` in `GreeksCalculator`
+- **Futures — Theoretical (`FuturesCarryRiskMode.THEORETICAL_CARRY`, `use_market_price=False`)**:
+  - `delta = M * exp((r - q) * T)`
+  - `gamma = 0.0`, `vega = 0.0`
+  - `rho = +0.01 * M * S * T * exp((r - q) * T)` (per +1% rate)
+  - `dividend_rho = -0.01 * M * S * T * exp((r - q) * T)` (per +1% dividend yield)
+  - `theta = convexity_theta + r_theta + q_theta` (daily decay as valuation date advances; includes basis decay)
+  - Higher-order carry/time Greeks (`delta_q`, `dividend_volga`, `charm`) supported via `GreeksCalculator`
+- **Futures — Mark-to-Market (`use_market_price=True` with `market_price` set)**:
+  - `FuturesCarryRiskMode.IMPLIED_FUTURES_CARRY` (default): `delta = M`, `dividend_rho = -0.01 * M * T * market_price` (`0.0` at expiry), all other Greeks `0.0`
+  - `FuturesCarryRiskMode.MARKET_PRICE`: `delta = M`, `dividend_rho = 0.0`, all other Greeks `0.0`
 
 ### Portfolio Integration
 Delta one products integrate seamlessly with the existing Portfolio system:
@@ -40,17 +46,18 @@ Delta one products integrate seamlessly with the existing Portfolio system:
 ## Engine: DeltaOneEngine
 
 The `DeltaOneEngine` supports:
-1. Theoretical pricing for all delta one products
-2. Mark-to-market pricing for futures (when enabled)
-3. Analytical Greeks calculation
+1. Theoretical pricing for all delta one products (`use_market_price=False`)
+2. Mark-to-market pricing for futures (`use_market_price=True`) with explicit `carry_risk_mode` (`IMPLIED_FUTURES_CARRY` or `MARKET_PRICE`)
+3. Analytical Greeks calculation (10-key `BASE_ORDER` for futures)
 4. Forward price calculation at any time horizon
 
 ## Usage Example
 
 ```python
-from asset.equity.product.deltaone import SpotInstrument, Futures
-from asset.equity.engine.analytical import DeltaOneEngine
-from util.enum import DeltaOneType
+from quantark.asset.equity.product.deltaone import SpotInstrument, Futures
+from quantark.asset.equity.engine.analytical import DeltaOneEngine
+from quantark.asset.equity.riskmeasures import GreeksCalculator
+from quantark.util.enum import DeltaOneType, FuturesCarryRiskMode
 
 # Create a stock
 stock = SpotInstrument(
@@ -64,20 +71,25 @@ futures = Futures(
     multiplier=50.0,
     maturity=0.25,  # 3 months
     basis=2.5,
-    market_price=4515.25  # Optional MTM price
+    market_price=4515.25  # Optional per-point MTM price
 )
 
 # Create engines
 engine_theoretical = DeltaOneEngine(use_market_price=False)
-engine_mtm = DeltaOneEngine(use_market_price=True)
+engine_mtm = DeltaOneEngine(use_market_price=True)  # defaults to IMPLIED_FUTURES_CARRY
+engine_mtm_exog = DeltaOneEngine(
+    use_market_price=True,
+    carry_risk_mode=FuturesCarryRiskMode.MARKET_PRICE,
+)
 
-# Price products
+# Price products (futures prices include futures.multiplier)
 stock_price = engine_theoretical.price(stock, pricing_env)
 futures_theoretical = engine_theoretical.price(futures, pricing_env)
 futures_mtm = engine_mtm.price(futures, pricing_env)
 
-# Calculate Greeks
+# Calculate Greeks (engine and GreeksCalculator agree)
 greeks = engine_theoretical.calculate_greeks(futures, pricing_env)
+calc_greeks = GreeksCalculator().calculate(futures, pricing_env, engine_theoretical)
 ```
 
 ## Files Structure

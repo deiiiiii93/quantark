@@ -174,18 +174,19 @@ def main():
     print(f"Multiplier: {futures.multiplier:.0f}")
     print(f"Basis: {futures.basis:.2f}")
     
-    # Price using theoretical model
+    # Price using theoretical model (per-contract value = forward_price * multiplier)
     price_theoretical = engine_theoretical.price(futures, pricing_env_spx)
-    print(f"\nTheoretical Price: ${price_theoretical:.2f}")
-    print(f"Contract Value: ${price_theoretical * futures.multiplier:,.2f}")
+    print(f"\nTheoretical Per-Unit Forward: ${price_theoretical / futures.multiplier:.2f}")
+    print(f"Contract Value: ${price_theoretical:,.2f}")
     
-    # Calculate Greeks
+    # Calculate Greeks (per-contract, scaled by multiplier)
     greeks = engine_theoretical.calculate_greeks(futures, pricing_env_spx)
     print(f"\nGreeks:")
-    print(f"  Delta:  {greeks['delta']:10.4f}")
-    print(f"  Gamma:  {greeks['gamma']:10.4f}")
-    print(f"  Theta:  {greeks['theta']:10.4f}")
-    print(f"  Rho:    {greeks['rho']:10.4f}")
+    print(f"  Delta:        {greeks['delta']:10.4f}")
+    print(f"  Gamma:        {greeks['gamma']:10.4f}")
+    print(f"  Theta (1d):   {greeks['theta']:10.4f}")
+    print(f"  Rho (1%):     {greeks['rho']:10.4f}")
+    print(f"  Div Rho (1%): {greeks['dividend_rho']:10.4f}")
     
     # =========================================================================
     # Example 5: Futures Contract - Mark-to-Market Pricing
@@ -194,19 +195,17 @@ def main():
     
     # Update futures with observed market price
     futures.update_market_price(4515.25)
-    print(f"Market Price: ${futures.market_price:.2f}")
+    print(f"Market Price (per index point): ${futures.market_price:.2f}")
     
-    # Create MTM engine
+    # Create MTM engine (defaults to FuturesCarryRiskMode.IMPLIED_FUTURES_CARRY)
     engine_mtm = DeltaOneEngine(use_market_price=True)
     
     price_mtm = engine_mtm.price(futures, pricing_env_spx)
-    print(f"Mark-to-Market Price: ${price_mtm:.2f}")
-    print(f"Contract Value (MTM): ${price_mtm * futures.multiplier:,.2f}")
+    print(f"Mark-to-Market Contract Value: ${price_mtm:,.2f}")
     
     # Compare theoretical vs MTM
     price_diff = price_mtm - price_theoretical
-    print(f"\nPrice Difference (MTM - Theoretical): ${price_diff:.2f}")
-    print(f"Contract Value Difference: ${price_diff * futures.multiplier:,.2f}")
+    print(f"\nContract Value Difference (MTM - Theoretical): ${price_diff:,.2f}")
     
     # =========================================================================
     # Example 6: Portfolio with Delta One Products
@@ -239,11 +238,11 @@ def main():
         entry_timestamp=valuation_date
     )
     
-    # Add short futures hedge
+    # Add short futures hedge (entry_price is per-contract value = index_price * multiplier)
     portfolio.add_position(
         product=futures,
         quantity=-2,  # Short 2 contracts
-        entry_price=4510.0,
+        entry_price=4510.0 * futures.multiplier,
         underlying="ES",
         engine=engine_mtm,  # Use mark-to-market pricing
         entry_timestamp=valuation_date
@@ -258,24 +257,14 @@ def main():
     print(f"  Total Value: ${summary['total_value']:,.2f}")
     print(f"  Total P&L: ${summary['total_pnl']:,.2f}")
     
-    # Calculate portfolio Greeks
-    # For delta one products, we calculate Greeks directly from engines
+    # Calculate portfolio Greeks via GreeksCalculator (aligned with DeltaOneEngine)
     print(f"\nPortfolio Greeks:")
-    
-    total_delta = 0.0
-    total_gamma = 0.0
-    total_vega = 0.0
-    total_theta = 0.0
-    
-    for position in portfolio.positions.values():
-        pricing_env = portfolio.pricing_environments[position.underlying]
-        greeks = position.engine.calculate_greeks(position.product, pricing_env)
-        
-        # Scale by quantity
-        total_delta += greeks['delta'] * position.quantity
-        total_gamma += greeks['gamma'] * position.quantity
-        total_vega += greeks['vega'] * position.quantity
-        total_theta += greeks['theta'] * position.quantity
+    calc = GreeksCalculator()
+    port_greeks = portfolio.get_portfolio_greeks(greeks_calculator=calc)
+    total_delta = port_greeks["delta"]
+    total_gamma = port_greeks["gamma"]
+    total_vega = port_greeks["vega"]
+    total_theta = port_greeks["theta"]
     
     print(f"  Total Delta: {total_delta:,.2f}")
     print(f"  Total Gamma: {total_gamma:,.2f}")

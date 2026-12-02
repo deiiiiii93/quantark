@@ -540,6 +540,15 @@ class GreeksCalculator:
                 greeks_out.setdefault(extra, 0.0)
             return {key: greeks_out[key] for key in greeks_out if key in requested}
 
+        is_mtm_fn = getattr(engine, "is_mtm_futures", None)
+        if callable(is_mtm_fn) and is_mtm_fn(product):
+            greeks_out = engine.mtm_futures_greeks(product, pricing_env)
+            if base_price is not None:
+                greeks_out["price"] = base_price
+            for extra in sorted(requested):
+                greeks_out.setdefault(extra, 0.0)
+            return {key: greeks_out[key] for key in greeks_out if key in requested}
+
         bump_engine = self._resolve_bump_engine(product, pricing_env, engine)
         greeks_out: Dict[str, float] = {}
         if "price" in requested and base_price is not None:

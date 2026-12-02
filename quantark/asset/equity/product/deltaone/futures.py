@@ -9,6 +9,7 @@ from datetime import datetime
 from .base_deltaone_product import BaseDeltaOneProduct
 from quantark.util.enum.deltaone_enums import DeltaOneType
 from quantark.util.exceptions import ValidationError
+from quantark.util.numerical import is_zero
 
 
 @dataclass
@@ -134,7 +135,35 @@ class Futures(BaseDeltaOneProduct):
 
     @property
     def is_linear(self) -> bool:
-        return True
+        """Futures carry cost-of-carry rate, dividend, and maturity sensitivity."""
+        return False
+
+    @property
+    def contract_multiplier(self) -> float:
+        """Per-contract multiplier alias aligned with equity option products."""
+        return self.multiplier
+
+    def get_payoff(self, spot: float) -> float:
+        """Calculate the per-contract payoff at expiry given spot price."""
+        if spot < 0:
+            raise ValidationError(f"Spot price must be non-negative, got {spot}")
+        return spot * self.multiplier
+
+    def time_shift(
+        self,
+        time_bump: float,
+        bumped_date: datetime,
+        pricing_env,
+        *,
+        keep_landing: bool = False,
+    ) -> None:
+        """Age the futures contract for a theta bump (numeric maturity or dated)."""
+        if self.maturity_date is None:
+            if self.maturity is not None:
+                shifted = self.maturity - time_bump
+                self.maturity = 0.0 if is_zero(shifted) else shifted
+        else:
+            pricing_env.valuation_date = bumped_date
     
     def get_forward_price(
         self,

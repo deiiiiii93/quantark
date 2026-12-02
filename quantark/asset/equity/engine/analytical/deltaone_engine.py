@@ -9,9 +9,11 @@ from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
 from quantark.asset.equity.product.deltaone import BaseDeltaOneProduct, SpotInstrument, Futures
 from quantark.asset.equity.param import EngineParams
 from quantark.priceenv import PricingEnvironment
+from quantark.util.enum import FuturesCarryRiskMode
 from quantark.util.enum.deltaone_enums import DeltaOneType
 from quantark.util.enum.engine_enums import EngineType
 from quantark.util.exceptions import ValidationError, PricingError
+from quantark.util.numerical import is_zero
 
 
 class DeltaOneEngine(BaseEngine):
@@ -41,18 +43,65 @@ class DeltaOneEngine(BaseEngine):
     
     engine_type = EngineType.ANALYTICAL
     # params-only engine: instance state == construction arguments (patch spec 2026-09-03 §7)
-    MODEL_FINGERPRINT_ATTRS = ('params', 'use_market_price')
+    MODEL_FINGERPRINT_ATTRS = ('params', 'use_market_price', 'carry_risk_mode')
 
-    def __init__(self, params: Optional[EngineParams] = None, use_market_price: bool = False):
+    def __init__(
+        self,
+        params: Optional[EngineParams] = None,
+        use_market_price: bool = False,
+        carry_risk_mode: Optional[FuturesCarryRiskMode] = None,
+    ):
         """
         Initialize delta one engine.
-        
+
         Args:
             params: Engine configuration parameters
             use_market_price: If True, use mark-to-market prices for futures when available
+            carry_risk_mode: Carry-risk convention for futures Greeks. Defaults to
+                ``IMPLIED_FUTURES_CARRY`` when ``use_market_price=True`` and
+                ``THEORETICAL_CARRY`` when ``use_market_price=False``.
         """
         super().__init__(params)
+        if carry_risk_mode is not None and not isinstance(
+            carry_risk_mode, FuturesCarryRiskMode
+        ):
+            raise ValidationError(
+                "carry_risk_mode must be a FuturesCarryRiskMode or None, "
+                f"got {type(carry_risk_mode).__name__}"
+            )
+        if carry_risk_mode is None:
+            resolved_mode = (
+                FuturesCarryRiskMode.IMPLIED_FUTURES_CARRY
+                if use_market_price
+                else FuturesCarryRiskMode.THEORETICAL_CARRY
+            )
+        else:
+            if (
+                use_market_price
+                and carry_risk_mode is FuturesCarryRiskMode.THEORETICAL_CARRY
+            ):
+                raise ValidationError(
+                    "carry_risk_mode=THEORETICAL_CARRY conflicts with use_market_price=True"
+                )
+            if not use_market_price and carry_risk_mode in (
+                FuturesCarryRiskMode.MARKET_PRICE,
+                FuturesCarryRiskMode.IMPLIED_FUTURES_CARRY,
+            ):
+                raise ValidationError(
+                    f"carry_risk_mode={carry_risk_mode.value} requires use_market_price=True"
+                )
+            resolved_mode = carry_risk_mode
+
         self.use_market_price = use_market_price
+        self.carry_risk_mode = resolved_mode
+
+    def is_mtm_futures(self, product: BaseEquityProduct) -> bool:
+        """True when ``product`` is a Futures contract priced at its exogenous market_price."""
+        return (
+            isinstance(product, Futures)
+            and self.use_market_price
+            and product.market_price is not None
+        )
     
     def price(
         self,
@@ -119,32 +168,62 @@ class DeltaOneEngine(BaseEngine):
         pricing_env: PricingEnvironment
     ) -> float:
         """
-        Price a futures contract.
-        
-        If use_market_price is True and market price is available, returns
-        mark-to-market value. Otherwise returns theoretical price with basis.
-        
+        Calculate the per-contract value of a futures contract.
+
+        If ``use_market_price`` is True and ``product.market_price`` is set,
+        returns ``market_price * multiplier``; otherwise returns the theoretical
+        cost-of-carry forward price (with basis) times ``multiplier``.
+
         Args:
             product: Futures contract
             pricing_env: Pricing environment
-        
+
         Returns:
-            Futures price (per unit, not including multiplier effect on P&L)
+            Per-contract futures value (including ``product.multiplier``)
         """
-        # Check for mark-to-market pricing
-        if self.use_market_price and product.market_price is not None:
-            return product.market_price
-        
-        # Calculate theoretical price with basis
+        if self.is_mtm_futures(product):
+            return product.get_mark_to_market_price()
+
         T = product.get_maturity(pricing_env)
         S = pricing_env.spot
         r = pricing_env.get_rate(T)
         q = pricing_env.get_div_yield(T)
-        
-        # Use product's forward pricing method
-        forward_price = product.get_forward_price(S, r, q, T)
-        
-        return forward_price
+
+        return product.get_theoretical_price(S, r, q, T)
+
+    def mtm_futures_greeks(
+        self,
+        product: Futures,
+        pricing_env: PricingEnvironment,
+    ) -> Dict[str, float]:
+        """Per-contract Greeks for an active mark-to-market Futures contract.
+
+        Shared by ``DeltaOneEngine.calculate_greeks``, ``GreeksCalculator``, and
+        ``quantark.execution.greeks`` so MTM futures never return zero delta from
+        bumping an exogenous ``market_price``.
+        """
+        T = product.get_maturity(pricing_env)
+        M = product.multiplier
+        F_mkt = product.market_price
+        if (
+            self.carry_risk_mode is FuturesCarryRiskMode.IMPLIED_FUTURES_CARRY
+            and not is_zero(T)
+        ):
+            div_rho = -0.01 * M * T * F_mkt
+        else:
+            div_rho = 0.0
+        return {
+            "price": M * F_mkt,
+            "delta": M,
+            "gamma": 0.0,
+            "vega": 0.0,
+            "theta": 0.0,
+            "convexity_theta": 0.0,
+            "r_theta": 0.0,
+            "q_theta": 0.0,
+            "rho": 0.0,
+            "dividend_rho": div_rho,
+        }
     
     def calculate_greeks(
         self,
@@ -246,8 +325,9 @@ class DeltaOneEngine(BaseEngine):
         q: float
     ) -> Dict[str, float]:
         """
-        Calculate analytical Greeks for futures contracts.
-        
+        Calculate per-contract analytical Greeks for futures contracts in
+        standard EquityGreek units (BASE_ORDER keys minus ``price``).
+
         Args:
             product: Futures contract
             pricing_env: Pricing environment
@@ -255,65 +335,47 @@ class DeltaOneEngine(BaseEngine):
             T: Time to maturity
             r: Risk-free rate
             q: Dividend yield
-        
+
         Returns:
-            Dictionary of Greeks
+            Dictionary of Greeks scaled by ``product.multiplier``
         """
-        greeks = {}
-        
-        # If using market price, Greeks are simplified
-        if self.use_market_price and product.market_price is not None:
-            # Delta: 1.0 (futures track spot 1-to-1)
-            greeks["delta"] = 1.0
-            greeks["gamma"] = 0.0
-            greeks["vega"] = 0.0
-            greeks["theta"] = 0.0  # Market price is fixed
-            greeks["rho"] = 0.0  # Market price independent of model rate
-            # Dividend rho at the carry implied by the observed mark:
-            # q_impl = r - ln(F_mkt/S)/T (basis folded into carry), so
-            # dF/dq = -S*T*exp((r - q_impl)*T) = -T*F_mkt. Per 1% q change.
-            implied_q = r - math.log(product.market_price / S) / T
-            greeks["dividend_rho"] = (
-                -S * T * math.exp((r - implied_q) * T) * 0.01
-            )
-            return greeks
-        
-        # Theoretical Greeks
-        carry_cost = (r - q) * T
-        discount_factor = math.exp(-q * T)
-        
-        # Delta: exp(-q*T) for forward/futures
-        # This is the delta with respect to spot changes
-        greeks["delta"] = discount_factor * math.exp(carry_cost) / S * S
-        # Simplifies to exp(r*T), but more accurately:
-        greeks["delta"] = math.exp(r * T)
-        
-        # For futures, delta is often considered 1.0 since futures track spot
-        # Using simplified delta = 1.0 for practical hedging
-        greeks["delta"] = 1.0
-        
-        # Gamma: 0 (linear payoff)
-        greeks["gamma"] = 0.0
-        
-        # Vega: 0 (no volatility exposure)
-        greeks["vega"] = 0.0
-        
-        # Theta: derivative of forward price with respect to time
-        # F = S*exp((r-q)*T) + basis*exp(-λ*T)
-        # dF/dT = S*(r-q)*exp((r-q)*T) - basis*λ*exp(-λ*T)
-        forward_theta = S * (r - q) * math.exp(carry_cost)
-        basis_theta = -product.basis * product.basis_decay_rate * math.exp(-product.basis_decay_rate * T)
-        greeks["theta"] = forward_theta + basis_theta
-        
-        # Rho: derivative with respect to rate
-        # dF/dr = S*T*exp((r-q)*T)
-        greeks["rho"] = S * T * math.exp(carry_cost)
+        if self.is_mtm_futures(product):
+            mtm = self.mtm_futures_greeks(product, pricing_env)
+            return {k: v for k, v in mtm.items() if k != "price"}
 
-        # Dividend rho: dF/dq = -S*T*exp((r-q)*T); basis term is q-independent.
-        # Per 1% q change; negative for long futures (higher carry lowers F).
-        greeks["dividend_rho"] = -S * T * math.exp(carry_cost) * 0.01
+        M = product.multiplier
+        if is_zero(T):
+            return {
+                "delta": M,
+                "gamma": 0.0,
+                "vega": 0.0,
+                "theta": 0.0,
+                "convexity_theta": 0.0,
+                "r_theta": 0.0,
+                "q_theta": 0.0,
+                "rho": 0.0,
+                "dividend_rho": 0.0,
+            }
 
-        return greeks
+        E = math.exp((r - q) * T)
+        b = product.basis
+        lam = product.basis_decay_rate
+        r_theta = -M * r * S * E / 365.0
+        q_theta = M * q * S * E / 365.0
+        convexity_theta = M * b * lam * math.exp(-lam * T) / 365.0
+        theta = convexity_theta + r_theta + q_theta
+
+        return {
+            "delta": M * E,
+            "gamma": 0.0,
+            "vega": 0.0,
+            "theta": theta,
+            "convexity_theta": convexity_theta,
+            "r_theta": r_theta,
+            "q_theta": q_theta,
+            "rho": 0.01 * M * S * T * E,
+            "dividend_rho": -0.01 * M * S * T * E,
+        }
     
     def get_forward_price(
         self,

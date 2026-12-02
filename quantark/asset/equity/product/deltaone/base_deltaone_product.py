@@ -49,7 +49,7 @@ class BaseDeltaOneProduct(BaseEquityProduct):
             raise ValidationError(f"Invalid delta one type: {self.deltaone_type}")
         
         # Validate maturity specifications
-        has_maturity = self.maturity is not None and self.maturity > 0
+        has_maturity = self.maturity is not None
         has_maturity_date = self.maturity_date is not None
         
         if has_maturity and has_maturity_date:
@@ -87,12 +87,14 @@ class BaseDeltaOneProduct(BaseEquityProduct):
                 )
             from quantark.util.calendar import calculate_year_fraction
             
-            # Validate valuation date is before maturity date
-            if pricing_env.valuation_date >= self.maturity_date:
+            # Validate valuation date is not strictly after maturity date
+            if pricing_env.valuation_date > self.maturity_date:
                 raise ValidationError(
-                    f"Valuation date ({pricing_env.valuation_date}) must be before "
+                    f"Valuation date ({pricing_env.valuation_date}) must be on or before "
                     f"maturity date ({self.maturity_date})"
                 )
+            if pricing_env.valuation_date == self.maturity_date:
+                return 0.0
             
             return calculate_year_fraction(
                 pricing_env.valuation_date,

@@ -175,12 +175,13 @@ def test_transformer_and_runner_registered():
 
 # ------------------------------------ code-gate regressions (2026-07-20)
 def test_linear_product_bitwise_vs_calculator_short_circuit():
-    """Delta-one products must reproduce _greeks_for_linear (delta=1,
+    """Linear spot products must reproduce _greeks_for_linear (delta=1,
     rest 0) — never finite-difference bump arithmetic."""
     from quantark.asset.equity.engine.analytical import DeltaOneEngine
-    from quantark.asset.equity.product.deltaone import Futures
+    from quantark.asset.equity.product.deltaone import SpotInstrument
+    from quantark.util.enum import DeltaOneType
 
-    product = Futures(underlying="TEST", maturity=1.0, basis=2.0)
+    product = SpotInstrument(underlying="TEST", deltaone_type=DeltaOneType.STOCK)
     engine = DeltaOneEngine()
     env = _env()
     gc = GreeksCalculator()
@@ -200,6 +201,61 @@ def test_linear_product_bitwise_vs_calculator_short_circuit():
         bump_config=gc._bump_config, requested=set(["price"] + GREEKS7),
     )
     assert got == expected
+
+
+def test_futures_product_bitwise_vs_calculator():
+    """Theoretical Futures run real bump cells and MTM Futures short-circuit
+    to engine.mtm_futures_greeks — both bitwise-equal to GreeksCalculator."""
+    from quantark.asset.equity.engine.analytical import DeltaOneEngine
+    from quantark.asset.equity.product.deltaone import Futures
+    from quantark.util.enum import FuturesCarryRiskMode
+
+    env = _env()
+    gc = GreeksCalculator()
+
+    # 1. Theoretical Futures: real bump cells, no linear/mtm short-circuit
+    fut_theo = Futures(underlying="TEST", multiplier=200.0, maturity=1.0, basis=2.0)
+    eng_theo = DeltaOneEngine()
+    raw_theo = float(eng_theo.price(fut_theo, env))
+    exp_theo = gc.calculate_numerical_greeks(
+        fut_theo, env, eng_theo, base_price=raw_theo, greeks=["price"] + GREEKS7
+    )
+    state_theo = TradeState(
+        product=fut_theo, pricing_env=env, cash_legs=(), engine=eng_theo,
+        streams=None, quantity=1.0, greeks_params=gc.params,
+    )
+    vals_theo = _cell_values(state_theo, gc, GREEKS7)
+    assert not any(v.get("linear") or v.get("mtm_futures") for v in vals_theo.values())
+    got_theo = assemble_product_greeks(
+        base_price=raw_theo, bump_values=vals_theo, spot=env.spot,
+        bump_config=gc._bump_config, requested=set(["price"] + GREEKS7),
+    )
+    assert got_theo == exp_theo
+    assert got_theo["rho"] != 0.0
+    assert got_theo["dividend_rho"] != 0.0
+
+    # 2. MTM Futures under both IMPLIED_FUTURES_CARRY and MARKET_PRICE
+    fut_mtm = Futures(underlying="TEST", multiplier=200.0, maturity=1.0, market_price=105.0)
+    for mode in (
+        FuturesCarryRiskMode.IMPLIED_FUTURES_CARRY,
+        FuturesCarryRiskMode.MARKET_PRICE,
+    ):
+        eng_mtm = DeltaOneEngine(use_market_price=True, carry_risk_mode=mode)
+        raw_mtm = float(eng_mtm.price(fut_mtm, env))
+        exp_mtm = gc.calculate_numerical_greeks(
+            fut_mtm, env, eng_mtm, base_price=raw_mtm, greeks=["price"] + GREEKS7
+        )
+        state_mtm = TradeState(
+            product=fut_mtm, pricing_env=env, cash_legs=(), engine=eng_mtm,
+            streams=None, quantity=1.0, greeks_params=gc.params,
+        )
+        vals_mtm = _cell_values(state_mtm, gc, GREEKS7)
+        assert all(v.get("mtm_futures") for v in vals_mtm.values())
+        got_mtm = assemble_product_greeks(
+            base_price=raw_mtm, bump_values=vals_mtm, spot=env.spot,
+            bump_config=gc._bump_config, requested=set(["price"] + GREEKS7),
+        )
+        assert got_mtm == exp_mtm
 
 
 def test_unknown_greek_names_fail_closed():

@@ -112,6 +112,12 @@ def _greeks_calculator(state: TradeState):
     return GreeksCalculator(params=state.greeks_params)
 
 
+def _is_mtm_futures(product, engine) -> bool:
+    """True when ``engine`` prices ``product`` as an active mark-to-market Futures."""
+    fn = getattr(engine, "is_mtm_futures", None)
+    return bool(callable(fn) and fn(product))
+
+
 def apply_greek_bump(bump_id: str, state: TradeState, gc) -> TradeState:
     """Same-type bump application; every mutation is the verbatim
     convention of get_trade_risk / calculate_numerical_* (see module doc)."""
@@ -120,10 +126,13 @@ def apply_greek_bump(bump_id: str, state: TradeState, gc) -> TradeState:
     product = state.product
     if bump_id == "base":
         return state
-    # Linear products short-circuit BEFORE any bump logic in the
-    # calculator (including theta's date validation) — mirror that: no
-    # mutation is ever applied, the runner emits the linear marker.
-    if not state.cash_legs and getattr(product, "is_linear", False):
+    # Linear products and active MTM futures short-circuit BEFORE any bump
+    # logic in the calculator (including theta's date validation) — mirror
+    # that: no mutation is ever applied, the runner emits the marker.
+    if not state.cash_legs and (
+        getattr(product, "is_linear", False)
+        or _is_mtm_futures(product, state.engine)
+    ):
         return state
     if bump_id in ("spot_up", "spot_down"):
         direction = 1.0 if bump_id == "spot_up" else -1.0
@@ -135,6 +144,10 @@ def apply_greek_bump(bump_id: str, state: TradeState, gc) -> TradeState:
         return dataclasses.replace(state, pricing_env=env2, product=product2)
     T = product.get_maturity(env)
     if bump_id == "vol_up":
+        from quantark.asset.equity.product.deltaone import BaseDeltaOneProduct
+
+        if env.vol_surface is None and isinstance(product, BaseDeltaOneProduct):
+            return state
         strike = getattr(product, "strike", env.spot)
         cur_vol = gc._bump_unit_vol(env, strike, T)
         env2 = gc._build_vol_bumped_env(
@@ -345,6 +358,17 @@ def run_greek_bump(bump_id: str, base: TradeState, bumped: TradeState,
             return {"degenerate": 0.0, "npv": price, "leg_sum": 0.0,
                     "linear": 1.0}
         return {"degenerate": 0.0, "npv": 0.0, "leg_sum": 0.0, "linear": 1.0}
+    if _is_mtm_futures(base.product, base.engine):
+        mtm = base.engine.mtm_futures_greeks(base.product, base.pricing_env)
+        npv = float(mtm["price"]) if bump_id == "base" else 0.0
+        return {
+            "degenerate": 0.0,
+            "npv": npv,
+            "leg_sum": 0.0,
+            "mtm_futures": 1.0,
+            "mtm_delta": float(mtm["delta"]),
+            "mtm_div_rho": float(mtm["dividend_rho"]),
+        }
     if bump_id == "base":
         price = float(base.engine.price(base.product, base.pricing_env))
     else:
@@ -562,9 +586,26 @@ def assemble_product_greeks(*, base_price, bump_values, spot, bump_config,
             "rho": 0.0,
             "dividend_rho": 0.0,
         }
-        for extra in requested:
+        for extra in sorted(requested):
             linear.setdefault(extra, 0.0)
         return {key: linear[key] for key in linear if key in requested}
+    if any(v.get("mtm_futures") for v in bump_values.values()):
+        sample = next(v for v in bump_values.values() if v.get("mtm_futures"))
+        mtm = {
+            "price": base_price,
+            "delta": float(sample["mtm_delta"]),
+            "gamma": 0.0,
+            "vega": 0.0,
+            "theta": 0.0,
+            "convexity_theta": 0.0,
+            "r_theta": 0.0,
+            "q_theta": 0.0,
+            "rho": 0.0,
+            "dividend_rho": float(sample["mtm_div_rho"]),
+        }
+        for extra in sorted(requested):
+            mtm.setdefault(extra, 0.0)
+        return {key: mtm[key] for key in mtm if key in requested}
     out = {}
     if "price" in requested:
         out["price"] = base_price
@@ -605,6 +646,10 @@ def greek_value_runner(cell, resolved, child_context):
         ("linear", values.get("linear", 0.0)),
         ("spot", float(base.pricing_env.spot)),
     ]
+    if values.get("mtm_futures"):
+        economics.append(("mtm_futures", values["mtm_futures"]))
+        economics.append(("mtm_delta", values["mtm_delta"]))
+        economics.append(("mtm_div_rho", values["mtm_div_rho"]))
     if "total" in values:                               # a folded cell (spec D11d) only
         economics.append(("total", values["total"]))
     for i, (name, direction, pv) in enumerate(values.get("per_leg", ())):

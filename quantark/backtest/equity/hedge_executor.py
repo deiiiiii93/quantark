@@ -118,8 +118,20 @@ class HedgeExecutor:
             # No hedge needed
             return self._create_zero_trade_record(underlying, current_time, reason)
 
-        # Get hedge price
-        hedge_price = pricing_env.spot
+        # Check if hedge position already exists
+        existing_position_id = self._hedge_position_ids.get(underlying)
+        has_existing = bool(
+            existing_position_id and existing_position_id in self.portfolio.positions
+        )
+
+        # Resolve hedge product and price from the engine (spot == pricing_env.spot;
+        # futures == per-contract forward * multiplier)
+        if has_existing:
+            hedge_product = self.portfolio.positions[existing_position_id].product
+        else:
+            hedge_product = self._build_hedge_product(underlying)
+
+        hedge_price = self._engine.price(hedge_product, pricing_env)
         notional = abs(hedge_size * hedge_price)
 
         # Calculate transaction cost
@@ -131,10 +143,7 @@ class HedgeExecutor:
             trade_type="hedge",
         )
 
-        # Check if hedge position already exists
-        existing_position_id = self._hedge_position_ids.get(underlying)
-
-        if existing_position_id and existing_position_id in self.portfolio.positions:
+        if has_existing:
             # Update existing hedge position
             trade_record = self._update_hedge_position(
                 underlying=underlying,
@@ -150,6 +159,7 @@ class HedgeExecutor:
             # Create new hedge position
             trade_record = self._create_hedge_position(
                 underlying=underlying,
+                hedge_product=hedge_product,
                 hedge_size=hedge_size,
                 hedge_price=hedge_price,
                 notional=notional,
@@ -161,9 +171,22 @@ class HedgeExecutor:
 
         return trade_record
 
+    def _build_hedge_product(self, underlying: str):
+        """Construct the configured hedge instrument product."""
+        if self.hedge_instrument_type == "spot":
+            return SpotInstrument(
+                underlying=underlying, deltaone_type=DeltaOneType.STOCK
+            )
+        return Futures(
+            underlying=underlying,
+            multiplier=self.futures_multiplier,
+            maturity=self.futures_maturity,
+        )
+
     def _create_hedge_position(
         self,
         underlying: str,
+        hedge_product,
         hedge_size: float,
         hedge_price: float,
         notional: float,
@@ -173,18 +196,6 @@ class HedgeExecutor:
         reason: str,
     ) -> TradeRecord:
         """Create a new hedge position."""
-        # Create hedge instrument
-        if self.hedge_instrument_type == "spot":
-            hedge_product = SpotInstrument(
-                underlying=underlying, deltaone_type=DeltaOneType.STOCK
-            )
-        else:  # futures
-            hedge_product = Futures(
-                underlying=underlying,
-                multiplier=self.futures_multiplier,
-                maturity=self.futures_maturity,
-            )
-
         # Add position to portfolio
         position = self.portfolio.add_position(
             product=hedge_product,
@@ -353,7 +364,7 @@ class HedgeExecutor:
 
         position = self.portfolio.positions[position_id]
         close_quantity = -position.quantity  # Opposite of current position
-        close_price = pricing_env.spot
+        close_price = self._engine.price(position.product, pricing_env)
         notional = abs(close_quantity * close_price)
 
         # Calculate transaction cost
