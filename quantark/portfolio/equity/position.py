@@ -8,6 +8,7 @@ from typing import Optional, Dict, Any, List, Sequence
 from datetime import datetime
 import uuid
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
+from quantark.asset.equity.product.deltaone import BaseDeltaOneProduct
 from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.priceenv import PricingEnvironment
 from quantark.asset.equity.riskmeasures import GreeksCalculator
@@ -21,8 +22,14 @@ from quantark.cashleg import (
     value_leg,
 )
 from quantark.util.exceptions import ValidationError
-from quantark.util.numerical import is_valid_number
+from quantark.util.numerical import is_valid_number, is_zero
 from quantark.util.fixings import freeze_missing_fixings
+
+
+def _is_mtm_futures(product: BaseEquityProduct, engine: BaseEngine) -> bool:
+    """True when ``engine`` prices ``product`` as an active mark-to-market Futures."""
+    fn = getattr(engine, "is_mtm_futures", None)
+    return bool(callable(fn) and fn(product))
 
 
 @dataclass
@@ -307,13 +314,18 @@ class EquityPosition:
         gamma = (value_up - 2.0 * base_value + value_down) / (spot_bump_amount**2)
 
         vol_bump = bumps.vol_bump
-        env_vol_up = deepcopy(pricing_env)
-        env_vol_down = deepcopy(pricing_env)
-        self._bump_vol_surface(env_vol_up, vol_bump)
-        self._bump_vol_surface(env_vol_down, -vol_bump)
-        vega = (
-            self.get_trade_value(env_vol_up) - self.get_trade_value(env_vol_down)
-        ) / (2.0 * vol_bump)
+        if pricing_env.vol_surface is None and isinstance(
+            self.product, BaseDeltaOneProduct
+        ):
+            vega = 0.0
+        else:
+            env_vol_up = deepcopy(pricing_env)
+            env_vol_down = deepcopy(pricing_env)
+            self._bump_vol_surface(env_vol_up, vol_bump)
+            self._bump_vol_surface(env_vol_down, -vol_bump)
+            vega = (
+                self.get_trade_value(env_vol_up) - self.get_trade_value(env_vol_down)
+            ) / (2.0 * vol_bump)
 
         rate_bump = bumps.rate_bump
         env_rate_up = build_rate_bumped_env(pricing_env, rate_bump, direction=1.0)
@@ -371,6 +383,23 @@ class EquityPosition:
         )
 
         bump_engine = gc._resolve_bump_engine(product, pricing_env, self.engine)
+        is_mtm = _is_mtm_futures(product, bump_engine)
+        mtm_greeks = (
+            bump_engine.mtm_futures_greeks(product, pricing_env) if is_mtm else None
+        )
+
+        # Legless active MTM futures: delegate directly to mtm_futures_greeks
+        # so exogenous market_price never bumps to zero delta/dividend_rho.
+        if not self.cash_legs and mtm_greeks is not None:
+            base_npv = float(mtm_greeks["price"])
+            product_g: Dict[str, float] = {"price": q * base_npv}
+            total_g: Dict[str, float] = {"price": q * base_npv}
+            for name in ("delta", "gamma", "vega", "rho", "dividend_rho", "theta"):
+                if name in requested:
+                    val = q * float(mtm_greeks[name])
+                    product_g[name] = val
+                    total_g[name] = val
+            return TradeGreeks(product=product_g, total=total_g, leg_pvs={})
 
         def reprice(prod, env, legs):
             """Return (npv, Σ leg_pv) from one solve on the frozen bump engine."""
@@ -413,13 +442,19 @@ class EquityPosition:
             nu, lu = reprice(product, env_up, self.cash_legs)
             nd, ld = reprice(product, env_dn, self.cash_legs)
             if "delta" in requested:
-                record("delta", (nu - nd) / (2.0 * h), (lu - ld) / (2.0 * h))
-            if "gamma" in requested:
-                record(
-                    "gamma",
-                    (nu - 2.0 * base_npv + nd) / h**2,
-                    (lu - 2.0 * base_legs + ld) / h**2,
+                d_npv = (
+                    float(mtm_greeks["delta"])
+                    if mtm_greeks is not None
+                    else (nu - nd) / (2.0 * h)
                 )
+                record("delta", d_npv, (lu - ld) / (2.0 * h))
+            if "gamma" in requested:
+                d_npv = (
+                    0.0
+                    if mtm_greeks is not None
+                    else (nu - 2.0 * base_npv + nd) / h**2
+                )
+                record("gamma", d_npv, (lu - 2.0 * base_legs + ld) / h**2)
 
         T = product.get_maturity(pricing_env)
 
@@ -428,13 +463,19 @@ class EquityPosition:
         # everywhere else reports the RAW P&L for a `vol_bump` move (NOT a
         # dV/dsigma derivative); do not divide by the bump.
         if "vega" in requested:
-            strike = getattr(product, "strike", pricing_env.spot)
-            cur_vol = gc._bump_unit_vol(pricing_env, strike, T)
-            env_v = gc._build_vol_bumped_env(
-                pricing_env, product, cur_vol, bc.vol_bump, direction=1.0
-            )
-            nv, lv = reprice(product, env_v, self.cash_legs)
-            record("vega", nv - base_npv, lv - base_legs)
+            if pricing_env.vol_surface is None and isinstance(
+                product, BaseDeltaOneProduct
+            ):
+                record("vega", 0.0, 0.0)
+            else:
+                strike = getattr(product, "strike", pricing_env.spot)
+                cur_vol = gc._bump_unit_vol(pricing_env, strike, T)
+                env_v = gc._build_vol_bumped_env(
+                    pricing_env, product, cur_vol, bc.vol_bump, direction=1.0
+                )
+                nv, lv = reprice(product, env_v, self.cash_legs)
+                d_npv = 0.0 if mtm_greeks is not None else nv - base_npv
+                record("vega", d_npv, lv - base_legs)
 
         # Rho: one-sided PARALLEL rate-curve shift, rescaled to per 1% change —
         # exactly matching GreeksCalculator.calculate_numerical_rho
@@ -444,24 +485,36 @@ class EquityPosition:
             env_r = gc._build_rate_bumped_env(pricing_env, bc.rate_bump, direction=1.0)
             nr, lr = reprice(product, env_r, self.cash_legs)
             scale = 0.01 / bc.rate_bump
-            record("rho", (nr - base_npv) * scale, (lr - base_legs) * scale)
+            d_npv = 0.0 if mtm_greeks is not None else (nr - base_npv) * scale
+            record("rho", d_npv, (lr - base_legs) * scale)
 
         # Dividend rho: one-sided div bump, rescaled to per 1% change — matching
         # GreeksCalculator.calculate_numerical_dividend_rho (single rescale).
         if "dividend_rho" in requested:
-            cur_div = pricing_env.get_div_yield(T)
+            cur_div = 0.0 if is_zero(T) else pricing_env.get_div_yield(T)
             env_d = gc._build_div_bumped_env(
                 pricing_env, product, cur_div, bc.div_bump, direction=1.0
             )
             nd_, ld_ = reprice(product, env_d, self.cash_legs)
             scale = 0.01 / bc.div_bump
-            record("dividend_rho", (nd_ - base_npv) * scale, (ld_ - base_legs) * scale)
+            d_npv = (
+                float(mtm_greeks["dividend_rho"])
+                if mtm_greeks is not None
+                else (nd_ - base_npv) * scale
+            )
+            record("dividend_rho", d_npv, (ld_ - base_legs) * scale)
 
         # Theta: shift product AND legs by the same time bump.
         if "theta" in requested:
-            product_g["theta"], total_g["theta"] = self._trade_theta(
+            prod_theta, tot_theta = self._trade_theta(
                 gc, bump_engine, pricing_env, streams, base_npv, base_legs, q
             )
+            if mtm_greeks is not None:
+                product_g["theta"] = 0.0
+                total_g["theta"] = tot_theta - prod_theta
+            else:
+                product_g["theta"] = prod_theta
+                total_g["theta"] = tot_theta
 
         return TradeGreeks(product=product_g, total=total_g, leg_pvs=leg_pvs)
 
@@ -647,13 +700,24 @@ class EquityPosition:
 
         # the event route's conventions: raw vega P&L; rho and dividend rho rescaled once to 1%
         if "vega" in requested:
-            strike = getattr(product, "strike", pricing_env.spot)
-            cur_vol = gc._bump_unit_vol(pricing_env, strike, T)
-            one_sided("vega", gc._build_vol_bumped_env(pricing_env, product, cur_vol, bc.vol_bump, direction=1.0), 1.0)
+            if pricing_env.vol_surface is None and isinstance(
+                product, BaseDeltaOneProduct
+            ):
+                record("vega", 0.0, drill and 0.0, lambda i: 0.0)
+            else:
+                strike = getattr(product, "strike", pricing_env.spot)
+                cur_vol = gc._bump_unit_vol(pricing_env, strike, T)
+                one_sided(
+                    "vega",
+                    gc._build_vol_bumped_env(
+                        pricing_env, product, cur_vol, bc.vol_bump, direction=1.0
+                    ),
+                    1.0,
+                )
         if "rho" in requested:
             one_sided("rho", gc._build_rate_bumped_env(pricing_env, bc.rate_bump, direction=1.0), 0.01 / bc.rate_bump)
         if "dividend_rho" in requested:
-            cur_div = pricing_env.get_div_yield(T)
+            cur_div = 0.0 if is_zero(T) else pricing_env.get_div_yield(T)
             one_sided(
                 "dividend_rho",
                 gc._build_div_bumped_env(pricing_env, product, cur_div, bc.div_bump, direction=1.0),

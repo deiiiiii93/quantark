@@ -257,6 +257,61 @@ def test_futures_product_bitwise_vs_calculator():
         )
         assert got_mtm == exp_mtm
 
+    # 3. Theoretical Futures with vol_surface=None and div_yield=None
+    env_bare = PricingEnvironment(
+        rate_curve=FlatRateCurve(rate=0.03),
+        valuation_date=env.valuation_date,
+        spot_quote=SpotQuote(spot=env.spot),
+        vol_surface=None,
+        div_yield=None,
+    )
+    raw_bare = float(eng_theo.price(fut_theo, env_bare))
+    exp_bare = gc.calculate_numerical_greeks(
+        fut_theo, env_bare, eng_theo, base_price=raw_bare, greeks=["price"] + GREEKS7
+    )
+    state_bare = TradeState(
+        product=fut_theo, pricing_env=env_bare, cash_legs=(), engine=eng_theo,
+        streams=None, quantity=1.0, greeks_params=gc.params,
+    )
+    vals_bare = _cell_values(state_bare, gc, GREEKS7)
+    got_bare = assemble_product_greeks(
+        base_price=raw_bare, bump_values=vals_bare, spot=env_bare.spot,
+        bump_config=gc._bump_config, requested=set(["price"] + GREEKS7),
+    )
+    assert got_bare == exp_bare
+
+    # 4. assemble_trade_greeks vs EquityPosition.get_trade_risk on MTM Futures
+    #    both legless and with DeterministicLeg
+    from quantark.cashleg import DeterministicLeg, LegDirection
+    from quantark.portfolio import EquityPosition
+
+    eng_impl = DeltaOneEngine(use_market_price=True)
+    leg = DeterministicLeg(
+        name="fee", direction=LegDirection.BUYER_PAYS, amount=5000.0, payment_time=0.5
+    )
+    for legs in ((), (leg,)):
+        pos = EquityPosition(
+            product=fut_mtm,
+            quantity=2.0,
+            entry_price=float(eng_impl.price(fut_mtm, env_bare)),
+            underlying="TEST",
+            engine=eng_impl,
+            entry_timestamp=env_bare.valuation_date,
+            cash_legs=legs,
+        )
+        expected_tr = pos.get_trade_risk(env_bare, gc, greeks=GREEKS7)
+        state_tr = TradeState(
+            product=fut_mtm, pricing_env=env_bare, cash_legs=legs, engine=eng_impl,
+            streams=None, quantity=2.0, greeks_params=gc.params,
+        )
+        cells = _cell_values(state_tr, gc, GREEKS7)
+        got_tr = assemble_trade_greeks(
+            cells["base"], cells, quantity=2.0, spot=env_bare.spot,
+            bump_config=gc._bump_config, requested=set(GREEKS7),
+        )
+        assert got_tr["product"] == expected_tr.product
+        assert got_tr["total"] == expected_tr.total
+
 
 def test_unknown_greek_names_fail_closed():
     from quantark.util.exceptions import ValidationError

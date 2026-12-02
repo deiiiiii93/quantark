@@ -18,6 +18,7 @@ from typing import Sequence
 
 from quantark.execution.scenario import registries
 from quantark.util.fixings import freeze_missing_fixings
+from quantark.util.numerical import is_zero
 
 __all__ = [
     "GREEK_BUMP_TRANSFORMER_ID",
@@ -158,7 +159,7 @@ def apply_greek_bump(bump_id: str, state: TradeState, gc) -> TradeState:
         env2 = gc._build_rate_bumped_env(env, bc.rate_bump, direction=1.0)
         return dataclasses.replace(state, pricing_env=env2)
     if bump_id == "div_up":
-        cur_div = env.get_div_yield(T)
+        cur_div = 0.0 if is_zero(T) else env.get_div_yield(T)
         env2 = gc._build_div_bumped_env(
             env, product, cur_div, bc.div_bump, direction=1.0
         )
@@ -320,19 +321,27 @@ def run_greek_bump(bump_id: str, base: TradeState, bumped: TradeState,
         bump_engine = gc._resolve_bump_engine(
             base.product, base.pricing_env, base.engine
         )
+        mtm_meta = {}
+        if _is_mtm_futures(base.product, bump_engine):
+            mtm = bump_engine.mtm_futures_greeks(base.product, base.pricing_env)
+            mtm_meta = {
+                "mtm_futures": 1.0,
+                "mtm_delta": float(mtm["delta"]),
+                "mtm_div_rho": float(mtm["dividend_rho"]),
+            }
         if bumped.theta_shift is not None:
             npv, leg_sum = bumped_trade_value(
                 bump_engine, bumped.theta_shift, base.cash_legs,
                 streams=base.streams,
                 unit_of=lambda env: _unit_notional(base, env),
             )
-            return {"degenerate": 0.0, "npv": npv, "leg_sum": leg_sum}
+            return {"degenerate": 0.0, "npv": npv, "leg_sum": leg_sum, **mtm_meta}
         result = bump_engine.price_with_events(
             bumped.product, bumped.pricing_env, streams=base.streams
         )
         unit = _unit_notional(base, bumped.pricing_env)
         legs = bumped.cash_legs if bump_id == "theta" else base.cash_legs
-        out = {"degenerate": 0.0, "npv": float(result.npv)}
+        out = {"degenerate": 0.0, "npv": float(result.npv), **mtm_meta}
         leg_sum = 0.0
         # Ordered (name, direction, pv) tuples — leg_id is a per-instance
         # UUID and cannot key anything across process rebuilds; v023 itself
@@ -514,6 +523,10 @@ def assemble_trade_greeks(base_values, bump_values, *, quantity, spot,
     base_legs = base_values["leg_sum"]
     product_g = {"price": q * base_npv}
     total_g = {"price": q * base_npv + base_legs}
+    mtm_sample = next(
+        (v for v in (base_values, *bump_values.values()) if v.get("mtm_futures")),
+        None,
+    )
 
     def record(name, d_npv, d_legs):
         product_g[name] = q * d_npv
@@ -526,36 +539,52 @@ def assemble_trade_greeks(base_values, bump_values, *, quantity, spot,
         nd = bump_values["spot_down"]["npv"]
         ld = bump_values["spot_down"]["leg_sum"]
         if "delta" in requested:
-            record("delta", (nu - nd) / (2.0 * h), (lu - ld) / (2.0 * h))
-        if "gamma" in requested:
-            record(
-                "gamma",
-                (nu - 2.0 * base_npv + nd) / h**2,
-                (lu - 2.0 * base_legs + ld) / h**2,
+            d_npv = (
+                float(mtm_sample["mtm_delta"])
+                if mtm_sample is not None
+                else (nu - nd) / (2.0 * h)
             )
+            record("delta", d_npv, (lu - ld) / (2.0 * h))
+        if "gamma" in requested:
+            d_npv = (
+                0.0
+                if mtm_sample is not None
+                else (nu - 2.0 * base_npv + nd) / h**2
+            )
+            record("gamma", d_npv, (lu - 2.0 * base_legs + ld) / h**2)
     if "vega" in requested:
         nv = bump_values["vol_up"]["npv"]
         lv = bump_values["vol_up"]["leg_sum"]
-        record("vega", nv - base_npv, lv - base_legs)
+        d_npv = 0.0 if mtm_sample is not None else nv - base_npv
+        record("vega", d_npv, lv - base_legs)
     if "rho" in requested:
         nr = bump_values["rate_up"]["npv"]
         lr = bump_values["rate_up"]["leg_sum"]
         scale = 0.01 / bc.rate_bump
-        record("rho", (nr - base_npv) * scale, (lr - base_legs) * scale)
+        d_npv = 0.0 if mtm_sample is not None else (nr - base_npv) * scale
+        record("rho", d_npv, (lr - base_legs) * scale)
     if "dividend_rho" in requested:
         nd_ = bump_values["div_up"]["npv"]
         ld_ = bump_values["div_up"]["leg_sum"]
         scale = 0.01 / bc.div_bump
-        record("dividend_rho", (nd_ - base_npv) * scale,
-               (ld_ - base_legs) * scale)
+        d_npv = (
+            float(mtm_sample["mtm_div_rho"])
+            if mtm_sample is not None
+            else (nd_ - base_npv) * scale
+        )
+        record("dividend_rho", d_npv, (ld_ - base_legs) * scale)
     if "theta" in requested:
         tv = bump_values["theta"]
         if tv["degenerate"]:
             product_g["theta"], total_g["theta"] = 0.0, 0.0
         else:
             npv_t, legs_t = tv["npv"], tv["leg_sum"]
-            product_g["theta"] = q * (npv_t - base_npv)
-            total_g["theta"] = q * (npv_t - base_npv) + (legs_t - base_legs)
+            if mtm_sample is not None:
+                product_g["theta"] = 0.0
+                total_g["theta"] = legs_t - base_legs
+            else:
+                product_g["theta"] = q * (npv_t - base_npv)
+                total_g["theta"] = q * (npv_t - base_npv) + (legs_t - base_legs)
     return {
         "product": product_g,
         "total": total_g,

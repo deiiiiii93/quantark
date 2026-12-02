@@ -26,19 +26,21 @@ class DeltaOneEngine(BaseEngine):
     on observed market prices.
     
     Pricing Methods:
-        - SpotInstrument: Forward pricing F(t,T) = S(t) * exp((r - q) * T)
-        - Futures: Forward with basis, or mark-to-market if available
-    
-    Greeks:
-        - Delta: ~1.0 (or exp(-q*T) for forward positions)
-        - Gamma: 0 (linear payoff)
-        - Vega: 0 (no volatility exposure)
-        - Theta: carry costs
-        - Rho: value * time
-    
+        - SpotInstrument: Current spot value S(t)
+        - Futures: Per-contract theoretical forward with basis (M * [S*exp((r-q)*T) + basis*exp(-lam*T)])
+          or mark-to-market (M * market_price) when ``use_market_price=True``
+
+    Greeks (per-contract, standard EquityGreek units):
+        - Futures (THEORETICAL_CARRY): delta = M*exp((r-q)*T), gamma = 0, vega = 0,
+          rho = +0.01*M*S*T*exp((r-q)*T), dividend_rho = -0.01*M*S*T*exp((r-q)*T),
+          daily theta = convexity_theta + r_theta + q_theta
+        - Futures (MTM IMPLIED_FUTURES_CARRY): delta = M, dividend_rho = -0.01*M*T*F_mkt, rest 0
+        - Futures (MTM MARKET_PRICE): delta = M, rest 0
+
     Attributes:
         engine_type: EngineType.ANALYTICAL
         use_market_price: If True, use mark-to-market for futures when available
+        carry_risk_mode: FuturesCarryRiskMode governing carry Greeks
     """
     
     engine_type = EngineType.ANALYTICAL
@@ -186,6 +188,8 @@ class DeltaOneEngine(BaseEngine):
 
         T = product.get_maturity(pricing_env)
         S = pricing_env.spot
+        if is_zero(T):
+            return product.get_theoretical_price(S, 0.0, 0.0, 0.0)
         r = pricing_env.get_rate(T)
         q = pricing_env.get_div_yield(T)
 
@@ -198,10 +202,16 @@ class DeltaOneEngine(BaseEngine):
     ) -> Dict[str, float]:
         """Per-contract Greeks for an active mark-to-market Futures contract.
 
-        Shared by ``DeltaOneEngine.calculate_greeks``, ``GreeksCalculator``, and
-        ``quantark.execution.greeks`` so MTM futures never return zero delta from
-        bumping an exogenous ``market_price``.
+        Shared by ``DeltaOneEngine.calculate_greeks``, ``GreeksCalculator``,
+        ``EquityPosition.get_trade_risk``, and ``quantark.execution.greeks`` so
+        MTM futures never return zero delta from bumping an exogenous
+        ``market_price``.
         """
+        if not self.is_mtm_futures(product):
+            raise ValidationError(
+                "mtm_futures_greeks requires an active mark-to-market Futures "
+                "(use_market_price=True and product.market_price is not None)"
+            )
         T = product.get_maturity(pricing_env)
         M = product.multiplier
         F_mkt = product.market_price
@@ -224,26 +234,24 @@ class DeltaOneEngine(BaseEngine):
             "rho": 0.0,
             "dividend_rho": div_rho,
         }
-    
+
     def calculate_greeks(
         self,
         product: BaseEquityProduct,
         pricing_env: PricingEnvironment
     ) -> Dict[str, float]:
         """
-        Calculate Greeks for delta one products.
-        
-        Delta one products have:
-        - Delta: approximately 1.0 (or exp(-q*T) for forwards)
-        - Gamma: 0 (linear payoff)
-        - Vega: 0 (no volatility exposure)
-        - Theta: carry costs
-        - Rho: value sensitivity to rates
-        
+        Calculate per-contract analytical Greeks for delta one products.
+
+        For Futures, returns the 10-key BASE_ORDER dictionary in standard
+        EquityGreek units scaled by ``product.multiplier`` (cost-of-carry
+        derivatives under ``THEORETICAL_CARRY``, or ``carry_risk_mode`` MTM
+        Greeks when ``use_market_price=True`` and ``market_price`` is set).
+
         Args:
             product: Delta one product
             pricing_env: Pricing environment
-        
+
         Returns:
             Dictionary of Greeks
         """
@@ -252,22 +260,26 @@ class DeltaOneEngine(BaseEngine):
                 f"DeltaOneEngine only supports BaseDeltaOneProduct, "
                 f"got {type(product).__name__}"
             )
-        
+
+        if self.is_mtm_futures(product):
+            return self.mtm_futures_greeks(product, pricing_env)
+
         base_price = self.price(product, pricing_env)
         greeks = {"price": base_price}
-        
-        # Get parameters
+
         S = pricing_env.spot
         T = product.get_maturity(pricing_env)
-        r = pricing_env.get_rate(T)
-        q = pricing_env.get_div_yield(T)
-        
-        # Calculate analytical Greeks for delta one products
+        if is_zero(T):
+            r, q = 0.0, 0.0
+        else:
+            r = pricing_env.get_rate(T)
+            q = pricing_env.get_div_yield(T)
+
         if isinstance(product, SpotInstrument):
             greeks.update(self._calculate_spot_greeks(product, pricing_env, S, T, r, q))
         elif isinstance(product, Futures):
             greeks.update(self._calculate_futures_greeks(product, pricing_env, S, T, r, q))
-        
+
         return greeks
     
     def _calculate_spot_greeks(

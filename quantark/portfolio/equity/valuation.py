@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from quantark.asset.equity.riskmeasures import GreeksCalculator
+from quantark.util.numerical import is_zero
 
 #: the six trade Greeks, bump-repriced with the calculator's bump configuration
 TRADE_GREEKS = ("delta", "gamma", "vega", "theta", "rho", "dividend_rho")
@@ -62,9 +63,12 @@ def trade_greeks(
     trade-risk base ``total["price"]`` is used, as on the batch path where both are the same solve.
     """
     T = position.product.get_maturity(env)
-    components = greeks_calculator.estimate_theta_components(
-        total["theta"], total["rho"], total["dividend_rho"], env.get_rate(T), env.get_div_yield(T), T
-    )
+    if is_zero(T):
+        components = {"convexity_theta": 0.0, "r_theta": 0.0, "q_theta": 0.0}
+    else:
+        components = greeks_calculator.estimate_theta_components(
+            total["theta"], total["rho"], total["dividend_rho"], env.get_rate(T), env.get_div_yield(T), T
+        )
     greeks = {"market_value": total["price"] if market_value is None else market_value}
     greeks.update((name, total[name]) for name in TRADE_GREEKS)
     greeks.update((name, components[name]) for name in ("convexity_theta", "r_theta", "q_theta"))

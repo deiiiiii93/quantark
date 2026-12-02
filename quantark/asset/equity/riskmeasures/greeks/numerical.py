@@ -16,6 +16,7 @@ from quantark.asset.equity.riskmeasures.greeks.registry import REGISTRY
 from quantark.asset.equity.riskmeasures.greeks.theta_shift import bumped_value, shift_for_theta
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import ValidationError
+from quantark.util.numerical import is_zero
 
 
 def numerical_delta(
@@ -305,7 +306,7 @@ def numerical_dividend_rho(
     div_bump = div_bump if div_bump is not None else calc._bump_config.div_bump
     base_price = bump_envs.ensure_base_price(product, pricing_env, engine, base_price)
     T = product.get_maturity(pricing_env)
-    current_div = pricing_env.get_div_yield(T)
+    current_div = 0.0 if is_zero(T) else pricing_env.get_div_yield(T)
     env_up_div = bump_envs.build_div_bumped_env(
         pricing_env, product, current_div, div_bump, direction=1.0
     )
@@ -330,7 +331,7 @@ def numerical_delta_q(
     div_bump = div_bump if div_bump is not None else calc._bump_config.div_bump
     base_price = bump_envs.ensure_base_price(product, pricing_env, engine, base_price)
     T = product.get_maturity(pricing_env)
-    current_div = pricing_env.get_div_yield(T)
+    current_div = 0.0 if is_zero(T) else pricing_env.get_div_yield(T)
 
     if base_delta is None:
         base_delta = numerical_delta(
@@ -463,7 +464,7 @@ def numerical_dividend_volga(
     div_bump = div_bump if div_bump is not None else calc._bump_config.div_bump
     base_price = bump_envs.ensure_base_price(product, pricing_env, engine, base_price)
     T = product.get_maturity(pricing_env)
-    current_div = pricing_env.get_div_yield(T)
+    current_div = 0.0 if is_zero(T) else pricing_env.get_div_yield(T)
     env_up = bump_envs.build_div_bumped_env(
         pricing_env, product, current_div, div_bump, direction=1.0
     )

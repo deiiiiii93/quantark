@@ -302,7 +302,7 @@ def main():
     
     print_section("Demo Complete!")
     print("\nKey Takeaways:")
-    print("1. Delta one products (stocks, ETFs, indices, futures) have delta ≈ 1.0")
+    print("1. Spot instruments have delta = 1.0; futures scale by contract multiplier (M * exp((r-q)*T) or M)")
     print("2. Futures support both theoretical pricing (with basis) and mark-to-market")
     print("3. Forward pricing uses cost-of-carry: F = S * exp((r - q) * T)")
     print("4. Delta one products are ideal for hedging option portfolios")

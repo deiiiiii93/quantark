@@ -36,6 +36,7 @@ from quantark.priceenv import PricingEnvironment
 from quantark.util.enum.engine_enums import EngineType, GreeksCalculationMode
 from quantark.util.exceptions import ValidationError
 from quantark.util.fixings import freeze_missing_fixings
+from quantark.util.numerical import is_zero
 
 
 def _past_fixings_unbumped(method):
@@ -693,16 +694,23 @@ class GreeksCalculator:
                         div_bump=self._bump_config.div_bump,
                     )
                 T = product.get_maturity(pricing_env)
-                r = pricing_env.get_rate(T)
-                q = pricing_env.get_div_yield(T)
-                theta_components = self.estimate_theta_components(
-                    theta=greeks_out["theta"],
-                    rho=greeks_out["rho"],
-                    dividend_rho=greeks_out["dividend_rho"],
-                    r=r,
-                    q=q,
-                    T=T,
-                )
+                if is_zero(T):
+                    theta_components = {
+                        "convexity_theta": 0.0,
+                        "r_theta": 0.0,
+                        "q_theta": 0.0,
+                    }
+                else:
+                    r = pricing_env.get_rate(T)
+                    q = pricing_env.get_div_yield(T)
+                    theta_components = self.estimate_theta_components(
+                        theta=greeks_out["theta"],
+                        rho=greeks_out["rho"],
+                        dividend_rho=greeks_out["dividend_rho"],
+                        r=r,
+                        q=q,
+                        T=T,
+                    )
                 for key, value in theta_components.items():
                     if key in requested:
                         greeks_out[key] = value

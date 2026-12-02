@@ -161,7 +161,7 @@ class Futures(BaseDeltaOneProduct):
         if self.maturity_date is None:
             if self.maturity is not None:
                 shifted = self.maturity - time_bump
-                self.maturity = 0.0 if is_zero(shifted) else shifted
+                self.maturity = 0.0 if (shifted <= 0.0 or is_zero(shifted)) else shifted
         else:
             pricing_env.valuation_date = bumped_date
     

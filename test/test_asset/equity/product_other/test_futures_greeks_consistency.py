@@ -138,10 +138,14 @@ def test_ac1_time_shift_numeric_and_dated_theta_parity():
     assert g_num["rho"] == pytest.approx(g_dated["rho"], rel=1e-12)
     assert g_num["dividend_rho"] == pytest.approx(g_dated["dividend_rho"], rel=1e-12)
 
-    # time_shift snapping near zero
+    # time_shift snapping near zero and clamping overshoot to 0.0
     fut_tiny = Futures(underlying="IC", multiplier=1.0, maturity=1.0 / 365.0)
     fut_tiny.time_shift(1.0 / 365.0, VAL_DATE + timedelta(days=1), env)
     assert fut_tiny.maturity == 0.0
+
+    fut_over = Futures(underlying="IC", multiplier=1.0, maturity=0.01)
+    fut_over.time_shift(0.05, VAL_DATE + timedelta(days=20), env)
+    assert fut_over.maturity == 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -372,6 +376,12 @@ def test_ac3_mtm_edge_cases_validation_and_fingerprint():
     ).model_fingerprint()
     assert fp_impl != fp_mkt
 
+    # mtm_futures_greeks precondition validation
+    with pytest.raises(ValidationError):
+        eng_theo.mtm_futures_greeks(fut_exp, env)
+    with pytest.raises(ValidationError):
+        eng_mtm.mtm_futures_greeks(fut_no_mkt, env)
+
 
 # ---------------------------------------------------------------------------
 # AC4: Portfolio, PnL explain, and HedgeExecutor integration
@@ -492,3 +502,254 @@ def test_ac4_hedge_executor_futures_uses_engine_price():
     assert executor.realized_pnl == pytest.approx(
         (expected_close_px - expected_open_px) * 3.0, rel=1e-12
     )
+
+
+def test_ac4_hedge_executor_futures_increase_reduce_flip_and_net_zero():
+    """HedgeExecutor futures accounting across increase, reduce, flip, and net-zero."""
+    e0 = _env(spot=5000.0, r=0.03, q=0.01)
+    e1 = _env(spot=5050.0, r=0.03, q=0.01)
+    e2 = _env(spot=5100.0, r=0.03, q=0.01)
+    e3 = _env(spot=5020.0, r=0.03, q=0.01)
+    e4 = _env(spot=5040.0, r=0.03, q=0.01)
+
+    port = Portfolio(portfolio_name="exec_paths", pricing_environments={"IC": e0})
+    executor = HedgeExecutor(
+        portfolio=port,
+        transaction_cost_model=ZeroCostModel(),
+        hedge_instrument_type="futures",
+        futures_maturity=0.25,
+        futures_multiplier=200.0,
+    )
+    eng = DeltaOneEngine()
+    ref_fut = Futures(underlying="IC", multiplier=200.0, maturity=0.25)
+    p0, p1, p2, p3, p4 = (eng.price(ref_fut, e) for e in (e0, e1, e2, e3, e4))
+
+    # Open +2, increase +2 -> blended avg entry (p0 + p1) / 2
+    executor.execute_hedge("IC", 2.0, e0, VAL_DATE)
+    executor.execute_hedge("IC", 2.0, e1, VAL_DATE)
+    pos = executor.get_hedge_position("IC")
+    assert pos is not None and pos.quantity == pytest.approx(4.0)
+    avg1 = 0.5 * (p0 + p1)
+    assert pos.entry_price == pytest.approx(avg1, rel=1e-12)
+    assert executor.realized_pnl == pytest.approx(0.0, abs=1e-12)
+
+    # Partial reduce -1 at p2 -> realizes (p2 - avg1) * 1
+    executor.execute_hedge("IC", -1.0, e2, VAL_DATE)
+    expected_realized = (p2 - avg1) * 1.0
+    assert executor.get_hedge_position("IC").quantity == pytest.approx(3.0)
+    assert executor.realized_pnl == pytest.approx(expected_realized, rel=1e-12)
+
+    # Sign flip -5 at p3 -> realizes remaining +3, opens -2 at p3
+    executor.execute_hedge("IC", -5.0, e3, VAL_DATE)
+    expected_realized += (p3 - avg1) * 3.0
+    pos_flip = executor.get_hedge_position("IC")
+    assert pos_flip is not None and pos_flip.quantity == pytest.approx(-2.0)
+    assert pos_flip.entry_price == pytest.approx(p3, rel=1e-12)
+    assert executor.realized_pnl == pytest.approx(expected_realized, rel=1e-12)
+
+    # Net to zero +2 at p4 -> closes lot and realizes (p4 - p3) * (-2)
+    executor.execute_hedge("IC", 2.0, e4, VAL_DATE)
+    expected_realized += (p4 - p3) * (-2.0)
+    assert executor.get_hedge_position("IC") is None
+    assert executor.realized_pnl == pytest.approx(expected_realized, rel=1e-12)
+
+
+def test_ac5_trade_value_portfolio_mtm_vol_free_div_none_and_cash_legs():
+    """Portfolio(trade_value=True) and EquityPosition.get_trade_risk agree with
+    DeltaOneEngine on MTM Futures (legless & cash_legs), vol_surface=None, and div_yield=None."""
+    from quantark.cashleg import DeterministicLeg, LegDirection
+
+    T, M, F_mkt = 0.5, 200.0, 5100.0
+    env_bare = PricingEnvironment(
+        rate_curve=FlatRateCurve(rate=0.03),
+        valuation_date=VAL_DATE,
+        spot_quote=SpotQuote(spot=5000.0, asset_name="IC"),
+        vol_surface=None,
+        div_yield=None,
+    )
+    calc = GreeksCalculator()
+
+    # 1. Legless MTM Futures in trade_value=True Portfolio under both carry modes
+    fut_mtm = Futures(underlying="IC", multiplier=M, maturity=T, market_price=F_mkt)
+    for mode, expected_div_rho in (
+        (FuturesCarryRiskMode.IMPLIED_FUTURES_CARRY, -0.01 * M * T * F_mkt),
+        (FuturesCarryRiskMode.MARKET_PRICE, 0.0),
+    ):
+        eng = DeltaOneEngine(use_market_price=True, carry_risk_mode=mode)
+        port = Portfolio(
+            portfolio_name="mtm_tv",
+            pricing_environments={"IC": env_bare},
+            trade_value=True,
+        )
+        port.add_position(
+            product=fut_mtm,
+            quantity=-3.0,
+            entry_price=M * F_mkt,
+            underlying="IC",
+            engine=eng,
+        )
+        net = port.get_portfolio_greeks(greeks_calculator=calc)
+        assert net["market_value"] == pytest.approx(-3.0 * M * F_mkt)
+        assert net["delta"] == pytest.approx(-3.0 * M)
+        assert net["gamma"] == 0.0
+        assert net["vega"] == 0.0
+        assert net["theta"] == 0.0
+        assert net["rho"] == 0.0
+        assert net["dividend_rho"] == pytest.approx(-3.0 * expected_div_rho)
+
+    # 2. Theoretical Futures with vol_surface=None and div_yield=None in trade_value=True
+    fut_theo = Futures(underlying="IC", multiplier=M, maturity=T)
+    eng_theo = DeltaOneEngine()
+    port_theo = Portfolio(
+        portfolio_name="theo_tv",
+        pricing_environments={"IC": env_bare},
+        trade_value=True,
+    )
+    port_theo.add_position(
+        product=fut_theo,
+        quantity=2.0,
+        entry_price=eng_theo.price(fut_theo, env_bare),
+        underlying="IC",
+        engine=eng_theo,
+    )
+    net_theo = port_theo.get_portfolio_greeks(greeks_calculator=calc)
+    assert net_theo["delta"] == pytest.approx(2.0 * M * math.exp(0.03 * T), rel=1e-10)
+    assert net_theo["vega"] == 0.0
+    assert net_theo["rho"] == pytest.approx(2.0 * 0.01 * M * 5000.0 * T * math.exp(0.03 * T), rel=1e-3)
+    assert net_theo["dividend_rho"] == pytest.approx(-2.0 * 0.01 * M * 5000.0 * T * math.exp(0.03 * T), rel=1e-3)
+
+    # 3. MTM Futures with deterministic cash_leg: product keeps MTM delta/div_rho,
+    #    total adds leg rate/theta sensitivities.
+    leg = DeterministicLeg(
+        name="fixed_fee",
+        direction=LegDirection.BUYER_PAYS,
+        amount=10_000.0,
+        payment_time=0.5,
+    )
+    eng_impl = DeltaOneEngine(use_market_price=True)
+    pos_leg = EquityPosition(
+        product=fut_mtm,
+        quantity=2.0,
+        entry_price=M * F_mkt,
+        underlying="IC",
+        engine=eng_impl,
+        entry_timestamp=VAL_DATE,
+        cash_legs=(leg,),
+    )
+    tr = pos_leg.get_trade_risk(env_bare, calc)
+    assert tr.product["delta"] == pytest.approx(2.0 * M)
+    assert tr.total["delta"] == pytest.approx(2.0 * M)
+    assert tr.product["dividend_rho"] == pytest.approx(2.0 * (-0.01 * M * T * F_mkt))
+    assert tr.total["dividend_rho"] == pytest.approx(2.0 * (-0.01 * M * T * F_mkt))
+    assert tr.product["vega"] == 0.0 and tr.total["vega"] == 0.0
+    assert tr.product["rho"] == 0.0
+    # Paying fixed cash in 0.5y has positive rho (higher rates shrink PV of liability)
+    assert tr.total["rho"] > 0.0
+    assert tr.product["theta"] == 0.0
+    # Paying fixed cash accretes negatively as payment approaches
+    assert tr.total["theta"] < 0.0
+
+
+def test_ac5_trading_clock_and_forward_carry_at_positive_and_zero_maturity():
+    """TradingClock-wrapped curves and ForwardCarryDividendYield work on Futures
+    for T > 0 AND at expiry T == 0.0 without ValidationError."""
+    from quantark.asset.equity.market import IndexFuturesCurve, IndexFuturesQuote
+    from quantark.param.div.forward_carry_curve import ForwardCarryCurve
+    from quantark.priceenv import CurveQuotingBasis
+
+    cal = create_calendar(CalendarType.CHINA_SSE)
+    horizon = datetime(2028, 1, 1)
+    env_tc = PricingEnvironment(
+        rate_curve=FlatRateCurve(rate=0.03),
+        valuation_date=VAL_DATE,
+        spot_quote=SpotQuote(spot=5000.0, asset_name="IC"),
+        vol_surface=None,
+        div_yield=ContinuousDividendYield(div_yield=0.01),
+        calendar=cal,
+        day_count_convention=DayCountConvention.BUSINESS_DAYS,
+        bus_days_in_year=244,
+        rate_curve_quoting=CurveQuotingBasis.CALENDAR_YEAR,
+        div_yield_quoting=CurveQuotingBasis.CALENDAR_YEAR,
+        trading_clock_horizon=horizon,
+    )
+    calc = GreeksCalculator()
+    eng_theo = DeltaOneEngine()
+    eng_mtm = DeltaOneEngine(use_market_price=True)
+
+    # T > 0 on TradingClock env: engine gives env-axis (trading-year) closed forms,
+    # while GreeksCalculator bumps the calendar-quoted inner (T_cal = to_inner_time(T_td)).
+    fut_live = Futures(
+        underlying="IC", multiplier=200.0, maturity_date=datetime(2026, 12, 18)
+    )
+    T_td = fut_live.get_maturity(env_tc)
+    T_cal = env_tc.rate_curve.to_inner_time(T_td)
+    g_eng = eng_theo.calculate_greeks(fut_live, env_tc)
+    g_calc = calc.calculate(fut_live, env_tc, eng_theo)
+    assert g_calc["delta"] == pytest.approx(g_eng["delta"], rel=1e-10)
+    assert g_calc["rho"] == pytest.approx(g_eng["rho"] * (T_cal / T_td), rel=1e-3)
+    assert g_calc["dividend_rho"] == pytest.approx(
+        g_eng["dividend_rho"] * (T_cal / T_td), rel=1e-3
+    )
+
+    # T == 0.0 (both numeric maturity=0.0 and dated valuation_date == maturity_date)
+    for fut_zero in (
+        Futures(underlying="IC", multiplier=200.0, maturity=0.0),
+        Futures(underlying="IC", multiplier=200.0, maturity_date=VAL_DATE),
+    ):
+        assert eng_theo.price(fut_zero, env_tc) == pytest.approx(200.0 * 5000.0)
+        g0_eng = eng_theo.calculate_greeks(fut_zero, env_tc)
+        g0_calc = calc.calculate(fut_zero, env_tc, eng_theo)
+        assert g0_eng["delta"] == pytest.approx(200.0)
+        assert g0_calc["delta"] == pytest.approx(200.0)
+        assert g0_calc["dividend_rho"] == 0.0
+
+        port_tc = Portfolio(
+            portfolio_name="tc_zero",
+            pricing_environments={"IC": env_tc},
+            trade_value=True,
+        )
+        port_tc.add_position(
+            product=fut_zero,
+            quantity=1.0,
+            entry_price=200.0 * 5000.0,
+            underlying="IC",
+            engine=eng_theo,
+        )
+        net_tc = port_tc.get_portfolio_greeks(greeks_calculator=calc)
+        assert net_tc["delta"] == pytest.approx(200.0)
+        assert net_tc["theta"] == 0.0
+
+    # Active MTM at T == 0.0 on TradingClock env (and without spot_quote)
+    fut_mtm_zero = Futures(
+        underlying="IC", multiplier=200.0, maturity_date=VAL_DATE, market_price=5010.0
+    )
+    g_mtm0_eng = eng_mtm.calculate_greeks(fut_mtm_zero, env_tc)
+    g_mtm0_calc = calc.calculate(fut_mtm_zero, env_tc, eng_mtm)
+    assert g_mtm0_eng == g_mtm0_calc
+    assert g_mtm0_eng["price"] == pytest.approx(200.0 * 5010.0)
+    assert g_mtm0_eng["delta"] == pytest.approx(200.0)
+    assert g_mtm0_eng["dividend_rho"] == 0.0
+
+    # ForwardCarryCurve carry-implied dividend yield at T == 0.0
+    curve = IndexFuturesCurve(
+        underlying="IC",
+        spot=5000.0,
+        quotes=[
+            IndexFuturesQuote("IC01", maturity=0.25, price=5020.0, multiplier=200.0),
+            IndexFuturesQuote("IC02", maturity=0.50, price=5040.0, multiplier=200.0),
+        ],
+    )
+    rate_curve = FlatRateCurve(rate=0.03)
+    fc = ForwardCarryCurve.from_index_futures(curve, rate_curve)
+    env_fc = PricingEnvironment(
+        rate_curve=rate_curve,
+        valuation_date=VAL_DATE,
+        spot_quote=SpotQuote(spot=5000.0, asset_name="IC"),
+        vol_surface=None,
+        div_yield=fc.to_dividend_yield(rate_curve),
+    )
+    fut_fc0 = Futures(underlying="IC", multiplier=200.0, maturity=0.0)
+    assert eng_theo.price(fut_fc0, env_fc) == pytest.approx(200.0 * 5000.0)
+    assert eng_theo.calculate_greeks(fut_fc0, env_fc)["delta"] == pytest.approx(200.0)
+    assert calc.calculate(fut_fc0, env_fc, eng_theo)["delta"] == pytest.approx(200.0)
+
