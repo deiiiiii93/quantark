@@ -7,7 +7,7 @@ model variants:
     flat_bsm       ATM IV at the product's REMAINING maturity, refreshed daily
     flat_bsm_quad  Engine control: flat_bsm's market data on the quadrature
                    engine instead of the 1D PDE (isolates engine from model)
-    ts_bsm         ATM pillar term structure (TermStructureVolSurface)
+    ts_bsm         ATM pillar term structure (TermVolSurface)
     localvol       Dupire local vol off the full SABR-smoothed smile grid
     heston         Heston, per-day calibrated (Lewis, frozen mo_volmodels bounds)
     heston_slv     Heston-SLV, per-day calibrated leverage surface

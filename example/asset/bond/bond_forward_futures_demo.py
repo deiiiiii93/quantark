@@ -22,7 +22,9 @@ from quantark.asset.bond.product.futures.bond_futures import BondFutures, Delive
 from quantark.asset.bond.engine.discount.bond_discount_engine import BondDiscountEngine
 from quantark.asset.bond.engine.analytical.bond_forward_engine import BondForwardEngine
 from quantark.asset.bond.engine.analytical.bond_futures_engine import BondFuturesEngine
-from quantark.param.rrf.rate_curve import FlatRateCurve, LinearRateCurve
+from quantark.param.rrf.rate_curve import FlatRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import DayCountConvention
 from quantark.util.enum import PaymentFrequency

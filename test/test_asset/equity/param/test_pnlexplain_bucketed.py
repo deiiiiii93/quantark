@@ -6,11 +6,10 @@ import pytest
 
 from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackScholesEngine
 from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
-from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote, TermStructureVolSurface
-from quantark.param.carry import FlatDividendYield
-from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import CurveInterpolation, ZeroCurve, TermVolSurface
 from quantark.param.extrapolation import RateExtrapolation
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param.carry import FlatDividendYield
 from quantark.pnlexplain import ExplainMethod, Factor, PnLExplainConfig, RowKind, ValuationSnapshot, explain
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
@@ -23,8 +22,9 @@ ENG = BlackScholesEngine()
 def _env(spot, date, vols, rates, times=(0.5, 1.0, 2.0)):
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot),
-        vol_surface=TermStructureVolSurface(times=list(times), vols=list(vols)),
-        rate_curve=LinearRateCurve(pillars=list(zip([0.5, 1.0, 2.0], rates))),
+        vol_surface=TermVolSurface(times=list(times), vols=list(vols)),
+        rate_curve=ZeroCurve(list(zip([0.5, 1.0, 2.0], rates)),
+                             CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE),
         div_yield=FlatDividendYield(div_yield=0.01), valuation_date=date)
 
 
@@ -157,8 +157,8 @@ def _model_only_env(spot, date, vols, rates):
     """Same curve, but every pillar is a MODEL node: rate_keyrate emits no bucket."""
     from quantark.param.node_roles import NodeRole
     env = _env(spot, date, vols, rates)
-    env.rate_curve = LinearRateCurve(pillars=list(zip([0.5, 1.0, 2.0], rates)),
-                                     node_roles=[NodeRole.MODEL] * 3)
+    env.rate_curve = ZeroCurve(list(zip([0.5, 1.0, 2.0], rates)), CurveInterpolation.LINEAR_ZERO,
+                               RateExtrapolation.FLAT_ZERO_RATE, node_roles=[NodeRole.MODEL] * 3)
     return env
 
 
@@ -198,7 +198,7 @@ def test_a_stencil_without_the_scalar_slot_does_not_claim_its_buckets():
 def _env_zc(spot, date, vols, rates, times=(0.5, 1.0, 2.0)):
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot),
-        vol_surface=TermStructureVolSurface(times=list(times), vols=list(vols)),
+        vol_surface=TermVolSurface(times=list(times), vols=list(vols)),
         rate_curve=ZeroCurve(list(zip([0.5, 1.0, 2.0], rates)), interpolation=CurveInterpolation.LINEAR_ZERO,
                              extrapolation=RateExtrapolation.FLAT_ZERO_RATE),
         div_yield=FlatDividendYield(div_yield=0.01), valuation_date=date)

@@ -19,7 +19,8 @@ from quantark.intraday import Fixing, VarianceProfile, resolve_context, spot_cur
 from quantark.intraday.admissibility import analytical_barrier_admissibility
 from quantark.intraday.events import EventKind, resolve_timeline
 from quantark.intraday.result import CashflowComponent
-from quantark.param.rrf.rate_curve import LinearRateCurve, LogLinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.util.enum.option_enums import BarrierType, ObservationType, OptionType
 from quantark.util.exceptions import ValidationError
 from intraday.conftest import SHANGHAI, dated_phoenix, dated_snowball, digital, flat_env
@@ -120,7 +121,8 @@ def _barrier_request(sse_sessions, desk, rate_curve):
 
 
 def test_r2_a_zero_rate_sloping_from_an_origin_pillar_is_not_a_flat_forward(sse_sessions, desk):
-    req = _barrier_request(sse_sessions, desk, lambda T: LinearRateCurve([(0.0, 0.01), (T, 0.10)]))
+    req = _barrier_request(sse_sessions, desk, lambda T: ZeroCurve(
+        [(0.0, 0.01), (T, 0.10)], CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE))
     adm = analytical_barrier_admissibility(resolve_context(req))
     assert not adm.admissible and "forward rate is not flat" in adm.reason
     with pytest.raises(CapabilityError, match="not exact here"):
@@ -129,7 +131,8 @@ def test_r2_a_zero_rate_sloping_from_an_origin_pillar_is_not_a_flat_forward(sse_
 
 def test_r2_the_same_pillars_log_linear_are_a_flat_forward(sse_sessions, desk):
     # ln DF is linear from DF(0) = 1 whatever the origin pillar says: one forward, 10%, on the whole window
-    req = _barrier_request(sse_sessions, desk, lambda T: LogLinearRateCurve([(0.0, 0.01), (T, 0.10)]))
+    req = _barrier_request(sse_sessions, desk, lambda T: ZeroCurve(
+        [(0.0, 0.01), (T, 0.10)], CurveInterpolation.LOG_LINEAR_DF, RateExtrapolation.FLAT_ZERO_RATE))
     adm = analytical_barrier_admissibility(resolve_context(req))
     assert adm.admissible and adm.mode == "uniform_calendar_rate"
 

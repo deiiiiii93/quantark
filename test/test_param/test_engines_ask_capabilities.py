@@ -20,17 +20,19 @@ import pytest
 from quantark.asset.equity.engine.continuous_ki_support import continuous_coefficient_model
 from quantark.asset.equity.engine.quad.v2.engine import AutocallableQuadEngineV2
 from quantark.intraday.coefficients import _div_law, _rate_law, _vol_pillars_in_trading_time
-from quantark.intraday.roll import ShiftedRateCurve, ShiftedTradingVolSurface
+from test_param._legacy_rate_vol import ShiftedRateCurve, ShiftedTradingVolSurface
 from quantark.modelvalidation.builders.intraday_gaussian import _time_homogeneous, _unclocked
 from quantark.param import capabilities as cap
 from quantark.param.capabilities import CumulativeLaw
 from quantark.param.carry import CarryCurve, DividendCurve, FlatCarryYield, FlatDividendYield
 from quantark.param.curve.interpolation import CurveInterpolation
 from quantark.param.extrapolation import CarryExtrapolation
-from quantark.param.rrf.rate_curve import FlatRateCurve, LogLinearRateCurve, ParallelShiftRateCurve
+from quantark.param.rrf.rate_curve import FlatRateCurve
+from test_param._legacy_rate_vol import LogLinearRateCurve, ParallelShiftRateCurve
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
 from quantark.param.vol.trading_clock_surface import CalendarQuotedVolSurface, TradingClockVolSurface
-from quantark.param.vol.vol_surface import FlatVolSurface, ParallelShiftVolSurface, TermStructureVolSurface
+from quantark.param.vol.vol_surface import FlatVolSurface
+from test_param._legacy_rate_vol import ParallelShiftVolSurface, TermStructureVolSurface
 from quantark.priceenv.clock_validation import _refuse_calendar_quoted_vol_off_business
 from quantark.util.calendar import CalendarType, DayCountConvention, create_calendar
 from quantark.util.calendar.trading_clock import DateKnotTimeMap, TradingClock
@@ -38,6 +40,10 @@ from quantark.util.exceptions import ValidationError
 from test_param import _legacy_carry as old
 from test_param import _legacy_consumers as legacy
 from test_param.test_capabilities import (
+    LIN,
+    LL,
+    _legacy_rates,
+    _legacy_vols,
     FLAT_R,
     FLAT_V,
     MAP,
@@ -131,7 +137,9 @@ def _before(family, name, env):
     replaces (frozen copies; ``test_capabilities.legacy_dividend_answers``)."""
     if family == "dividend":
         return legacy_dividend_answers(name)[0]
-    return legacy.continuous_coefficient_model(env)
+    if family == "rate":
+        return legacy.continuous_coefficient_model(_ki_env(rate=_legacy_rates()[name]))
+    return legacy.continuous_coefficient_model(_ki_env(vol=_legacy_vols()[name]))
 
 
 @pytest.mark.parametrize("family,name,env", list(_ki_cases()), ids=lambda v: v if isinstance(v, str) else "")
@@ -153,11 +161,12 @@ def test_continuous_ki_carry_curve_reads_the_environment_rate():
     # T5 (D6): the carry curve derives q from the environment's rate; the pre-T5 view bound to that same rate is
     # what the frozen consumer saw
     from test_param.test_capabilities import NODES, _legacy_view
-    from quantark.param.rrf.rate_curve import LinearRateCurve
+    from test_param._legacy_rate_vol import LinearRateCurve
 
-    for rate in (FLAT_R, LogLinearRateCurve(P), LinearRateCurve(P)):
+    for rate, old_rate in ((FLAT_R, FLAT_R), (LL, LogLinearRateCurve(P)), (LIN, LinearRateCurve(P))):
         now = continuous_coefficient_model(_ki_env(rate=rate, div=CarryCurve(NODES)))
-        exact_before, knots_before = legacy.continuous_coefficient_model(_ki_env(rate=FLAT_R, div=_legacy_view(rate)))
+        exact_before, knots_before = legacy.continuous_coefficient_model(
+            _ki_env(rate=FLAT_R, div=_legacy_view(old_rate)))
         assert now[0] is (exact_before and cap.log_discount_law(rate).degree <= 1)
         assert now[1] == knots_before | set(cap.rate_knots(rate))
 
@@ -167,7 +176,7 @@ def test_continuous_ki_new_carry_classes_answer_by_their_laws():
     flat_div = continuous_coefficient_model(_ki_env(div=FlatDividendYield(0.02)))
     assert flat_div == (True, set())
     assert continuous_coefficient_model(_ki_env(div=DividendCurve(QT, QY))) == (False, set(QT))
-    exact, knots = continuous_coefficient_model(_ki_env(rate=LogLinearRateCurve(P), div=CarryCurve(nodes)))
+    exact, knots = continuous_coefficient_model(_ki_env(rate=LL, div=CarryCurve(nodes)))
     assert exact is True and knots == {t for t, _ in nodes} | {t for t, _ in P}
     assert continuous_coefficient_model(_ki_env(div=FlatCarryYield(0.01))) == (True, set())
 
@@ -192,7 +201,7 @@ def test_intraday_rate_law_asks_the_capability_function(name):
     curve = _rates()[name]
     law = cap.log_discount_law(curve)
     assert _rate_law(curve) == (None if law is None else (tuple(law.knots), law.degree))
-    assert (_rate_law(curve) != legacy.rate_law(curve)) is (("rate", name) in INTRADAY_MOVES)
+    assert (_rate_law(curve) != legacy.rate_law(_legacy_rates()[name])) is (("rate", name) in INTRADAY_MOVES)
 
 
 @pytest.mark.parametrize("name", list(_dividends()))
@@ -207,7 +216,7 @@ def test_intraday_div_law_asks_the_capability_function(name):
 @pytest.mark.parametrize("name", list(_vols()))
 def test_intraday_vol_pillars_ask_the_capability_function(name):
     surface = _vols()[name]
-    assert _vol_pillars_in_trading_time(surface) == legacy.vol_pillars_in_trading_time(surface)
+    assert _vol_pillars_in_trading_time(surface) == legacy.vol_pillars_in_trading_time(_legacy_vols()[name])
 
 
 def test_intraday_refuses_laws_it_cannot_sample():
@@ -239,8 +248,8 @@ def _knot_map():
     return DateKnotTimeMap(TradingClock(cal, 244), datetime(2026, 11, 5), datetime(2027, 11, 5))
 
 
-def _v2_surfaces():
-    out = dict(_vols())
+def _v2_surfaces(vols=_vols):
+    out = dict(vols())
     out["calendar_quoted_flat"] = CalendarQuotedVolSurface(FLAT_V, _knot_map())
     out["none"] = None
     return out
@@ -248,8 +257,8 @@ def _v2_surfaces():
 
 @pytest.mark.parametrize("name", list(_v2_surfaces()))
 def test_v2_validate_market_asks_deterministic_variance(name):
-    surface = _v2_surfaces()[name]
-    assert _v2_admits(surface) is legacy.v2_deterministic(surface) is cap.deterministic_variance(surface)
+    surface, old_surface = _v2_surfaces()[name], _v2_surfaces(_legacy_vols)[name]
+    assert _v2_admits(surface) is legacy.v2_deterministic(old_surface) is cap.deterministic_variance(surface)
 
 
 def test_v2_validate_market_keeps_the_strike_probe():
@@ -268,18 +277,18 @@ def test_v2_validate_market_keeps_the_strike_probe():
 
 def _homogeneity_markets():
     """name -> (rate, params dividend now, vol, the removed dividend it replaces (frozen copy))."""
-    rolled = dict(rate=ShiftedRateCurve(FLAT_R, 0.1), vol=ShiftedTradingVolSurface(FLAT_V, 0.1))
+    rolled = dict(rate=FLAT_R.rolled(0.1), vol=FLAT_V.rolled(0.1))
     cont, old_cont = FlatDividendYield(0.02), old.ContinuousDividendYield(0.02)
     return {
         "all_flat": (FLAT_R, None, FLAT_V, None),
         "continuous": (FLAT_R, cont, FLAT_V, old_cont),
         "no_dividend": (FLAT_R, FlatDividendYield(0.0), FLAT_V, old.NoDividend()),
         "term_vol": (FLAT_R, None, TS_V, None),
-        "loglinear": (LogLinearRateCurve(P), None, FLAT_V, None),
+        "loglinear": (LL, None, FLAT_V, None),
         "term_div": (FLAT_R, DividendCurve(QT, QY), FLAT_V, old.TermStructureDividendYield(QT, QY)),
-        "ps_rate": (ParallelShiftRateCurve(FLAT_R, 0.001), None, FLAT_V, None),
+        "ps_rate": (FLAT_R.adjusted(0.001), None, FLAT_V, None),
         "ps_div": (FLAT_R, cont.adjusted(0.001), FLAT_V, old.ParallelShiftDividendYield(old_cont, 0.001)),
-        "ps_vol": (FLAT_R, None, ParallelShiftVolSurface(FLAT_V, 0.01), None),
+        "ps_vol": (FLAT_R, None, FLAT_V.adjusted(shift=0.01), None),
         "rolled_rate": (rolled["rate"], None, FLAT_V, None),
         "rolled_div": (FLAT_R, cont.rolled(0.1), FLAT_V, old.ShiftedDividendYield(old_cont, 0.1)),
         "rolled_vol": (FLAT_R, None, rolled["vol"], None),
@@ -294,7 +303,11 @@ def _homogeneity_markets():
 def test_intraday_gaussian_homogeneity_gate_is_unchanged(name):
     rate, div, vol, old_div = _homogeneity_markets()[name]
     env = SimpleNamespace(rate_curve=rate, div_yield=div, vol_surface=vol)
-    before = SimpleNamespace(rate_curve=rate, div_yield=old_div, vol_surface=vol)
+    old_rate = {"loglinear": LogLinearRateCurve(P), "ps_rate": ParallelShiftRateCurve(FLAT_R, 0.001),
+                "rolled_rate": ShiftedRateCurve(FLAT_R, 0.1)}.get(name, rate)
+    old_vol = {"ps_vol": ParallelShiftVolSurface(FLAT_V, 0.01),
+               "rolled_vol": ShiftedTradingVolSurface(FLAT_V, 0.1)}.get(name, vol)
+    before = SimpleNamespace(rate_curve=old_rate, div_yield=old_div, vol_surface=old_vol)
     assert _time_homogeneous(env) is legacy.time_homogeneous(before)
 
 

@@ -8,7 +8,9 @@ import math
 from quantark.asset.bond.product.couponbond.fixed_bond import FixedBond, create_simple_fixed_bond
 from quantark.asset.bond.engine.discount.bond_discount_engine import BondDiscountEngine
 from quantark.asset.bond.schedule.cashflow import calculate_accrued_interest
-from quantark.param.rrf.rate_curve import FlatRateCurve, LinearRateCurve, LogLinearRateCurve
+from quantark.param.rrf.rate_curve import FlatRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import (
     DayCountConvention,
@@ -131,7 +133,7 @@ class TestRateCurveInterpolation(unittest.TestCase):
     def test_linear_interpolation(self):
         """Test linear rate interpolation."""
         pillars = [(1.0, 0.03), (2.0, 0.05)]
-        curve = LinearRateCurve(pillars)
+        curve = ZeroCurve(pillars, CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
         
         # Midpoint should be 4%
         rate = curve.get_rate(1.5)
@@ -144,7 +146,7 @@ class TestRateCurveInterpolation(unittest.TestCase):
     def test_log_linear_interpolation(self):
         """Test log-linear interpolation."""
         pillars = [(1.0, 0.03), (2.0, 0.05)]
-        curve = LogLinearRateCurve(pillars)
+        curve = ZeroCurve(pillars, CurveInterpolation.LOG_LINEAR_DF, RateExtrapolation.FLAT_ZERO_RATE)
         
         # Should produce smooth discount factors
         df_1 = curve.get_discount_factor(1.0)

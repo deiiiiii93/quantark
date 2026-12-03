@@ -19,13 +19,8 @@ from quantark.param.extrapolation import VolExtrapolation, VolInterpolation, ext
 from quantark.param.vol.rolled_surface import RolledVolSurface
 from quantark.param.vol.skew_smile_surface import SkewSmileVolSurface
 from quantark.param.vol.sticky import _StickyMoneynessView
-from quantark.param.vol.vol_surface import (
-    FlatVolSurface,
-    GridVolSurface,
-    ParallelShiftVolSurface,
-    TermStructureVolSurface,
-    TermVolSurface,
-)
+from quantark.param.vol.vol_surface import FlatVolSurface, GridVolSurface, TermVolSurface
+from test_param._legacy_rate_vol import ParallelShiftVolSurface, TermStructureVolSurface
 from quantark.param.vol.sabr import SABRVolSurface
 from quantark.param.vol.svi import SVIVolSurface
 from quantark.param.vol.trading_clock_surface import CalendarQuotedVolSurface, TradingClockVolSurface
@@ -241,8 +236,8 @@ def test_menu_is_validated():
 
 @pytest.mark.parametrize("name,factory,strikes,spot,times", FIELD_CASES, ids=[c[0] for c in FIELD_CASES])
 def test_iv_fields_default_identity_and_reproduce_the_wrappers(name, factory, strikes, spot, times):
-    from quantark.asset.equity.report.term_structure import ScaledVolSurface as ReportScaled
-    from quantark.sacva.sensitivities.shifts import ScaledVolSurface as SacvaScaled
+    from test_param._legacy_rate_vol import ReportScaledVolSurface as ReportScaled
+    from test_param._legacy_rate_vol import SacvaScaledVolSurface as SacvaScaled
 
     s = factory()
     assert s.iv_scale == 1.0 and s.iv_shift == 0.0
@@ -356,13 +351,13 @@ def test_scaled_matches_report_scale_for_flat_term_and_field_classes():
     assert type(f) is FlatVolSurface and f.iv_scale == 1.0
     assert f.get_vol(100.0, 1.0, SPOT) == _scale_vol_surface(_flat(), k).get_vol(100.0, 1.0, SPOT)
 
-    ts = TermStructureVolSurface(list(TIMES), list(VOLS))
+    ts = TermStructureVolSurface(list(TIMES), list(VOLS))   # frozen 0.18 class: the native-scale reference
     tv = _term().scaled(k)
     assert type(tv) is TermVolSurface and tv.iv_scale == 1.0
     grid = np.array(T_GRID)
-    assert np.array_equal(tv.get_vol(100.0, grid, SPOT), _scale_vol_surface(ts, k).get_vol(100.0, grid, SPOT))
+    assert np.array_equal(tv.get_vol(100.0, grid, SPOT), _scale_vol_surface(_term(), k).get_vol(100.0, grid, SPOT))
     assert np.array_equal(ts.scaled(k).get_vol(100.0, grid, SPOT),
-                          _scale_vol_surface(ts, k).get_vol(100.0, grid, SPOT))
+                          _scale_vol_surface(_term(), k).get_vol(100.0, grid, SPOT))
 
     for name, factory, strikes, spot, times in FIELD_CASES:
         if name in ("flat", "term", "grid"):
@@ -557,7 +552,7 @@ def _roll_cases():
 
 @pytest.mark.parametrize("dt", [0.0, 1.0 / 365.0, 0.1, 0.6])
 def test_rolled_is_bitwise_shifted_trading_vol_surface(dt):
-    from quantark.intraday.roll import ShiftedTradingVolSurface
+    from test_param._legacy_rate_vol import ShiftedTradingVolSurface
 
     for name, inner, strikes, spot in _roll_cases():
         new = inner.rolled(dt)
@@ -586,26 +581,31 @@ def test_rolled_fields_and_capabilities():
 
 
 def test_rolled_capabilities_match_intraday():
+    """The params roll of each 0.19.0 surface declares what intraday answers for it now AND what intraday's frozen
+    0.18 class-name table answered for the removed roll of the removed surface it replaces (T7)."""
     from quantark.intraday.coefficients import _vol_pillars_in_trading_time
-    from quantark.intraday.roll import ShiftedTradingVolSurface
+    from test_param import _legacy_consumers as legacy
+    from test_param._legacy_rate_vol import ShiftedTradingVolSurface
 
     ts = TermStructureVolSurface(list(TIMES), list(VOLS))
-    inners = [_flat(), ts, ParallelShiftVolSurface(_flat(), 0.01), ParallelShiftVolSurface(ts, 0.01), _grid(),
-              _sabr()]
-    for inner in inners:
+    pairs = [(_flat(), _flat()), (_term(), ts), (_flat().adjusted(shift=0.01), ParallelShiftVolSurface(_flat(), 0.01)),
+             (_term().adjusted(shift=0.01), ParallelShiftVolSurface(ts, 0.01)), (_grid(), _grid()), (_sabr(), _sabr())]
+    for new, inner in pairs:
         old = ShiftedTradingVolSurface(inner, 0.4)
-        law = RolledVolSurface(inner, 0.4).total_variance_law()
-        pillars = _vol_pillars_in_trading_time(old)
-        assert (law is None) == (pillars is None), inner
+        rolled = RolledVolSurface(new, 0.4)
+        law = rolled.total_variance_law()
+        pillars = legacy.vol_pillars_in_trading_time(old)
+        assert _vol_pillars_in_trading_time(rolled) == (None if law is None else tuple(law.knots)), new
+        assert (law is None) == (pillars is None), new
         if law is not None:
-            assert law.knots == pillars and law.degree == 1, inner
-        assert RolledVolSurface(inner, 0.4).deterministic_variance() == old.quad_v2_deterministic_variance, inner
+            assert law.knots == pillars and law.degree == 1, new
+        assert rolled.deterministic_variance() == old.quad_v2_deterministic_variance, new
 
 
 # ----------------------------------------------------------------------------- with_skew_smile
 
 def test_with_skew_smile_is_bitwise_report_surface():
-    from quantark.asset.equity.report.term_structure import SkewSmileVolSurface as ReportSkewSmile
+    from test_param._legacy_rate_vol import ReportSkewSmileVolSurface as ReportSkewSmile
 
     for base in (_flat(), _term(), _grid()):
         new = base.with_skew_smile(-0.1, 0.05)
@@ -621,7 +621,7 @@ def test_with_skew_smile_is_bitwise_report_surface():
 # ----------------------------------------------------------------------------- sticky view ops (A1)
 
 def test_sticky_view_ops_keep_the_view():
-    from quantark.asset.equity.report.term_structure import ScaledVolSurface as ReportScaled
+    from test_param._legacy_rate_vol import ReportScaledVolSurface as ReportScaled
 
     for base in (_term(), _svi()):
         spot = SVI_F0 if isinstance(base, SVIVolSurface) else SPOT

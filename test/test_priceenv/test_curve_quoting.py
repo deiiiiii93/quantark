@@ -15,7 +15,9 @@ from quantark.param import SpotQuote
 from quantark.param.carry import TradingClockDividendYield
 from quantark.param.carry import FlatDividendYield, DividendCurve
 from quantark.param.rrf import TradingClockRateCurve
-from quantark.param.rrf.rate_curve import FlatRateCurve, LinearRateCurve
+from quantark.param.rrf.rate_curve import FlatRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.param.vol import FlatVolSurface
 from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
 from quantark.util.calendar import CalendarType, DayCountConvention, create_calendar
@@ -90,7 +92,8 @@ def test_zero_flags_are_exact():
     assert FlatRateCurve(0.0).is_identically_zero() and not FlatRateCurve(1e-300).is_identically_zero()
     assert FlatDividendYield(0.0).is_identically_zero()
     assert not FlatDividendYield(1e-300).is_identically_zero()
-    assert not LinearRateCurve(pillars=[(0.5, 0.0), (1.0, 0.0)]).is_identically_zero()
+    assert not ZeroCurve([(0.5, 0.0), (1.0, 0.0)],
+                         CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE).is_identically_zero()
 
 
 def test_duck_typed_curve_is_refused():

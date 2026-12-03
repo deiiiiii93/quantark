@@ -36,7 +36,7 @@ from quantark.asset.equity.product.option.phoenix_config import CouponBarrierCon
 from quantark.asset.equity.product.option.snowball_config import AccrualConfig, BarrierConfig, PayoffConfig
 from quantark.cashleg.event_distribution import EventType
 from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.vol.vol_surface import TermStructureVolSurface
+from quantark.param import TermVolSurface
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import CalendarType, DayCountConvention, create_calendar
 from quantark.util.enum import CouponPayType, ObservationType
@@ -123,7 +123,7 @@ def ko_reset(ki="dki", disable=False, ko=103.0, ki_dates=OBS):
 
 def term_env():
     market = env()
-    market.vol_surface = TermStructureVolSurface(times=[0.12, 0.29, 0.5, 1.0], vols=[0.18, 0.24, 0.22, 0.22])
+    market.vol_surface = TermVolSurface(times=[0.12, 0.29, 0.5, 1.0], vols=[0.18, 0.24, 0.22, 0.22])
     return market
 
 

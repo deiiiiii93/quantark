@@ -16,7 +16,8 @@ import pytest
 from quantark.asset.equity.engine.mc.dcn_mc_engine import DCNMCEngine
 from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.param import FlatRateCurve, SpotQuote
-from quantark.param.rrf.rate_curve import LinearRateCurve, ParallelShiftRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
 from quantark.param.vol.vol_surface import FlatVolSurface
 from quantark.portfolio.equity.position import EquityPosition
@@ -33,7 +34,7 @@ SAMPLE_T = (0.25, 0.5, 0.75, 1.0, 1.5, 2.0)
 
 def _steep_env():
     env = term_env(**FLAT)
-    env.rate_curve = LinearRateCurve(STEEP)
+    env.rate_curve = ZeroCurve(STEEP, CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     return env
 
 
@@ -43,7 +44,7 @@ def _engine():
 
 def _parallel(env, shift):
     up = deepcopy(env)
-    up.rate_curve = ParallelShiftRateCurve(env.rate_curve, shift)
+    up.rate_curve = env.rate_curve.adjusted(shift)
     return up
 
 
@@ -83,7 +84,8 @@ def test_rate_bumped_env_trading_clock_shifts_the_calendar_quoted_inner():
 
     cal = create_calendar(CalendarType.CHINA_SSE, year_range=(2026, 2028))
     m = BusinessTimeMap(TradingClock(cal, 244), datetime(2026, 2, 9), datetime(2028, 2, 9))
-    wrapped = TradingClockRateCurve(LinearRateCurve(STEEP), m)
+    wrapped = TradingClockRateCurve(ZeroCurve(STEEP,
+                                              CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE), m)
     env = PricingEnvironment(
         rate_curve=wrapped, valuation_date=datetime(2026, 2, 9),
         spot_quote=SpotQuote(100.0), vol_surface=FlatVolSurface(0.2),

@@ -8,7 +8,9 @@ from quantark.param.term_sampling import (
     forward_rates_on_grid,
     step_vols_on_grid,
 )
-from quantark.param.rrf.rate_curve import FlatRateCurve, LinearRateCurve
+from quantark.param.rrf.rate_curve import FlatRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.util.exceptions import NumericalError, ValidationError
 
 
@@ -26,7 +28,7 @@ def test_forward_rates_flat_curve_is_flat():
 
 
 def test_forward_rates_linear_curve_hand_computed():
-    curve = LinearRateCurve([(1.0, 0.03), (2.0, 0.04)])
+    curve = ZeroCurve([(1.0, 0.03), (2.0, 0.04)], CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     out = forward_rates_on_grid(curve, np.array([0.0, 1.0, 2.0]))
     # zero(1)=3%; fwd over [1,2] = (0.04*2 - 0.03*1)/1 = 5%
     assert out == pytest.approx([0.03, 0.05], abs=1e-12)

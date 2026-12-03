@@ -32,7 +32,8 @@ from quantark.asset.equity.product.option.snowball_config import BarrierConfig, 
 from quantark.asset.equity.riskmeasures.greeks.theta_shift import bumped_value, shift_for_theta
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator
 from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.vol.vol_surface import BlackImpliedVolSurface, TermStructureVolSurface
+from quantark.param.vol.vol_surface import BlackImpliedVolSurface
+from quantark.param import TermVolSurface
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType
 
@@ -64,7 +65,7 @@ def env(vol=0.2, spot=100.0, surface=None, val=VAL):
 
 
 def term_env():
-    return env(surface=TermStructureVolSurface(times=[0.25, 0.5, 1.0, 2.0], vols=[0.25, 0.22, 0.2, 0.19]))
+    return env(surface=TermVolSurface(times=[0.25, 0.5, 1.0, 2.0], vols=[0.25, 0.22, 0.2, 0.19]))
 
 
 def weekdays(start, years):

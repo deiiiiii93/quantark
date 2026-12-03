@@ -9,7 +9,8 @@ from pathlib import Path
 
 from quantark.asset.bond.engine.discount.bond_discount_engine import BondDiscountEngine
 from quantark.asset.bond.product.couponbond.fixed_bond import FixedBond
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.portfolio.fi import FIPortfolio
 from quantark.priceenv import PricingEnvironment
 from quantark.stresstest.fi import FIStressConfig, FIStressEngine
@@ -24,11 +25,11 @@ def build_demo_portfolio() -> FIPortfolio:
     curve_pillars = [(2.0, 0.03), (5.0, 0.032), (10.0, 0.035), (30.0, 0.04)]
     envs = {
         "UST_10Y": PricingEnvironment(
-            rate_curve=LinearRateCurve(curve_pillars),
+            rate_curve=ZeroCurve(curve_pillars, CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE),
             valuation_date=valuation_date,
         ),
         "UST_30Y": PricingEnvironment(
-            rate_curve=LinearRateCurve(curve_pillars),
+            rate_curve=ZeroCurve(curve_pillars, CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE),
             valuation_date=valuation_date,
         ),
     }

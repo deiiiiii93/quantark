@@ -8,7 +8,8 @@ Usage:
 from datetime import datetime
 
 from quantark.asset.equity.product.option.snowball_helpers import create_standard_snowball
-from quantark.param import SpotQuote, TermStructureVolSurface
+from quantark.param import SpotQuote
+from quantark.param import TermVolSurface
 from quantark.param.carry import DividendCurve
 from quantark.param.rrf import FlatRateCurve
 from quantark.priceenv import PricingEnvironment
@@ -31,10 +32,7 @@ def build_product():
 def build_pricing_env():
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=100.0),
-        vol_surface=TermStructureVolSurface(
-            times=[1.0 / 12.0, 0.25, 0.5, 1.0],
-            vols=[0.23, 0.22, 0.215, 0.21],
-        ),
+        vol_surface=TermVolSurface(times=[1.0 / 12.0, 0.25, 0.5, 1.0], vols=[0.23, 0.22, 0.215, 0.21]),
         rate_curve=FlatRateCurve(rate=0.02),
         div_yield=DividendCurve(
             times=[1.0 / 12.0, 0.25, 0.5, 1.0],

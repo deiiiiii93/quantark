@@ -32,6 +32,7 @@ from quantark.param.quote.spot_quote import SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum.engine_enums import ConvertibleBondTrinomialVolScheme
 from quantark.util.enum.engine_enums import ConvertibleBondMethod
+from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import safe_exp
 
 
@@ -40,9 +41,13 @@ class SteppedRateCurve(RateCurve):
     Piecewise-constant (stepped) rate curve for testing.
 
     Returns rate1 for t < switch_time, rate2 for t >= switch_time.
+
+    ``zero_shift`` (0.19.0, spec A1/D13): the base class no longer wraps a curve in the removed 0.18
+    ``ParallelShiftRateCurve``, so the double carries the shift natively and applies it exactly as that
+    wrapper did (``DF * exp(-shift * T)``; ``get_rate`` = ``-ln DF / T``, base rate + shift at ``T <= 0``).
     """
 
-    def __init__(self, rate1: float, rate2: float, switch_time: float):
+    def __init__(self, rate1: float, rate2: float, switch_time: float, zero_shift: float = 0.0):
         """
         Initialize stepped rate curve.
 
@@ -50,19 +55,23 @@ class SteppedRateCurve(RateCurve):
             rate1: Rate for t < switch_time
             rate2: Rate for t >= switch_time
             switch_time: Time at which rate switches (years)
+            zero_shift: Post-interpolation zero shift (0.0 = none)
         """
         self.rate1 = rate1
         self.rate2 = rate2
         self.switch_time = switch_time
+        self.zero_shift = zero_shift
 
-    def get_rate(self, time_to_maturity: float) -> float:
-        """Get spot rate at given maturity."""
+    def adjusted(self, shift: float = 0.0) -> "SteppedRateCurve":
+        """This curve with ``shift`` added to its zero shift."""
+        return SteppedRateCurve(self.rate1, self.rate2, self.switch_time, self.zero_shift + shift)
+
+    def _base_rate(self, time_to_maturity: float) -> float:
         if time_to_maturity < self.switch_time:
             return self.rate1
         return self.rate2
 
-    def get_discount_factor(self, time_to_maturity: float) -> float:
-        """Get discount factor at given maturity."""
+    def _base_discount_factor(self, time_to_maturity: float) -> float:
         if time_to_maturity <= 0:
             return 1.0
         if time_to_maturity <= self.switch_time:
@@ -71,6 +80,22 @@ class SteppedRateCurve(RateCurve):
         df1 = safe_exp(-self.rate1 * self.switch_time)
         df2 = safe_exp(-self.rate2 * (time_to_maturity - self.switch_time))
         return df1 * df2
+
+    def get_rate(self, time_to_maturity: float) -> float:
+        """Get spot rate at given maturity."""
+        if self.zero_shift == 0.0:
+            return self._base_rate(time_to_maturity)
+        if time_to_maturity <= 0:
+            return self._base_rate(time_to_maturity) + self.zero_shift
+        return -math.log(self.get_discount_factor(time_to_maturity)) / time_to_maturity
+
+    def get_discount_factor(self, time_to_maturity: float) -> float:
+        """Get discount factor at given maturity."""
+        if self.zero_shift == 0.0:
+            return self._base_discount_factor(time_to_maturity)
+        if time_to_maturity < 0:
+            raise ValidationError(f"Time to maturity must be non-negative, got {time_to_maturity}")
+        return self._base_discount_factor(time_to_maturity) * math.exp(-self.zero_shift * time_to_maturity)
 
     def __repr__(self):
         return f"SteppedRateCurve(rate1={self.rate1:.2%}, rate2={self.rate2:.2%}, switch={self.switch_time}y)"

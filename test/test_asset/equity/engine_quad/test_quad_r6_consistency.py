@@ -178,10 +178,10 @@ def test_snowball_fold_refusal_still_reads_auto_converge():
 # --- KO-reset sizing and reachability ----------------------------------------------------------------------------------
 
 def _term_env():
-    from quantark.param.vol.vol_surface import TermStructureVolSurface
+    from quantark.param import TermVolSurface
 
     market = env()
-    market.vol_surface = TermStructureVolSurface(times=[0.12, 0.29, 0.5, 1.0, 2.0], vols=[0.18, 0.30, 0.22, 0.20, 0.21])
+    market.vol_surface = TermVolSurface(times=[0.12, 0.29, 0.5, 1.0, 2.0], vols=[0.18, 0.30, 0.22, 0.20, 0.21])
     return market
 
 

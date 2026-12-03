@@ -24,7 +24,8 @@ from quantark.asset.equity.settlement import SettlementConvention, SettlementLag
 from quantark.cashleg.event_distribution import EventType
 from quantark.execution.context import default_context
 from quantark.execution.contracts import PricingRequest, PricingOperation, OutputKind
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.util.enum import CouponPayType, ObservationType, ProtectionType
 
 
@@ -215,7 +216,8 @@ def test_delayed_coupon_cashflows_use_nonflat_payment_discounts(pay_type):
         lag=0.1, lag_unit=SettlementLagUnit.YEAR_FRACTION
     )
     env = environment(vol=0.2, q=0.02)
-    env.rate_curve = LinearRateCurve(pillars=[(0.0, 0.02), (0.5, 0.04), (1.1, 0.12)])
+    env.rate_curve = ZeroCurve([(0.0, 0.02), (0.5, 0.04), (1.1, 0.12)],
+                               CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     df = env.get_discount_factor
     mean = -np.log(df(0.5)) - 0.02 * 0.5 - 0.2**2 * 0.5 / 2
     p_ko, p_coupon = norm.cdf(

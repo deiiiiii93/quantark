@@ -18,12 +18,9 @@ from quantark.asset.equity.product.option.snowball_config import (
     PayoffConfig,
     AccrualConfig,
 )
-from quantark.param.vol.vol_surface import (
-    BlackImpliedVolSurface,
-    TermStructureVolSurface,
-    ParallelShiftVolSurface,
-)
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param.vol.vol_surface import BlackImpliedVolSurface
+from quantark.param import CurveInterpolation, ZeroCurve, TermVolSurface
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.util.enum import ProtectionType
 from quantark.util.exceptions import NumericalError
 
@@ -70,9 +67,7 @@ def test_continuous_variance_knots_have_independent_time_change_control():
         ),
     )
     e = environment(r=0.0, q=0.0)
-    e.vol_surface = TermStructureVolSurface(
-        times=[0.3, 0.6, 1.0], vols=[0.2, 0.3, 0.25]
-    )
+    e.vol_surface = TermVolSurface(times=[0.3, 0.6, 1.0], vols=[0.2, 0.3, 0.25])
     engine = SnowballQuadEngineV2()
     got = engine.price(p, e)
     v = 0.25**2
@@ -90,7 +85,8 @@ def test_continuous_variance_knots_have_independent_time_change_control():
 def test_general_continuous_curves_require_explicit_time_approximation():
     p = snowball(times=(0.25,), continuous=True)
     e = environment()
-    e.rate_curve = LinearRateCurve(pillars=[(0.0, 0.01), (0.25, 0.05)])
+    e.rate_curve = ZeroCurve([(0.0, 0.01), (0.25, 0.05)],
+                             CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     with pytest.raises(NotImplementedError, match="time-refinement"):
         SnowballQuadEngineV2().price(p, e)
     params = QuadV2Params(
@@ -108,7 +104,8 @@ def test_general_continuous_curves_require_explicit_time_approximation():
 def test_continuous_event_budget_precedes_subdivision_allocation():
     p = snowball(times=(1.0,), continuous=True)
     e = environment()
-    e.rate_curve = LinearRateCurve(pillars=[(0.0, 0.01), (1.0, 0.05)])
+    e.rate_curve = ZeroCurve([(0.0, 0.01), (1.0, 0.05)],
+                             CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     params = QuadV2Params(
         continuous_term_structure="piecewise_constant",
         continuous_steps_per_year=10**12,
@@ -123,7 +120,7 @@ def test_continuous_parallel_flat_vol_shift_is_exact_and_full_risk_runs():
 
     p = snowball(times=(0.5, 1.0), continuous=True)
     e = environment()
-    e.vol_surface = ParallelShiftVolSurface(e.vol_surface, 0.01)
+    e.vol_surface = e.vol_surface.adjusted(shift=0.01)
     engine = SnowballQuadEngineV2()
     assert engine.price(p, e) == pytest.approx(
         SnowballQuadEngineV2().price(p, environment(vol=0.21)), abs=1e-10

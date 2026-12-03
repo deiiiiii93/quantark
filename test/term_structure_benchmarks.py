@@ -15,8 +15,8 @@ from quantark.param import (
     SpotQuote,
 )
 from quantark.param.carry import DividendCurve
-from quantark.param.rrf.rate_curve import LinearRateCurve
-from quantark.param.vol.vol_surface import TermStructureVolSurface
+from quantark.param import CurveInterpolation, ZeroCurve, TermVolSurface
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment
 
 _SHAPES = {
@@ -54,10 +54,10 @@ def make_term_env(shape, spot=100.0, valuation_date=datetime(2026, 7, 3)):
         )
     times, rates, carries, vols = _SHAPES[shape]
     return PricingEnvironment(
-        rate_curve=LinearRateCurve(list(zip(times, rates))),
+        rate_curve=ZeroCurve(list(zip(times, rates)), CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE),
         valuation_date=valuation_date,
         spot_quote=SpotQuote(spot),
-        vol_surface=TermStructureVolSurface(times=list(times), vols=list(vols)),
+        vol_surface=TermVolSurface(times=list(times), vols=list(vols)),
         div_yield=DividendCurve(
             times=list(times), yields=list(carries)
         ),

@@ -48,7 +48,8 @@ from quantark.asset.equity.product.option.observation_schedule import (
 from quantark.asset.equity.product.option.phoenix_config import CouponBarrierConfig
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig, PayoffConfig
 from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar.day_counter import DayCountConvention
 from quantark.util.enum import (
@@ -270,7 +271,8 @@ class TestDiscreteDoubleBarrierPDE:
     def test_double_ko_rebate_discounting_matches_single_barrier_on_steep_curve(self):
         # Audit #6: rebate value at interior steps must use the forward
         # discount factor DF(t, T), not DF(0, tau_remaining).
-        curve = LinearRateCurve(pillars=[(0.25, 0.01), (0.5, 0.02), (1.0, 0.06)])
+        curve = ZeroCurve([(0.25, 0.01), (0.5, 0.02), (1.0, 0.06)],
+                          CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
         env = create_pricing_env(vol=0.15, rate_curve=curve)
         double = DoubleBarrierOption(
             strike=1_000_000.0,  # negligible vanilla leg: price is the rebate leg

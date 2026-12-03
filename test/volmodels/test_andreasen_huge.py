@@ -7,7 +7,8 @@ import pytest
 
 from quantark.param import FlatRateCurve, GridVolSurface
 from quantark.param.carry import DividendCurve
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.param.vol.surface_history import IvSurfaceArtifact
 from quantark.util.exceptions import NumericalError, ValidationError
 from quantark.volmodels.localvol.andreasen_huge import (
@@ -105,7 +106,8 @@ def test_local_vol_accepts_array_times(fixture_ah):
 def _term_structure():
     grid, spot, _ = _fixture()
     pillars = [0.02, 0.25, 0.5, 1.0]
-    rate = LinearRateCurve(list(zip(pillars, [0.01, 0.02, 0.025, 0.03])))
+    rate = ZeroCurve(list(zip(pillars, [0.01, 0.02, 0.025, 0.03])),
+                     CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     div = DividendCurve(times=pillars, yields=[0.09, 0.07, 0.06, 0.05])
     return grid, spot, rate, div
 

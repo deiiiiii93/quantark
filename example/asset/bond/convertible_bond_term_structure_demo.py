@@ -8,9 +8,9 @@ term structure (yield curve) specifications with various pricing engines.
 Key concepts demonstrated:
 1. Different yield curve types:
    - FlatRateCurve: Constant rate across all maturities
-   - LinearRateCurve: Linear interpolation between rate pillars
-   - LogLinearRateCurve: Log-linear interpolation (market standard)
-   - CubicSplineRateCurve: Smooth cubic spline interpolation
+   - ZeroCurve(LINEAR_ZERO, FLAT_ZERO_RATE): Linear interpolation between rate pillars
+   - ZeroCurve(LOG_LINEAR_DF, FLAT_ZERO_RATE): Log-linear interpolation (market standard)
+   - ZeroCurve(CUBIC_ZERO, FLAT_ZERO_RATE): Smooth cubic spline interpolation
 
 2. Different pricing engines:
    - Binomial GS (Goldman-Sachs binomial tree)
@@ -40,12 +40,9 @@ from quantark.asset.bond.engine.tree.convertible import ConvertibleBondTreeParam
 from quantark.asset.bond.engine.pde.convertible import ConvertibleBondPDEParams
 from quantark.param.quote import SpotQuote
 from quantark.param.vol import FlatVolSurface
-from quantark.param.rrf import (
-    FlatRateCurve,
-    LinearRateCurve,
-    LogLinearRateCurve,
-    CubicSplineRateCurve,
-)
+from quantark.param.rrf import FlatRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum.engine_enums import ConvertibleBondMethod, ConvertibleBondTrinomialVolScheme
 
@@ -68,7 +65,7 @@ def create_flat_curve(rate: float = 0.05) -> FlatRateCurve:
     return FlatRateCurve(rate=rate)
 
 
-def create_upward_sloping_curve() -> LinearRateCurve:
+def create_upward_sloping_curve() -> ZeroCurve:
     """
     Create an upward sloping (normal) yield curve.
     
@@ -86,10 +83,10 @@ def create_upward_sloping_curve() -> LinearRateCurve:
         (7.0, 0.052),   # 7-year: 5.2%
         (10.0, 0.055),  # 10-year: 5.5%
     ]
-    return LinearRateCurve(pillars=pillars)
+    return ZeroCurve(pillars, CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
 
 
-def create_inverted_curve() -> LinearRateCurve:
+def create_inverted_curve() -> ZeroCurve:
     """
     Create an inverted (downward sloping) yield curve.
     
@@ -107,10 +104,10 @@ def create_inverted_curve() -> LinearRateCurve:
         (7.0, 0.038),   # 7-year: 3.8%
         (10.0, 0.035),  # 10-year: 3.5%
     ]
-    return LinearRateCurve(pillars=pillars)
+    return ZeroCurve(pillars, CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
 
 
-def create_humped_curve() -> CubicSplineRateCurve:
+def create_humped_curve() -> ZeroCurve:
     """
     Create a humped yield curve.
     
@@ -128,10 +125,10 @@ def create_humped_curve() -> CubicSplineRateCurve:
         (7.0, 0.042),   # 7-year: 4.2%
         (10.0, 0.040),  # 10-year: 4.0%
     ]
-    return CubicSplineRateCurve(pillars=pillars)
+    return ZeroCurve(pillars, CurveInterpolation.CUBIC_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
 
 
-def create_log_linear_curve() -> LogLinearRateCurve:
+def create_log_linear_curve() -> ZeroCurve:
     """
     Create a log-linear interpolated curve (market standard).
     
@@ -149,7 +146,7 @@ def create_log_linear_curve() -> LogLinearRateCurve:
         (7.0, 0.051),   # 7-year: 5.1%
         (10.0, 0.052),  # 10-year: 5.2%
     ]
-    return LogLinearRateCurve(pillars=pillars)
+    return ZeroCurve(pillars, CurveInterpolation.LOG_LINEAR_DF, RateExtrapolation.FLAT_ZERO_RATE)
 
 
 def create_pricing_environment(

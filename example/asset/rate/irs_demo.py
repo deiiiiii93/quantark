@@ -35,7 +35,8 @@ from quantark.asset.rate.engine.irs_discount_engine import (
 from quantark.asset.bond.schedule.cashflow import CompoundingMethod
 from quantark.param.index import SOFR, SOFR_3M, EURIBOR_3M, SHIBOR_3M
 from quantark.param.rrf import FlatRateCurve
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import PaymentFrequency
 

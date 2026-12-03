@@ -24,7 +24,8 @@ from quantark.param.index import (
     create_index,
 )
 from quantark.param.rrf import FlatRateCurve
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import (
     DayCountConvention,

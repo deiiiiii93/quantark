@@ -23,7 +23,7 @@ from quantark.param.carry import FlatDividendYield
 from quantark.param.carry import TradingClockDividendYield
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
 from quantark.param.vol.trading_clock_surface import TradingClockVolSurface
-from quantark.param.vol.vol_surface import TermStructureVolSurface
+from quantark.param import TermVolSurface
 from quantark.pnlexplain import (
     ExplainMethod, Factor, PnLExplainConfig, ValuationSnapshot, explain,
 )
@@ -94,7 +94,7 @@ def test_clock_vol_move_is_the_inner_move_in_trading_points():
 def test_clock_vol_coordinate_is_the_t1_trading_tenor():
     """Both sides read the SAME point of their inner: the t1 coordinate mapped
     onto the trading axis by the t1 wrapper."""
-    inner_t1 = TermStructureVolSurface(times=[0.05, 0.2, 0.5, 1.0], vols=[0.24, 0.22, 0.20, 0.18])
+    inner_t1 = TermVolSurface(times=[0.05, 0.2, 0.5, 1.0], vols=[0.24, 0.22, 0.20, 0.18])
     e0, e1 = _cal_env(T0), _cal_env(T1, inner=inner_t1)
     mv = _moves(e0, e1)
     point = e1.vol_surface.to_inner_time(mv.coordinate.tenor_t1)
@@ -120,8 +120,8 @@ def test_clock_rate_and_dividend_moves_are_the_calendar_quoted_inner_moves():
 def test_native_environment_sampling_is_untouched():
     """Regression guard: off the clock the move is still the environment's own
     (K, T1) reading on both sides."""
-    s0 = TermStructureVolSurface(times=[0.1, 0.5, 1.0], vols=[0.22, 0.20, 0.19])
-    s1 = TermStructureVolSurface(times=[0.1, 0.5, 1.0], vols=[0.23, 0.21, 0.20])
+    s0 = TermVolSurface(times=[0.1, 0.5, 1.0], vols=[0.22, 0.20, 0.19])
+    s1 = TermVolSurface(times=[0.1, 0.5, 1.0], vols=[0.23, 0.21, 0.20])
 
     def env(date, surface):
         return PricingEnvironment(rate_curve=FlatRateCurve(0.02), valuation_date=date,

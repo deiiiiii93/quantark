@@ -29,7 +29,8 @@ from quantark.param import (
     FlatVolSurface,
     SpotQuote,
 )
-from quantark.param.rrf import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
 from quantark.util.enum.engine_enums import MonteCarloMethod
@@ -77,14 +78,12 @@ def interpolated_env():
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.20),
-        rate_curve=LinearRateCurve(
-            pillars=[
+        rate_curve=ZeroCurve([
                 (0.0, 0.01),
                 (MATURITY, 0.025),
                 (MATURITY + PAYMENT_LAG, 0.08),
                 (1.0, 0.04),
-            ]
-        ),
+            ], CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE),
         div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=VALUATION_DATE,
     )

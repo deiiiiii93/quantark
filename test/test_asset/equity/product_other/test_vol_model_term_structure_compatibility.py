@@ -27,7 +27,8 @@ from quantark.param import (
     SpotQuote,
 )
 from quantark.param.carry import DividendCurve
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import BarrierType, ObservationType, OptionType
 from quantark.util.exceptions import ValidationError
@@ -47,9 +48,8 @@ def _grid_vol_surface(spot=100.0, vol=0.20):
 
 def _term_env(spot=100.0):
     return PricingEnvironment(
-        rate_curve=LinearRateCurve(
-            [(0.25, 0.020), (0.5, 0.035), (1.0, 0.025), (2.0, 0.030)]
-        ),
+        rate_curve=ZeroCurve([(0.25, 0.020), (0.5, 0.035), (1.0, 0.025), (2.0, 0.030)],
+                             CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE),
         valuation_date=datetime(2026, 7, 7),
         spot_quote=SpotQuote(float(spot)),
         vol_surface=_grid_vol_surface(spot),

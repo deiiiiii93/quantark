@@ -19,9 +19,8 @@ from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.asset.equity.riskmeasures.greeks import bump_envs
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.param.carry import Carry, CarryInput, DividendCurve, FlatDividendYield
-from quantark.param.vol.vol_surface import (
-    BlackImpliedVolSurface, GridVolSurface, TermStructureVolSurface,
-)
+from quantark.param.vol.vol_surface import BlackImpliedVolSurface, GridVolSurface
+from quantark.param import TermVolSurface
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import CalendarType, create_calendar
 from quantark.util.calendar.trading_clock import BusinessTimeMap, TradingClock
@@ -58,9 +57,9 @@ def test_vol_parallel_shifted_flat_stays_flat_bitwise():
 
 
 def test_vol_parallel_shifted_term_structure_shifts_every_node_bitwise():
-    s = TermStructureVolSurface(times=[0.5, 1.0, 2.0], vols=[0.18, 0.2, 0.22])
+    s = TermVolSurface(times=[0.5, 1.0, 2.0], vols=[0.18, 0.2, 0.22])
     up = s.parallel_shifted(-BUMP)
-    assert type(up) is TermStructureVolSurface and list(up.times) == [0.5, 1.0, 2.0]
+    assert type(up) is TermVolSurface and list(up.times) == [0.5, 1.0, 2.0]
     assert list(up.vols) == [float(v) + (-BUMP) for v in s.vols]
 
 
@@ -74,15 +73,31 @@ def test_vol_parallel_shifted_grid_stays_a_grid_with_every_cell_shifted():
 
 
 class _MysterySmile(BlackImpliedVolSurface):
+    """A smile family outside params. Since 0.19.0 (A1/D13) the base no longer wraps an unknown class in a shift
+    wrapper: the double declares the iv fields and applies them as the removed wrapper did (model + shift)."""
+
+    is_smile = True
+    _has_iv_fields = True
+    iv_scale = 1.0
+    iv_shift = 0.0
+
+    def get_vol(self, strike, t, spot):
+        return (0.2 + 0.001 * (spot - strike) / 10.0 + 0.01 * t) * self.iv_scale + self.iv_shift
+
+
+class _FieldlessSmile(BlackImpliedVolSurface):
     is_smile = True
 
     def get_vol(self, strike, t, spot):
-        return 0.2 + 0.001 * (spot - strike) / 10.0 + 0.01 * t
+        return 0.2
 
 
 def test_vol_parallel_shifted_unknown_family_is_wrapped_and_keeps_its_smile():
+    with pytest.raises(ValidationError):   # 0.19.0 D13: no wrapper is invented for a class without the fields
+        _FieldlessSmile().parallel_shifted(BUMP)
     s = _MysterySmile()
     up = s.parallel_shifted(BUMP)
+    assert type(up) is _MysterySmile and up.iv_shift == BUMP and s.iv_shift == 0.0
     for k, t in ((80.0, 0.3), (100.0, 1.0), (125.0, 2.5)):
         assert up.get_vol(k, t, 100.0) == pytest.approx(s.get_vol(k, t, 100.0) + BUMP, abs=1e-12)
     assert up.is_smile is True

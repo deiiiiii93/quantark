@@ -23,7 +23,8 @@ from quantark.asset.bond.product.couponbond.fixed_bond import FixedBond
 from quantark.asset.bond.engine.discount.bond_discount_engine import BondDiscountEngine
 from quantark.util.enum import OptionType, PaymentFrequency
 from quantark.util.calendar import DayCountConvention
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 
 from quantark.stresstest import (
     StressTestEngine,
@@ -376,11 +377,13 @@ class TestFIStressEngine(unittest.TestCase):
             portfolio_name="FI Test",
             pricing_environments={
                 "UST_10Y": PricingEnvironment(
-                    rate_curve=LinearRateCurve([(2, 0.03), (5, 0.032), (10, 0.035), (30, 0.04)]),
+                    rate_curve=ZeroCurve([(2, 0.03), (5, 0.032), (10, 0.035), (30, 0.04)],
+                                         CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE),
                     valuation_date=valuation_date,
                 ),
                 "UST_30Y": PricingEnvironment(
-                    rate_curve=LinearRateCurve([(2, 0.03), (5, 0.032), (10, 0.035), (30, 0.04)]),
+                    rate_curve=ZeroCurve([(2, 0.03), (5, 0.032), (10, 0.035), (30, 0.04)],
+                                         CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE),
                     valuation_date=valuation_date,
                 ),
             },

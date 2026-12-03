@@ -38,8 +38,8 @@ from quantark.asset.equity.product.option.snowball_config import (  # noqa: E402
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator  # noqa: E402
 from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote  # noqa: E402
 from quantark.param.carry import DividendCurve  # noqa: E402
-from quantark.param.rrf.rate_curve import LinearRateCurve  # noqa: E402
-from quantark.param.vol.vol_surface import TermStructureVolSurface  # noqa: E402
+from quantark.param import CurveInterpolation, ZeroCurve, TermVolSurface
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment  # noqa: E402
 from quantark.util.enum import CouponPayType, ObservationType, ProtectionType  # noqa: E402
 from quantark.util.enum.engine_enums import EventProjectionMode  # noqa: E402
@@ -61,9 +61,10 @@ def env_term():
     times = [0.25, 0.5, 1.0, 2.0, 3.0]
     return PricingEnvironment(
         spot_quote=SpotQuote(100.0),
-        rate_curve=LinearRateCurve(list(zip(times, [0.02, 0.035, 0.025, 0.03, 0.032]))),
+        rate_curve=ZeroCurve(list(zip(times, [0.02, 0.035, 0.025, 0.03, 0.032])),
+                             CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE),
         div_yield=DividendCurve(times, [0.005, 0.015, 0.01, 0.012, 0.011]),
-        vol_surface=TermStructureVolSurface(times, [0.22, 0.19, 0.21, 0.2, 0.195]),
+        vol_surface=TermVolSurface(times, [0.22, 0.19, 0.21, 0.2, 0.195]),
         valuation_date=VAL_DATE)
 
 

@@ -412,12 +412,15 @@ def summarise_multistart(fits: Sequence[dict], tolerance_vol_points: float = 0.0
 def build_fx_environment(surface: dict):
     """Reconstruct an FxPricingEnvironment and GridVolSurface from stage 02."""
     from quantark.param import GridVolSurface, SpotQuote
-    from quantark.param.rrf.rate_curve import LinearRateCurve
+    from quantark.param import CurveInterpolation, ZeroCurve
+    from quantark.param.extrapolation import RateExtrapolation
     from quantark.priceenv import FxPricingEnvironment
 
     grid = GridVolSurface(surface["strikes"], surface["maturities"], np.asarray(surface["iv_grid"], dtype=float))
-    domestic = LinearRateCurve([(row["maturity"], row["domestic_rate"]) for row in surface["slices"]])
-    foreign = LinearRateCurve([(row["maturity"], row["foreign_rate"]) for row in surface["slices"]])
+    domestic = ZeroCurve([(row["maturity"], row["domestic_rate"]) for row in surface["slices"]],
+                         CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
+    foreign = ZeroCurve([(row["maturity"], row["foreign_rate"]) for row in surface["slices"]],
+                        CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     env = FxPricingEnvironment(
         valuation_date=datetime.fromisoformat(surface["trade_date"]),
         spot_quote=SpotQuote(spot=float(surface["spot"])),

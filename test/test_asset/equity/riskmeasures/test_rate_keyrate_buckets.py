@@ -24,9 +24,11 @@ def _run(env, coordinate, **request_kw):
 
 
 def test_key_rate_bump_moves_only_local_pillar():
-    from quantark.param.rrf.rate_curve import LinearRateCurve
+    from quantark.param import CurveInterpolation, ZeroCurve
+    from quantark.param.extrapolation import RateExtrapolation
 
-    curve = LinearRateCurve([(0.5, 0.03), (1.0, 0.035), (2.0, 0.04)])
+    curve = ZeroCurve([(0.5, 0.03), (1.0, 0.035), (2.0, 0.04)],
+                      CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     bumped = key_rate_bumped_zero_curve(curve, 1.0, 1e-4)
     assert bumped.get_rate(1.0) == pytest.approx(0.035 + 1e-4)
     assert bumped.get_rate(0.5) == pytest.approx(0.03)   # neighbor fixed
@@ -85,12 +87,10 @@ def test_vol_tenor_vega_node_aligned_and_per_volpt():
 def test_vol_bucket_one_sided_fallback_recorded():
     # near-flat calendar between 0.5y and 1.0y: a -1pt bump at the 1.0y node
     # sends w(1.0) below w(0.5) -> NumericalError -> one-sided-up recorded
-    from quantark.param.vol.vol_surface import TermStructureVolSurface
+    from quantark.param import TermVolSurface
 
     env = term_env(**FLAT)
-    env.vol_surface = TermStructureVolSurface(
-        times=[0.5, 1.0, 2.0], vols=[0.20, 0.1436, 0.15]
-    )
+    env.vol_surface = TermVolSurface(times=[0.5, 1.0, 2.0], vols=[0.20, 0.1436, 0.15])
     res = _run(env, BucketedGreekCoordinate.VOL_TENOR_VEGA)
     flagged = [pt for pt in res.points
                if pt.metadata.get("adjusted_to_one_sided")]
@@ -136,14 +136,16 @@ def test_rate_keyrate_dividend_held_is_the_forward_moving_sensitivity():
     from quantark.asset.equity.riskmeasures import RateKeyrateConvention
     from quantark.param import FlatVolSurface, SpotQuote
     from quantark.param.carry import FlatDividendYield
-    from quantark.param.rrf.rate_curve import LinearRateCurve
+    from quantark.param import CurveInterpolation, ZeroCurve
+    from quantark.param.extrapolation import RateExtrapolation
     from quantark.priceenv import PricingEnvironment
     from quantark.util.enum import OptionType
     from quantark.util.exceptions import ValidationError
 
     S, K, T, r, q, sig = 100.0, 100.0, 1.0, 0.03, 0.01, 0.2
     env = PricingEnvironment(spot_quote=SpotQuote(spot=S), vol_surface=FlatVolSurface(sig),
-                             rate_curve=LinearRateCurve([(0.5, r), (1.0, r), (2.0, r)]),
+                             rate_curve=ZeroCurve([(0.5, r), (1.0, r), (2.0, r)],
+                                                  CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE),
                              div_yield=FlatDividendYield(q), valuation_date=datetime(2026, 1, 5))
     call = EuropeanVanillaOption(strike=K, option_type=OptionType.CALL, maturity=T)
     calc = GreeksCalculator()

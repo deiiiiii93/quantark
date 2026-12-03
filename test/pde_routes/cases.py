@@ -18,7 +18,8 @@ from quantark.asset.equity.product.option.observation_schedule import Observatio
 from quantark.param import FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
 from quantark.param.carry import FlatDividendYield
 from quantark.param.carry import DividendCurve
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import BarrierType, ObservationType, OptionType
 from quantark.volmodels.localvol import LocalVolSurface, build_dupire_local_vol
@@ -194,7 +195,8 @@ D_YIELDS = [0.120, 0.155, 0.135, 0.145]
 
 
 def kinked(spot, vol=VOL, rates=RATES, yields=YIELDS, valuation_date=VAL_DATE):
-    return PricingEnvironment(rate_curve=LinearRateCurve(list(zip(TIMES, rates))), valuation_date=valuation_date,
+    return PricingEnvironment(rate_curve=ZeroCurve(list(zip(TIMES, rates)), CurveInterpolation.LINEAR_ZERO,
+                                                   RateExtrapolation.FLAT_ZERO_RATE), valuation_date=valuation_date,
                               spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=vol),
                               div_yield=DividendCurve(times=list(TIMES), yields=list(yields)))
 

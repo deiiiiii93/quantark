@@ -26,7 +26,8 @@ from quantark.intraday.batch import spot_curve
 from quantark.intraday.events import EventKind, resolve_timeline
 from quantark.intraday.greeks import cell_price, resolve_theta_step
 from quantark.intraday.request import IntradayValuationRequest
-from quantark.param.vol import TermStructureVolSurface
+from quantark.param import CurveInterpolation, ZeroCurve, TermVolSurface
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.util.enum.option_enums import BarrierType, ObservationType, OptionType
 from quantark.util.exceptions import ValidationError
 from intraday.conftest import SHANGHAI, dated_phoenix, dated_snowball, digital, flat_env
@@ -111,7 +112,7 @@ def test_finding_3_a_volatility_pillar_inside_the_session_breaks_admissibility(s
     ts = datetime(2026, 9, 16, 14, tzinfo=SHANGHAI)
     req = _req(_uo_continuous(), sse_sessions, only, ts)
     u = resolve_context(req).time_map.to_trading(resolve_context(req).numerical.maturity_tau)
-    term = TermStructureVolSurface(times=[u / 2, u], vols=[0.1, 0.3])
+    term = TermVolSurface(times=[u / 2, u], vols=[0.1, 0.3])
     ctx = resolve_context(replace(req, pricing_env=replace(req.pricing_env, vol_surface=term)))
     # the two halves of one session accrue variance 17x apart: no constant-coefficient first passage
     adm = analytical_barrier_admissibility(ctx)
@@ -123,13 +124,16 @@ def test_finding_3_a_volatility_pillar_inside_the_session_breaks_admissibility(s
 
 
 def test_finding_3_an_inadmissible_curve_family_is_refused_rather_than_sampled(sse_sessions, desk):
-    from quantark.param.rrf.rate_curve import CubicSplineRateCurve
+    from quantark.param import CurveInterpolation, ZeroCurve
+    from quantark.param.extrapolation import RateExtrapolation
     ts = datetime(2026, 9, 16, 14, tzinfo=SHANGHAI)
-    spline = CubicSplineRateCurve([(0.01, 0.03), (0.5, 0.03), (1.0, 0.03), (2.0, 0.03)])
+    spline = ZeroCurve([(0.01, 0.03), (0.5, 0.03), (1.0, 0.03), (2.0, 0.03)],
+                       CurveInterpolation.CUBIC_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     req = _req(_uo_continuous(), sse_sessions, desk, ts,
                env=replace(flat_env(ts), rate_curve=spline))
     adm = analytical_barrier_admissibility(resolve_context(req))
-    assert not adm.admissible and "CubicSplineRateCurve does not declare" in adm.reason
+    # 0.19.0 (C5): the 0.18 CubicSplineRateCurve is a ZeroCurve configuration, so the message names ZeroCurve
+    assert not adm.admissible and "ZeroCurve does not declare" in adm.reason
 
 
 # --- 4: desk Greeks carry the resolution of the prices they difference ------------------

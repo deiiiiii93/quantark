@@ -5,7 +5,8 @@ import pytest
 
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.param.carry import FlatDividendYield, DividendCurve
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment, TermMarketContext
 from quantark.volmodels.adi_core import HestonSLVADICore
 from quantark.volmodels.heston import HestonParams
@@ -27,7 +28,7 @@ def _env(rate_curve, div_yield):
 
 def _term_context():
     env = _env(
-        LinearRateCurve([(0.5, 0.01), (1.0, 0.04)]),
+        ZeroCurve([(0.5, 0.01), (1.0, 0.04)], CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE),
         DividendCurve(times=[0.5, 1.0], yields=[0.00, 0.03]),
     )
     return TermMarketContext.from_env(env, np.array([0.0, 0.5, 1.0]), 100.0)

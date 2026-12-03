@@ -18,9 +18,11 @@ from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.param import SpotQuote
 from quantark.param.carry import FlatDividendYield, DividendCurve
 from quantark.param.carry import TradingClockDividendYield
-from quantark.param.rrf.rate_curve import FlatRateCurve, LinearRateCurve
+from quantark.param.rrf.rate_curve import FlatRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve, TermVolSurface
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
-from quantark.param.vol import CalendarQuotedVolSurface, FlatVolSurface, TermStructureVolSurface
+from quantark.param.vol import CalendarQuotedVolSurface, FlatVolSurface
 from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
 from quantark.priceenv.date_axis import env_time, env_times
 from quantark.util.calendar import BusinessDayConvention, CalendarType, DayCountConvention, create_calendar
@@ -59,7 +61,8 @@ def _inners(kind):
     if kind == "flat":
         return FlatRateCurve(0.03), FlatDividendYield(0.01)
     return (
-        LinearRateCurve(pillars=[(0.05, 0.021), (0.25, 0.026), (0.5, 0.029), (1.0, 0.031), (2.0, 0.034)]),
+        ZeroCurve([(0.05, 0.021), (0.25, 0.026), (0.5, 0.029), (1.0, 0.031), (2.0, 0.034)],
+                  CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE),
         DividendCurve(times=[0.05, 0.3, 1.0, 2.0], yields=[0.004, 0.012, 0.018, 0.02]),
     )
 
@@ -166,8 +169,7 @@ def test_cash_curves_are_linear_in_trading_time_between_business_dates():
 @pytest.mark.parametrize("option_type", [OptionType.CALL, OptionType.PUT])
 def test_european_on_the_business_day_clock_equals_the_calendar_clock(vol_kind, expiry, option_type):
     """r = 3%, q = 1%, run 7's calendar-quoted vol: run 7 recorded -0.83% (Mon 01-26) / -1.73% (02-24) gaps."""
-    inner = FlatVolSurface(0.21) if vol_kind == "flat" else TermStructureVolSurface(
-        times=[0.02, 0.1, 0.4, 1.0, 1.5], vols=[0.32, 0.27, 0.23, 0.21, 0.205])
+    inner = FlatVolSurface(0.21) if vol_kind == "flat" else TermVolSurface(times=[0.02, 0.1, 0.4, 1.0, 1.5], vols=[0.32, 0.27, 0.23, 0.21, 0.205])
     vol = CalendarQuotedVolSurface(inner, DateKnotTimeMap(TradingClock(CAL, D), VAL, HORIZON))
     bd_env = _env(FlatRateCurve(0.03), FlatDividendYield(0.01), vol=vol)
     cal_env = PricingEnvironment(rate_curve=FlatRateCurve(0.03), div_yield=FlatDividendYield(0.01),

@@ -15,7 +15,9 @@ from quantark.param import SpotQuote
 from quantark.param.carry import TradingClockDividendYield
 from quantark.param.carry import FlatDividendYield
 from quantark.param.rrf import TradingClockRateCurve
-from quantark.param.rrf.rate_curve import FlatRateCurve, LinearRateCurve
+from quantark.param.rrf.rate_curve import FlatRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.param.vol.vol_surface import FlatVolSurface
 from quantark.portfolio import Portfolio
 from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
@@ -94,7 +96,8 @@ def test_rate_stress_shifts_the_calendar_inner():
 
 
 def test_pillar_rate_stress_shifts_the_calendar_inner():
-    env = _env(rate=LinearRateCurve(pillars=[(0.5, 0.02), (2.0, 0.03)]))
+    env = _env(rate=ZeroCurve([(0.5, 0.02), (2.0, 0.03)],
+                              CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE))
     before = env.rate_curve
     StressApplicator._apply_stress_to_env(env, Stress("rate", StressType.ABSOLUTE, 0.01, StressLevel.PORTFOLIO))
     _same_map(env.rate_curve, before, TradingClockRateCurve)
@@ -140,9 +143,11 @@ def test_scenario_rate_and_div_changes_shift_the_inners():
 
 
 def test_scenario_change_on_unshiftable_wrapped_inner_raises():
-    env = _env(rate=LinearRateCurve(pillars=[(0.5, 0.02), (2.0, 0.03)]))
+    env = _env(rate=ZeroCurve([(0.5, 0.02), (2.0, 0.03)],
+                              CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE))
     before = env.rate_curve
-    with pytest.raises(ValidationError, match="LinearRateCurve"):
+    # 0.19.0 (C5): the 0.18 LinearRateCurve is a ZeroCurve configuration, so the message names ZeroCurve
+    with pytest.raises(ValidationError, match="ZeroCurve, the calendar-quoted curve"):
         _apply(env, ParameterChange("rate", StressType.ABSOLUTE, 0.01))
     assert env.rate_curve is before
 

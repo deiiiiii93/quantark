@@ -73,7 +73,8 @@ from quantark.param import (  # noqa: E402
     SpotQuote,
     DividendCurve,
 )
-from quantark.param.rrf import LinearRateCurve  # noqa: E402
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment  # noqa: E402
 from quantark.util.enum import OptionType  # noqa: E402
 from quantark.volmodels.risk import MarketVegaRequest, SurfaceBump  # noqa: E402
@@ -154,7 +155,8 @@ def make_mo_market_env(surface: dict) -> PricingEnvironment:
         hour=0, minute=0, second=0, microsecond=0
     )
     return PricingEnvironment(
-        rate_curve=LinearRateCurve([(p["T"], p["r"]) for p in per_expiry]),
+        rate_curve=ZeroCurve([(p["T"], p["r"]) for p in per_expiry],
+                             CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE),
         valuation_date=valuation_date,
         spot_quote=SpotQuote(float(surface["s0"])),
         vol_surface=GridVolSurface(

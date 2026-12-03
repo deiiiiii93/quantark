@@ -28,7 +28,8 @@ from quantark.param import (
     FlatVolSurface,
     SpotQuote,
 )
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import (
     AccumulatorKnockOutType,
@@ -307,7 +308,8 @@ def test_settlement_at_expiry_uses_curve_discount_factors():
     # Non-flat curve: deferral factor must be DF(0,T)/DF(0,t_i), not exp(-r_T*(T-t_i)).
     env = PricingEnvironment(
         spot_quote=SpotQuote(spot=100.0),
-        rate_curve=LinearRateCurve([(0.25, 0.02), (1.0, 0.06)]),
+        rate_curve=ZeroCurve([(0.25, 0.02), (1.0, 0.06)],
+                             CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE),
         vol_surface=FlatVolSurface(volatility=0.25),
         div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2024, 1, 1),

@@ -19,7 +19,8 @@ import pytest
 from quantark.asset.equity.report.autocallable_risk_report import _shift_dividend_yield, _shifted_div
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.param.carry import DividendCurve, FlatDividendYield
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment
 from quantark.priceenv import CurveQuotingBasis
 from quantark.util.calendar import CalendarType, DayCountConvention, create_calendar
@@ -95,7 +96,8 @@ def test_cash_greeks_rho_and_rhoq_on_term_structures_are_parallel_shifts():
     from copy import deepcopy
 
     env = term_env(**FLAT)
-    env.rate_curve = LinearRateCurve([(0.5, 0.01), (1.0, 0.03), (2.0, 0.05)])
+    env.rate_curve = ZeroCurve([(0.5, 0.01), (1.0, 0.03), (2.0, 0.05)],
+                               CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     p, e = make_dcn(DCN_A), DCNMCEngine(num_paths=2 ** 11, seed=42)
     up_r = deepcopy(env); up_r.rate_curve = env.rate_curve.parallel_shifted(1e-4)
     up_q = deepcopy(env); up_q.div_yield = env.div_yield.parallel_shifted(1e-4)

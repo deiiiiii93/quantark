@@ -21,11 +21,7 @@ from quantark.param.curve.interpolation import (
     mc_G,
 )
 from quantark.param.extrapolation import CarryExtrapolation, RateExtrapolation
-from quantark.param.rrf.rate_curve import (
-    CubicSplineRateCurve,
-    LinearRateCurve,
-    LogLinearRateCurve,
-)
+from test_param._legacy_rate_vol import CubicSplineRateCurve, LinearRateCurve, LogLinearRateCurve
 from quantark.util.exceptions import ValidationError
 
 # gently varying, non-monotone zeros (10Y below 5Y); all discrete forwards distinct and

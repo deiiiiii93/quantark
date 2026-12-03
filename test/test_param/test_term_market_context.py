@@ -5,7 +5,8 @@ import pytest
 
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.param.carry import FlatDividendYield, DividendCurve
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment, TermMarketContext
 from quantark.util.exceptions import ValidationError
 
@@ -36,7 +37,8 @@ def test_flat_context_identity_and_carry_node_dfs():
 def test_df_between_uses_grid_node_ratios():
     grid = np.array([0.0, 0.5, 1.0])
     ctx = TermMarketContext.from_env(
-        _env(r_curve=LinearRateCurve([(0.5, 0.02), (1.0, 0.04)])),
+        _env(r_curve=ZeroCurve([(0.5, 0.02), (1.0, 0.04)],
+                               CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)),
         grid,
         ref_strike=100.0,
     )

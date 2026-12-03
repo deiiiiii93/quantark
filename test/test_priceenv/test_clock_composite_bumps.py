@@ -1,8 +1,9 @@
 """Bump curves composed over a trading-clock wrapper shift the calendar-quoted inner (0.16.0 trading-clock run D5).
 
-A rate bump written ``ParallelShiftRateCurve(env.rate_curve, b)`` on a wrapped curve adds ``b`` per TRADING year
-(the composite sits on the trading axis, outside the wrapper), while every other cash shift since 0.15.0 moves the
-calendar quote. The sites now shift the inner and re-wrap on the same map.
+A rate bump written as the 0.18 parallel-shift wrapper around ``env.rate_curve`` on a wrapped curve adds ``b`` per
+TRADING year (the composite sits on the trading axis, outside the wrapper), while every other cash shift since 0.15.0
+moves the calendar quote. The sites now shift the inner and re-wrap on the same map. Since 0.19.0 (A1/D13) the shift is
+the inner's ``zero_shift`` field (``curve.adjusted(b)``), not a wrapper class.
 """
 from datetime import datetime
 
@@ -12,7 +13,7 @@ from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.engine.localvol_greeks import local_vol_rho_theta
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.param import SpotQuote
-from quantark.param.rrf import ParallelShiftRateCurve, TradingClockRateCurve
+from quantark.param.rrf import TradingClockRateCurve
 from quantark.param.rrf.rate_curve import FlatRateCurve
 from quantark.param.vol import FlatVolSurface
 from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
@@ -35,8 +36,7 @@ def wrapped_env(rate=FlatRateCurve(0.02)):
 
 def assert_shifted_inner(curve, base, shift):
     assert type(curve) is TradingClockRateCurve
-    assert type(curve.inner) is ParallelShiftRateCurve and curve.inner.shift == shift
-    assert curve.inner.base_curve == base.inner
+    assert curve.inner == base.inner.adjusted(shift) and curve.inner.zero_shift == base.inner.zero_shift + shift
     assert curve.time_map.anchor_date == base.time_map.anchor_date
 
 
@@ -48,7 +48,7 @@ def test_helper_shifts_the_inner_of_a_wrapper():
 def test_helper_is_the_old_composite_on_a_native_curve():
     native = FlatRateCurve(0.02)
     out = clock_parallel_shift_rate(native, B)
-    assert type(out) is ParallelShiftRateCurve and out.base_curve is native and out.shift == B
+    assert type(out) is FlatRateCurve and out == native.adjusted(B) and out.rate == native.rate and out.zero_shift == B
 
 
 def test_local_vol_rho_bumps_the_calendar_quote():
@@ -62,8 +62,8 @@ def test_local_vol_rho_bumps_the_calendar_quote():
     rho = local_vol_rho_theta(price, CALL, env, None, rate_bump=B, base=0.0)["rho"]
     assert_shifted_inner(seen[0], env.rate_curve, B)
     assert_shifted_inner(seen[1], env.rate_curve, -B)
-    up = BlackScholesEngine().price(CALL, wrapped_env(ParallelShiftRateCurve(FlatRateCurve(0.02), B)))
-    dn = BlackScholesEngine().price(CALL, wrapped_env(ParallelShiftRateCurve(FlatRateCurve(0.02), -B)))
+    up = BlackScholesEngine().price(CALL, wrapped_env(FlatRateCurve(0.02).adjusted(B)))
+    dn = BlackScholesEngine().price(CALL, wrapped_env(FlatRateCurve(0.02).adjusted(-B)))
     assert rho == (up - dn) / (2.0 * B) / 100.0
 
 
@@ -98,7 +98,7 @@ def test_heston_pde_rho_bumps_the_calendar_quote(solver, monkeypatch):
         engine.calculate_greeks(CALL, env)
     except Exception:  # theta/other legs after rho may need a real solve; rho's two reprices come first
         pass
-    rate_bumps = [c for c in seen if type(getattr(c, "inner", None)) is ParallelShiftRateCurve]
+    rate_bumps = [c for c in seen if getattr(getattr(c, "inner", None), "zero_shift", 0.0) != 0.0]
     assert len(rate_bumps) >= 2 and all(type(c) is TradingClockRateCurve for c in seen)
     assert_shifted_inner(rate_bumps[0], env.rate_curve, engine.params.get_effective_bump_config().rate_bump)
 

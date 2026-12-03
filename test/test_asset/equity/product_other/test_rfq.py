@@ -10,14 +10,8 @@ from quantark.asset.equity.product.option.phoenix_config import CouponBarrierCon
 from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig, PayoffConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
-from quantark.param import (
-    FlatDividendYield,
-    FlatRateCurve,
-    FlatVolSurface,
-    SpotQuote,
-    DividendCurve,
-    TermStructureVolSurface,
-)
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote, DividendCurve
+from quantark.param import TermVolSurface
 from quantark.priceenv import PricingEnvironment
 from quantark.rfq import (
     RFQEngineSpec,
@@ -383,7 +377,7 @@ def test_term_structure_vol_unknown_rejected():
     )
     env = PricingEnvironment(
         spot_quote=SpotQuote(spot=100.0),
-        vol_surface=TermStructureVolSurface(times=[0.5, 1.0], vols=[0.2, 0.25]),
+        vol_surface=TermVolSurface(times=[0.5, 1.0], vols=[0.2, 0.25]),
         rate_curve=FlatRateCurve(rate=0.05),
         div_yield=FlatDividendYield(div_yield=0.02),
         valuation_date=datetime(2024, 1, 1),

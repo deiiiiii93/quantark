@@ -43,7 +43,8 @@ from quantark.param import (
     FlatVolSurface,
     SpotQuote,
 )
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import BusinessDayConvention, CalendarType, DayCountConvention, create_calendar
 from quantark.util.enum import (
@@ -66,9 +67,8 @@ def env():
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=100.0),
         vol_surface=FlatVolSurface(volatility=0.20),
-        rate_curve=LinearRateCurve(
-            [(0.25, 0.01), (0.50, 0.025), (1.0, 0.06), (1.2, 0.07)]
-        ),
+        rate_curve=ZeroCurve([(0.25, 0.01), (0.50, 0.025), (1.0, 0.06), (1.2, 0.07)],
+                             CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE),
         div_yield=FlatDividendYield(div_yield=0.01),
         valuation_date=datetime(2026, 1, 1),
     )
@@ -191,7 +191,8 @@ def test_delayed_first_hit_payment_is_rejected_on_a_sloped_curve(env, flat_env):
     # and a flat curve quoted through a term-curve class still passes: the gate tests the
     # discount factor, not the curve's type
     sloped_but_flat = deepcopy(env)
-    sloped_but_flat.rate_curve = LinearRateCurve([(0.25, 0.05), (0.5, 0.05), (1.0, 0.05), (1.2, 0.05)])
+    sloped_but_flat.rate_curve = ZeroCurve([(0.25, 0.05), (0.5, 0.05), (1.0, 0.05), (1.2, 0.05)],
+                                           CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     assert touch.price(_one_touch(_lagged()), sloped_but_flat) == pytest.approx(
         touch.price(_one_touch(_lagged()), flat_env), rel=2e-12)
 

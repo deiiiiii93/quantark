@@ -85,10 +85,10 @@ def test_price_context_has_no_statistics_companion():
 
 def term_market():
     from quantark.param.carry import CarryCurve
-    from quantark.param.vol.vol_surface import TermStructureVolSurface
+    from quantark.param import TermVolSurface
     market = env()
     market.div_yield = CarryCurve([(0.12, .012), (.29, -.004), (.5, .008), (1., .016)])
-    market.vol_surface = TermStructureVolSurface(times=[.12, .29, .5, 1.], vols=[.18, .24, .22, .22])
+    market.vol_surface = TermVolSurface(times=[.12, .29, .5, 1.], vols=[.18, .24, .22, .22])
     return market
 
 

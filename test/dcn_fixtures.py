@@ -126,18 +126,18 @@ def term_env(r, q, sigma, spot=6000.0, tenors=(0.5, 1.0, 2.0)):
 
     from quantark.param import SpotQuote
     from quantark.param.carry import DividendCurve
-    from quantark.param.rrf.rate_curve import LinearRateCurve
-    from quantark.param.vol.vol_surface import TermStructureVolSurface
+    from quantark.param import CurveInterpolation, ZeroCurve
+    from quantark.param.extrapolation import RateExtrapolation
+    from quantark.param import TermVolSurface
     from quantark.priceenv import PricingEnvironment
     from quantark.util.calendar import DayCountConvention
 
     tenors = [float(t) for t in tenors]
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=spot),
-        vol_surface=TermStructureVolSurface(
-            times=tenors, vols=[sigma] * len(tenors)
-        ),
-        rate_curve=LinearRateCurve([(t, r) for t in tenors]),
+        vol_surface=TermVolSurface(times=tenors, vols=[sigma] * len(tenors)),
+        rate_curve=ZeroCurve([(t, r) for t in tenors],
+                             CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE),
         div_yield=DividendCurve(
             times=tenors, yields=[q] * len(tenors)
         ),

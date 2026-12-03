@@ -16,7 +16,9 @@ import sys
 
 from quantark.asset.bond.product.couponbond.fixed_bond import FixedBond, create_simple_fixed_bond
 from quantark.asset.bond.engine.discount.bond_discount_engine import BondDiscountEngine
-from quantark.param.rrf.rate_curve import FlatRateCurve, LinearRateCurve, LogLinearRateCurve
+from quantark.param.rrf.rate_curve import FlatRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import (
     DayCountConvention,
@@ -208,8 +210,8 @@ def example_4_interpolated_curves():
 
     # Compare different interpolation methods
     curve_types = [
-        ("Linear", LinearRateCurve(pillars)),
-        ("Log-Linear", LogLinearRateCurve(pillars)),
+        ("Linear", ZeroCurve(pillars, CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)),
+        ("Log-Linear", ZeroCurve(pillars, CurveInterpolation.LOG_LINEAR_DF, RateExtrapolation.FLAT_ZERO_RATE)),
     ]
 
     print(f"Bond: 5% coupon, 5-year maturity")

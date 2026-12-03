@@ -345,13 +345,15 @@ def _validate_static_arbitrage(surface: dict) -> str:
     """
     from quantark.param import GridVolSurface
     from quantark.param.carry import DividendCurve
-    from quantark.param.rrf.rate_curve import LinearRateCurve
+    from quantark.param import CurveInterpolation, ZeroCurve
+    from quantark.param.extrapolation import RateExtrapolation
     from quantark.volmodels.localvol import build_dupire_local_vol
 
     s0 = float(surface["s0"])
     pe = surface["per_expiry"]
     ts = [float(p["T"]) for p in pe]
-    rate_curve = LinearRateCurve([(float(p["T"]), float(p["r"])) for p in pe])
+    rate_curve = ZeroCurve([(float(p["T"]), float(p["r"])) for p in pe],
+                           CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     div = DividendCurve(
         times=ts, yields=[float(p["q"]) for p in pe]
     )

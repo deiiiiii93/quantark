@@ -25,13 +25,8 @@ from quantark.asset.equity.product.option.snowball_config import (
     PayoffConfig,
 )
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
-from quantark.param import (
-    FlatDividendYield,
-    FlatRateCurve,
-    FlatVolSurface,
-    SpotQuote,
-    TermStructureVolSurface,
-)
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import TermVolSurface
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import KnockInMonitoringMode, ObservationType
 from quantark.util.exceptions import NumericalError, ValidationError
@@ -728,7 +723,7 @@ def test_bgk_mode_accepts_business_day_weekend_gaps():
 def test_bgk_mode_rejects_unstable_volatility():
     env = PricingEnvironment(
         spot_quote=SpotQuote(spot=100.0),
-        vol_surface=TermStructureVolSurface(times=[0.1, 1.0], vols=[0.40, 0.20]),
+        vol_surface=TermVolSurface(times=[0.1, 1.0], vols=[0.40, 0.20]),
         rate_curve=FlatRateCurve(rate=0.05),
         div_yield=FlatDividendYield(div_yield=0.02),
         valuation_date=datetime(2024, 1, 1),

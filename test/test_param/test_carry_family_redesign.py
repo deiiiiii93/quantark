@@ -52,12 +52,8 @@ from test_param._legacy_carry import (
     futures_dividend_curve,
 )
 from quantark.param.extrapolation import CarryExtrapolation, RateExtrapolation
-from quantark.param.rrf.rate_curve import (
-    FlatRateCurve,
-    LinearRateCurve,
-    LogLinearRateCurve,
-    ParallelShiftRateCurve,
-)
+from quantark.param.rrf.rate_curve import FlatRateCurve
+from test_param._legacy_rate_vol import LinearRateCurve
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
 from quantark.util.calendar import CalendarType, create_calendar
 from quantark.util.calendar.trading_clock import BusinessTimeMap, TradingClock
@@ -76,7 +72,9 @@ LEGACY_TAILS = [CarryExtrapolation.FLAT_FORWARD_CARRY, CarryExtrapolation.ZERO_F
 
 
 def _rates():
-    return [FlatRateCurve(0.03), ZeroCurve(RATE_PILLARS), LogLinearRateCurve(RATE_PILLARS)]
+    # the third is the 0.18 LogLinearRateCurve's ZeroCurve configuration (C5)
+    return [FlatRateCurve(0.03), ZeroCurve(RATE_PILLARS),
+            ZeroCurve(RATE_PILLARS, CurveInterpolation.LOG_LINEAR_DF, RateExtrapolation.FLAT_ZERO_RATE)]
 
 
 def _same(a, b):
@@ -803,7 +801,9 @@ def test_carry_stress_validation_matches_replay():
 
 def test_dividend_held_and_carry_invariant():
     r_base = ZeroCurve(RATE_PILLARS)
-    r_bumps = [r_base.pillar_bumped(1.0, 0.0001), FlatRateCurve(0.05), LinearRateCurve(RATE_PILLARS)]
+    # the frozen 0.18 LinearRateCurve stays here as a scalar-only rate double (the branch below)
+    r_bumps = [r_base.pillar_bumped(1.0, 0.0001), FlatRateCurve(0.05), LinearRateCurve(RATE_PILLARS),
+               ZeroCurve(RATE_PILLARS, CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)]
     for new_base, r, old_base in _dividend_cases():
         held = new_base.dividend_held(r_base)
         inv = new_base.carry_invariant(r_base)
@@ -903,9 +903,10 @@ def test_trading_clock_carry_input_reads_the_calendar_rate_under_the_same_map():
 
 
 def test_capabilities_per_class():
-    flat_r, ll = FlatRateCurve(0.02), LogLinearRateCurve(RATE_PILLARS)
-    lin = LinearRateCurve(RATE_PILLARS)
+    # 0.19.0 (T7): the 0.18 LogLinear / Linear rate classes are their ZeroCurve FLAT_ZERO_RATE configurations (C5)
     z_ll = ZeroCurve(RATE_PILLARS, CurveInterpolation.LOG_LINEAR_DF, RateExtrapolation.FLAT_ZERO_RATE)
+    flat_r, ll = FlatRateCurve(0.02), z_ll
+    lin = ZeroCurve(RATE_PILLARS, CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     pillar_t = tuple(t for t, _ in RATE_PILLARS)
     node_t = tuple(t for t, _ in NODES)
 
@@ -934,7 +935,7 @@ def test_capabilities_per_class():
         assert cc.dividend_law(flat_r) == CumulativeLaw(node_t, 1)
         union = tuple(sorted(set(node_t) | set(pillar_t)))
         assert cc.dividend_law(ll) == CumulativeLaw(union, 1)
-        assert cc.dividend_law(ParallelShiftRateCurve(ll, 0.001)) == CumulativeLaw(union, 1)
+        assert cc.dividend_law(ll.adjusted(0.001)) == CumulativeLaw(union, 1)   # was the 0.18 shift wrapper
         assert cc.dividend_law(z_ll) == CumulativeLaw(union, 1)
         assert cc.dividend_law(lin) is None
         assert cc.dividend_law(ZeroCurve(RATE_PILLARS)) is None
@@ -981,7 +982,9 @@ def test_operations_return_params_carry_objects():
 
 
 def _futures_rates():
-    return [FlatRateCurve(0.03), ZeroCurve(RATE_PILLARS), LogLinearRateCurve(RATE_PILLARS)]
+    # the third is the 0.18 LogLinearRateCurve's ZeroCurve configuration (C5)
+    return [FlatRateCurve(0.03), ZeroCurve(RATE_PILLARS),
+            ZeroCurve(RATE_PILLARS, CurveInterpolation.LOG_LINEAR_DF, RateExtrapolation.FLAT_ZERO_RATE)]
 
 
 def test_futures_builder_is_the_0_18_q_curve_bitwise_at_its_build_rate():

@@ -13,7 +13,8 @@ from datetime import datetime
 import pytest
 
 from quantark.param.rrf import FlatRateCurve
-from quantark.param.rrf.rate_curve import LinearRateCurve, ParallelShiftRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import CalendarType, create_calendar
@@ -25,7 +26,7 @@ STEEP = [(0.25, 0.010), (1.0, 0.030), (5.0, 0.050), (10.0, 0.060)]
 
 
 def _curve():
-    return LinearRateCurve(STEEP)
+    return ZeroCurve(STEEP, CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
 
 
 def _env(curve=None, **kw):
@@ -49,7 +50,8 @@ def test_parallel_shifted_flat_curve_stays_flat_bitwise():
 def test_parallel_shifted_term_curve_preserves_shape():
     c = _curve()
     up = c.parallel_shifted(BP)
-    assert isinstance(up, ParallelShiftRateCurve)
+    # 0.19.0 (A1/D13): the shift is the curve's zero_shift field (was the 0.18 ParallelShiftRateCurve wrapper)
+    assert type(up) is ZeroCurve and up.zero_shift == BP and up.pillars == c.pillars
     for t in (0.1, 0.25, 0.7, 1.0, 3.0, 5.0, 8.0, 10.0, 12.0):
         assert up.get_rate(t) == pytest.approx(c.get_rate(t) + BP, abs=1e-12)
         assert up.get_discount_factor(t) == pytest.approx(
@@ -139,7 +141,8 @@ def test_irs_dv01_dual_curve_shifts_both_and_restores_projection():
 
     swap = _irs()
     disc = _curve()
-    proj = LinearRateCurve([(t, r + 0.002) for t, r in STEEP])       # 20bp basis
+    proj = ZeroCurve([(t, r + 0.002) for t, r in STEEP],
+                     CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)       # 20bp basis
     engine = IRSDiscountEngine(_env(disc), projection_curve=proj)
     up = IRSDiscountEngine(_env(disc.parallel_shifted(BP)),
                            projection_curve=proj.parallel_shifted(BP)).price(swap, VD)

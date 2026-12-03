@@ -25,7 +25,9 @@ from quantark.backtest.replay.dividend_source import term_dividend_yield
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.param.carry import CarryCurve, DividendCurve, FlatDividendYield
 from quantark.param.curve.zero_curve import ZeroCurve
-from quantark.param.rrf.rate_curve import LinearRateCurve, LogLinearRateCurve
+from quantark.param.curve.interpolation import CurveInterpolation
+from quantark.param.extrapolation import RateExtrapolation
+from test_param._legacy_rate_vol import LinearRateCurve, LogLinearRateCurve
 from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
 from quantark.util.exceptions import ValidationError
 
@@ -43,6 +45,7 @@ RATE_PILLARS = [(0.5, 0.02), (1.0, 0.025), (2.0, 0.03)]
 RATES = {
     "flat": lambda: FlatRateCurve(0.02),
     "zero": lambda: ZeroCurve(RATE_PILLARS),
+    # the frozen 0.18 class: these tests feed the same rate object to the frozen 0.18 consumers
     "loglinear": lambda: LogLinearRateCurve(RATE_PILLARS),
 }
 
@@ -91,11 +94,35 @@ def test_rate_bumped_futures_leg_keeps_the_018_coefficient_model(rate_name, kind
         assert continuous_coefficient_model(up) == continuous_coefficient_model(env)
 
 
+@pytest.mark.parametrize("kind", ["single", "multi", "multi_replay"])
+def test_rate_bumped_futures_leg_on_the_zero_curve_that_replaced_log_linear(kind):
+    """T8: the same 0.18 equivalence on the object a user builds since 0.19.0 (C5: LogLinearRateCurve ->
+    ZeroCurve(LOG_LINEAR_DF, FLAT_ZERO_RATE)); the frozen consumers read the frozen class + its 0.18 shift wrapper."""
+    from quantark.asset.equity.engine.continuous_ki_support import continuous_coefficient_model
+    from quantark.asset.equity.riskmeasures.greeks.bump_envs import build_rate_bumped_env
+    from quantark.intraday.coefficients import _div_law, _rate_law
+    from test_param._legacy_rate_vol import ParallelShiftRateCurve
+
+    rate = ZeroCurve(RATE_PILLARS, CurveInterpolation.LOG_LINEAR_DF, RateExtrapolation.FLAT_ZERO_RATE)
+    div, old_q = _futures_built(kind, rate)
+    env = _env(rate, div)
+    for direction in (1.0, -1.0):
+        up = build_rate_bumped_env(env, 1e-4, direction=direction)
+        old_rate = ParallelShiftRateCurve(LogLinearRateCurve(RATE_PILLARS), direction * 1e-4)
+        old_env = SimpleNamespace(rate_curve=old_rate, div_yield=old_q, vol_surface=up.vol_surface)
+        assert continuous_coefficient_model(up) == legacy.continuous_coefficient_model(old_env)
+        new_admissible = _rate_law(up.rate_curve) is not None and _div_law(up.div_yield, up.rate_curve) is not None
+        old_admissible = legacy.rate_law(old_rate) is not None and legacy.div_law(old_q) is not None
+        assert new_admissible == old_admissible
+        assert continuous_coefficient_model(up) == continuous_coefficient_model(env)
+
+
 def test_futures_built_law_under_another_rate_is_the_union_with_both_rates():
     from quantark.param import capabilities as cap
     from quantark.param.capabilities import CumulativeLaw
 
-    r = LogLinearRateCurve(RATE_PILLARS)
+    # the 0.18 LogLinearRateCurve is this ZeroCurve configuration (C5); it declares the same law
+    r = ZeroCurve(RATE_PILLARS, CurveInterpolation.LOG_LINEAR_DF, RateExtrapolation.FLAT_ZERO_RATE)
     div, _ = _futures_built("multi", r)
     bumped = r.parallel_shifted(1e-4)
     union = tuple(sorted({0.25, 0.75, 1.5, 0.5, 1.0, 2.0}))
@@ -154,7 +181,6 @@ def test_quad_v2_continuous_ki_scalar_rho_on_a_futures_built_market():
 @pytest.mark.parametrize("kind", ["single", "multi"])
 def test_intraday_roll_of_a_futures_built_carry_is_the_018_rolled_q(rate_name, kind):
     from quantark.intraday.coefficients import _div_law
-    from quantark.intraday.roll import ShiftedRateCurve
 
     rate = RATES[rate_name]()
     div, old_q = _futures_built(kind, rate)
@@ -162,24 +188,24 @@ def test_intraday_roll_of_a_futures_built_carry_is_the_018_rolled_q(rate_name, k
     rolled = div.rolled(dt)
     old = ShiftedDividendYield(old_q, dt)                     # intraday 0.18: the q curve's cumulative re-based
     ts = list(np.linspace(0.0, 2.0, 41)) + [1e-9, 0.24, 0.74, 1.49]
-    for env_rate in (ShiftedRateCurve(rate, dt), rate.rolled(dt)):   # frozen_env's rate now, and after T7
+    for env_rate in (rate.rolled(dt),):   # frozen_env's rate since T7
         for t in ts:
             assert rolled.dividend_yield(t, env_rate) == old.get_yield(t)
         assert _div_law(rolled, env_rate) == legacy.div_law(old)
     # the deep-copied environment rolls the same way
-    assert copy.deepcopy(rolled).dividend_yield(0.5, ShiftedRateCurve(copy.deepcopy(rate), dt)) == old.get_yield(0.5)
+    assert copy.deepcopy(rolled).dividend_yield(0.5, copy.deepcopy(rate).rolled(dt)) == old.get_yield(0.5)
 
 
 def test_same_rate_recognises_a_roll_of_the_same_curve():
-    from quantark.intraday.roll import ShiftedRateCurve
+    # 0.19.0 (T7): intraday's removed ShiftedRateCurve is the params roll, so only rolls of the same curve match
     from quantark.param.carry.composites import same_rate
 
     r = ZeroCurve(RATE_PILLARS)
-    assert same_rate(ShiftedRateCurve(r, 0.01), r.rolled(0.01))
-    assert same_rate(r.rolled(0.01), ShiftedRateCurve(copy.deepcopy(r), 0.01))
-    assert not same_rate(ShiftedRateCurve(r, 0.01), r.rolled(0.02))
-    assert not same_rate(ShiftedRateCurve(r.parallel_shifted(1e-4), 0.01), r.rolled(0.01))
-    assert not same_rate(r.rolled(0.01).adjusted(1e-4), ShiftedRateCurve(r, 0.01))
+    assert same_rate(r.rolled(0.01), r.rolled(0.01))
+    assert same_rate(r.rolled(0.01), copy.deepcopy(r).rolled(0.01))
+    assert not same_rate(r.rolled(0.01), r.rolled(0.02))
+    assert not same_rate(r.parallel_shifted(1e-4).rolled(0.01), r.rolled(0.01))
+    assert not same_rate(r.rolled(0.01).adjusted(1e-4), r.rolled(0.01))
 
 
 # =========================================================================== 3. trading clock, native rate

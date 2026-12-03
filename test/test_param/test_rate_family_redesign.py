@@ -21,18 +21,12 @@ import pytest
 
 from quantark.param import CurveInterpolation, ZeroCurve
 from quantark.param.capabilities import CumulativeLaw
-from quantark.param.curve.zero_curve import AnchoredParallelShiftRateCurve
+from test_param._legacy_rate_vol import AnchoredParallelShiftRateCurve
 from quantark.param.extrapolation import RateExtrapolation
 from quantark.param.node_roles import NodeRole
 from quantark.param.rrf.key_rate import key_rate_bumped_zero_curve
-from quantark.param.rrf.rate_curve import (
-    CubicSplineRateCurve,
-    FlatRateCurve,
-    LinearRateCurve,
-    LogLinearRateCurve,
-    ParallelShiftRateCurve,
-    RateCurve,
-)
+from quantark.param.rrf.rate_curve import FlatRateCurve, RateCurve
+from test_param._legacy_rate_vol import CubicSplineRateCurve, LinearRateCurve, LogLinearRateCurve, ParallelShiftRateCurve
 from quantark.param.rrf.rolled_curve import RolledRateCurve
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
 from quantark.util.exceptions import ValidationError
@@ -367,7 +361,7 @@ def _same_or_both_raise(a, b, t):
 
 @pytest.mark.parametrize("dt", [0.0, -0.01, 1.0 / 365.0, 0.3, 2.0, 12.0])
 def test_rolled_matches_intraday_shifted_rate_curve_bitwise(dt):
-    from quantark.intraday.roll import ShiftedRateCurve
+    from test_param._legacy_rate_vol import ShiftedRateCurve
 
     grid = [0.0, 1e-9, 0.01, 0.1, 0.25 - dt if 0.25 - dt > 0 else 0.2, 1.0, 3.3, 9.99, 25.0]
     safe = [t for t in grid if t + dt >= 0.0 and (t > 0.0 or dt >= 0.0)]
@@ -395,10 +389,12 @@ def test_rolled_matches_intraday_shifted_rate_curve_bitwise(dt):
 
 
 def test_rolled_instant_is_intraday_one_second():
-    from quantark.intraday.roll import _INSTANT
+    # 0.19.0 (T7): intraday's roll (and its _INSTANT) is the params roll; the frozen 0.18 value is the reference
+    from quantark.intraday.timestamp import SECONDS_PER_YEAR
     from quantark.param.rrf.rolled_curve import _INSTANT as PARAM_INSTANT
+    from test_param._legacy_rate_vol import _INSTANT
 
-    assert PARAM_INSTANT == _INSTANT
+    assert PARAM_INSTANT == 1.0 / SECONDS_PER_YEAR == _INSTANT
 
 
 def test_rolled_knots_and_law():
@@ -477,20 +473,32 @@ def test_old_classes_answer_like_their_zero_curve_equivalents():
 
 
 def test_laws_agree_with_intraday_rate_law_for_old_classes():
-    """The declared law equals what intraday's class-name table answers today (T4 switches it bitwise)."""
+    """The declared law of each 0.19.0 rate object equals what intraday answers for it now AND what intraday's
+    frozen 0.18 class-name table answered for the removed object it replaces (T7: the classes are ZeroCurve
+    configurations, the intraday roll is the params roll)."""
     from quantark.intraday.coefficients import _rate_law
-    from quantark.intraday.roll import ShiftedRateCurve
+    from test_param import _legacy_consumers as legacy
+    from test_param._legacy_rate_vol import ShiftedRateCurve
 
     def as_law(answer):
         return None if answer is None else CumulativeLaw(answer[0], answer[1])
 
-    curves = [FlatRateCurve(0.03), LogLinearRateCurve(PILLARS_T0), LinearRateCurve(PILLARS),
-              CubicSplineRateCurve(PILLARS), ParallelShiftRateCurve(LinearRateCurve(PILLARS), 1e-4),
-              ZeroCurve(PILLARS, interpolation=MC), ZeroCurve(PILLARS, interpolation=MC).parallel_shifted(1e-4)]
-    for c in curves:
-        assert as_law(_rate_law(c)) == c.log_discount_law(), c
-        # the roll: intraday's ShiftedRateCurve law == the params composite's law
-        assert as_law(_rate_law(ShiftedRateCurve(c, 0.5))) == c.rolled(0.5).log_discount_law(), c
+    mc = ZeroCurve(PILLARS, interpolation=MC)
+    pairs = [
+        (FlatRateCurve(0.03), FlatRateCurve(0.03)),
+        (ZeroCurve(PILLARS_T0, LOGLIN, FZR), LogLinearRateCurve(PILLARS_T0)),
+        (ZeroCurve(PILLARS, LIN, FZR), LinearRateCurve(PILLARS)),
+        (ZeroCurve(PILLARS, CUB, FZR), CubicSplineRateCurve(PILLARS)),
+        (ZeroCurve(PILLARS, LIN, FZR).adjusted(1e-4), ParallelShiftRateCurve(LinearRateCurve(PILLARS), 1e-4)),
+        (mc, mc),
+        (mc.parallel_shifted(1e-4), AnchoredParallelShiftRateCurve(mc, 1e-4, None)),
+    ]
+    for new, old in pairs:
+        assert as_law(_rate_law(new)) == new.log_discount_law() == as_law(legacy.rate_law(old)), new
+        # the roll: intraday's frozen ShiftedRateCurve law == the params composite's law
+        rolled = new.rolled(0.5)
+        assert as_law(_rate_law(rolled)) == rolled.log_discount_law() == as_law(
+            legacy.rate_law(ShiftedRateCurve(old, 0.5))), new
 
 
 def test_trading_clock_wrapper_declares_no_law():

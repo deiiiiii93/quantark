@@ -36,7 +36,7 @@ from quantark.param.carry import FlatDividendYield
 from quantark.param.carry import TradingClockDividendYield
 from quantark.param.rrf.rate_curve import FlatRateCurve
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
-from quantark.param.vol.vol_surface import TermStructureVolSurface
+from quantark.param import TermVolSurface
 from quantark.param.vol.trading_clock_surface import TradingClockVolSurface
 from quantark.priceenv import PricingEnvironment
 from quantark.priceenv.term_sampling import TermCoefficients
@@ -54,9 +54,7 @@ tmap = BusinessTimeMap(TradingClock(cal, D), ANCHOR, ANCHOR + timedelta(days=400
 # steep short end -- the shape a pre-holiday market actually shows.
 PILLAR_TD_DAYS = [10, 30, 60, 90, 130]
 PILLAR_VOLS = [0.28, 0.25, 0.23, 0.215, 0.205]
-inner = TermStructureVolSurface(
-    times=[n / D for n in PILLAR_TD_DAYS], vols=PILLAR_VOLS
-)
+inner = TermVolSurface(times=[n / D for n in PILLAR_TD_DAYS], vols=PILLAR_VOLS)
 
 env_naive = PricingEnvironment(
     rate_curve=FlatRateCurve(R), valuation_date=ANCHOR,

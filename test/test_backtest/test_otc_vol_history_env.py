@@ -36,12 +36,8 @@ from quantark.backtest.replay.product_replay import ProductReplay
 from quantark.param import FlatDividendYield
 from quantark.backtest.replay.strategy_state import AutocallableLifecycleState
 from quantark.param.vol.surface_history import IvSurfaceArtifact, VolSurfaceHistory
-from quantark.param import (
-    FlatVolSurface,
-    GridVolSurface,
-    DividendCurve,
-    TermStructureVolSurface,
-)
+from quantark.param import FlatVolSurface, GridVolSurface, DividendCurve
+from quantark.param import TermVolSurface
 from quantark.util.enum import ObservationType
 from quantark.util.enum.engine_enums import EngineType
 from quantark.util.exceptions import ValidationError
@@ -427,7 +423,7 @@ class TestBuildEnvSurfaceModes:
 
         env, *_ = _build_env(replay, dataset, DATE_A)
 
-        assert isinstance(env.vol_surface, TermStructureVolSurface)
+        assert isinstance(env.vol_surface, TermVolSurface)
         for t, atm in zip(MATURITIES, ATM_VOLS_A):
             # Strike is ignored by the term-structure surface.
             assert is_close(env.vol_surface.get_vol(90.0, t, 100.0), atm)

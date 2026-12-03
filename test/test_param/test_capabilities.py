@@ -23,7 +23,7 @@ from types import SimpleNamespace
 import pytest
 
 from quantark.asset.equity.report.term_structure import BucketedDividendYield
-from quantark.intraday.roll import ShiftedRateCurve, ShiftedTradingVolSurface
+from test_param._legacy_rate_vol import ShiftedRateCurve, ShiftedTradingVolSurface
 from quantark.param import capabilities as cap
 from quantark.param.capabilities import CumulativeLaw
 from quantark.param.carry import (
@@ -34,24 +34,16 @@ from quantark.param.carry import (
     TradingClockDividendYield,
 )
 from quantark.param.curve.interpolation import CurveInterpolation
-from quantark.param.curve.zero_curve import AnchoredParallelShiftRateCurve, ZeroCurve
+from quantark.param.curve.zero_curve import ZeroCurve
+from test_param._legacy_rate_vol import AnchoredParallelShiftRateCurve
 from quantark.param.extrapolation import CarryExtrapolation, RateExtrapolation
-from quantark.param.rrf.rate_curve import (
-    CubicSplineRateCurve,
-    FlatRateCurve,
-    LinearRateCurve,
-    LogLinearRateCurve,
-    ParallelShiftRateCurve,
-)
+from quantark.param.rrf.rate_curve import FlatRateCurve
+from test_param._legacy_rate_vol import CubicSplineRateCurve, LinearRateCurve, LogLinearRateCurve, ParallelShiftRateCurve
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
 from quantark.param.vol.sticky import _StickyMoneynessView
 from quantark.param.vol.trading_clock_surface import TradingClockVolSurface
-from quantark.param.vol.vol_surface import (
-    FlatVolSurface,
-    GridVolSurface,
-    ParallelShiftVolSurface,
-    TermStructureVolSurface,
-)
+from quantark.param.vol.vol_surface import FlatVolSurface, GridVolSurface, TermVolSurface
+from test_param._legacy_rate_vol import ParallelShiftVolSurface, TermStructureVolSurface
 from quantark.util.calendar import CalendarType, create_calendar
 from quantark.util.calendar.trading_clock import BusinessTimeMap, TradingClock
 from test_param import _legacy_carry as old
@@ -74,10 +66,45 @@ def _map():
 MAP = _map()
 FLAT_R = FlatRateCurve(0.02)
 FLAT_V = FlatVolSurface(0.2)
-TS_V = TermStructureVolSurface([0.5, 1.0, 2.0], [0.2, 0.22, 0.21])
+TS_V_OLD = TermStructureVolSurface([0.5, 1.0, 2.0], [0.2, 0.22, 0.21])
+TS_V = TermVolSurface([0.5, 1.0, 2.0], [0.2, 0.22, 0.21])
+
+
+def _zero(scheme):
+    """The ZeroCurve configuration a removed 0.18 rate class is since T7 (C5)."""
+    return ZeroCurve(P, scheme, RateExtrapolation.FLAT_ZERO_RATE)
+
+
+LL = _zero(CurveInterpolation.LOG_LINEAR_DF)
+LIN = _zero(CurveInterpolation.LINEAR_ZERO)
+CUB = _zero(CurveInterpolation.CUBIC_ZERO)
 
 
 def _rates():
+    """The params object each rate configuration is since the rate switch (what the consumers see now)."""
+    mono = ZeroCurve(P, CurveInterpolation.MONOTONE_CONVEX)
+    return {
+        "flat": FLAT_R,
+        "flat_zero_shift": FLAT_R.adjusted(0.001),
+        "loglinear": LL,
+        "linear": LIN,
+        "cubic": CUB,
+        "ps_loglinear": LL.adjusted(0.001),
+        "ps_ps_flat": FLAT_R.adjusted(0.001).adjusted(-0.002),
+        "ps_linear": LIN.adjusted(0.001),
+        "zero_default": ZeroCurve(P),
+        "zero_ll_fzr": LL,
+        "zero_mono_shifted": mono.parallel_shifted(0.001),
+        "anchored": mono.parallel_shifted(0.001),
+        "trading_clock": TradingClockRateCurve(FLAT_R, MAP),
+        "intraday_shifted_flat": FLAT_R.rolled(0.1),
+        "intraday_shifted_loglinear": LL.rolled(0.3),
+        "intraday_shifted_cubic": CUB.rolled(0.3),
+    }
+
+
+def _legacy_rates():
+    """The removed object each rate configuration was (frozen copies), as the pre-T4 consumers saw it."""
     mono = ZeroCurve(P, CurveInterpolation.MONOTONE_CONVEX)
     return {
         "flat": FLAT_R,
@@ -89,7 +116,7 @@ def _rates():
         "ps_ps_flat": ParallelShiftRateCurve(ParallelShiftRateCurve(FLAT_R, 0.001), -0.002),
         "ps_linear": ParallelShiftRateCurve(LinearRateCurve(P), 0.001),
         "zero_default": ZeroCurve(P),
-        "zero_ll_fzr": ZeroCurve(P, CurveInterpolation.LOG_LINEAR_DF, RateExtrapolation.FLAT_ZERO_RATE),
+        "zero_ll_fzr": LL,   # the ZeroCurve configuration itself (DIVERGENT: A3 merge)
         "zero_mono_shifted": mono.parallel_shifted(0.001),
         "anchored": AnchoredParallelShiftRateCurve(mono, 0.001, None),
         "trading_clock": TradingClockRateCurve(FLAT_R, MAP),
@@ -108,13 +135,13 @@ def _legacy_view(rate, tail=CarryExtrapolation.FLAT_FORWARD_CARRY):
 DIV_RATE = {
     "legacy_view_flat": FLAT_R,
     "legacy_view_flat_zfc": FLAT_R,
-    "legacy_view_loglinear": LogLinearRateCurve(P),
-    "legacy_view_linear": LinearRateCurve(P),
-    "legacy_view_ps_loglinear": ParallelShiftRateCurve(LogLinearRateCurve(P), 0.001),
+    "legacy_view_loglinear": LL,
+    "legacy_view_linear": LIN,
+    "legacy_view_ps_loglinear": LL.adjusted(0.001),
     "legacy_view_zero_default": ZeroCurve(P),
-    "legacy_view_cubic": CubicSplineRateCurve(P),
+    "legacy_view_cubic": CUB,
     "legacy_view_trading_clock": TradingClockRateCurve(FLAT_R, MAP),
-    "ps_legacy_view_loglinear": LogLinearRateCurve(P),
+    "ps_legacy_view_loglinear": LL,
     # the old class carried the bumped rate bound inside; the new object reads it from the env
     "carry_invariant": FlatRateCurve(0.03),
 }
@@ -212,24 +239,44 @@ class _DeclaredDeterministic:
         return 0.2
 
 
+GRID = GridVolSurface([80.0, 100.0, 120.0], [0.5, 1.0], [[0.25, 0.2, 0.22], [0.24, 0.21, 0.23]])
+
+
 def _vols():
-    grid = GridVolSurface([80.0, 100.0, 120.0], [0.5, 1.0], [[0.25, 0.2, 0.22], [0.24, 0.21, 0.23]])
+    """The params object each vol configuration is since the vol switch (what the consumers see now)."""
     return {
         "flat": FLAT_V,
         "term_structure": TS_V,
-        "ps_flat": ParallelShiftVolSurface(FLAT_V, 0.01),
-        "ps_term_structure": ParallelShiftVolSurface(TS_V, 0.01),
-        "ps_ps_flat": ParallelShiftVolSurface(ParallelShiftVolSurface(FLAT_V, 0.01), -0.02),
-        "grid": grid,
+        "ps_flat": FLAT_V.adjusted(shift=0.01),
+        "ps_term_structure": TS_V.adjusted(shift=0.01),
+        "ps_ps_flat": FLAT_V.adjusted(shift=0.01).adjusted(shift=-0.02),
+        "grid": GRID,
         "trading_clock_flat": TradingClockVolSurface(FLAT_V, MAP),
         "trading_clock_term_structure": TradingClockVolSurface(TS_V, MAP),
-        "intraday_shifted_flat": ShiftedTradingVolSurface(FLAT_V, 0.1),
-        "intraday_shifted_term_structure": ShiftedTradingVolSurface(TS_V, 0.1),
-        "intraday_shifted_grid": ShiftedTradingVolSurface(grid, 0.1),
+        "intraday_shifted_flat": FLAT_V.rolled(0.1),
+        "intraday_shifted_term_structure": TS_V.rolled(0.1),
+        "intraday_shifted_grid": GRID.rolled(0.1),
         "sticky_flat": _StickyMoneynessView(FLAT_V, 100.0, 105.0),
         "sticky_term_structure": _StickyMoneynessView(TS_V, 100.0, 105.0),
         "declared_double": _DeclaredDeterministic(),
     }
+
+
+def _legacy_vols():
+    """The removed object each vol configuration was (frozen copies), as the pre-T4 consumers saw it."""
+    legacy = dict(_vols())
+    legacy.update({
+        "term_structure": TS_V_OLD,
+        "ps_flat": ParallelShiftVolSurface(FLAT_V, 0.01),
+        "ps_term_structure": ParallelShiftVolSurface(TS_V_OLD, 0.01),
+        "ps_ps_flat": ParallelShiftVolSurface(ParallelShiftVolSurface(FLAT_V, 0.01), -0.02),
+        "trading_clock_term_structure": TradingClockVolSurface(TS_V_OLD, MAP),
+        "intraday_shifted_flat": ShiftedTradingVolSurface(FLAT_V, 0.1),
+        "intraday_shifted_term_structure": ShiftedTradingVolSurface(TS_V_OLD, 0.1),
+        "intraday_shifted_grid": ShiftedTradingVolSurface(GRID, 0.1),
+        "sticky_term_structure": _StickyMoneynessView(TS_V_OLD, 100.0, 105.0),
+    })
+    return legacy
 
 
 #: (consumer, family, name) -> why the capability function cannot match that consumer today.
@@ -291,11 +338,11 @@ def _check(consumer, family, name, today, function):
 
 @pytest.mark.parametrize("name", list(_rates()))
 def test_rate_functions_reproduce_continuous_ki_and_intraday(name):
-    curve = _rates()[name]
-    exact, knots = continuous_coefficient_model(_ki_env(rate=curve))
+    curve, legacy = _rates()[name], _legacy_rates()[name]
+    exact, knots = continuous_coefficient_model(_ki_env(rate=legacy))
     law = cap.log_discount_law(curve)
     _check("continuous_ki", "rate", name, (exact, knots), (_exact(law), set(cap.rate_knots(curve))))
-    _check("intraday", "rate", name, _rate_law(curve), _as_intraday(law))
+    _check("intraday", "rate", name, _rate_law(legacy), _as_intraday(law))
 
 
 # --------------------------------------------------------------------------- dividend
@@ -325,9 +372,9 @@ def test_carry_curve_law_is_read_under_the_environment_rate():
     view = _legacy_view(LinearRateCurve(P))
     exact, knots = continuous_coefficient_model(_ki_env(rate=LogLinearRateCurve(P), div=view))
     assert exact is False
-    law = cap.dividend_law(CarryCurve(NODES), LogLinearRateCurve(P))
+    law = cap.dividend_law(CarryCurve(NODES), LL)
     assert law is not None and law.degree == 1
-    assert cap.dividend_law(CarryCurve(NODES), LinearRateCurve(P)) is None
+    assert cap.dividend_law(CarryCurve(NODES), LIN) is None
 
 
 # --------------------------------------------------------------------------- vol
@@ -340,13 +387,13 @@ def _v2_deterministic(surface) -> bool:
 
 @pytest.mark.parametrize("name", list(_vols()))
 def test_vol_functions_reproduce_v2_continuous_ki_and_intraday(name):
-    surface = _vols()[name]
-    assert cap.deterministic_variance(surface) is _v2_deterministic(surface)
+    surface, legacy = _vols()[name], _legacy_vols()[name]
+    assert cap.deterministic_variance(surface) is _v2_deterministic(legacy)
     law = cap.total_variance_law(surface)
     if name != "declared_double":
-        exact, knots = continuous_coefficient_model(_ki_env(vol=surface))
+        exact, knots = continuous_coefficient_model(_ki_env(vol=legacy))
         _check("continuous_ki", "vol", name, (exact, knots), (_exact(law), set(cap.vol_knots(surface))))
-    pillars = _vol_pillars_in_trading_time(surface)
+    pillars = _vol_pillars_in_trading_time(legacy)
     _check("intraday", "vol", name, pillars, None if law is None else tuple(law.knots))
 
 
@@ -360,12 +407,12 @@ def test_functions_answer_for_new_classes_by_delegation():
     assert cap.dividend_knots(None) == () and cap.dividend_law(None) == CumulativeLaw((), 1)
     assert cap.deterministic_variance(object()) is False and cap.vol_knots(object()) == ()
     for div, rate in [(FlatDividendYield(0.01), None), (DividendCurve(QT, QY), None),
-                      (FlatCarryYield(0.01), LogLinearRateCurve(P)), (CarryCurve(NODES), LogLinearRateCurve(P))]:
+                      (FlatCarryYield(0.01), LL), (CarryCurve(NODES), LL)]:
         assert cap.dividend_law(div, rate) == div.dividend_law(rate)
     # a carry-input object's dividend view depends on the rate, so the rate's knots are breaks of q too
-    assert cap.dividend_knots(CarryCurve(NODES), LogLinearRateCurve(P)) == tuple(
+    assert cap.dividend_knots(CarryCurve(NODES), LL) == tuple(
         sorted({t for t, _ in NODES} | {t for t, _ in P}))
-    assert cap.dividend_knots(DividendCurve(QT, QY), LogLinearRateCurve(P)) == tuple(QT)
+    assert cap.dividend_knots(DividendCurve(QT, QY), LL) == tuple(QT)
     # the merged CarryCurve legacy config answers what the ForwardCarryCurve view answered under the same rate
     # (A3 / A4): the frozen pre-T5 continuous-KI consumer on the old view bound to that rate
     for name in [n for n in DIV_RATE if n.startswith("legacy_view")]:

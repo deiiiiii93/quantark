@@ -367,11 +367,10 @@ def test_sabr_mc_discounting_sees_rate_term_structure():
     engine = SABRMCEngine(params=MCParams(num_paths=50_000, time_steps=64, seed=42))
     px = engine.price(option, env_term)
     assert px > 0.0
-    from quantark.param.rrf.rate_curve import ParallelShiftRateCurve
 
     env_shift = make_term_env("up")
     env_shift.vol_surface = env_term.vol_surface
-    env_shift.rate_curve = ParallelShiftRateCurve(env_term.rate_curve, 0.01)
+    env_shift.rate_curve = env_term.rate_curve.adjusted(0.01)
     px_shift = engine.price(option, env_shift)
     # forward changes too, so just require the price to move and stay sane
     assert px_shift != pytest.approx(px, rel=1e-6)

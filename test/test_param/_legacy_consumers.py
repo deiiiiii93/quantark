@@ -21,9 +21,9 @@ from test_param._legacy_carry import (
     TermStructureDividendYield,
     _CarryImpliedDividendYield,
 )
-from quantark.param.rrf.rate_curve import LinearRateCurve, LogLinearRateCurve, ParallelShiftRateCurve
+from test_param._legacy_rate_vol import LinearRateCurve, LogLinearRateCurve, ParallelShiftRateCurve
 from quantark.param.vol.trading_clock_surface import CalendarQuotedVolSurface, TradingClockVolSurface
-from quantark.param.vol.vol_surface import ParallelShiftVolSurface, TermStructureVolSurface
+from test_param._legacy_rate_vol import ParallelShiftVolSurface, TermStructureVolSurface
 
 
 # --------------------------------------------------- quantark/asset/equity/engine/continuous_ki_support.py
@@ -67,7 +67,7 @@ def _translated(pillars: Tuple[float, ...], shift: float) -> Tuple[float, ...]:
 
 
 def vol_pillars_in_trading_time(surface) -> Optional[Tuple[float, ...]]:
-    from quantark.intraday.roll import ShiftedTradingVolSurface
+    from test_param._legacy_rate_vol import ShiftedTradingVolSurface
 
     kind = type(surface)
     if kind is FlatVolSurface:
@@ -84,7 +84,7 @@ def vol_pillars_in_trading_time(surface) -> Optional[Tuple[float, ...]]:
 
 
 def rate_law(curve) -> Optional[Tuple[Tuple[float, ...], int]]:
-    from quantark.intraday.roll import ShiftedRateCurve
+    from test_param._legacy_rate_vol import ShiftedRateCurve
 
     kind = type(curve)
     if kind is FlatRateCurve:

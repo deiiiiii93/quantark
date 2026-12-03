@@ -18,10 +18,7 @@ from quantark.param.extrapolation import (
 )
 from quantark.param.node_roles import NodeRole
 from quantark.param.rrf.key_rate import key_rate_bumped_zero_curve
-from quantark.param.rrf.rate_curve import (
-    LinearRateCurve,
-    RateCurve,
-)
+from quantark.param.rrf.rate_curve import RateCurve
 from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve
 from quantark.util.calendar import CalendarType, create_calendar
 from quantark.util.calendar.trading_clock import BusinessTimeMap, TradingClock
@@ -243,9 +240,12 @@ def test_key_rate_bump_returns_configured_zero_curve(scheme):
 
 
 def test_key_rate_bump_old_classes_unchanged():
-    old = LinearRateCurve(PILLARS)
+    # 0.19.0 (C5): the 0.18 LinearRateCurve is ZeroCurve(LINEAR_ZERO, FLAT_ZERO_RATE); the bump keeps the configuration
+    old = ZeroCurve(PILLARS, CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     bumped = key_rate_bumped_zero_curve(old, 1.0, 1e-4)
-    assert type(bumped) is LinearRateCurve
+    assert type(bumped) is ZeroCurve
+    assert bumped.interpolation is CurveInterpolation.LINEAR_ZERO
+    assert bumped.extrapolation is RateExtrapolation.FLAT_ZERO_RATE
     assert bumped.pillars[2] == (1.0, 0.033 + 1e-4)
     assert bumped.get_rate(0.75) == pytest.approx(0.032 + 0.5e-4, abs=1e-15)
 

@@ -2,7 +2,8 @@ from datetime import datetime
 
 import pytest
 
-from quantark.param import FlatRateCurve, SpotQuote, TermStructureVolSurface
+from quantark.param import FlatRateCurve, SpotQuote
+from quantark.param import TermVolSurface
 from quantark.param.carry import DividendCurve
 from quantark.portfolio import Portfolio
 from quantark.priceenv import PricingEnvironment
@@ -14,7 +15,7 @@ from quantark.stresstest.stress.stress_types import StressType
 def _build_env() -> PricingEnvironment:
     return PricingEnvironment(
         spot_quote=SpotQuote(spot=100.0),
-        vol_surface=TermStructureVolSurface(times=[0.5, 1.0], vols=[0.2, 0.3]),
+        vol_surface=TermVolSurface(times=[0.5, 1.0], vols=[0.2, 0.3]),
         rate_curve=FlatRateCurve(rate=0.02),
         div_yield=DividendCurve(times=[0.5, 1.0], yields=[0.01, 0.02]),
         valuation_date=datetime(2024, 1, 1),
@@ -37,7 +38,7 @@ def test_term_structure_vol_stress_absolute():
     stressed_envs = StressApplicator.apply_scenario_to_portfolio(portfolio, scenario)
     stressed_env = stressed_envs["UNDERLYING"]
 
-    assert isinstance(stressed_env.vol_surface, TermStructureVolSurface)
+    assert isinstance(stressed_env.vol_surface, TermVolSurface)
     assert stressed_env.vol_surface.vols == pytest.approx([0.25, 0.35])
 
 

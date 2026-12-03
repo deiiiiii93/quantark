@@ -28,9 +28,10 @@ def test_carry_schemes_continuous_and_distinct():
 
 
 def test_rate_schemes():
-    from quantark.param.rrf.rate_curve import LinearRateCurve
+    from quantark.param import CurveInterpolation, ZeroCurve
+    from quantark.param.extrapolation import RateExtrapolation
 
-    c = LinearRateCurve([(0.5, 0.03), (1.0, 0.04)])
+    c = ZeroCurve([(0.5, 0.03), (1.0, 0.04)], CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     assert extrapolated_zero_rate(
         c, 2.0, RateExtrapolation.FLAT_ZERO_RATE
     ) == pytest.approx(0.04)

@@ -42,10 +42,11 @@ def test_grid_rejects_nonfinite():
 
 
 def test_forward_rates_df_based_non_flat():
-    # LinearRateCurve with 2%@0.5y, 4%@1.0y -> DF-based forward over [0.5,1.0]:
+    # ZeroCurve(LINEAR_ZERO, FLAT_ZERO_RATE) with 2%@0.5y, 4%@1.0y -> DF-based forward over [0.5,1.0]:
     # f = -(ln DF(1.0) - ln DF(0.5))/0.5 = -((-0.04) - (-0.01))/0.5 = 0.06
-    from quantark.param.rrf import LinearRateCurve
-    curve = LinearRateCurve([(0.5, 0.02), (1.0, 0.04)])
+    from quantark.param import CurveInterpolation, ZeroCurve
+    from quantark.param.extrapolation import RateExtrapolation
+    curve = ZeroCurve([(0.5, 0.02), (1.0, 0.04)], CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     fwd = forward_rates_on_grid(curve, np.array([0.5, 1.0]))
     assert fwd[0] == pytest.approx(0.06, abs=1e-12)
 

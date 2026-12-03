@@ -33,8 +33,9 @@ def test_length_mismatch_raises():
 
 def test_curves_accept_metadata():
     from quantark.param.carry import CarryCurve
-    from quantark.param.rrf.rate_curve import LinearRateCurve
-    from quantark.param.vol.vol_surface import TermStructureVolSurface
+    from quantark.param import CurveInterpolation, ZeroCurve
+    from quantark.param.extrapolation import RateExtrapolation
+    from quantark.param import TermVolSurface
 
     c = CarryCurve(
         [(0.25, -0.02), (2.0, -0.2)],
@@ -43,17 +44,11 @@ def test_curves_accept_metadata():
     )
     assert c.last_observable_tenor == 0.25
 
-    r = LinearRateCurve(
-        [(0.5, 0.03), (1.0, 0.035)],
-        node_roles=[NodeRole.CALIBRATED, NodeRole.CALIBRATED],
-        last_observable_tenor=1.0,
-    )
+    r = ZeroCurve([(0.5, 0.03), (1.0, 0.035)], CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE,
+                  node_roles=[NodeRole.CALIBRATED, NodeRole.CALIBRATED], last_observable_tenor=1.0)
     assert r.tenors == [0.5, 1.0]
     assert r.node_roles == [NodeRole.CALIBRATED, NodeRole.CALIBRATED]
 
-    v = TermStructureVolSurface(
-        times=[0.5, 1.0], vols=[0.2, 0.21],
-        node_roles=[NodeRole.CALIBRATED, NodeRole.CALIBRATED],
-        last_observable_tenor=1.0,
-    )
+    v = TermVolSurface(times=[0.5, 1.0], vols=[0.2, 0.21], node_roles=[NodeRole.CALIBRATED, NodeRole.CALIBRATED],
+                       last_observable_tenor=1.0)
     assert v.last_observable_tenor == 1.0

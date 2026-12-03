@@ -34,7 +34,8 @@ from quantark.param.index import (
     create_index,
 )
 from quantark.param.rrf import FlatRateCurve
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.priceenv import PricingEnvironment
 from quantark.util.calendar import DayCountConvention, BusinessDayConvention
 from quantark.util.enum import PaymentFrequency, ResetConvention
@@ -413,7 +414,7 @@ def example_8_upward_sloping_curve():
     
     # Compare flat vs upward-sloping curve
     flat_curve = FlatRateCurve(rate=0.050)
-    sloped_curve = LinearRateCurve(pillars)
+    sloped_curve = ZeroCurve(pillars, CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     
     print("Rate Curve Comparison:\n")
     print(f"{'Tenor':>10} {'Flat':>10} {'Sloped':>10}")

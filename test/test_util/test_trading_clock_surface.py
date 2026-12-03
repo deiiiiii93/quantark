@@ -4,7 +4,8 @@ from datetime import datetime
 import numpy as np
 import pytest
 
-from quantark.param.vol.vol_surface import FlatVolSurface, TermStructureVolSurface
+from quantark.param.vol.vol_surface import FlatVolSurface
+from quantark.param import TermVolSurface
 from quantark.param.vol.trading_clock_surface import TradingClockVolSurface
 from quantark.util.calendar import CalendarType, create_calendar
 from quantark.util.calendar.trading_clock import BusinessTimeMap, TradingClock
@@ -30,9 +31,7 @@ def test_total_variance_is_preserved_flat():
 
 def test_total_variance_method_matches_get_vol_reconstruction():
     m = _map()
-    inner = TermStructureVolSurface(
-        times=[10 / 244, 60 / 244, 200 / 244], vols=[0.25, 0.22, 0.20]
-    )
+    inner = TermVolSurface(times=[10 / 244, 60 / 244, 200 / 244], vols=[0.25, 0.22, 0.20])
     s = TradingClockVolSurface(inner=inner, time_map=m)
     tau = 0.33
     w = s.total_variance(100.0, tau, 100.0)

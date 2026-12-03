@@ -19,13 +19,8 @@ from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.asset.equity.riskmeasures.greeks.bump_envs import bump_unit_vol
 from quantark.param import SpotQuote
 from quantark.param.rrf.rate_curve import FlatRateCurve
-from quantark.param.vol import (
-    CalendarQuotedVolSurface,
-    DateKnotTimeMap,
-    FlatVolSurface,
-    GridVolSurface,
-    TermStructureVolSurface,
-)
+from quantark.param.vol import CalendarQuotedVolSurface, DateKnotTimeMap, FlatVolSurface, GridVolSurface
+from quantark.param import TermVolSurface
 from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
 from quantark.priceenv.date_axis import env_time, env_times
 from quantark.util.calendar import BusinessDayConvention, CalendarType, DayCountConvention, create_calendar
@@ -48,7 +43,7 @@ STRIKES = (70.0, 95.0, 100.0, 104.0, 130.0)
 def _inners():
     return {
         "flat": FlatVolSurface(0.21),
-        "term": TermStructureVolSurface(times=[0.02, 0.1, 0.4, 1.0, 1.5], vols=[0.32, 0.27, 0.23, 0.21, 0.205]),
+        "term": TermVolSurface(times=[0.02, 0.1, 0.4, 1.0, 1.5], vols=[0.32, 0.27, 0.23, 0.21, 0.205]),
         "grid": GridVolSurface(
             strikes=[80.0, 100.0, 120.0],
             maturities=[0.05, 0.25, 1.0, 1.5],
@@ -247,7 +242,7 @@ def test_parallel_shifted_shifts_the_calendar_quoted_inner():
     assert shifted.inner.vols == [v + 0.01 for v in s.inner.vols]
     env = _bd_env(FlatVolSurface(0.2))
     u, c = env_time(env, POST_FESTIVAL), _cal_t(POST_FESTIVAL)
-    shifted_inner = TermStructureVolSurface(times=list(s.inner.times), vols=[v + 0.01 for v in s.inner.vols])
+    shifted_inner = TermVolSurface(times=list(s.inner.times), vols=[v + 0.01 for v in s.inner.vols])
     assert shifted.get_vol(100.0, u, SPOT) ** 2 * u == pytest.approx(
         shifted_inner.get_vol(100.0, c, SPOT) ** 2 * c, rel=1e-14)
     flat = CalendarQuotedVolSurface(FlatVolSurface(0.2), m).parallel_shifted(0.01)

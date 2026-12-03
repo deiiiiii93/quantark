@@ -19,7 +19,9 @@ from quantark.dynamicscenario.path.day_path import ParameterChange
 from quantark.param import SpotQuote
 from quantark.param.carry import FlatDividendYield, TradingClockDividendYield
 from quantark.param.rrf import TradingClockRateCurve
-from quantark.param.rrf.rate_curve import FlatRateCurve, LinearRateCurve
+from quantark.param.rrf.rate_curve import FlatRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.param.vol.vol_surface import FlatVolSurface
 from quantark.portfolio import Portfolio
 from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
@@ -35,7 +37,7 @@ D0, H = datetime(2026, 2, 13), datetime(2027, 6, 1)
 CQ, TQ = CurveQuotingBasis.CALENDAR_YEAR, CurveQuotingBasis.TRADING_YEAR
 T = 0.5
 #: a sloped rate inner: r(T) differs from r(T_cal), so a read at the wrong tenor shows
-RATE = LinearRateCurve(pillars=[(0.25, 0.02), (1.5, 0.04)])
+RATE = ZeroCurve([(0.25, 0.02), (1.5, 0.04)], CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
 STEP = 0.001
 PCT = 0.1
 

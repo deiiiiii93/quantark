@@ -22,13 +22,8 @@ from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.param import CurveInterpolation, ZeroCurve
 from quantark.param.extrapolation import RateExtrapolation
-from quantark.param.rrf.rate_curve import LinearRateCurve
 from quantark.priceenv.pricing_environment import PricingEnvironment
-from quantark.sacva.exposure.curves import (
-    IR_DELTA_TENORS,
-    ForwardRateCurve,
-    key_rate_bumped_curve,
-)
+from quantark.sacva.exposure.curves import IR_DELTA_TENORS, key_rate_bumped_curve
 from quantark.sacva.exposure.paths import StatePathGenerator
 from quantark.sacva.exposure.simulator import (
     MonteCarloExposureConfig,
@@ -51,7 +46,7 @@ PILLARS = [(1.0, 0.030), (2.0, 0.034), (5.0, 0.040), (10.0, 0.045), (30.0, 0.050
 
 
 def _term_curve():
-    return LinearRateCurve([(t, r) for t, r in PILLARS])
+    return ZeroCurve([(t, r) for t, r in PILLARS], CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
 
 
 def _term_env(spot=100.0, vol=0.25, div=0.0, asset="ACME"):
@@ -84,13 +79,13 @@ def _engine(seed=11, n_steps=12, num_paths=8000):
 def test_forward_rate_curve_matches_base_forward():
     c = _term_curve()
     t0 = 2.0
-    fwd = ForwardRateCurve(c, t0)
+    fwd = c.rolled(t0)                     # 0.19.0 (T7, A13): sacva's removed ForwardRateCurve is the params roll
     for tau in (0.5, 1.0, 3.0):
         expected = c.get_discount_factor(t0 + tau) / c.get_discount_factor(t0)
         assert fwd.get_discount_factor(tau) == pytest.approx(expected, rel=1e-12)
     # flat base curve: the forward curve is numerically identical
     flat = FlatRateCurve(0.03)
-    ff = ForwardRateCurve(flat, 1.5)
+    ff = flat.rolled(1.5)
     assert ff.get_discount_factor(2.0) == pytest.approx(flat.get_discount_factor(2.0))
 
 
@@ -192,7 +187,8 @@ def test_flat_curve_ir_delta_opt_out():
 
 def test_ir_delta_missing_vertex_raises():
     # a term curve lacking a SA-CVA vertex pillar (no 30y) must raise, not silently skip
-    curve = LinearRateCurve([(1.0, 0.03), (2.0, 0.034), (5.0, 0.04), (10.0, 0.045)])
+    curve = ZeroCurve([(1.0, 0.03), (2.0, 0.034), (5.0, 0.04), (10.0, 0.045)],
+                      CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     env = PricingEnvironment(
         rate_curve=curve, valuation_date=VAL,
         spot_quote=SpotQuote(spot=100.0, asset_name="ACME"),
@@ -207,8 +203,8 @@ def test_ir_delta_missing_vertex_raises():
 
 def test_ir_delta_extra_pillar_raises():
     # a curve with a non-regulatory pillar (3y) whose CVA dependence would be unreported
-    curve = LinearRateCurve([(1.0, 0.03), (2.0, 0.034), (3.0, 0.037), (5.0, 0.04),
-                             (10.0, 0.045), (30.0, 0.05)])
+    curve = ZeroCurve([(1.0, 0.03), (2.0, 0.034), (3.0, 0.037), (5.0, 0.04), (10.0, 0.045), (30.0, 0.05)],
+                      CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     env = PricingEnvironment(
         rate_curve=curve, valuation_date=VAL,
         spot_quote=SpotQuote(spot=100.0, asset_name="ACME"),

@@ -37,9 +37,9 @@ from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.asset.equity.product.option.phoenix_config import CouponBarrierConfig
 from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve, TermVolSurface
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.param.carry import DividendCurve
-from quantark.param.vol.vol_surface import TermStructureVolSurface
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import CouponPayType, ObservationType, ProtectionType
 
@@ -75,9 +75,10 @@ REF = load_reference()
 
 def environment(c):
     if c.term:
-        r = LinearRateCurve(list(zip(TERM_TIMES, TERM_RATES)))
+        r = ZeroCurve(list(zip(TERM_TIMES, TERM_RATES)),
+                      CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
         q = DividendCurve(TERM_TIMES.tolist(), TERM_DIVS.tolist())
-        v = TermStructureVolSurface(TERM_TIMES.tolist(), TERM_VOLS.tolist())
+        v = TermVolSurface(TERM_TIMES.tolist(), TERM_VOLS.tolist())
     else:
         r, q, v = FlatRateCurve(c.rate), FlatDividendYield(c.div), FlatVolSurface(c.vol)
     return PricingEnvironment(spot_quote=SpotQuote(c.spot), rate_curve=r,

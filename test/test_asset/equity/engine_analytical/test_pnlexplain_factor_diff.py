@@ -7,7 +7,8 @@ from quantark.asset.equity.engine.analytical import DeltaOneEngine
 from quantark.asset.equity.engine.analytical.black_scholes_engine import BlackScholesEngine
 from quantark.asset.equity.product.deltaone import Futures, SpotInstrument
 from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
-from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote, TermStructureVolSurface
+from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import TermVolSurface
 from quantark.param.carry import FlatDividendYield
 from quantark.pnlexplain.base import Factor, MARKET_FACTORS
 from quantark.pnlexplain.equity.coordinate import resolve_coordinate
@@ -39,8 +40,8 @@ def _call(m):
 
 def test_moves_read_at_t1_coordinate_and_changed_set():
     cal = create_calendar(CalendarType.CHINA_SSE)
-    e0 = _env(100.0, TermStructureVolSurface(times=[0.5, 1.0], vols=[0.20, 0.25]), 0.03, 0.01, FRI, cal)
-    e1 = _env(102.0, TermStructureVolSurface(times=[0.5, 1.0], vols=[0.21, 0.26]), 0.03, 0.02, MON, cal)
+    e0 = _env(100.0, TermVolSurface(times=[0.5, 1.0], vols=[0.20, 0.25]), 0.03, 0.01, FRI, cal)
+    e1 = _env(102.0, TermVolSurface(times=[0.5, 1.0], vols=[0.21, 0.26]), 0.03, 0.02, MON, cal)
     p0, p1 = _call(1.0), _call(1.0 - 3 / 365)
     s0 = ValuationSnapshot(p0, ENG, e0, date=FRI)
     s1 = ValuationSnapshot(p1, ENG, e1, date=MON)
