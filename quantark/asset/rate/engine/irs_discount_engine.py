@@ -681,8 +681,8 @@ class IRSDiscountEngine:
         # shift of both curves, so every key tenor carries the same value; the
         # old code flattened the curve at r(tenor), which on a term curve
         # measured a reshaping, not a rate move.
-        # TODO: a real per-pillar KRD needs key_rate_bumped_zero_curve on an
-        # InterpolatedRateCurve (see riskmeasures/bucketed_coordinates/rate_keyrate.py).
+        # TODO: a real per-pillar KRD needs key_rate_bumped_zero_curve on a
+        # pillar curve (see riskmeasures/bucketed_coordinates/rate_keyrate.py).
 
         npv = abs(self.price(swap, valuation_date))
         if npv < 1e-10:

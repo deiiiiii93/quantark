@@ -221,7 +221,7 @@ class CreditStressApplicator:
             return curve.with_pillars([(t, r + delta) for t, r in curve.pillars])
         raise ValidationError(
             f"Cannot stress credit discount curve type {type(curve).__name__}; "
-            "only FlatRateCurve or pillar curves (InterpolatedRateCurve, ZeroCurve) are supported."
+            "only FlatRateCurve or pillar curves (ZeroCurve) are supported."
         )
 
 

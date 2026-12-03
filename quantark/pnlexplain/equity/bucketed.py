@@ -21,7 +21,7 @@ from quantark.asset.equity.riskmeasures.bucketed_greeks import (
     BucketedGreeksRequest,
     RateKeyrateConvention,
 )
-from quantark.param import TermStructureVolSurface
+from quantark.param import TermVolSurface
 from quantark.param.rrf.rate_curve import is_pillar_curve
 from quantark.pnlexplain.base import ExplainMethod, ExplainRow, Factor, RowKind
 from quantark.pnlexplain.equity.scenario import ScenarioCache
@@ -58,7 +58,9 @@ def bucketed_rows(cache: ScenarioCache, calc: Any, bump: Any, level: str
     T = moves.coordinate.tenor_t1
     coords = []
     if _check_pair("vol_surface", e0.vol_surface, e1.vol_surface,
-                   lambda s: isinstance(s, TermStructureVolSurface)) \
+                   # an adjusted term vol (iv fields) is what the 0.18 shift / scale wrappers became: not a node
+                   # term structure, as those wrappers were not
+                   lambda s: isinstance(s, TermVolSurface) and s.iv_scale == 1.0 and s.iv_shift == 0.0) \
             and Factor.VOL in moves.coordinate.applicable:
         coords.append(BucketedGreekCoordinate.VOL_TENOR_VEGA)
     if _check_pair("rate_curve", e0.rate_curve, e1.rate_curve, is_pillar_curve) \

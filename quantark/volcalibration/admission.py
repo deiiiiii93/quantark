@@ -14,7 +14,8 @@ import numpy as np
 
 from quantark.param import GridVolSurface
 from quantark.param.carry import DividendCurve
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param.curve import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.util.exceptions import NumericalError, QuantArkException
 from quantark.util.numerical import fd1_nonuniform, fd2_nonuniform
 from quantark.util.numerical.constants import Tolerance
@@ -69,7 +70,8 @@ def validate_static_arbitrage(surface: dict) -> str:
     s0 = float(surface["s0"])
     pe = surface["per_expiry"]
     ts = [float(p["T"]) for p in pe]
-    rate_curve = LinearRateCurve([(float(p["T"]), float(p["r"])) for p in pe])
+    rate_curve = ZeroCurve([(float(p["T"]), float(p["r"])) for p in pe],
+                           CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
     div = DividendCurve(
         times=ts, yields=[float(p["q"]) for p in pe]
     )

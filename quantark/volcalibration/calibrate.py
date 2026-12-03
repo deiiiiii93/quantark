@@ -33,7 +33,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from quantark.param import DividendCurve
-from quantark.param.rrf import LinearRateCurve
+from quantark.param.curve import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.param.term_sampling import forward_carry_on_grid, forward_rates_on_grid
 from quantark.util.exceptions import NumericalError, ValidationError
 from quantark.util.io import atomic_write_json
@@ -425,7 +426,7 @@ class VolModelCalibrator:
     @staticmethod
     def _artifact_curves(
         artifact: IvSurfaceArtifact,
-    ) -> Tuple[LinearRateCurve, DividendCurve]:
+    ) -> Tuple[ZeroCurve, DividendCurve]:
         """Rate/carry curves from the artifact's own parity pillars.
 
         Calibration deliberately uses the artifact's recorded ``r``/``q``
@@ -446,7 +447,8 @@ class VolModelCalibrator:
             rates.append(float(pillar["r"]))
             carries.append(float(pillar["q"]))
         return (
-            LinearRateCurve(list(zip(times, rates))),
+            ZeroCurve(list(zip(times, rates)), CurveInterpolation.LINEAR_ZERO,
+                      RateExtrapolation.FLAT_ZERO_RATE),
             DividendCurve(times=times, yields=carries),
         )
 

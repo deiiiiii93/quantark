@@ -42,7 +42,7 @@ from typing import Any, Dict, List, Tuple, Union
 from quantark.param import (
     DividendCurve,
     GridVolSurface,
-    TermStructureVolSurface,
+    TermVolSurface,
 )
 from quantark.util.exceptions import ValidationError
 
@@ -255,9 +255,9 @@ class IvSurfaceArtifact:
     # ------------------------------------------------------------------
     # Pricing-object builders (schema knowledge stays in this module)
     # ------------------------------------------------------------------
-    def term_structure_vol_surface(self) -> TermStructureVolSurface:
+    def term_structure_vol_surface(self) -> TermVolSurface:
         """ATM term-structure vol surface from the artifact's ``atm_pillars``."""
-        return TermStructureVolSurface(
+        return TermVolSurface(
             times=[p["T"] for p in self._atm_pillars],
             vols=[p["atm_vol"] for p in self._atm_pillars],
         )

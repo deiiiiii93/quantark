@@ -16,7 +16,7 @@ from quantark.param import (
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
-    TermStructureVolSurface,
+    TermVolSurface,
 )
 from quantark.param.rrf.rate_curve import is_pillar_curve
 from quantark.param.vol.vannavolga import VannaVolgaVolSurface, SmileQuotes
@@ -36,7 +36,7 @@ def _shift_curve(curve, shift: float):
         return curve.with_pillars([(t, r + shift) for t, r in curve.pillars])
     raise ValidationError(
         f"Cannot bump FX curve type {type(curve).__name__} for VaR; "
-        "only FlatRateCurve or pillar curves (InterpolatedRateCurve, ZeroCurve) are supported."
+        "only FlatRateCurve or pillar curves (ZeroCurve) are supported."
     )
 
 
@@ -45,10 +45,11 @@ def _shift_vol(surface, change: float):
         return surface
     if isinstance(surface, FlatVolSurface):
         return FlatVolSurface(volatility=max(_MIN_VOL, surface.volatility + change))
-    if isinstance(surface, TermStructureVolSurface):
-        return TermStructureVolSurface(
+    if isinstance(surface, TermVolSurface) and surface.iv_scale == 1.0 and surface.iv_shift == 0.0:
+        return TermVolSurface(
             times=list(surface.times),
             vols=[max(_MIN_VOL, float(v) + change) for v in surface.vols],
+            interpolation=surface.interpolation, extrapolation=surface.extrapolation,
         )
     if isinstance(surface, VannaVolgaVolSurface):
         # Additive parallel vol move. Shift the three ABSOLUTE vols (ATM, 25C,

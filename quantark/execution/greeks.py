@@ -203,7 +203,8 @@ def greek_bump_transform(base: TradeState, parameters: dict) -> TradeState:
 
 def _vol_summary(env):
     """Fingerprintable VALUE identity of the vol surface (see _rate_summary)."""
-    from quantark.param.vol import FlatVolSurface, TermStructureVolSurface
+    from quantark.param.extrapolation import VolExtrapolation, VolInterpolation
+    from quantark.param.vol import FlatVolSurface, TermVolSurface
 
     surface = env.vol_surface
     if isinstance(surface, FlatVolSurface):
@@ -211,7 +212,11 @@ def _vol_summary(env):
             return float(surface.volatility)
         # an adjusted surface is a different value: never the same summary as its unadjusted base
         return ("iv_adjusted", float(surface.volatility), float(surface.iv_scale), float(surface.iv_shift))
-    if isinstance(surface, TermStructureVolSurface):
+    if (isinstance(surface, TermVolSurface) and surface.iv_scale == 1.0 and surface.iv_shift == 0.0
+            and surface.interpolation is VolInterpolation.LINEAR_TOTAL_VARIANCE
+            and surface.extrapolation is VolExtrapolation.FLAT_TOTAL_IMPLIED_VOL):
+        # the 0.18 term-structure vol summary (bytes unchanged); any other menu / an adjusted term vol is a
+        # different value, fingerprinted as the object
         return (tuple(float(t) for t in surface.times),
                 tuple(float(v) for v in surface.vols))
     return surface
@@ -223,10 +228,10 @@ def _rate_summary(env):
     The planner attributes a cell's mutation to a tag by fingerprinting each
     declared component before and after the bump (spec 10.2), so a summary
     must differ whenever the curve's VALUES differ: a flat curve is its rate
-    (a float, bitwise the legacy summary), an interpolated curve is its
-    interpolation class plus (tenor, rate) pillars — the rates alone would
-    read two curves with the same rates at different tenors as equal — and a
-    ParallelShiftRateCurve is its base's identity plus the shift, so a bumped
+    (a float, bitwise the legacy summary), a pillar curve is its class, (tenor,
+    rate) pillars, scheme and clock anchor — the rates alone would read two
+    curves with the same rates at different tenors as equal — and a
+    zero-shifted curve is its unshifted identity plus the shift, so a bumped
     term curve is distinguishable from its base and from another bump size.
 
     A family this function does not understand is returned AS IS: the
@@ -249,21 +254,13 @@ def _rate_curve_summary(curve):
 
 
 def _unadjusted_rate_curve_summary(curve):
-    from quantark.param.rrf.rate_curve import (
-        FlatRateCurve, InterpolatedRateCurve, ParallelShiftRateCurve, is_pillar_curve,
-    )
+    from quantark.param.rrf.rate_curve import FlatRateCurve, is_pillar_curve
 
     if isinstance(curve, FlatRateCurve):
         return float(curve.rate)
-    if isinstance(curve, InterpolatedRateCurve):
-        return (type(curve).__qualname__,
-                tuple((float(t), float(r)) for t, r in curve.pillars))
-    if isinstance(curve, ParallelShiftRateCurve):
-        return ("parallel_shift", _rate_curve_summary(curve.base_curve),
-                float(curve.shift))
     if is_pillar_curve(curve):
-        # ZeroCurve and other configurable pillar curves: pillars + scheme + clock anchor
-        # (the InterpolatedRateCurve summary above is kept byte-identical)
+        # ZeroCurve and other configurable pillar curves: pillars + scheme + clock anchor (the 0.18 legacy
+        # rate classes are ZeroCurve configurations since 0.19.0, so their summary is this one: move 4)
         anchor = getattr(curve, "valuation_date", None)
         return (type(curve).__qualname__,
                 tuple((float(t), float(r)) for t, r in curve.pillars),

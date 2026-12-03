@@ -14,13 +14,15 @@ from quantark.param.carry.carry_curve import CarryCurve
 
 def build_flat_curves(r: float, q: float, sigma: float, tenors: Sequence[float]):
     """(rate_curve, carry_curve, vol_surface) with the canonical flat mapping."""
-    from quantark.param.rrf.rate_curve import LinearRateCurve
-    from quantark.param.vol.vol_surface import TermStructureVolSurface
+    from quantark.param.curve import CurveInterpolation, ZeroCurve
+    from quantark.param.extrapolation import RateExtrapolation
+    from quantark.param.vol.vol_surface import TermVolSurface
 
     tenors = [float(t) for t in tenors]
-    rate_curve = LinearRateCurve([(t, float(r)) for t in tenors])
+    rate_curve = ZeroCurve([(t, float(r)) for t in tenors], CurveInterpolation.LINEAR_ZERO,
+                           RateExtrapolation.FLAT_ZERO_RATE)
     carry_curve = CarryCurve([(t, (float(r) - float(q)) * t) for t in tenors])
-    vol_surface = TermStructureVolSurface(
+    vol_surface = TermVolSurface(
         times=tenors, vols=[float(sigma)] * len(tenors)
     )
     return rate_curve, carry_curve, vol_surface

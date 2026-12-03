@@ -14,7 +14,7 @@ from quantark.param import (
     VolatilitySurface,
     RateCurve,
     FlatVolSurface,
-    TermStructureVolSurface,
+    TermVolSurface,
 )
 from quantark.param.carry import FlatDividendYield
 from quantark.param.rrf.rate_curve import FlatRateCurve, is_pillar_curve
@@ -236,7 +236,8 @@ class StressApplicator:
             env.vol_surface = FlatVolSurface(volatility=new_vol)
             return
 
-        if isinstance(env.vol_surface, TermStructureVolSurface):
+        if (isinstance(env.vol_surface, TermVolSurface)
+                and env.vol_surface.iv_scale == 1.0 and env.vol_surface.iv_shift == 0.0):
             new_vols = [
                 stress.stress_type.apply(float(v), stress.stress_value)
                 for v in env.vol_surface.vols
@@ -245,8 +246,9 @@ class StressApplicator:
                 raise ValidationError(
                     "Stressed term-structure vol must be positive for all tenors."
                 )
-            env.vol_surface = TermStructureVolSurface(
-                times=list(env.vol_surface.times), vols=new_vols
+            env.vol_surface = TermVolSurface(
+                times=list(env.vol_surface.times), vols=new_vols,
+                interpolation=env.vol_surface.interpolation, extrapolation=env.vol_surface.extrapolation,
             )
             return
 
@@ -281,7 +283,7 @@ class StressApplicator:
         else:
             raise ValidationError(
                 f"Cannot stress curve type {type(curve).__name__}; "
-                "only FlatRateCurve or pillar curves (InterpolatedRateCurve, ZeroCurve) are supported."
+                "only FlatRateCurve or pillar curves (ZeroCurve) are supported."
             )
 
     @staticmethod

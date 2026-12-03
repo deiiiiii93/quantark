@@ -19,7 +19,7 @@ from quantark.param import (
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
-    TermStructureVolSurface,
+    TermVolSurface,
 )
 from quantark.param.rrf.rate_curve import RateCurve, is_pillar_curve
 from quantark.priceenv import FxPricingEnvironment
@@ -108,7 +108,7 @@ class FXStressApplicator:
             if new_vol <= 0:
                 raise ValidationError(f"Stressed FX vol must be positive, got {new_vol}")
             return dataclasses.replace(env, vol_surface=FlatVolSurface(volatility=new_vol))
-        if isinstance(surface, TermStructureVolSurface):
+        if isinstance(surface, TermVolSurface) and surface.iv_scale == 1.0 and surface.iv_shift == 0.0:
             new_vols = [
                 stress.stress_type.apply(float(v), stress.stress_value)
                 for v in surface.vols
@@ -117,8 +117,9 @@ class FXStressApplicator:
                 raise ValidationError("Stressed FX term-structure vol must be positive.")
             return dataclasses.replace(
                 env,
-                vol_surface=TermStructureVolSurface(
-                    times=list(surface.times), vols=new_vols
+                vol_surface=TermVolSurface(
+                    times=list(surface.times), vols=new_vols,
+                    interpolation=surface.interpolation, extrapolation=surface.extrapolation,
                 ),
             )
         raise ValidationError(
@@ -152,7 +153,7 @@ class FXStressApplicator:
             return curve.with_pillars([(t, r + delta) for t, r in curve.pillars])
         raise ValidationError(
             f"Cannot stress FX curve type {type(curve).__name__}; "
-            "only FlatRateCurve or pillar curves (InterpolatedRateCurve, ZeroCurve) are supported."
+            "only FlatRateCurve or pillar curves (ZeroCurve) are supported."
         )
 
 

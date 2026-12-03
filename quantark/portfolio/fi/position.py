@@ -241,7 +241,8 @@ class FIPosition:
         """
         import dataclasses
 
-        from quantark.param.rrf import LinearRateCurve
+        from quantark.param.curve import CurveInterpolation, ZeroCurve
+        from quantark.param.extrapolation import RateExtrapolation
         from quantark.simm.sensitivity import (
             IRDeltaSensitivity,
             SensitivityCollection,
@@ -272,11 +273,14 @@ class FIPosition:
             down_rates = list(base_rates)
             up_rates[k] += bump
             down_rates[k] -= bump
+            # linear zero rates, flat outside the vertices (the 0.18 linear rate curve's configuration)
             up_env = dataclasses.replace(
-                env, rate_curve=LinearRateCurve(list(zip(vertices, up_rates)))
+                env, rate_curve=ZeroCurve(list(zip(vertices, up_rates)), CurveInterpolation.LINEAR_ZERO,
+                                          RateExtrapolation.FLAT_ZERO_RATE)
             )
             down_env = dataclasses.replace(
-                env, rate_curve=LinearRateCurve(list(zip(vertices, down_rates)))
+                env, rate_curve=ZeroCurve(list(zip(vertices, down_rates)), CurveInterpolation.LINEAR_ZERO,
+                                          RateExtrapolation.FLAT_ZERO_RATE)
             )
             delta = (
                 self.get_market_value(up_env) - self.get_market_value(down_env)

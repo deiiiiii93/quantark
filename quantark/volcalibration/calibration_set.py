@@ -20,7 +20,8 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from quantark.param import GridVolSurface, SpotQuote
 from quantark.param.carry import DividendCurve
-from quantark.param.rrf.rate_curve import LinearRateCurve
+from quantark.param.curve import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.param.vol.surface_history import IvSurfaceArtifact, VolSurfaceHistory
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import ValidationError
@@ -183,8 +184,9 @@ class CalibrationSet:
             )
         grid = artifact.grid_vol_surface()
         env = PricingEnvironment(
-            rate_curve=LinearRateCurve(
-                [(float(p["T"]), float(p["r"])) for p in pillars]
+            rate_curve=ZeroCurve(
+                [(float(p["T"]), float(p["r"])) for p in pillars],
+                CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE,
             ),
             valuation_date=datetime(when.year, when.month, when.day),
             spot_quote=SpotQuote(spot=float(artifact.s0)),
