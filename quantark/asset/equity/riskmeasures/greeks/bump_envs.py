@@ -152,14 +152,16 @@ def bump_unit_vol(
 def shift_vol_surface(surface, shift: float):
     """``surface.parallel_shifted(shift)`` for the BlackImpliedVolSurface
     hierarchy (flat stays flat with the legacy floats, a grid stays a grid);
-    any other surface object (SVIVolSurface, a sticky-moneyness view — whose
-    ``__getattr__`` would forward ``parallel_shifted`` to its base and drop the
-    view) is wrapped so ``get_vol`` reads base + shift."""
-    from quantark.param.vol import BlackImpliedVolSurface, ParallelShiftVolSurface
+    any other params vol object (SVIVolSurface, a sticky-moneyness view) takes
+    the post-interpolation shift ``adjusted(shift=shift)``: ``get_vol`` reads
+    base + shift, the arithmetic of the 0.18 shift wrapper this built (spec
+    0.19.0 A1; a sticky view carries the shift itself, after its re-anchored
+    read, whatever its base -- a clock-wrapped one included)."""
+    from quantark.param.vol import BlackImpliedVolSurface
 
     if isinstance(surface, BlackImpliedVolSurface):
         return surface.parallel_shifted(shift)
-    return ParallelShiftVolSurface(surface, shift)
+    return surface.adjusted(shift=shift)
 
 
 def build_div_bumped_env(

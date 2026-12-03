@@ -43,7 +43,6 @@ from quantark.asset.equity.report.autocallable_risk_report import (
     _shift_dividend_yield,
 )
 from quantark.asset.equity.report.plotting import save_heatmap
-from quantark.asset.equity.report.term_structure import SkewSmileVolSurface
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator
 from quantark.param import FlatVolSurface, SpotQuote
 from quantark.param.carry import FlatDividendYield
@@ -925,8 +924,7 @@ def _compute_skew_smile_heatmap(
         return z
     for i, skew in enumerate(skew_shocks):
         for j, smile in enumerate(smile_shocks):
-            skew_surface = SkewSmileVolSurface(
-                base=pricing_env.vol_surface,
+            skew_surface = pricing_env.vol_surface.with_skew_smile(
                 skew=float(skew),
                 smile=float(smile),
             )

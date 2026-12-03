@@ -366,17 +366,14 @@ def _holds_clock_wrapper(curve, depth: int = 3) -> bool:
 
 
 def clock_parallel_shift_rate(curve, shift: float):
-    """``ParallelShiftRateCurve`` on the curve's own axis (0.16.0 trading-clock run D5).
+    """A parallel zero shift on the curve's own axis (0.16.0 trading-clock run D5): ``curve.adjusted(shift)``.
 
     A TradingClock-wrapped curve is a calendar quote: the shift is applied to its ``inner`` (per calendar year, like
-    every other cash shift) and re-wrapped on the same map. Any other curve gets exactly
-    ``ParallelShiftRateCurve(curve, shift)``.
+    every other cash shift) and re-wrapped on the same map (``TradingClockRateCurve.adjusted``). Any other curve
+    carries it as its ``zero_shift`` field -- the arithmetic of the 0.18 parallel-shift wrapper this built
+    (spec 0.19.0 A1).
     """
-    from quantark.param.rrf.rate_curve import ParallelShiftRateCurve
-
-    if is_clock_wrapped(curve):
-        return type(curve)(ParallelShiftRateCurve(curve.inner, shift), curve.time_map)
-    return ParallelShiftRateCurve(curve, shift)
+    return curve.adjusted(shift)
 
 
 def declared_time_map(env, field: str):

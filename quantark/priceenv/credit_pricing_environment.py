@@ -7,7 +7,6 @@ from typing import List
 
 from quantark.param import RateCurve
 from quantark.param.credit import HazardCurve, ParallelShiftHazardCurve
-from quantark.param.rrf import ParallelShiftRateCurve
 from quantark.util.exceptions import MarketDataError
 
 
@@ -78,10 +77,9 @@ class CreditPricingEnvironment:
         )
 
     def with_rate_shift(self, shift: float) -> "CreditPricingEnvironment":
-        """Copy with the discount curve shifted by ``shift`` (parallel, additive)."""
-        return replace(
-            self, discount_curve=ParallelShiftRateCurve(self.discount_curve, shift)
-        )
+        """Copy with the discount curve shifted by ``shift`` (parallel, additive): its ``zero_shift`` field
+        (``adjusted``; the arithmetic of the 0.18 parallel-shift wrapper, spec 0.19.0 A1)."""
+        return replace(self, discount_curve=self.discount_curve.adjusted(shift))
 
     def __repr__(self) -> str:
         return (
@@ -141,7 +139,5 @@ class BasketCreditPricingEnvironment:
         )
 
     def with_rate_shift(self, shift: float) -> "BasketCreditPricingEnvironment":
-        """Copy with the shared discount curve shifted by ``shift``."""
-        return replace(
-            self, discount_curve=ParallelShiftRateCurve(self.discount_curve, shift)
-        )
+        """Copy with the shared discount curve shifted by ``shift`` (``adjusted``, as :class:`CreditPricingEnvironment`)."""
+        return replace(self, discount_curve=self.discount_curve.adjusted(shift))

@@ -9,25 +9,11 @@ objects are untouched and re-runs share common random numbers (same MC seed).
 from dataclasses import replace
 
 from quantark.param import SpotQuote
-from quantark.param.vol.vol_surface import VolatilitySurface
 from quantark.util.exceptions import ValidationError
 
 # relative shift sizes / divisors (MAR50.63): 1% for equity/FX/commodity spot & all vega
 EQUITY_SPOT_SHIFT = 0.01
 EQUITY_VOL_SHIFT = 0.01
-
-
-class ScaledVolSurface(VolatilitySurface):
-    """Multiplicative wrapper: ``get_vol = factor · base.get_vol`` (relative vega bump)."""
-
-    def __init__(self, base: VolatilitySurface, factor: float):
-        if not (factor > 0):
-            raise ValidationError("vol scale factor must be > 0")
-        self.base = base
-        self.factor = float(factor)
-
-    def get_vol(self, strike: float, time_to_maturity: float, spot: float) -> float:
-        return self.factor * self.base.get_vol(strike, time_to_maturity, spot)
 
 
 def bump_spot_env(env, factor):
@@ -40,7 +26,11 @@ def bump_spot_env(env, factor):
 
 
 def bump_vol_env(env, factor):
-    """Clone ``env`` with the whole vol surface scaled by ``factor``."""
+    """Clone ``env`` with the whole vol surface scaled by ``factor``: the params ``adjusted(scale=factor)``
+    (``get_vol = base.get_vol * factor``, the arithmetic of this module's removed 0.18 scale wrapper; spec 0.19.0
+    A1). A trading-clock surface scales its trading-quoted inner (re-exposed through the same map)."""
     if env.vol_surface is None:
         raise ValidationError("cannot bump vol: env has no vol_surface")
-    return replace(env, vol_surface=ScaledVolSurface(env.vol_surface, factor))
+    if not (factor > 0):
+        raise ValidationError("vol scale factor must be > 0")
+    return replace(env, vol_surface=env.vol_surface.adjusted(scale=float(factor)))

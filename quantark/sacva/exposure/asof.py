@@ -15,7 +15,6 @@ from datetime import timedelta
 
 from quantark.param import SpotQuote
 from quantark.param.rrf.rate_curve import is_flat_rate_curve
-from quantark.sacva.exposure.curves import ForwardRateCurve
 from quantark.util.calendar import DayCountConvention
 from quantark.util.exceptions import ValidationError
 
@@ -42,11 +41,12 @@ def equity_asof_env(base_env, spot, t):
     new_spot = SpotQuote(spot=float(spot),
                          asset_name=getattr(base_env.spot_quote, "asset_name", None))
     out = replace(base_env, valuation_date=new_val, spot_quote=new_spot)
-    # For any non-flat curve (InterpolatedRateCurve, ZeroCurve, wrappers over them), the
-    # env at a future date must see the FORWARD curve (curve from t onward), not the
-    # original curve re-anchored to the new date. Flat curves (and parallel shifts of
-    # one) are unaffected: their forward equals themselves, so they are left as they are.
+    # For any non-flat curve (ZeroCurve, a clock-wrapped or rolled curve), the env at a future
+    # date must see the FORWARD curve (curve from t onward, ``rolled``), not the original curve
+    # re-anchored to the new date. Flat curves (zero-shifted ones included) are unaffected:
+    # their forward equals themselves, so they are left as they are. A zero-tenor rate query on
+    # the rolled curve reads the one-second instantaneous forward (spec 0.19.0 A13).
     curve = getattr(base_env, "rate_curve", None)
     if curve is not None and not is_flat_rate_curve(curve):
-        out = replace(out, rate_curve=ForwardRateCurve(curve, float(t)))
+        out = replace(out, rate_curve=curve.rolled(float(t)))
     return out

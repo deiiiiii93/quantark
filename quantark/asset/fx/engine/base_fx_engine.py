@@ -9,13 +9,12 @@ from datetime import timedelta
 from typing import Dict, Optional
 
 from quantark.asset.fx.product.base_fx_product import BaseFxProduct
-from quantark.param import FlatVolSurface, TermStructureVolSurface
+from quantark.param import FlatVolSurface, TermVolSurface
 from quantark.param.vol.vannavolga import (
     VannaVolgaVolSurface,
     TermStructureVannaVolgaVolSurface,
     SmileQuotes,
 )
-from quantark.param.rrf import ParallelShiftRateCurve
 from quantark.priceenv import FxPricingEnvironment
 from quantark.util.calendar import calculate_year_fraction
 from quantark.util.enum.engine_enums import EngineType
@@ -197,11 +196,9 @@ class BaseFxEngine(ABC):
         if isinstance(surface, FlatVolSurface):
             # scaled() keeps iv_scale / iv_shift (identity: FlatVolSurface(volatility * factor), bitwise)
             env.vol_surface = surface.scaled(factor)
-        elif isinstance(surface, TermStructureVolSurface):
-            env.vol_surface = TermStructureVolSurface(
-                times=list(surface.times),
-                vols=[float(v) * factor for v in surface.vols],
-            )
+        elif isinstance(surface, TermVolSurface):
+            # scaled() keeps the menu and the iv fields (identity: node vols * factor, bitwise the 0.18 rebuild)
+            env.vol_surface = surface.scaled(factor)
         elif isinstance(surface, VannaVolgaVolSurface):
             # Full-quote vega bump: scale ATM/RR/BF together so the whole smile
             # shifts (sticky-delta). RR/BF can be zero or negative, so scaling
@@ -262,11 +259,11 @@ class BaseFxEngine(ABC):
         env_up = deepcopy(fx_env)
         env_down = deepcopy(fx_env)
         if curve == "domestic":
-            env_up.domestic_curve = ParallelShiftRateCurve(fx_env.domestic_curve, h)
-            env_down.domestic_curve = ParallelShiftRateCurve(fx_env.domestic_curve, -h)
+            env_up.domestic_curve = fx_env.domestic_curve.adjusted(h)
+            env_down.domestic_curve = fx_env.domestic_curve.adjusted(-h)
         else:
-            env_up.foreign_curve = ParallelShiftRateCurve(fx_env.foreign_curve, h)
-            env_down.foreign_curve = ParallelShiftRateCurve(fx_env.foreign_curve, -h)
+            env_up.foreign_curve = fx_env.foreign_curve.adjusted(h)
+            env_down.foreign_curve = fx_env.foreign_curve.adjusted(-h)
 
         # Re-anchor the VV smile to the bumped rates (its 25d strikes are located
         # off the forward), consistent with the sticky-delta spot bump above.

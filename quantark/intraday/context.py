@@ -23,6 +23,7 @@ from quantark.intraday.timestamp import require_aware, to_utc
 from quantark.intraday.twin import NumericalContract, build_numerical_contract
 from quantark.param.vol import TradingClockVolSurface
 from quantark.priceenv import PricingEnvironment
+from quantark.priceenv.clock_validation import is_clock_wrapped
 from quantark.util.calendar.day_counter import DayCountConvention
 from quantark.util.exceptions import ValidationError
 
@@ -100,7 +101,7 @@ def _validate_env(env: PricingEnvironment) -> datetime:
                               "pricing_env.day_count_convention must be CALENDAR_DAYS")
     if env.vol_surface is None or env.spot_quote is None:
         raise ValidationError("intraday mode needs a vol surface and a spot quote")
-    if isinstance(env.vol_surface, TradingClockVolSurface):
+    if is_clock_wrapped(env.vol_surface):
         raise ValidationError("pass the inner trading-quoted vol surface; the intraday resolver wraps it with the profile's clock")
     sq_ts = env.spot_quote.timestamp
     if sq_ts is not None:

@@ -194,7 +194,7 @@ class MonteCarloExposureEngine(ExposureEngine):
         times = grid.times
         self._check_market_consistency(priced, times)
         # Term-structure-consistent drift: when any underlying's discount curve is not flat
-        # (InterpolatedRateCurve, ZeroCurve, wrappers over them), the per-step drift is the exact integrated
+        # (ZeroCurve, clock-wrapped or rolled curves), the per-step drift is the exact integrated
         # forward (rate-div) so the spot distribution at every node is exact (required for
         # IR delta). Flat curves keep the scalar-drift path (byte-identical), so existing
         # flat-curve exposure is unchanged.
@@ -278,7 +278,7 @@ class MonteCarloExposureEngine(ExposureEngine):
             if np.any(df <= 0):
                 raise ValidationError(f"non-positive discount factor on underlying {k}")
             step_rates.append(np.diff(-np.log(df)) / dt)
-            # The as-of repricer rolls only the RATE curve forward (ForwardRateCurve), so a
+            # The as-of repricer rolls only the RATE curve forward (``rolled``), so a
             # non-flat dividend would make the simulated drift and the node repricing
             # inconsistent. Require an EXACTLY flat dividend (raise, not approximate): check
             # the SOURCE yields for exact equality rather than approximate-comparing

@@ -219,7 +219,7 @@ class SACVAEngine:
 
         EXACT only for vanilla analytic trades. Preconditions, all enforced by raising
         rather than approximating: every eligible trade shares ONE term-structure
-        (pillar curve: InterpolatedRateCurve or ZeroCurve) reporting curve with pillars at
+        (pillar curve: ZeroCurve) reporting curve with pillars at
         every SA-CVA vertex; no
         stateful (single-rate QUAD) or FX trade is present; and a flat reporting curve
         (no exact per-tenor IR degrees of freedom) RAISES rather than silently omitting IR

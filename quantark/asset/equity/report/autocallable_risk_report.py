@@ -51,7 +51,7 @@ from quantark.asset.equity.riskmeasures import (
 )
 from quantark.asset.equity.riskmeasures.greeks.theta_shift import bumped_value, shift_for_theta
 from quantark.param import FlatVolSurface, SpotQuote
-from quantark.param import TermStructureVolSurface
+from quantark.param import TermVolSurface
 from quantark.param import capabilities
 from quantark.param.carry import Carry, FlatDividendYield
 from quantark.priceenv import PricingEnvironment
@@ -59,10 +59,6 @@ from quantark.priceenv.clock_validation import apply_declared_quoting, is_clock_
 from quantark.util.enum import EquityGreek
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import safe_divide, safe_log, safe_sqrt, same_instant
-from quantark.asset.equity.report.term_structure import (
-    ScaledVolSurface,
-    SkewSmileVolSurface,
-)
 from quantark.portfolio import Portfolio
 from quantark.stresstest.equity.config import EquityStressConfig
 from quantark.stresstest.equity.engine import EquityStressEngine
@@ -166,12 +162,15 @@ def _shifted_div(base_div_yield: Carry, shift: float) -> Carry:
 
 
 def _scale_vol_surface(base_surface: object, scale: float) -> object:
-    if isinstance(base_surface, TermStructureVolSurface):
-        vols = [float(v) * scale for v in base_surface.vols]
-        return TermStructureVolSurface(times=list(base_surface.times), vols=vols)
-    if isinstance(base_surface, FlatVolSurface):
-        return FlatVolSurface(volatility=float(base_surface.volatility) * scale)
-    return ScaledVolSurface(base=base_surface, scale=scale)
+    """Every implied vol of ``base_surface`` multiplied by ``scale``.
+
+    Flat and term vols scale natively (the node / flat vol times ``scale``; an already adjusted one composes onto
+    its ``iv_scale`` / ``iv_shift`` fields instead of dropping them); every other surface takes the ``iv_scale``
+    field (``adjusted(scale=...)``, the arithmetic of the report's removed 0.18 scale wrapper; a trading-clock
+    surface scales its trading-quoted inner, spec 0.19.0 A1)."""
+    if isinstance(base_surface, (TermVolSurface, FlatVolSurface)):
+        return base_surface.scaled(scale)
+    return base_surface.adjusted(scale=scale)
 
 
 def _select_snowball_pricing_engine(
@@ -300,7 +299,7 @@ def _compute_pv_surface_sv(
     div_yield = _shifted_div(base_div_yield, shift)
     for j, vol in enumerate(vol_grid):
         scale = float(vol) / float(base_vol)
-        vol_surface = ScaledVolSurface(base=pricing_env.vol_surface, scale=scale)
+        vol_surface = pricing_env.vol_surface.adjusted(scale=scale)
         for i, s in enumerate(spot_grid):
             env = _clone_env(
                 pricing_env,
@@ -730,9 +729,7 @@ def _compute_scenario_ladder(
     for s_shock in spot_shocks:
         for v_shock in vol_shocks:
             spot = base_spot * (1.0 + s_shock)
-            vol_surface = ScaledVolSurface(
-                base=pricing_env.vol_surface, scale=1.0 + float(v_shock)
-            )
+            vol_surface = pricing_env.vol_surface.adjusted(scale=1.0 + float(v_shock))
             env = _clone_env(pricing_env, spot=spot, vol_surface=vol_surface)
             pv = float(engine.price(product, env))
             pnl = pv - base_pv
@@ -817,7 +814,7 @@ def _compute_barrier_zoom_surfaces(
     pv = np.zeros((spot_grid.size, vol_grid.size), dtype=float)
     for j, vol in enumerate(vol_grid):
         scale = float(vol) / float(base_vol)
-        vol_surface = ScaledVolSurface(base=pricing_env.vol_surface, scale=scale)
+        vol_surface = pricing_env.vol_surface.adjusted(scale=scale)
         for i, spot in enumerate(spot_grid):
             env = _clone_env(
                 pricing_env,
@@ -1584,8 +1581,7 @@ def generate_snowball_risk_report(
     ):
         if pricing_env.vol_surface is None:
             raise ValidationError("vol_surface is required for skew/smile shocks.")
-        skewed_surface = SkewSmileVolSurface(
-            base=pricing_env.vol_surface,
+        skewed_surface = pricing_env.vol_surface.with_skew_smile(
             skew=skew_smile_shock.skew,
             smile=skew_smile_shock.smile,
         )

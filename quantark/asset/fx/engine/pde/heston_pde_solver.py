@@ -10,7 +10,6 @@ from quantark.asset.fx.engine.base_fx_engine import BaseFxEngine, FxEngineParams
 from quantark.asset.fx.engine.localvol_common import check_fx_v1_restrictions, fx_contract_value
 from quantark.asset.fx.engine.localvol_greeks import fx_numeric_theta
 from quantark.asset.fx.product.base_fx_product import BaseFxProduct
-from quantark.param.rrf import ParallelShiftRateCurve
 from quantark.priceenv import FxPricingEnvironment
 from quantark.util.enum.engine_enums import ADIScheme, EngineType
 from quantark.util.exceptions import PricingError, ValidationError
@@ -86,14 +85,14 @@ class FxHestonPDESolver(BaseFxEngine):
         base = price_u * size
         rb = self.params.rate_bump
         env_du = deepcopy(fx_env)
-        env_du.domestic_curve = ParallelShiftRateCurve(fx_env.domestic_curve, rb)
+        env_du.domestic_curve = fx_env.domestic_curve.adjusted(rb)
         env_dd = deepcopy(fx_env)
-        env_dd.domestic_curve = ParallelShiftRateCurve(fx_env.domestic_curve, -rb)
+        env_dd.domestic_curve = fx_env.domestic_curve.adjusted(-rb)
         greeks["rho_dom"] = (self._price(product, env_du) - self._price(product, env_dd)) / (2.0 * rb) / 100.0
         env_fu = deepcopy(fx_env)
-        env_fu.foreign_curve = ParallelShiftRateCurve(fx_env.foreign_curve, rb)
+        env_fu.foreign_curve = fx_env.foreign_curve.adjusted(rb)
         env_fd = deepcopy(fx_env)
-        env_fd.foreign_curve = ParallelShiftRateCurve(fx_env.foreign_curve, -rb)
+        env_fd.foreign_curve = fx_env.foreign_curve.adjusted(-rb)
         greeks["rho_for"] = (self._price(product, env_fu) - self._price(product, env_fd)) / (2.0 * rb) / 100.0
 
         maturity_attr = getattr(product, "maturity", None)

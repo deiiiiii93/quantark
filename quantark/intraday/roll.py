@@ -12,87 +12,22 @@ The clock map is re-anchored by ``resolve_context`` (same profile, same
 absolute segments), so W'(tau) = W(tau + dtau) - W(dtau) exactly. A roll never
 crosses a contract event: that needs an outcome (``roll_through_events``).
 Spot and its quote timestamp are unchanged, so no assumption changes.
+
+The rolled market is params objects (spec 0.19.0 A13 / D14): ``RateCurve.rolled``, ``Carry.rolled`` and the vol
+``rolled``, the exact arithmetic of this module's 0.18 roll wrappers (a zero-time rate query reads the one-second
+instantaneous forward at the roll date; a negative forward variance below -1e-12 raises ``NumericalError``).
 """
 from __future__ import annotations
 
 import dataclasses
-from dataclasses import dataclass, field
 from datetime import datetime
-from math import log, sqrt
 from typing import Optional, Sequence
 
 from quantark.execution.errors import DeterminismViolation
 from quantark.intraday.events import ContractEvent, EventPhase
 from quantark.intraday.fixings import Fixing
-from quantark.intraday.timestamp import SECONDS_PER_YEAR, calendar_year_fraction, require_aware, to_utc
-from quantark.param.rrf.rate_curve import RateCurve
-from quantark.param.vol.vol_surface import BlackImpliedVolSurface
-from quantark.util.exceptions import NumericalError, ValidationError
-
-#: Width of the forward used for a zero-time query on a shifted curve (one calendar second).
-_INSTANT = 1.0 / SECONDS_PER_YEAR
-_CALENDAR_ARBITRAGE_TOL = 1e-12
-
-
-@dataclass(frozen=True)
-class ShiftedRateCurve(RateCurve):
-    """The same curve seen ``shift`` years later: DF'(t) = DF(t + shift) / DF(shift)."""
-
-    inner: RateCurve
-    shift: float
-
-    def get_discount_factor(self, time_to_maturity: float) -> float:
-        return float(self.inner.get_discount_factor(float(time_to_maturity) + self.shift)) / self._df_shift()
-
-    def get_rate(self, time_to_maturity: float) -> float:
-        t = float(time_to_maturity)
-        if t <= 0.0:
-            return -log(self.get_discount_factor(_INSTANT)) / _INSTANT      # instantaneous forward at the roll date
-        return -log(self.get_discount_factor(t)) / t
-
-    def parallel_shifted(self, shift: float) -> "ShiftedRateCurve":
-        # zero rates of the inner moved by s: DF'(t) picks up exp(-s t), a parallel shift of this curve too
-        return ShiftedRateCurve(self.inner.parallel_shifted(shift), self.shift)
-
-    def _df_shift(self) -> float:
-        return float(self.inner.get_discount_factor(self.shift)) if self.shift > 0.0 else 1.0
-
-
-@dataclass(frozen=True)
-class ShiftedTradingVolSurface(BlackImpliedVolSurface):
-    """A trading-time-quoted surface seen ``delta_u`` of trading time later; total variance preserving."""
-
-    inner: BlackImpliedVolSurface
-    delta_u: float
-    is_smile: bool = field(init=False, default=False)
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "is_smile", bool(getattr(self.inner, "is_smile", False)))
-
-    @property
-    def quad_v2_deterministic_variance(self) -> bool:
-        from quantark.param.vol.vol_surface import FlatVolSurface, TermStructureVolSurface
-        return type(self.inner) in (FlatVolSurface, TermStructureVolSurface) or \
-            getattr(self.inner, "quad_v2_deterministic_variance", False) is True
-
-    def _w(self, strike: float, u: float, spot: float) -> float:
-        if u <= 0.0:
-            return 0.0
-        v = float(self.inner.get_vol(strike, u, spot))
-        return v * v * u
-
-    def get_vol(self, strike: float, time_to_maturity: float, spot: float) -> float:
-        u = float(time_to_maturity)
-        if u <= 0.0:
-            u = _INSTANT
-        forward = self._w(strike, u + self.delta_u, spot) - self._w(strike, self.delta_u, spot)
-        if forward < -_CALENDAR_ARBITRAGE_TOL:
-            raise NumericalError(f"negative forward variance {forward!r} after the roll: calendar arbitrage in the inner surface")
-        return sqrt(max(forward, 0.0) / u)
-
-    def parallel_shifted(self, shift: float) -> "ShiftedTradingVolSurface":
-        return ShiftedTradingVolSurface(self.inner.parallel_shifted(shift), self.delta_u)
-
+from quantark.intraday.timestamp import calendar_year_fraction, require_aware, to_utc
+from quantark.util.exceptions import ValidationError
 
 def next_event_after(ctx, ts: datetime) -> Optional[ContractEvent]:
     key = to_utc(ts, "ts")
@@ -131,9 +66,9 @@ def frozen_env(ctx, new_ts: datetime):
     d_tau = calendar_year_fraction(ctx.valuation_timestamp, new_ts)
     d_u = float(ctx.time_map.to_trading(d_tau))
     return dataclasses.replace(
-        env, valuation_date=new_ts, rate_curve=ShiftedRateCurve(env.rate_curve, d_tau),
+        env, valuation_date=new_ts, rate_curve=env.rate_curve.rolled(d_tau),
         div_yield=None if env.div_yield is None else env.div_yield.rolled(d_tau),
-        vol_surface=ShiftedTradingVolSurface(env.vol_surface, d_u))
+        vol_surface=None if env.vol_surface is None else env.vol_surface.rolled(d_u))
 
 
 def roll_through_events(engine, request, to_timestamp: datetime, *, outcomes: Sequence[Fixing] = (), session=None):

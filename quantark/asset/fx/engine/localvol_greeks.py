@@ -10,7 +10,6 @@ from copy import deepcopy
 from datetime import timedelta
 from typing import Callable, Dict
 
-from quantark.param.rrf import ParallelShiftRateCurve
 from quantark.util.calendar import calculate_year_fraction
 from quantark.util.numerical import is_zero
 from quantark.util.numerical.constants import Tolerance
@@ -74,18 +73,18 @@ def fx_local_vol_model_greeks(
 
     # Repository convention: rho reported per 1% rate move (dV/dr / 100).
     env_du = deepcopy(fx_env)
-    env_du.domestic_curve = ParallelShiftRateCurve(fx_env.domestic_curve, rate_bump)
+    env_du.domestic_curve = fx_env.domestic_curve.adjusted(rate_bump)
     env_dd = deepcopy(fx_env)
-    env_dd.domestic_curve = ParallelShiftRateCurve(fx_env.domestic_curve, -rate_bump)
+    env_dd.domestic_curve = fx_env.domestic_curve.adjusted(-rate_bump)
     greeks["rho_dom"] = (
         price_with_surface(product, env_du, lv_surface)
         - price_with_surface(product, env_dd, lv_surface)
     ) / (2.0 * rate_bump) / 100.0
 
     env_fu = deepcopy(fx_env)
-    env_fu.foreign_curve = ParallelShiftRateCurve(fx_env.foreign_curve, rate_bump)
+    env_fu.foreign_curve = fx_env.foreign_curve.adjusted(rate_bump)
     env_fd = deepcopy(fx_env)
-    env_fd.foreign_curve = ParallelShiftRateCurve(fx_env.foreign_curve, -rate_bump)
+    env_fd.foreign_curve = fx_env.foreign_curve.adjusted(-rate_bump)
     greeks["rho_for"] = (
         price_with_surface(product, env_fu, lv_surface)
         - price_with_surface(product, env_fd, lv_surface)

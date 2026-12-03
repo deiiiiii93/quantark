@@ -24,34 +24,33 @@ total-variance law only when affine between its breaks, and a carry law of degre
 below prove nothing beyond). What params declares today (A3), with its laws between breaks:
 
 * ``FlatVolSurface``: w(u) = sigma^2 u, one piece, no break.
-* ``TermStructureVolSurface``: total variance is linearly interpolated between
+* ``TermVolSurface`` (default menu): total variance is linearly interpolated between
   its pillars and the vol is held flat outside them (so the two outer pieces are
   w = v^2 u through the origin). Breaks: every pillar.
 * ``FlatRateCurve`` / ``FlatDividendYield``: constant, degree 1.
-* ``LogLinearRateCurve``: ln DF is linear between pillars and extrapolates at the
+* ``ZeroCurve(LOG_LINEAR_DF, FLAT_ZERO_RATE)``: ln DF is linear between pillars and extrapolates at the
   end pillars' zero rates -- degree 1. Breaks: every pillar.
-* ``LinearRateCurve``: the ZERO RATE is linear between pillars, so -ln DF = r(t) t
+* ``ZeroCurve(LINEAR_ZERO, FLAT_ZERO_RATE)``: the ZERO RATE is linear between pillars, so -ln DF = r(t) t
   is quadratic -- degree 2. Equal zero rates at the two ends of a piece do NOT make
   the forward flat across it (pillars (0, 1%) and (T, 10%) have one piece whose
   zero rate is 5.5% at T/2); its midpoint is sampled as well (review 2026-09-16
   R2). Breaks: every pillar.
 * ``DividendCurve`` (default menu): the yield is linearly interpolated and flat
   outside, so q(t) t is quadratic -- degree 2. Breaks: every pillar.
-* The parallel-shift wrappers add a constant to the rate or yield, i.e. a linear
+* The parallel-shift fields (``zero_shift``, ``q_shift``) add a constant to the rate or yield, i.e. a linear
   term to the cumulative quantity: same breaks, same degree -- with one exception:
-  ``ParallelShiftVolSurface`` shifts sigma, and (sigma(u) + s)^2 u is affine in u
+  ``iv_shift`` shifts sigma, and (sigma(u) + s)^2 u is affine in u
   only when sigma is already constant. A shifted TERM surface is inadmissible.
-* The frozen-market roll wrappers of ``quantark.intraday.roll`` translate their
-  inner family by the roll: ``ShiftedTradingVolSurface`` has w'(u) = w(u + du) -
-  w(du), ``ShiftedRateCurve`` and the rolled carry (``Carry.rolled``) the cumulative carry
-  C'(t) = C(t + s) - C(s). Each is the inner law restricted to the later window,
+* The frozen-market roll (``quantark.intraday.roll``: ``RateCurve.rolled``, ``Carry.rolled`` and the vol
+  ``rolled``) translates the inner family: the rolled surface has w'(u) = w(u + du) -
+  w(du), the rolled rate and carry the cumulative carry C'(t) = C(t + s) - C(s). Each is the inner law restricted to the later window,
   so it keeps the inner degree and the inner breaks moved back by the roll. A
   local theta reprices exactly these (review 2026-09-16 R6).
 * Merged 0.19.0 classes declare what the class they replace declared (``ZeroCurve`` with
   ``FLAT_ZERO_RATE``: log-linear degree 1, linear-zero degree 2; a log-linear ``CarryCurve`` with a flat- or
   zero-forward tail: its node breaks with its rate's, degree 1, over a flat or log-linear rate).
 
-Deliberately NOT admitted: ``CubicSplineRateCurve`` (equal pillar values do not
+Deliberately NOT admitted: ``ZeroCurve(CUBIC_ZERO, FLAT_ZERO_RATE)`` (equal pillar values do not
 make a spline flat between them), ``GridVolSurface`` and every smile surface
 (no single barrier volatility exists), and anything unrecognized -- including a
 subclass of an admitted family, which may override its interpolation.

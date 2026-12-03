@@ -14,6 +14,20 @@ from quantark.asset.equity.riskmeasures.bucketed_greeks import (
 from quantark.util.exceptions import NumericalError, ValidationError
 
 
+def _node_aligned(pricing_env, tenor_buckets) -> bool:
+    """Whether VOL_TENOR_VEGA takes the node path: no explicit buckets and a term ATM curve (``times``) whose node
+    vols ARE its vols. A surface carrying ``iv_scale`` / ``iv_shift`` (spec 0.19.0 A1) is what the 0.18 shift /
+    scale wrappers became; those exposed no ``times`` and took the window path, which the adjusted surface keeps
+    (a node rebuild would drop the adjustment)."""
+    surface = pricing_env.vol_surface
+    return (
+        tenor_buckets is None
+        and hasattr(surface, "times")
+        and getattr(surface, "iv_scale", 1.0) == 1.0
+        and getattr(surface, "iv_shift", 0.0) == 0.0
+    )
+
+
 def calculate_points(
     calc, product, pricing_env, engine, request, mode
 ) -> List[BucketedGreekPoint]:
@@ -49,9 +63,7 @@ def calculate_points(
     # spec WP3.3: with no explicit buckets and a term-structure ATM
     # curve, bump NODE vols and rebuild total variance (no window-step
     # calendar-arb discontinuities on dense grids)
-    if request.tenor_buckets is None and hasattr(
-        pricing_env.vol_surface, "times"
-    ):
+    if _node_aligned(pricing_env, request.tenor_buckets):
         return _node_aligned_points(calc, product, pricing_env, engine, request)
 
     bump_engine = calc._resolve_bump_engine(product, pricing_env, engine)
@@ -197,14 +209,18 @@ def _node_aligned_points(
 
 
 def bump_term_vol_node(surface, node_index: int, bump: float):
-    """Copy of a term ATM vol curve with one node's vol bumped."""
-    from quantark.param.vol.vol_surface import TermStructureVolSurface
+    """Copy of a term ATM vol curve with one node's vol bumped (a ``TermVolSurface`` on the same pillars,
+    interpolation and extrapolation; node metadata kept)."""
+    from quantark.param.extrapolation import VolExtrapolation, VolInterpolation
+    from quantark.param.vol.vol_surface import TermVolSurface
 
     vols = [float(v) for v in surface.vols]
     vols[node_index] += float(bump)
-    return TermStructureVolSurface(
+    return TermVolSurface(
         times=list(surface.times),
         vols=vols,
+        interpolation=getattr(surface, "interpolation", VolInterpolation.LINEAR_TOTAL_VARIANCE),
+        extrapolation=getattr(surface, "extrapolation", VolExtrapolation.FLAT_TOTAL_IMPLIED_VOL),
         node_roles=getattr(surface, "node_roles", None),
         last_observable_tenor=getattr(
             surface, "last_observable_tenor", None

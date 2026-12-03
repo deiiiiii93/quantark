@@ -41,7 +41,6 @@ def calculate_points(
     forward is held; DIVIDEND_HELD (patch spec 2026-09-03 §6) replaces only the
     rate curve so the forward moves with the rate."""
     from quantark.param.node_roles import NodeRole, resolve_node_roles
-    from quantark.param.rrf import ParallelShiftRateCurve
     from quantark.param.rrf.key_rate import key_rate_bumped_zero_curve
 
     if mode != BucketedGreekDifferenceMode.CENTRAL:
@@ -132,8 +131,9 @@ def calculate_points(
                 },
             )
         )
-    par_up = _rate_bumped_env(ParallelShiftRateCurve(curve, +bump))
-    par_down = _rate_bumped_env(ParallelShiftRateCurve(curve, -bump))
+    # the parallel row is the curve's zero_shift field (``adjusted``: the 0.18 parallel-shift wrapper's arithmetic)
+    par_up = _rate_bumped_env(curve.adjusted(+bump))
+    par_down = _rate_bumped_env(curve.adjusted(-bump))
     par_derivative = (
         bump_engine.price(product, par_up)
         - bump_engine.price(product, par_down)
@@ -163,7 +163,7 @@ def calculate_points(
                 "roles_inferred": info.roles_inferred,
                 # the parallel point shifts the whole curve; it is NOT a pillar bump, so it
                 # carries its own rule rather than the pillar text (Kimi review 2026-09-03)
-                "rebuild_rule": "ParallelShiftRateCurve; " + _PARALLEL_RULE[convention],
+                "rebuild_rule": "parallel zero shift (adjusted); " + _PARALLEL_RULE[convention],
                 "convention": convention.value,
             },
         )
