@@ -254,11 +254,14 @@ def _rate_curve_summary(curve):
 
 
 def _unadjusted_rate_curve_summary(curve):
-    from quantark.param.rrf.rate_curve import FlatRateCurve, is_pillar_curve
+    from quantark.param.rrf.rate_curve import FlatRateCurve
 
     if isinstance(curve, FlatRateCurve):
         return float(curve.rate)
-    if is_pillar_curve(curve):
+    # pillar SHAPE (``pillars`` + ``with_pillars``), the shift excluded: ``is_pillar_curve`` refuses a zero-shifted
+    # curve, but here the shift is wrapped around this summary by ``_rate_curve_summary`` (a rate-bumped legacy
+    # configuration carries its bump as ``zero_shift`` since 0.19.0, where the removed wrapper had its own branch)
+    if hasattr(curve, "pillars") and callable(getattr(curve, "with_pillars", None)):
         # ZeroCurve and other configurable pillar curves: pillars + scheme + clock anchor (the 0.18 legacy
         # rate classes are ZeroCurve configurations since 0.19.0, so their summary is this one: move 4)
         anchor = getattr(curve, "valuation_date", None)

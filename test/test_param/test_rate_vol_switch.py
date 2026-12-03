@@ -566,6 +566,21 @@ def test_execution_vol_summary_of_a_term_vol_keeps_the_pre_switch_bytes():
     assert _vol_summary(SimpleNamespace(vol_surface=term.adjusted(shift=0.01))) != summary
 
 
+@pytest.mark.parametrize("name", ["linear", "loglinear", "cubic", "zero_default", "monotone"])
+def test_execution_rate_summary_of_a_shifted_pillar_curve_is_fingerprintable(name):
+    """A rate bump of a pillar curve is its zero_shift field since T7 (the removed wrapper had its own summary
+    branch): the summary must stay fingerprintable and distinct, or the scenario planner loses the rate tag."""
+    from quantark.execution.cache.fingerprint import try_fingerprint
+    from quantark.execution.greeks import _rate_curve_summary
+
+    curve = _rates()[name]
+    base = _rate_curve_summary(curve)
+    for bumped in (curve.parallel_shifted(1e-4), curve.adjusted(1e-4)):
+        s = _rate_curve_summary(bumped)
+        assert try_fingerprint(s) is not None and s != base
+    assert _rate_curve_summary(curve.adjusted(1e-4)) != _rate_curve_summary(curve.adjusted(2e-4))
+
+
 def test_bucketed_tenor_vega_of_an_adjusted_term_vol_takes_the_window_path_as_the_wrapper_did():
     """Before T7 an adjusted term vol was a wrapper without ``times``, priced on the window path; the adjusted
     TermVolSurface must not take the node path (which would rebuild the nodes and drop the adjustment)."""
