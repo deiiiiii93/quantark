@@ -5,11 +5,12 @@ Demo: `python example/param/curve_construction_demo.py` writes
 `example/output/curve_construction_report.html`.
 
 Everything described here lives in `quantark/param/curve/` and is re-exported
-from `quantark.param`. It is strictly additive: `FlatRateCurve`,
-`InterpolatedRateCurve`, `DividendCurve` and every engine keep their old behaviour, with one deliberate
-exception — the floating-rate projection convention of the rate engines, described at the end.
-(0.19.0: the 0.18 forward carry curve is the default `CarryCurve`; the carry family is described in the
-CHANGELOG migration table.)
+from `quantark.param`. It is strictly additive: `FlatRateCurve`, `DividendCurve` and every engine keep their
+old behaviour, with one deliberate exception — the floating-rate projection convention of the rate engines,
+described at the end.
+(0.19.0: the 0.18 forward carry curve is the default `CarryCurve`; the 0.18 interpolated rate curves are
+`ZeroCurve` configurations — `LINEAR_ZERO` / `LOG_LINEAR_DF` / `CUBIC_ZERO` with `RateExtrapolation.FLAT_ZERO_RATE`,
+bitwise; both families are described in the CHANGELOG migration table.)
 
 ## One kernel, two curves
 
@@ -82,10 +83,9 @@ when the curve has it) and the risk stack accept it unchanged. The stress
 applicators (equity, FX, credit), FX VaR revaluation, SA-CVA key-rate IR
 delta, PnL-explain bucketing and the execution fingerprints dispatch on the
 *pillar-curve protocol* — `pillars` plus `with_pillars(new_pillars)`, tested
-by `quantark.param.rrf.is_pillar_curve` — rather than on the
-`InterpolatedRateCurve` class, so a stressed or bumped `ZeroCurve` keeps its
-interpolation, extrapolation and clock anchor (`InterpolatedRateCurve` gained
-the same `with_pillars`). The SA-CVA as-of roll-down and term-structure drift
+by `quantark.param.rrf.is_pillar_curve` — rather than on a curve class, so a
+stressed or bumped `ZeroCurve` keeps its interpolation, extrapolation and clock
+anchor. The SA-CVA as-of roll-down and term-structure drift
 treat every non-flat curve (`is_flat_rate_curve` false) as a term structure,
 so a bootstrapped curve is rolled forward like an interpolated one. A
 "parallel" rate stress or VaR bump on a pillar curve is a *pillar* move
@@ -95,9 +95,12 @@ clipping binds. Pillars at `T = 0`
 are rejected (`DF(0) = 1` is implicit); `T < 0` raises `ValidationError`.
 
 `parallel_shifted` returns a pillar-shifted `ZeroCurve` for the four linear
-schemes (the shift is exact there) and an `AnchoredParallelShiftRateCurve`
-wrapper for `MONOTONE_CONVEX`, whose clipping is not linear in the pillars.
-The wrapper keeps the `valuation_date` anchor and accepts arrays.
+schemes with the default `FLAT_FORWARD_RATE` long end (the shift is exact there).
+For `MONOTONE_CONVEX`, whose clipping is not linear in the pillars, and for the
+`FLAT_ZERO_RATE` configurations that reproduce the 0.18 rate classes, it returns
+the same `ZeroCurve` with its `zero_shift` field set (`DF·exp(−sT)`, the 0.18
+parallel-shift arithmetic, bitwise); `adjusted(s)` sets that field on any scheme.
+The result keeps the `valuation_date` anchor and accepts arrays.
 
 ## `CarryCurve` and its dividend view
 
@@ -273,7 +276,7 @@ shortcut and were reconciled to the exact formulas.
   bp on long-dated in-arrears legs.
 - SA-CVA as-of roll-down rolls the rate curve only: a term-structure dividend
   yield (incl. a `CarryCurve`) is read off the un-rolled
-  base at the future date (pre-existing for `InterpolatedRateCurve` envs).
+  base at the future date (pre-existing for the 0.18 interpolated rate curves).
   SA-CVA has no trading-clock handling: a `TradingClockRateCurve` env is now
   rolled on its trading axis with a calendar `t0` (unsupported before and
   still unsupported; refuse or map in a follow-up).

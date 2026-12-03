@@ -143,7 +143,8 @@ ytm = engine.yield_to_maturity(bond, clean_price, clean_price=True)
 
 ### Advanced Example with Interpolated Curve
 ```python
-from param.rrf.rate_curve import LogLinearRateCurve
+from quantark.param import CurveInterpolation, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 
 # Define yield curve pillars
 pillars = [
@@ -154,8 +155,8 @@ pillars = [
     (10.0, 0.050),  # 10Y: 5.0%
 ]
 
-# Create interpolated curve
-curve = LogLinearRateCurve(pillars)
+# Create interpolated curve (log-linear discount factors, flat zero rate outside the pillars)
+curve = ZeroCurve(pillars, CurveInterpolation.LOG_LINEAR_DF, RateExtrapolation.FLAT_ZERO_RATE)
 
 # Use in pricing
 pricing_env = PricingEnvironment(

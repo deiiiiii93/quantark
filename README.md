@@ -606,7 +606,7 @@ env = PricingEnvironment(rate_curve=discount, div_yield=carry, ...)  # q(T) = r(
 `TradingClockRateCurve`, the key-rate buckets and the risk stack take them unchanged: stress applicators
 (equity, FX, credit), FX VaR revaluation, SA-CVA IR delta and as-of roll-down, PnL-explain bucketing and
 execution fingerprints dispatch on the pillar-curve protocol (`pillars` + `with_pillars`,
-`quantark.param.rrf.is_pillar_curve`) instead of the `InterpolatedRateCurve` class, so a bumped or stressed
+`quantark.param.rrf.is_pillar_curve`) instead of a curve class, so a bumped or stressed
 `ZeroCurve` keeps its interpolation, extrapolation and clock anchor. Quotes are numeric (`tenor_years`) or dated (dates plus a
 `valuation_date`, calendar ACT/365F), never mixed; dated swaps and bonds are built as the repo's own
 `InterestRateSwap` / `FixedBond`, so bootstrapped curves reprice through `IRSDiscountEngine` and
