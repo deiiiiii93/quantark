@@ -36,7 +36,7 @@ class VolInterpolation(Enum):
     """Interpolation of an ATM term-vol curve between its pillars (spec 0.19.0 C2).
 
     LINEAR_TOTAL_VARIANCE interpolates w(T) = sigma(T)^2 * T linearly (the removed
-    ``TermStructureVolSurface``); LINEAR_VOL interpolates sigma(T) linearly.
+    0.18 term-structure vol class); LINEAR_VOL interpolates sigma(T) linearly.
     """
 
     LINEAR_TOTAL_VARIANCE = "linear_total_variance"

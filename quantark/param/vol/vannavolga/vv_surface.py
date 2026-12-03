@@ -7,7 +7,7 @@ market snapshot and ATM/RR/BF quotes. ``get_vol`` returns the VV-adjusted
 implied volatility at a strike by computing the VV-adjusted vanilla price and
 inverting Black-Scholes/Garman-Kohlhagen.
 
-Like ``FlatVolSurface`` / ``TermStructureVolSurface``, the ``spot`` and (here)
+Like ``FlatVolSurface`` / ``TermVolSurface``, the ``spot`` and (here)
 ``time_to_maturity`` arguments of ``get_vol`` are advisory: the smile is a fixed
 market object evaluated at its stored ``FXEnv``. The free variable is the strike.
 """

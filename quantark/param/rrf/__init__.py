@@ -4,11 +4,6 @@ Risk-free rate curves.
 from .rate_curve import (
     RateCurve,
     FlatRateCurve,
-    ParallelShiftRateCurve,
-    InterpolatedRateCurve,
-    LinearRateCurve,
-    LogLinearRateCurve,
-    CubicSplineRateCurve,
     is_pillar_curve,
     is_flat_rate_curve,
 )
@@ -28,9 +23,4 @@ __all__ = [
     'simple_forward_rate',
     'RateCurve',
     'FlatRateCurve',
-    'ParallelShiftRateCurve',
-    'InterpolatedRateCurve',
-    'LinearRateCurve',
-    'LogLinearRateCurve',
-    'CubicSplineRateCurve',
 ]

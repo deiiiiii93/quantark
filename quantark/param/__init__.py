@@ -3,7 +3,7 @@ Market data parameters for derivative pricing.
 """
 
 from .quote import SpotQuote
-from .vol import BlackImpliedVolSurface, VolatilitySurface, FlatVolSurface, TermStructureVolSurface, GridVolSurface
+from .vol import BlackImpliedVolSurface, VolatilitySurface, FlatVolSurface, TermVolSurface, GridVolSurface
 from .rrf import RateCurve, FlatRateCurve, simple_forward_rate
 from .carry import (
     Carry,
@@ -72,7 +72,7 @@ __all__ = [
     "BlackImpliedVolSurface",
     "VolatilitySurface",
     "FlatVolSurface",
-    "TermStructureVolSurface",
+    "TermVolSurface",
     "GridVolSurface",
     "RateCurve",
     "FlatRateCurve",

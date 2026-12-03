@@ -26,7 +26,7 @@ from quantark.util.exceptions import ValidationError
 ArrayLike = Union[float, np.ndarray]
 
 #: Width of the forward used for a zero-time query on a rolled carry: one calendar second (identical to
-#: ``quantark.intraday.roll._INSTANT``; params does not import intraday).
+#: the 0.18 intraday roll width, 1 / ``quantark.intraday.timestamp.SECONDS_PER_YEAR``; params does not import intraday).
 _INSTANT = 1.0 / (365.0 * 86400.0)
 #: Pillar lookup is exact by construction (the key-rate / vol-pillar convention).
 _PILLAR_MATCH_ATOL = 1e-12
@@ -312,19 +312,18 @@ def combined_carry_law(carry_law: Optional[CumulativeLaw], rate_curve) -> Option
     """Law of ``q T = R(T) - B(T)`` from a carry law and the rate it is read against (spec C6 / A3).
 
     Declared only for today's exact set (the removed 0.18 forward-carry-curve dividend view as continuous-KI read it): the
-    rate, with ``ParallelShiftRateCurve`` wrappers unwrapped, must be a ``FlatRateCurve``, a
-    ``LogLinearRateCurve`` or the ``ZeroCurve(LOG_LINEAR_DF, FLAT_ZERO_RATE)`` it merges into, with a declared
-    degree-1 law. Knots are the union, the degree the maximum.
+    rate must be a ``FlatRateCurve`` or a ``ZeroCurve`` (the 0.18 log-linear rate class is its
+    ``(LOG_LINEAR_DF, FLAT_ZERO_RATE)`` configuration) with a declared degree-1 law; a ``zero_shift`` (the removed
+    0.18 parallel-shift wrapper, which continuous-KI unwrapped) keeps the law. Knots are the union, the degree the
+    maximum.
     """
     if carry_law is None or rate_curve is None:
         return None
     from quantark.param.curve.zero_curve import ZeroCurve
-    from quantark.param.rrf.rate_curve import FlatRateCurve, LogLinearRateCurve, ParallelShiftRateCurve
+    from quantark.param.rrf.rate_curve import FlatRateCurve
 
     rate = rate_curve
-    while type(rate) is ParallelShiftRateCurve:
-        rate = rate.base_curve
-    if type(rate) not in (FlatRateCurve, LogLinearRateCurve, ZeroCurve):
+    if type(rate) not in (FlatRateCurve, ZeroCurve):
         return None
     rate_law = rate.log_discount_law()
     if rate_law is None or rate_law.degree != 1:

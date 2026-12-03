@@ -2,7 +2,7 @@
 
 Returned only by ``rolled(dt)`` on a params vol object; there is no native form of a rolled surface, so the
 composite lives in params and declares its own capabilities. The arithmetic is exactly the one of intraday's
-``ShiftedTradingVolSurface`` it replaces (so that migration is bitwise)::
+0.18 trading-time roll wrapper it replaces (so that migration is bitwise)::
 
     w(u)        = sigma_inner(K, u)^2 u           (0 for u <= 0)
     sigma'(u)   = sqrt(max(w(u + dt) - w(dt), 0) / u)
@@ -19,7 +19,6 @@ from quantark.param.capabilities import CumulativeLaw
 from quantark.param.vol.vol_surface import (
     BlackImpliedVolSurface,
     FlatVolSurface,
-    TermStructureVolSurface,
     TermVolSurface,
     _apply_iv,
     _iv_identity,
@@ -31,7 +30,7 @@ from quantark.param.vol.vol_surface import (
 from quantark.util.exceptions import NumericalError, ValidationError
 
 #: Width of a zero-time query on a rolled surface: one calendar second (identical to
-#: ``quantark.intraday.roll._INSTANT`` = 1 / SECONDS_PER_YEAR, 365 * 86400 s; params does not import intraday).
+#: the 0.18 intraday roll width, 1 / ``quantark.intraday.timestamp.SECONDS_PER_YEAR``; params does not import intraday).
 _INSTANT = 1.0 / (365.0 * 86400.0)
 _CALENDAR_ARBITRAGE_TOL = 1e-12
 
@@ -105,9 +104,10 @@ class RolledVolSurface(BlackImpliedVolSurface):
     # ------------------------------------------------------------------ capabilities (C6 / A3)
 
     def _model_deterministic_variance(self) -> bool:
-        # exactly intraday's quad_v2_deterministic_variance: a bare flat / term-structure inner, or a nested roll
+        # exactly intraday's 0.18 roll wrapper's quad_v2_deterministic_variance: a bare flat / term-structure
+        # inner (TermVolSurface replaces the 0.18 term-structure class), or a nested roll
         inner = self.inner
-        if type(inner) in (FlatVolSurface, TermStructureVolSurface, TermVolSurface) and _iv_identity(inner):
+        if type(inner) in (FlatVolSurface, TermVolSurface) and _iv_identity(inner):
             return True
         return type(inner) is RolledVolSurface and inner.deterministic_variance()
 

@@ -13,7 +13,7 @@ from .interpolation import (
     mc_region,
 )
 from quantark.param.rrf.projection import act365f
-from .zero_curve import AnchoredParallelShiftRateCurve, ZeroCurve
+from .zero_curve import ZeroCurve
 from .carry_curve import CarryCurve
 from .quotes import (
     PERIOD_COUNT_ATOL,
@@ -66,7 +66,6 @@ __all__ = [
     "mc_region",
     "act365f",
     "ZeroCurve",
-    "AnchoredParallelShiftRateCurve",
     "CarryCurve",
     "PERIOD_COUNT_ATOL",
     "BondQuote",

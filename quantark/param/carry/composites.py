@@ -37,10 +37,8 @@ from quantark.util.exceptions import ValidationError
 def same_rate(a, b) -> bool:
     """``a`` and ``b`` are the same rate curve: the same object, or equal VALUES of the same class (a deep copy of
     the environment keeps its rate's value). Classes with their own ``__eq__`` compare with it; others compare
-    their attributes (arrays element-wise, nested curves recursively). Two pure rolls of the same curve by the same
-    ``dt`` are the same curve whichever class rolls it (params ``RolledRateCurve`` with no ``zero_shift``, or
-    intraday's ``ShiftedRateCurve`` -- the same arithmetic; T7 replaces the intraday class by ``rolled``).
-    Undecidable -> ``False``."""
+    their attributes (arrays element-wise, nested curves recursively). Two pure rolls (params ``RolledRateCurve``
+    with no ``zero_shift``) of the same curve by the same ``dt`` are the same curve. Undecidable -> ``False``."""
     ka, kb = _roll_key(a), _roll_key(b)
     if ka is not None and kb is not None:
         return ka[1] == kb[1] and same_rate(ka[0], kb[0])
@@ -49,14 +47,10 @@ def same_rate(a, b) -> bool:
 
 def _roll_key(curve):
     """``(inner, dt)`` of a pure roll of a rate curve, else ``None``."""
-    from quantark.param.capabilities import _intraday_roll_class
     from quantark.param.rrf.rolled_curve import RolledRateCurve
 
     if type(curve) is RolledRateCurve and curve.zero_shift == 0.0:
         return curve.inner, float(curve.dt)
-    intraday = _intraday_roll_class("ShiftedRateCurve")
-    if intraday is not None and type(curve) is intraday:
-        return curve.inner, float(curve.shift)
     return None
 
 

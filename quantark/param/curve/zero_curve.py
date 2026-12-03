@@ -13,10 +13,12 @@ through :meth:`with_pillars`, :meth:`parallel_shifted`, :meth:`adjusted` and the
 pillar operations, which return new curves with the same configuration and metadata.
 
 Legacy configurations (D17 / A4). With ``extrapolation=FLAT_ZERO_RATE`` and
-``LINEAR_ZERO`` / ``LOG_LINEAR_DF`` / ``CUBIC_ZERO`` the curve is the removed
-``LinearRateCurve`` / ``LogLinearRateCurve`` / ``CubicSplineRateCurve``, computed by a
-private exact port of their scalar arithmetic (bitwise), and a ``T = 0`` pillar is
-accepted (A12). Array times are evaluated element-wise through that scalar port.
+``LINEAR_ZERO`` / ``LOG_LINEAR_DF`` / ``CUBIC_ZERO`` the curve is the removed 0.18
+linear / log-linear / cubic-spline rate curve classes, computed by a private exact port of
+their scalar arithmetic (bitwise), and a ``T = 0`` pillar is accepted (A12). Array times are
+evaluated element-wise through that scalar port. Migration (CHANGELOG 0.19.0 C5): the linear
+class is ``ZeroCurve(p, LINEAR_ZERO, FLAT_ZERO_RATE)``, the log-linear one ``LOG_LINEAR_DF`` and
+the cubic-spline one ``CUBIC_ZERO``, each with ``FLAT_ZERO_RATE``.
 """
 from __future__ import annotations
 
@@ -37,7 +39,6 @@ from quantark.param.curve.interpolation import (
 from quantark.param.extrapolation import RateExtrapolation
 from quantark.param.rrf.key_rate import _PILLAR_MATCH_ATOL, key_rate_bumped_zero_curve
 from quantark.param.rrf.rate_curve import (
-    ParallelShiftRateCurve,
     RateCurve,
     plain_shift_df,
     plain_shift_rate,
@@ -62,9 +63,9 @@ def _is_legacy_config(interpolation: CurveInterpolation, extrapolation: RateExtr
 
 
 class _LegacyRateKernel:
-    """Exact port of the scalar arithmetic of ``LinearRateCurve`` / ``LogLinearRateCurve`` /
-    ``CubicSplineRateCurve`` (``quantark.param.rrf.rate_curve``, 0.18.1). Do not "tidy" the
-    expressions: every operation and its order is what makes ``ZeroCurve`` bitwise to them."""
+    """Exact port of the scalar arithmetic of the removed 0.18.1 linear / log-linear / cubic-spline rate
+    curve classes (``quantark.param.rrf.rate_curve``). Do not "tidy" the expressions: every operation and its
+    order is what makes ``ZeroCurve`` bitwise to them."""
 
     def __init__(self, pillars: List[Tuple[float, float]], interpolation: CurveInterpolation) -> None:
         self.pillars = list(pillars)  # sorted by time
@@ -73,7 +74,7 @@ class _LegacyRateKernel:
         if interpolation is CurveInterpolation.CUBIC_ZERO:
             self._compute_spline_coefficients()
 
-    # ----------------------------------------------------------------- InterpolatedRateCurve
+    # ----------------------------------------------------------------- pillar bracketing (0.18.1 base class)
 
     def _find_bracketing_pillars(self, time: float) -> Tuple[int, int]:
         if time <= self.pillars[0][0]:
@@ -94,7 +95,7 @@ class _LegacyRateKernel:
 
         return (left, right)
 
-    # ----------------------------------------------------------------- CubicSplineRateCurve
+    # ----------------------------------------------------------------- natural cubic spline (0.18.1)
 
     def _compute_spline_coefficients(self) -> None:
         n = len(self.pillars)
@@ -235,34 +236,6 @@ def _elementwise(time_to_maturity, fn: Callable[[float], float]) -> ArrayLike:
     return out.reshape(arr.shape)
 
 
-class AnchoredParallelShiftRateCurve(ParallelShiftRateCurve):
-    """:class:`ParallelShiftRateCurve` that keeps the base curve's ``valuation_date``
-    anchor (so the one-clock-per-run check still fires on a bumped dated curve) and
-    accepts arrays of times (the scalar path is the 1-element array path)."""
-
-    def __init__(self, base_curve: RateCurve, shift: float, valuation_date: Optional[datetime]):
-        super().__init__(base_curve, shift)
-        self.valuation_date = valuation_date
-
-    def get_discount_factor(self, time_to_maturity):  # type: ignore[override]
-        t = np.asarray(time_to_maturity, dtype=float)
-        if np.any(t < 0):
-            raise ValidationError(f"Time to maturity must be non-negative, got {time_to_maturity}")
-        df = np.asarray(self.base_curve.get_discount_factor(t), dtype=float) * np.exp(-self.shift * t)
-        return float(df) if np.ndim(time_to_maturity) == 0 else df
-
-    def get_rate(self, time_to_maturity):  # type: ignore[override]
-        t = np.asarray(time_to_maturity, dtype=float)
-        rate = np.asarray(self.base_curve.get_rate(t), dtype=float) + self.shift
-        return float(rate) if np.ndim(time_to_maturity) == 0 else rate
-
-    def parallel_shifted(self, shift: float) -> RateCurve:
-        return AnchoredParallelShiftRateCurve(self.base_curve, self.shift + float(shift), self.valuation_date)
-
-    def __repr__(self) -> str:
-        return f"AnchoredParallelShiftRateCurve(shift={self.shift:.2%}, base={self.base_curve!r})"
-
-
 class ZeroCurve(RateCurve):
     """Pillar zero curve: ``(T_i, z_i)`` + interpolation scheme + long-end rule.
 
@@ -282,7 +255,7 @@ class ZeroCurve(RateCurve):
         valuation_date: clock anchor of the time axis; ``None`` means a numeric
             (undated) axis. Builders stamp it and refuse to mix anchors.
         zero_shift: post-interpolation zero shift (default 0.0, the identity), applied
-            exactly as the removed ``ParallelShiftRateCurve``: ``DF(T)·exp(-zero_shift·T)``.
+            exactly as the removed 0.18 parallel-shift wrapper: ``DF(T)·exp(-zero_shift·T)``.
 
     Scalar times return ``float``; ``ndarray`` times return an ``ndarray`` of the
     same shape, equal element-wise to the scalar calls.
@@ -337,9 +310,9 @@ class ZeroCurve(RateCurve):
         )
         self.valuation_date = valuation_date
         self._zero_shift = float(zero_shift)
-        # False: the shift is ParallelShiftRateCurve's (scalar math.exp); True: the removed
-        # AnchoredParallelShiftRateCurve's (numpy, array-aware) -- set only by parallel_shifted
-        # of a MONOTONE_CONVEX curve, the one class whose parallel_shifted returned that wrapper.
+        # False: the shift is the 0.18 plain parallel-shift wrapper's (scalar math.exp); True: the removed
+        # anchored wrapper's (numpy, array-aware) -- set only by parallel_shifted of a MONOTONE_CONVEX curve,
+        # the one configuration whose parallel_shifted returned that wrapper.
         self._anchored_shift = False
         self._legacy: Optional[_LegacyRateKernel] = (
             _LegacyRateKernel(pairs, interpolation) if legacy else None
@@ -453,10 +426,10 @@ class ZeroCurve(RateCurve):
           reproduce constants and linear functions; both long-end rules commute with a
           level shift): the pillars are shifted;
         * the legacy configurations (``FLAT_ZERO_RATE`` with ``LINEAR_ZERO`` /
-          ``LOG_LINEAR_DF`` / ``CUBIC_ZERO``): ``zero_shift`` with the
-          ``ParallelShiftRateCurve`` arithmetic (the legacy classes' inherited result);
+          ``LOG_LINEAR_DF`` / ``CUBIC_ZERO``): ``zero_shift`` with the plain 0.18
+          parallel-shift wrapper arithmetic (the legacy classes' inherited result);
         * ``MONOTONE_CONVEX`` (clips node forwards, not linear in the pillars):
-          ``zero_shift`` with the ``AnchoredParallelShiftRateCurve`` arithmetic
+          ``zero_shift`` with the 0.18 anchored parallel-shift wrapper arithmetic
           (array-aware, ``valuation_date`` kept).
 
         Shifts held in ``zero_shift`` accumulate.
@@ -469,7 +442,7 @@ class ZeroCurve(RateCurve):
         return self.with_pillars([(t, z + s) for t, z in self._pillars])
 
     def adjusted(self, shift: float = 0.0) -> "ZeroCurve":
-        """This curve with ``shift`` added to ``zero_shift`` (the ``ParallelShiftRateCurve``
+        """This curve with ``shift`` added to ``zero_shift`` (the 0.18 plain parallel-shift wrapper
         arithmetic; shifts accumulate). Pillars are untouched."""
         return self._with_zero_shift(self._zero_shift + float(shift), anchored=False)
 
@@ -544,7 +517,7 @@ class ZeroCurve(RateCurve):
         """The raw pillar times (a ``T = 0`` pillar included).
 
         A ``MONOTONE_CONVEX`` curve shifted by :meth:`parallel_shifted` (the anchored arithmetic) declares
-        none: it replaces the removed ``AnchoredParallelShiftRateCurve``, which exposed no pillars, so the
+        none: it replaces the removed 0.18 anchored parallel-shift wrapper, which exposed no pillars, so the
         continuous-KI refinement grid of a rate-bumped market stays as it was."""
         if self._anchored_shift:
             return ()

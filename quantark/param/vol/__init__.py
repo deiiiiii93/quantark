@@ -5,10 +5,8 @@ from .vol_surface import (
     BlackImpliedVolSurface,
     VolatilitySurface,  # deprecated alias of BlackImpliedVolSurface
     FlatVolSurface,
-    TermStructureVolSurface,
     TermVolSurface,
     GridVolSurface,
-    ParallelShiftVolSurface,
 )
 from .sabr import SABRVolSurface
 from .trading_clock_surface import CalendarQuotedVolSurface, TradingClockVolSurface
@@ -19,10 +17,8 @@ __all__ = [
     "BlackImpliedVolSurface",
     "VolatilitySurface",
     "FlatVolSurface",
-    "TermStructureVolSurface",
     "TermVolSurface",
     "GridVolSurface",
-    "ParallelShiftVolSurface",
     "SABRVolSurface",
     "TradingClockVolSurface",
     "CalendarQuotedVolSurface",

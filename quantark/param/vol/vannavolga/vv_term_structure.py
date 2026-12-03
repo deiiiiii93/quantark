@@ -7,7 +7,7 @@ total implied variance ``w(K, t) = sigma(K, t)^2 * t`` across tenors:
 
     sigma(K, t) = sqrt( interp_t[ sigma(K, tau_i)^2 * tau_i ] / t )
 
-This matches the total-variance convention of ``TermStructureVolSurface`` and
+This matches the total-variance convention of ``TermVolSurface`` and
 ``GridVolSurface``: it reproduces each input smile exactly at its quoted tenor,
 interpolates linearly in total variance between tenors, and extrapolates flat in
 volatility outside the quoted range. Each ``sigma(K, tau_i)`` is the full

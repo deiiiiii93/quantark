@@ -19,8 +19,8 @@ def key_rate_bumped_zero_curve(curve, pillar_tenor: float, bump: float):
     pillars = getattr(curve, "pillars", None)
     if not pillars:
         raise ValidationError(
-            "key_rate_bumped_zero_curve needs an InterpolatedRateCurve-style "
-            "curve with pillars"
+            "key_rate_bumped_zero_curve needs a pillar curve (ZeroCurve-style, "
+            "with pillars)"
         )
     tenors = np.array([p[0] for p in pillars], dtype=float)
     hits = np.where(

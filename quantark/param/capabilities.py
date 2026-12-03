@@ -3,16 +3,14 @@
 Spec 0.19.0 §C6 / amendment A3. A *law* is declared only where it is exactly known for the declaring
 class (``type(obj) is`` that class); ``None`` means "no declared law", not "not polynomial".
 
-The module functions (A14) are what engines call (T4). Until the switch tasks delete the old classes they
-answer for the new params classes (by delegating to the capability methods) AND for the old ones, reproducing
-what ``continuous_ki_support``, intraday's coefficient laws and QUAD V2's ``_validate_market`` decide today.
-Where two of those consumers disagreed (intraday's roll classes, the carry-curve dividend view) one answer is
-chosen and pinned in ``test/test_param/test_capabilities.py``. The old-class branches go away with the classes
-(the carry family's went in the 0.19.0 carry switch).
+The module functions (A14) are what engines call (T4). They answer by delegating to the params classes'
+capability methods; the branches that answered for the removed 0.18 classes went with them in the switch
+tasks (carry: T5; rate / vol and intraday's roll classes, now ``rolled``: T7). Where two consumers disagreed
+before (intraday's roll classes, the carry-curve dividend view) the answer chosen is pinned in
+``test/test_param/test_capabilities.py``.
 """
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
@@ -30,21 +28,6 @@ class CumulativeLaw:
 
 
 _FLAT = CumulativeLaw((), 1)
-
-
-def _intraday_roll_class(name: str):
-    """intraday's frozen-market roll class ``name`` if ``quantark.intraday.roll`` is loaded (no instance can
-    exist otherwise); params never imports intraday."""
-    module = sys.modules.get("quantark.intraday.roll")
-    return getattr(module, name, None) if module is not None else None
-
-
-def _translated(knots, dt: float) -> Tuple[float, ...]:
-    return tuple(float(t) - float(dt) for t in knots if float(t) - float(dt) > 0.0)
-
-
-def _translated_law(law: Optional[CumulativeLaw], dt: float) -> Optional[CumulativeLaw]:
-    return None if law is None else CumulativeLaw(_translated(law.knots, dt), law.degree)
 
 
 def _probe(obj, name: str):
@@ -73,9 +56,6 @@ def vol_knots(surface) -> Tuple[float, ...]:
     """Maturities where the surface's total-variance law may change (refinement knots); ``()`` if undeclared."""
     if surface is None:
         return ()
-    rolled = _intraday_roll_class("ShiftedTradingVolSurface")
-    if rolled is not None and type(surface) is rolled:
-        return _translated(vol_knots(surface.inner), surface.delta_u)
     probe = _probe(surface, "knots")
     return tuple(probe()) if probe is not None else ()
 
@@ -84,10 +64,6 @@ def total_variance_law(surface) -> Optional[CumulativeLaw]:
     """The declared law of ``w(T) = sigma(T)^2 T``; ``None`` when none is declared (or no surface)."""
     if surface is None:
         return None
-    rolled = _intraday_roll_class("ShiftedTradingVolSurface")
-    if rolled is not None and type(surface) is rolled:
-        # intraday admits its roll wrapper with the inner law translated by the roll
-        return _translated_law(total_variance_law(surface.inner), surface.delta_u)
     probe = _probe(surface, "total_variance_law")
     return probe() if probe is not None else None
 
@@ -99,9 +75,6 @@ def rate_knots(curve) -> Tuple[float, ...]:
     """Times where the rate curve's law may change (its pillar times); ``()`` if undeclared or no curve."""
     if curve is None:
         return ()
-    rolled = _intraday_roll_class("ShiftedRateCurve")
-    if rolled is not None and type(curve) is rolled:
-        return _translated(rate_knots(curve.inner), curve.shift)
     probe = _probe(curve, "knots")
     return tuple(probe()) if probe is not None else ()
 
@@ -110,9 +83,6 @@ def log_discount_law(curve) -> Optional[CumulativeLaw]:
     """The declared law of ``-ln DF(T)``; ``None`` when none is declared (or no curve)."""
     if curve is None:
         return None
-    rolled = _intraday_roll_class("ShiftedRateCurve")
-    if rolled is not None and type(curve) is rolled:
-        return _translated_law(log_discount_law(curve.inner), curve.shift)
     probe = _probe(curve, "log_discount_law")
     return probe() if probe is not None else None
 
@@ -183,8 +153,8 @@ def is_plain_constant(obj) -> bool:
     Narrower than "the declared law is flat": a wrapper, a composite (rolled, shifted, clock-wrapped) or an
     adjusted flat answers ``False`` even where its law is ``((), 1)``, and so does a carry-input flat (its dividend
     view reads the rate). That is the time-homogeneity gate of the intraday Gaussian reference (a cache key), which
-    names these classes exactly today; the adjusted flats are what the explicit ``ParallelShift*`` wrappers become
-    in the switch tasks, so they answer as those wrappers do.
+    names these classes exactly today; the adjusted flats are what the explicit 0.18 parallel-shift wrappers
+    became in the switch tasks, so they answer as those wrappers did.
     """
     if obj is None:
         return False

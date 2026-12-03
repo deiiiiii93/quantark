@@ -2,7 +2,7 @@
 
 Returned only by :meth:`RateCurve.rolled`; there is no native pillar form of a rolled curve, so the composite
 lives in params and declares its own capabilities. The arithmetic is exactly the one of the intraday
-``ShiftedRateCurve`` it replaces (so that migration is bitwise):
+0.18 roll wrapper it replaces (so that migration is bitwise):
 
     DF'(t)      = DF(t + dt) / DF(dt)            (denominator 1 when dt <= 0)
     r'(t)       = -ln DF'(t) / t                 for t > 0
@@ -22,7 +22,8 @@ from quantark.param.rrf.rate_curve import RateCurve, plain_shift_df, plain_shift
 from quantark.util.exceptions import ValidationError
 
 #: Width of the forward used for a zero-time query on a rolled curve: one calendar second
-#: (identical to ``quantark.intraday.roll._INSTANT``; params does not import intraday).
+#: (identical to the 0.18 intraday roll width, 1 / ``quantark.intraday.timestamp.SECONDS_PER_YEAR``; params does
+#: not import intraday).
 _INSTANT = 1.0 / (365.0 * 86400.0)
 
 
@@ -34,7 +35,7 @@ def _translated(knots: Tuple[float, ...], dt: float) -> Tuple[float, ...]:
 @dataclass(frozen=True)
 class RolledRateCurve(RateCurve):
     """``inner`` seen ``dt`` years later, with an optional post-roll ``zero_shift`` (the
-    ``ParallelShiftRateCurve`` arithmetic, set by :meth:`adjusted`).
+    0.18 parallel-shift wrapper arithmetic, set by :meth:`adjusted`).
 
     Scalar times return ``float``; array times are evaluated element-wise through the scalar formula,
     so an array result equals the scalar calls bitwise.

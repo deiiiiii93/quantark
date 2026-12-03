@@ -4,9 +4,9 @@ Volatility surface representations.
 Spec 0.19.0 (params redesign) adds, on every params vol class:
 
 - the post-interpolation adjustment fields ``iv_scale`` / ``iv_shift`` (amendment A1):
-  ``vol = model_vol * iv_scale + iv_shift``, the exact arithmetic of the removed
-  ``ParallelShiftVolSurface`` / report and sacva ``ScaledVolSurface`` wrappers; identity by default,
-  in which case the model vol is returned untouched;
+  ``vol = model_vol * iv_scale + iv_shift``, the exact arithmetic of the removed 0.18 parallel-shift
+  wrapper and the report / sacva scale wrappers; identity by default, in which case the model vol is
+  returned untouched;
 - the operations of §C3 (``adjusted``, ``scaled``, ``rolled``, ``with_skew_smile``; pillar operations on
   the pillar classes);
 - the capabilities of §C6 / A3 (``deterministic_variance``, ``knots``, ``total_variance_law``), declared
@@ -79,8 +79,8 @@ def require_unadjusted_model_surface(surface, consumer: str) -> None:
 def _apply_iv(vol, iv_scale: float, iv_shift: float):
     """``vol * iv_scale + iv_shift`` (scalar or ndarray), positive-checked.
 
-    Scalar: ``float(vol) * iv_scale`` is the report / sacva ``ScaledVolSurface`` product and ``+ iv_shift``
-    the ``ParallelShiftVolSurface`` sum, so a scale-then-shift pair reproduces the nested wrappers bitwise.
+    Scalar: ``float(vol) * iv_scale`` is the removed report / sacva scale wrappers' product and ``+ iv_shift``
+    the removed parallel-shift wrapper's sum, so a scale-then-shift pair reproduces the nested wrappers bitwise.
     A result ``<= 0`` (or NaN) raises ``ValidationError`` (the shift wrapper raised on ``<= 0``; the report
     scale wrapper's ``validate_positive`` additionally refused ``(0, 1e-10]``). Arrays are element-wise.
     """
@@ -153,10 +153,10 @@ class VolFamilyOperations:
     ``BlackImpliedVolSurface``). Classes with the A1 fields set ``_has_iv_fields = True``.
 
     Capability rule for the adjustment fields (today's exactness sets, A3): a shift-only adjustment is the
-    removed ``ParallelShiftVolSurface`` (deterministic iff the model is; knots kept, as
+    removed 0.18 parallel-shift wrapper (deterministic iff the model is; knots kept, as
     ``continuous_ki_support`` unwrapped it; a law only when the model's is the constant-vol law, as intraday
-    read it); a scale is the removed ``ScaledVolSurface`` (not deterministic, no knots, no law — QUAD V2,
-    continuous-KI and intraday recognised no scale wrapper).
+    read it); a scale is the removed report / sacva scale wrapper (not deterministic, no knots, no law — QUAD
+    V2, continuous-KI and intraday recognised no scale wrapper).
     """
 
     #: True on classes carrying the ``iv_scale`` / ``iv_shift`` fields (A1).
@@ -173,9 +173,9 @@ class VolFamilyOperations:
         folds the arithmetic into two numbers, which differs from a chain of nested wrappers at rounding
         level (e.g. two shifts add before they reach the vol). Nothing is mutated.
 
-        A class without the fields (the removed ``TermStructureVolSurface`` / ``ParallelShiftVolSurface``,
-        test doubles) returns ``ParallelShiftVolSurface(self, shift)`` for a pure shift and raises
-        ``ValidationError`` for a scale.
+        A class without the fields (a subclass outside the params family, a test double) raises
+        ``ValidationError``: the 0.18 parallel-shift wrapper class is removed (spec 0.19.0 D13) and no
+        wrapper is invented in its place.
         """
         shift_f, scale_f = float(shift), float(scale)
         if not math.isfinite(shift_f):
@@ -183,9 +183,10 @@ class VolFamilyOperations:
         if not math.isfinite(scale_f) or scale_f <= 0.0:
             raise ValidationError(f"scale must be finite and > 0, got {scale}")
         if not self._has_iv_fields:
-            if scale_f != 1.0:
-                raise ValidationError(f"{type(self).__name__} carries no iv_scale field; it cannot be scaled")
-            return ParallelShiftVolSurface(self, shift_f)
+            raise ValidationError(
+                f"{type(self).__name__} carries no iv_scale / iv_shift fields: it cannot be shifted or scaled "
+                "(declare the fields, spec 0.19.0 A1; D13 removed the wrapper)"
+            )
         new_scale, new_shift = _validated_iv_fields(self.iv_scale * scale_f, self.iv_shift * scale_f + shift_f)
         out = copy.copy(self)
         for name, value in vars(out).items():  # the copy must not share mutable containers with the original
@@ -199,7 +200,7 @@ class VolFamilyOperations:
         """Every implied vol multiplied by ``factor``.
 
         Native where the class has a native form (flat / term / grid / clock wrappers override); otherwise
-        ``adjusted(scale=factor)``, the report / sacva ``ScaledVolSurface`` arithmetic.
+        ``adjusted(scale=factor)``, the removed report / sacva scale wrappers' arithmetic.
         """
         return self.adjusted(scale=factor)
 
@@ -207,7 +208,7 @@ class VolFamilyOperations:
         """The surface seen ``dt`` later on its own time axis: ``w'(u) = w(u + dt) - w(dt)`` (spec A13).
 
         Returns a :class:`~quantark.param.vol.rolled_surface.RolledVolSurface`, the exact arithmetic of
-        intraday's ``ShiftedTradingVolSurface``.
+        intraday's removed 0.18 roll wrapper.
         """
         from quantark.param.vol.rolled_surface import RolledVolSurface
 
@@ -301,53 +302,11 @@ class BlackImpliedVolSurface(ABC, VolFamilyOperations):
         structure and the skew of the bumped state. Subclasses that can express
         the shift in their own parameters override this (a flat surface stays
         flat with the legacy floats, a grid stays a GridVolSurface for the
-        local-vol engines that isinstance-gate on it); the default wraps in
-        ``ParallelShiftVolSurface``.
+        local-vol engines that isinstance-gate on it); the default is
+        :meth:`adjusted` (the ``iv_shift`` field, spec 0.19.0 A1 / D13; a class
+        without the fields raises ``ValidationError``).
         """
-        return ParallelShiftVolSurface(self, shift)
-
-
-class ParallelShiftVolSurface(BlackImpliedVolSurface):
-    """Parallel shift wrapper: ``get_vol = base.get_vol + shift``.
-
-    ``is_smile`` follows the base. The exact total-variance protocol is NOT
-    exposed: a term sampler reads the shifted vol through ``get_vol``.
-    """
-
-    def __init__(self, base: BlackImpliedVolSurface, shift: float):
-        if base is None:
-            raise ValidationError("base surface is required")
-        self.base = base
-        self.shift = float(shift)
-
-    @property
-    def is_smile(self) -> bool:  # type: ignore[override]
-        return bool(getattr(self.base, "is_smile", False))
-
-    def get_vol(self, strike: float, time_to_maturity: float, spot: float) -> float:
-        vol = float(self.base.get_vol(strike, time_to_maturity, spot)) + self.shift
-        if vol <= 0.0:
-            raise ValidationError(
-                f"Shifted volatility must be positive, got {vol} "
-                f"(base {vol - self.shift}, shift {self.shift})"
-            )
-        return vol
-
-    # capabilities: QUAD V2 recursed into the base; continuous-KI unwrapped it for knots; intraday declared
-    # the constant-vol law only over a constant base.
-    def _model_deterministic_variance(self) -> bool:
-        return _deterministic_of(self.base)
-
-    def _model_knots(self) -> Tuple[float, ...]:
-        return _knots_of(self.base)
-
-    def _model_total_variance_law(self) -> Optional[CumulativeLaw]:
-        if type(self) is not ParallelShiftVolSurface:
-            return None
-        return _FLAT_LAW if _law_of(self.base) == _FLAT_LAW else None
-
-    def __repr__(self):
-        return f"ParallelShiftVolSurface(shift={self.shift:+.4f}, base={self.base!r})"
+        return self.adjusted(shift=shift)
 
 
 @dataclass
@@ -470,95 +429,13 @@ class FlatVolSurface(BlackImpliedVolSurface):
         return f"FlatVolSurface(vol={self.volatility:.2%}{_iv_repr_suffix(self)})"
 
 
-@dataclass
-class TermStructureVolSurface(BlackImpliedVolSurface):
-    """
-    Term-structure volatility surface (ATM by maturity).
-
-    Provides a time-dependent volatility via total variance interpolation on maturity.
-    Strike is ignored (ATM term structure). Replaced by :class:`TermVolSurface` (spec 0.19.0 C2), whose
-    defaults are bitwise this class; removed in the vol switch task.
-
-    Attributes:
-        times: Increasing maturities (year fractions).
-        vols: Implied volatilities for each maturity.
-    """
-
-    times: list[float]
-    vols: list[float]
-    node_roles: Optional[list] = None          # spec WP3.2, store-only
-    last_observable_tenor: Optional[float] = None
-
-    def __post_init__(self) -> None:
-        if len(self.times) != len(self.vols):
-            raise ValidationError("times and vols must have the same length.")
-        if len(self.times) < 2:
-            raise ValidationError("times must have at least 2 points.")
-        if any(t <= 0 for t in self.times):
-            raise ValidationError("times must be positive.")
-        if any(self.times[i] >= self.times[i + 1] for i in range(len(self.times) - 1)):
-            raise ValidationError("times must be strictly increasing.")
-        for v in self.vols:
-            validate_positive(float(v), name="volatility")
-
-    def get_vol(self, strike: float, time_to_maturity, spot: float):
-        """Term vol via total-variance interpolation; scalar or ndarray times.
-
-        Endpoint behavior: at/below the first pillar and at/above the last,
-        the pillar VOL is returned flat (matching the scalar code path).
-        """
-        t = np.asarray(time_to_maturity, dtype=float)
-        times = np.asarray(self.times, dtype=float)
-        vols = np.asarray(self.vols, dtype=float)
-        total_variances = vols * vols * times
-        interp_tv = np.interp(t, times, total_variances)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            out = np.sqrt(np.maximum(interp_tv, 0.0) / np.where(t > 0.0, t, 1.0))
-        out = np.where(t <= times[0], vols[0], out)
-        out = np.where(t >= times[-1], vols[-1], out)
-        if t.ndim == 0:
-            return float(out)
-        return out
-
-    def parallel_shifted(self, shift: float) -> "TermStructureVolSurface":
-        return TermStructureVolSurface(
-            times=list(self.times), vols=[float(v) + shift for v in self.vols]
-        )
-
-    def scaled(self, factor: float) -> "TermStructureVolSurface":
-        """Node vols multiplied by ``factor`` (exactly the report's native scaling)."""
-        return TermStructureVolSurface(times=list(self.times), vols=[float(v) * factor for v in self.vols])
-
-    def adjusted(self, shift: float = 0.0, scale: float = 1.0) -> "TermVolSurface":
-        """The same curve as a :class:`TermVolSurface` (bitwise) carrying the adjustment fields."""
-        return TermVolSurface(
-            times=list(self.times), vols=list(self.vols), node_roles=self.node_roles,
-            last_observable_tenor=self.last_observable_tenor,
-        ).adjusted(shift=shift, scale=scale)
-
-    def _model_deterministic_variance(self) -> bool:
-        if type(self) is TermStructureVolSurface:
-            return True
-        return getattr(self, "quad_v2_deterministic_variance", False) is True
-
-    def _model_knots(self) -> Tuple[float, ...]:
-        return tuple(float(t) for t in self.times)
-
-    def _model_total_variance_law(self) -> Optional[CumulativeLaw]:
-        if type(self) is not TermStructureVolSurface:
-            return None
-        return CumulativeLaw(tuple(float(t) for t in self.times), 1)
-
-    def __repr__(self):
-        return "TermStructureVolSurface(points=%d)" % len(self.times)
-
-
 @dataclass(frozen=True)
 class TermVolSurface(BlackImpliedVolSurface):
     """ATM term-vol curve (strike ignored) with an interpolation and a long-end extrapolation (spec C2).
 
-    Defaults (``LINEAR_TOTAL_VARIANCE`` + ``FLAT_TOTAL_IMPLIED_VOL``) are bitwise the removed
-    ``TermStructureVolSurface``: ``w = vols^2 * times`` interpolated by ``np.interp``,
+    Defaults (``LINEAR_TOTAL_VARIANCE`` + ``FLAT_TOTAL_IMPLIED_VOL``) are bitwise the removed 0.18
+    term-structure vol class (C5: ``TermVolSurface(t, v)`` replaces it): ``w = vols^2 * times`` interpolated by
+    ``np.interp``,
     ``sigma = sqrt(max(w, 0) / t)``, the pillar VOL held flat at/below the first and at/above the last pillar,
     scalar and ndarray times.
 
@@ -838,7 +715,7 @@ class TermVolSurface(BlackImpliedVolSurface):
         return tuple(float(t) for t in self.times)
 
     def _model_total_variance_law(self) -> Optional[CumulativeLaw]:
-        # declared for the removed TermStructureVolSurface's scheme only (A3: today's exactness set)
+        # declared for the removed 0.18 term-structure class's scheme only (A3: today's exactness set)
         if (type(self) is not TermVolSurface
                 or self.interpolation is not VolInterpolation.LINEAR_TOTAL_VARIANCE
                 or self.extrapolation is not VolExtrapolation.FLAT_TOTAL_IMPLIED_VOL):
