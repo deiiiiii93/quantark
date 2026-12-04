@@ -96,11 +96,11 @@ class ConvertibleBondBinomialEngine:
         per-step forward rates. It still assumes constant volatility (uses
         ATM volatility to maturity), and does not apply volatility term structure.
         """
-        from quantark.param.vol.vol_surface import FlatVolSurface
+        from quantark.param.vol.vol_surface import is_flat_vol_surface
 
         vol_surface = self.pricing_env.vol_surface
 
-        if vol_surface is not None and not isinstance(vol_surface, FlatVolSurface):
+        if vol_surface is not None and not is_flat_vol_surface(vol_surface):
             logger.warning(
                 "Binomial GS engine supports non-flat risk-free curves, but "
                 "approximates volatility term structure using ATM vol to maturity. "

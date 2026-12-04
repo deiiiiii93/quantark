@@ -394,6 +394,24 @@ def test_term_structure_vol_unknown_rejected():
         quote_rfq(request)
 
 
+@pytest.mark.parametrize("adjust", [{"shift": 0.01}, {"scale": 1.1}, {"shift": -0.01, "scale": 0.9}])
+def test_adjusted_flat_vol_unknown_rejected(adjust):
+    """0.19.0 T11 (CP4): the vol setter writes ``FlatVolSurface(candidate)``, which would drop an ``iv_scale`` /
+    ``iv_shift`` the market carries and solve a different market; the q path already refuses a ``q_shift``."""
+    product = EuropeanVanillaOption(strike=100.0, option_type=OptionType.CALL, maturity=1.0)
+    env = create_vanilla_env()
+    env.vol_surface = FlatVolSurface(volatility=0.20).adjusted(**adjust)
+    request = RFQRequest(
+        input_mode=RFQInputMode.OBJECT,
+        object_input=RFQObjectInput(product=product, pricing_env=env, engine=BlackScholesEngine()),
+        unknown=RFQUnknownSpec(field_path="vol", lower_bound=0.05, upper_bound=0.5),
+        target=RFQTarget(label=RFQTargetLabel.PRICE, value=5.0),
+    )
+
+    with pytest.raises(ValidationError, match="no iv_scale / iv_shift"):
+        quote_rfq(request)
+
+
 def test_target_not_bracketed_raises_pricing_error():
     product = EuropeanVanillaOption(
         strike=100.0,

@@ -51,8 +51,8 @@ from quantark.asset.equity.riskmeasures import (
 )
 from quantark.asset.equity.riskmeasures.greeks.theta_shift import bumped_value, shift_for_theta
 from quantark.param import FlatVolSurface, SpotQuote
-from quantark.param import TermVolSurface
 from quantark.param import capabilities
+from quantark.param.vol.vol_surface import is_flat_vol_surface, is_term_vol_surface
 from quantark.param.carry import Carry, FlatDividendYield
 from quantark.priceenv import PricingEnvironment
 from quantark.priceenv.clock_validation import apply_declared_quoting, is_clock_wrapped
@@ -168,7 +168,7 @@ def _scale_vol_surface(base_surface: object, scale: float) -> object:
     its ``iv_scale`` / ``iv_shift`` fields instead of dropping them); every other surface takes the ``iv_scale``
     field (``adjusted(scale=...)``, the arithmetic of the report's removed 0.18 scale wrapper; a trading-clock
     surface scales its trading-quoted inner, spec 0.19.0 A1)."""
-    if isinstance(base_surface, (TermVolSurface, FlatVolSurface)):
+    if is_term_vol_surface(base_surface) or is_flat_vol_surface(base_surface):
         return base_surface.scaled(scale)
     return base_surface.adjusted(scale=scale)
 

@@ -9,6 +9,7 @@ from datetime import datetime
 import numpy as np
 
 from quantark.param import SpotQuote, VolatilitySurface, RateCurve, Carry
+from quantark.param.vol.rolled_surface import is_vol_family
 from quantark.util.exceptions import MarketDataError, ValidationError
 from quantark.util.calendar import Calendar, DayCountConvention
 from quantark.util.calendar.business_calendar import BusinessDayConvention
@@ -293,20 +294,6 @@ class PricingEnvironment:
 
 #: The market fields D18 checks, with the family a value must belong to.
 _MARKET_FIELDS = ("rate_curve", "div_yield", "vol_surface", "spot_quote")
-_VOL_TYPES = None
-
-
-def _vol_types():
-    """The accepted vol types (A18): ``BlackImpliedVolSurface`` subclasses, ``SVIVolSurface`` and the
-    sticky-moneyness view (imported lazily: the SVI module pulls the calibration stack)."""
-    global _VOL_TYPES
-    if _VOL_TYPES is None:
-        from quantark.param.vol.sticky import _StickyMoneynessView
-        from quantark.param.vol.svi.svi_surface import SVIVolSurface
-        from quantark.param.vol.vol_surface import BlackImpliedVolSurface
-
-        _VOL_TYPES = (BlackImpliedVolSurface, SVIVolSurface, _StickyMoneynessView)
-    return _VOL_TYPES
 
 
 def _check_market_field(name: str, value, constructed: bool) -> None:
@@ -317,16 +304,18 @@ def _check_market_field(name: str, value, constructed: bool) -> None:
             if constructed:
                 raise MarketDataError("Rate curve is required")
             return  # __post_init__ raises the required-field error
-        family, expected = (RateCurve,), "a params RateCurve"
+        belongs, expected = isinstance(value, RateCurve), "a params RateCurve"
     elif value is None:
         return
     elif name == "div_yield":
-        family, expected = (Carry,), "a params Carry (FlatDividendYield, DividendCurve, FlatCarryYield, CarryCurve)"
+        belongs = isinstance(value, Carry)
+        expected = "a params Carry (FlatDividendYield, DividendCurve, FlatCarryYield, CarryCurve)"
     elif name == "vol_surface":
-        family, expected = _vol_types(), "a params vol surface (BlackImpliedVolSurface, SVIVolSurface)"
+        # the accepted vol types (A18): BlackImpliedVolSurface subclasses, SVIVolSurface and the sticky view
+        belongs, expected = is_vol_family(value), "a params vol surface (BlackImpliedVolSurface, SVIVolSurface)"
     else:
-        family, expected = (SpotQuote,), "a SpotQuote"
-    if not isinstance(value, family):
+        belongs, expected = isinstance(value, SpotQuote), "a SpotQuote"
+    if not belongs:
         raise ValidationError(
             f"PricingEnvironment.{name} must be {expected}, got {type(value).__name__}; market inputs come "
             "from quantark.param only"

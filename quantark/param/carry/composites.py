@@ -495,3 +495,15 @@ class CarryInvariantCarry(Carry):
             return None
         knots = tuple(sorted({float(t) for law in laws for t in law.knots}))
         return CumulativeLaw(knots, max(law.degree for law in laws))
+
+
+def is_dividend_curve(div) -> bool:
+    """True for a ``DividendCurve`` (any subclass, with or without ``q_shift``) or a carry-invariant view over one
+    (what the futures builders return): a dividend-input term curve whose pillars are its q node ``times`` and
+    whose pillar bump is the node path of bucketed rho-q (spec A6). ``None`` is not one. Consumers ask this
+    instead of testing the class or probing for ``times`` (spec A15)."""
+    from quantark.param.carry.dividend import DividendCurve
+
+    if isinstance(div, CarryInvariantCarry):
+        return is_dividend_curve(div.base)
+    return isinstance(div, DividendCurve)

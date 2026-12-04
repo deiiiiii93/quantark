@@ -37,6 +37,7 @@ import numpy as np
 
 from quantark.asset.equity.riskmeasures.bucketed_greeks import BucketedBumpShape, TenorBucket
 from quantark.param.carry.carry_curve import is_carry_curve, is_flat_carry_yield
+from quantark.param.carry.composites import is_dividend_curve
 from quantark.param.carry.dividend import is_flat_dividend_yield
 from quantark.param.curve.interpolation import CurveInterpolation
 from quantark.param.extrapolation import CarryExtrapolation, VolExtrapolation
@@ -344,7 +345,7 @@ def carry_plan(pricing_env, shape: BucketedBumpShape, buckets: Sequence[TenorBuc
 
 def _carry_core(div, shape, buckets, explicit, maturity, h, to_inner) -> BumpPlan:
     flat = is_flat_dividend_yield(div) or is_flat_carry_yield(div)
-    term = hasattr(div, "times")              # a dividend curve, or the futures-built curve over one
+    term = is_dividend_curve(div)             # a dividend curve, or the futures-built curve over one
     curve = is_carry_curve(div)
     if not (flat or term or curve):
         raise _no_carry_pillar_form(div)

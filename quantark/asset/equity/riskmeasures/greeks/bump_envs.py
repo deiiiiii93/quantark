@@ -131,18 +131,18 @@ def bump_unit_vol(
     On a ``CalendarQuotedVolSurface`` (a calendar quote on the trading axis)
     the bump moves the calendar-quoted inner: the unit vol is the inner's
     sigma_cal at the calendar time the date-knot map gives the trading tenor.
+
+    The wrappers are recognised by ``is_clock_wrapped`` and the calendar-quoted one by its declared
+    ``requires_business_days`` (spec 0.19.0 A15: no class test on the clock wrappers).
     """
-    from quantark.param.vol.trading_clock_surface import (
-        CalendarQuotedVolSurface,
-        TradingClockVolSurface,
-    )
+    from quantark.priceenv.clock_validation import is_clock_wrapped
 
     surface = pricing_env.vol_surface
-    if isinstance(surface, CalendarQuotedVolSurface):
+    if not is_clock_wrapped(surface):
+        return pricing_env.get_vol(strike, time_to_maturity)
+    if getattr(surface, "requires_business_days", False):     # a calendar-quoted inner on the trading axis
         tau_cal = surface.to_inner_time(float(time_to_maturity))
         return float(surface.inner.get_vol(float(strike), tau_cal, float(pricing_env.spot)))
-    if not isinstance(surface, TradingClockVolSurface):
-        return pricing_env.get_vol(strike, time_to_maturity)
     tau_td = float(surface.time_map.to_trading(float(time_to_maturity)))
     if tau_td <= 0.0:
         return 0.0          # pure-holiday horizon: no variance accrues, get_vol is 0.0 too

@@ -313,10 +313,16 @@ def resolve_unknown_adapter(
                 "RFQ q solving only supports a flat FlatDividendYield (no q_shift)"
             )
     if adapter.field_path == "pricing_env.vol_surface.volatility":
+        # the setter writes FlatVolSurface(candidate): an iv_scale / iv_shift on the market would be dropped
         vol_surface = pricing_env.vol_surface
-        if vol_surface is not None and not is_flat_vol_surface(vol_surface):
+        if vol_surface is not None and not (
+            is_flat_vol_surface(vol_surface)
+            and vol_surface.iv_scale == 1.0
+            and vol_surface.iv_shift == 0.0
+        ):
             raise ValidationError(
-                "RFQ volatility solving only supports FlatVolSurface"
+                "RFQ volatility solving only supports a flat FlatVolSurface "
+                "(no iv_scale / iv_shift)"
             )
     return adapter
 

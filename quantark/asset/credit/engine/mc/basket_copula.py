@@ -15,7 +15,7 @@ from quantark.asset.credit.engine.base_credit_engine import BaseCreditEngine
 from quantark.asset.credit.engine.schedule import cds_coupon_schedule
 from quantark.asset.credit.product.basket_cds import BasketCDS, BasketType, CopulaType
 from quantark.param.credit import FlatHazardCurve
-from quantark.param.rrf import FlatRateCurve
+from quantark.param.rrf import is_flat_rate_curve
 from quantark.priceenv import BasketCreditPricingEnvironment
 from quantark.util.exceptions import NumericalError
 
@@ -106,7 +106,7 @@ class BasketCDSEngine(BaseCreditEngine):
     @staticmethod
     def _discount(env: BasketCreditPricingEnvironment, t: np.ndarray) -> np.ndarray:
         dc = env.discount_curve
-        if isinstance(dc, FlatRateCurve) and dc.zero_shift == 0.0:
+        if is_flat_rate_curve(dc) and dc.zero_shift == 0.0:
             return np.exp(-dc.rate * np.asarray(t, dtype=float))
         return np.array([dc.get_discount_factor(float(x)) for x in np.atleast_1d(t)])
 
