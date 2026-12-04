@@ -19,7 +19,7 @@ from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.product.option.dcn_grid import build_dcn_grid_context
 from quantark.asset.equity.product.option.dcn_option import DCNDirection, DCNEventTimes, DCNOption
 from quantark.asset.equity.product.option.dcn_schedule import build_dcn_schedule
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.priceenv.date_axis import env_times
 from quantark.util.exceptions import ValidationError
@@ -42,7 +42,7 @@ def _dcn(cal, *, valuation=datetime(2026, 9, 14), initial=datetime(2026, 6, 18),
 
 def _dated_env(valuation, spot=100.0, sigma=0.20, r=0.03, q=0.01):
     return PricingEnvironment(rate_curve=FlatRateCurve(r), valuation_date=valuation, spot_quote=SpotQuote(spot),
-                              vol_surface=FlatVolSurface(sigma), div_yield=ContinuousDividendYield(q))
+                              vol_surface=FlatVolSurface(sigma), div_yield=FlatDividendYield(q))
 
 
 def _env_axis_times(product, env):
@@ -264,7 +264,7 @@ def test_ac4_daily_agreement_at_a_close_under_the_uniform_profile(sse_calendar, 
     sigma = 0.20 * sqrt(365.0 / 244.0)
     daily_env = PricingEnvironment(rate_curve=FlatRateCurve(0.03), valuation_date=datetime(2026, 9, 14),
                                    spot_quote=SpotQuote(100.0), vol_surface=FlatVolSurface(sigma),
-                                   div_yield=ContinuousDividendYield(0.01), bus_days_in_year=244)
+                                   div_yield=FlatDividendYield(0.01), bus_days_in_year=244)
     same_grid = float(solved.price(daily_product, daily_env))
     default_grid = float(DCNPDEEngine(PDEParams()).price(daily_product, daily_env))
     twin_unrefined = float(DCNPDEEngine(PDEParams()).price(ctx.numerical.product, ctx.pricing_env))

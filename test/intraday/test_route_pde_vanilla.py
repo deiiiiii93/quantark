@@ -23,7 +23,7 @@ from quantark.intraday import VarianceProfile, value_intraday
 from quantark.intraday.context import resolve_context
 from quantark.intraday.events import EventKind, monitoring_of
 from quantark.intraday.request import IntradayValuationRequest
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum.option_enums import BarrierType, ObservationType, OptionType
 
@@ -98,7 +98,7 @@ def test_the_timeline_is_one_terminal_event_and_the_monitoring_is_terminal(sse_s
 # 2 -------------------------------------------------------------------------------------------------------------
 def _daily_env(sigma_calendar, valuation, r=0.03, q=0.01, spot=100.0):
     return PricingEnvironment(rate_curve=FlatRateCurve(r), valuation_date=valuation, spot_quote=SpotQuote(spot),
-                              vol_surface=FlatVolSurface(sigma_calendar), div_yield=ContinuousDividendYield(q))
+                              vol_surface=FlatVolSurface(sigma_calendar), div_yield=FlatDividendYield(q))
 
 
 def _daily_price(product, sigma_calendar, valuation, engine=None):
