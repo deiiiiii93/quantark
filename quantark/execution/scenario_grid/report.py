@@ -302,7 +302,9 @@ def _offset_label(offset: timedelta) -> str:
 
 
 def _local(ts: datetime, offset: timedelta) -> str:
-    return (ts.astimezone(timezone.utc) + offset).strftime("%Y-%m-%dT%H:%M:%S")
+    local = ts.astimezone(timezone.utc) + offset
+    millis = local.microsecond // 1000          # the page's axis is in whole milliseconds (``_epoch_ms``)
+    return local.strftime("%Y-%m-%dT%H:%M:%S") + (f".{millis:03d}" if millis else "")
 
 
 def _lookup_block(uid: str, grid) -> str:
@@ -321,7 +323,7 @@ def _lookup_block(uid: str, grid) -> str:
         "Python grid.query is the authority. Totals are at the default states.</p>"
         '<div class="lk-form">'
         f'<label>SPOT<input type="number" step="any" class="lk-spot" value="{_esc(repr(float(grid.spot0)))}"></label>'
-        f'<label>TIME · {_offset_label(offset)}<input type="datetime-local" step="1" class="lk-time" '
+        f'<label>TIME · {_offset_label(offset)}<input type="datetime-local" step="0.001" class="lk-time" '
         f'value="{_local(grid.built_at, offset)}"></label>'
         f'<label>INSTANT<select class="lk-inst">{"".join(options)}</select></label>'
         '<label>SIDE<select class="lk-side"><option value="">default (before)</option>'
@@ -650,8 +652,8 @@ document.querySelectorAll('.lookup').forEach(box=>{
   const stamp=ms=>new Date(ms+D.offset_ms).toISOString().slice(0,19).replace('T',' ')+' '+D.offset_label;
   const $=s=>box.querySelector(s),out=$('.lk-out');
   const msg=t=>{out.textContent='';const p=document.createElement('p');p.className='msg';p.textContent=t;out.appendChild(p)};
-  const parse=s=>{const m=/^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d)(?:\.\d+)?)?$/.exec(s);
-    return m?Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5],+(m[6]||0))-D.offset_ms:null};
+  const parse=s=>{const m=/^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,3})\d*)?)?$/.exec(s);
+    return m?Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5],+(m[6]||0),+((m[7]||'0')+'00').slice(0,3))-D.offset_ms:null};
   const bisectRight=(a,x)=>{let lo=0,hi=a.length;while(lo<hi){const mid=(lo+hi)>>1;if(a[mid]<=x)lo=mid+1;else hi=mid}return lo};
   const near=(ka,kb,i,i2)=>{let lo,hi;
     if(i2===null){lo=spots[Math.max(i-1,0)];hi=spots[Math.min(i+1,spots.length-1)]}else{lo=spots[i];hi=spots[i2]}

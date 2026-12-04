@@ -461,6 +461,63 @@ def test_a_position_maturing_inside_the_horizon_has_no_theta_on_its_last_live_in
         values[PV, 0, 0] = 1.0
 
 
+def test_the_gate_measures_a_basis_point_against_each_family_s_own_notional(sse_calendar, sse_sessions):
+    """Final review: a DCN's notional is its ``notional`` (not initial price), a one-touch's is its payout."""
+    from quantark.asset.equity.engine.pde import OneTouchPDESolver
+    from quantark.asset.equity.engine.pde.dcn_pde_solver import DCNPDEEngine
+    from quantark.asset.equity.product.option.one_touch_option import OneTouchOption
+    from quantark.util.enum.option_enums import BarrierDirection
+
+    from intraday.test_route_pde_dcn import _three_month_request
+
+    request = _three_month_request(sse_calendar, sse_sessions, DESK)
+    assert request.pricing_env.valuation_date == TS
+    touch = OneTouchOption(
+        barrier=104.0, barrier_direction=BarrierDirection.UP, rebate=1.0, exercise_date=EXPIRY,
+        observation_type=ObservationType.DISCRETE,
+        observation_schedule=ObservationSchedule(records=[ObservationRecord(observation_date=d, barrier=104.0)
+                                                          for d in WEEKLY]))
+    portfolio = EquityPortfolio("desk", {"IDX": flat_env(TS)})
+    dcn = _position("dcn", request.product, 2.0, DCNPDEEngine(PDEParams()))
+    dcn.lifecycle_state = request.lifecycle_state
+    for p in (dcn, _position("touch", touch, -50.0, OneTouchPDESolver(PDEParams()))):
+        portfolio.positions[p.position_id] = p
+    spec = _spec(sse_sessions, fixings={"dcn": tuple(request.fixings or ())}, horizon_trading_days=1,
+                 gate=GridGate(sample_spots=(0.95, 1.0, 1.05)))
+    # three days from maturity the DCN's own mesh is narrower than a +-10% axis: uncovered, with the reason
+    wide = build_scenario_grid(portfolio, spec)["IDX"]
+    assert [u.position_id for u in wide.uncovered] == ["dcn"] and "outside the solver mesh" in wide.uncovered[0].reason
+    # on a +-5% axis the default mesh holds the axis but its boundary is too close: the gate says so (58 bp at 95)
+    narrow = build_scenario_grid(portfolio, dataclasses.replace(spec, spot_range=(0.95, 1.05)))["IDX"]
+    flagged = next(p for p in narrow.positions if p.position_id == "dcn")
+    assert not flagged.gate.passed and flagged.gate.max_pv_gap_bp > 10.0
+    assert "dcn" in narrow.query(100.0, TS).gate_failed_positions
+    # a wider solver mesh (refinement, spec.min_num_std) carries the full axis inside the gate
+    grid = build_scenario_grid(portfolio, dataclasses.replace(spec, min_num_std=8.0))["IDX"]
+    assert grid.uncovered == (), grid.uncovered
+    by_id = {p.position_id: p for p in grid.positions}
+    assert by_id["dcn"].unit_notional == 1_000_000.0 and by_id["touch"].unit_notional == 1.0
+    assert by_id["dcn"].gate.passed and by_id["dcn"].gate.max_pv_gap_bp < 0.01
+    # the discrete one-touch sits at the 1 bp-of-payout line (measured 0.04-1.03 bp over 12 samples): the gate
+    # reports it either way; against spot x 100 it would have looked 100x better than it is
+    assert by_id["touch"].gate.max_pv_gap_bp < 2.0
+    assert by_id["touch"].gate.max_pv_gap_bp > 0.02
+    for pid, p in by_id.items():
+        record = p.gate
+        print(f"NOTIONAL {pid}: unit {p.unit_notional:g} samples {len(record.samples)} skipped {record.skipped} "
+              f"max |dPV| {record.max_pv_gap_bp:.4f} bp passed {record.passed}")
+        assert record.samples
+        for s in record.samples:
+            assert s.pv_gap_bp == abs(s.pv_grid - s.pv_ref) / p.unit_notional * 1e4
+        here = [s for s in record.samples if s.timestamp == TS]
+        assert here and all(s.pv_gap_bp <= 1.0 for s in here)
+    # the notional is the gate's scale only: totals are quantity x per-contract value
+    j0 = int(np.argmin(np.abs(grid.spots - 100.0)))
+    explicit = sum(p.quantity * p.values[p.default_state][PV, 0, j0] for p in grid.positions)
+    assert grid.total()[PV, 0, j0] == pytest.approx(explicit, rel=1e-15)
+    assert abs(by_id["dcn"].values[by_id["dcn"].default_state][PV, 0, j0]) > 1e3      # priced on its 1e6 notional
+
+
 def test_an_unexpected_error_on_the_shared_mesh_falls_back_to_the_own_mesh(sse_sessions, monkeypatch):
     from quantark.execution.scenario_grid import builder
 

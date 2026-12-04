@@ -95,9 +95,9 @@ def build_book(n_positions: int):
             engine = AmericanPDESolver(PDEParams())
         elif bucket < 7:
             barrier = 112.0 + (k % 5)
-            weekly = [d for d in _monthly(calendar, datetime(2026, 9, 1), 4) if d <= expiry] + [expiry]
+            monthly = [d for d in _monthly(calendar, datetime(2026, 9, 1), 4) if d <= expiry] + [expiry]
             schedule = ObservationSchedule(records=[ObservationRecord(observation_date=d, barrier=barrier)
-                                                    for d in sorted(set(weekly))])
+                                                    for d in sorted(set(monthly))])
             product = BarrierOption(strike=100.0, option_type=OptionType.CALL, barrier=barrier,
                                     barrier_type=BarrierType.UP_OUT, exercise_date=expiry,
                                     observation_type=ObservationType.DISCRETE, observation_schedule=schedule)

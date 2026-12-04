@@ -182,6 +182,7 @@ def _underlying(raw: Mapping[str, Any], i: int, archive: Mapping[str, np.ndarray
     spots = archive[f"u{i}/spots"].astype(np.float64, copy=False)
     if spots.ndim != 1:
         raise ValidationError(f"scenario-grid artifact array 'u{i}/spots' has shape {spots.shape}, expected 1-D")
+    spots.setflags(write=False)
     gaps = _array(archive, files, _array_key(f"u{i}", "theta_gap_seconds"), (len(columns),), np.float64)
     shape = (len(measures), len(columns), len(spots))
     positions = tuple(_position(p, f"u{i}/p{j}", archive, files, shape) for j, p in enumerate(raw["positions"]))

@@ -32,7 +32,7 @@ A runnable version is `example/execution/scenario_grid_demo.py`.
 | Products | European and American vanillas, barriers, one-touches, DCNs, snowballs, Phoenixes, KO-reset snowballs |
 | Spot axis | `spot0 × [0.90, 1.10]` in steps of 0.25% by default (`spot_range`, `spot_step`) |
 | Time axis | the session day in force every 30 minutes on the trading clock, then one close per later trading day (`horizon_trading_days`, default 21) |
-| Fixings | a close at which any position fixes is stored twice: `before` and `after` the fixing |
+| Fixings | every close, and every other instant at which a position fixes, is stored twice: `before` and `after` the fixing |
 | States | the branch each position is on today, plus the knocked-in branch where the product has one |
 
 `pricing_env.valuation_date` is the timezone-aware build instant and `pricing_env.vol_surface`
@@ -45,6 +45,8 @@ A position is listed in `grid.uncovered` with the reason, and is left out of eve
 when the grid cannot carry it exactly. Nothing is approximated to gain coverage.
 
 - Products without a 1D PDE route (digitals, Asians, accumulators, range accruals, …).
+- One-touches and double barriers that the PDE prices by expiry replication (no grid march),
+  and products whose monitoring has already ended.
 - A strike-dependent volatility surface (a smile).
 - A position booked on a local-volatility, Heston, SLV or SABR engine. Only positions booked
   on a Black–Scholes engine (analytical, MC, QUAD or PDE) are mapped; `desk_engine` and
@@ -89,17 +91,28 @@ column. A total inherits the NaN.
 
 ## The gate
 
-Smooth positions of one underlying are solved on one shared spatial mesh; bounded and
-composite products (continuous barriers, discrete knock-ins) on their own. Every position is
+Positions of one underlying are solved on one shared spatial mesh where they admit it
+(vanillas, discrete knock-out barriers, autocallables with discrete knock-in). Continuous
+knock-outs and touches, and knock-in barrier options, are solved on their own. Every position is
 then compared with the independent intraday PDE route at sample points: now, the first and
 last intraday instant and the latest close, each at 90%, 95%, 100%, 105% and 110% of spot.
 
-A sample passes when `|ΔPV| ≤ 1 bp` of the position's unit notional and
+A sample passes when `|ΔPV| ≤ 1 bp` of the position's notional per contract (initial price ×
+multiplier; a DCN's `notional`; a one-touch's payout × multiplier) and
 `|Δdelta| ≤ max(1% × |delta|, 1e-3 × multiplier)`. A position that fails on the shared mesh
 is solved again on its own. A position that still fails stays on the map and is named in
 `gate_failed_positions`; its record holds every sample, so the report shows where it fails.
 
 Tolerances and sample spots are `GridGate` fields on the spec.
+
+**Short-dated positions need a wider solver mesh.** A solver sizes its mesh from the
+volatility over the remaining life, so a position a few days from maturity has a mesh
+barely wider than the ±10% axis. If the mesh does not hold the axis the position is
+uncovered ("outside the solver mesh domain"); if it only just holds it, values near the
+axis edge pick up the solver's far-field boundary error and the gate fails. Measured on a
+DCN three days from maturity: 58 bp of notional at 95% of spot on the default mesh, 0.002 bp
+with `ScenarioGridSpec(min_num_std=8.0)`. Set `min_num_std` when the book holds such
+positions; it widens every solver mesh to at least that many standard deviations.
 
 ## Build cost
 

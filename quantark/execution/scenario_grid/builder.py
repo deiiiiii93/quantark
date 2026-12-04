@@ -116,11 +116,32 @@ def _engine_for(position, spec: ScenarioGridSpec):
     return engine
 
 
+def _gate_notional(position, env) -> float:
+    """The per-contract notional the gate's "1 bp" is measured against (spec D8, A12 as amended in the final
+    review): a DCN's own ``notional``, a one-touch's payout, otherwise the position's unit notional
+    (initial price x multiplier). Used by the gate only, never to scale a value."""
+    from quantark.asset.equity.product.option.dcn_option import DCNOption
+    from quantark.asset.equity.product.option.one_touch_option import OneTouchOption
+
+    product = position.product
+    if type(product) is DCNOption:
+        notional = float(product.notional)
+    elif type(product) is OneTouchOption:
+        notional = float(product.rebate) * float(getattr(product, "contract_multiplier", 1.0))
+    else:
+        notional = float(position._get_unit_notional(env))
+    if not (np.isfinite(notional) and notional > 0.0):
+        raise _Uncovered(f"no positive notional to gate against (got {notional!r})")
+    return notional
+
+
 def _prepare(position, env, spec: ScenarioGridSpec) -> _Candidate:
     from quantark.intraday import IntradayValuationRequest, prepare_surface
 
     if not (hasattr(position, "product") and hasattr(position, "engine") and hasattr(position, "_get_unit_notional")):
         raise _Uncovered(f"{type(position).__name__} is not an option position priced by an engine")
+    if not float(position.quantity) != 0.0:
+        raise _Uncovered("the position has zero quantity")
     engine = _engine_for(position, spec)
     request = IntradayValuationRequest(
         product=position.product, pricing_env=env, session_calendar=spec.session_calendar,
@@ -130,7 +151,7 @@ def _prepare(position, env, spec: ScenarioGridSpec) -> _Candidate:
     if not plan.covered:
         raise _Uncovered(plan.reason)
     return _Candidate(position=position, engine=engine, request=request, plan=plan,
-                      unit_notional=float(position._get_unit_notional(env)),
+                      unit_notional=_gate_notional(position, env),
                       multiplier=float(getattr(position.product, "contract_multiplier", 1.0)))
 
 
@@ -256,6 +277,7 @@ def _build_underlying(underlying: str, env, positions: Sequence, spec: ScenarioG
     built_at = require_aware(env.valuation_date, f"pricing environment of {underlying!r}: valuation_date")
     spot0 = float(env.spot)
     spots = spot_axis(spot0, spec.spot_range, spec.spot_step)
+    spots.setflags(write=False)
 
     candidates: List[_Candidate] = []
     failed = {}                                                          # position_id -> UncoveredPosition

@@ -221,6 +221,21 @@ def test_rendering_twice_is_byte_identical(book, tmp_path):
     assert first.read_bytes() == second.read_bytes()
 
 
+def test_a_sub_second_instant_keeps_its_milliseconds_in_the_lookup_inputs():
+    """Final review: a live build instant with a fractional second must still be selectable on the page."""
+    from quantark.execution.scenario_grid import report
+
+    stamp = NOW.replace(microsecond=250_999)
+    offset = NOW.utcoffset()
+    text = report._local(stamp, offset)
+    assert text.endswith(":00.250") and report._local(NOW, offset).endswith(":00")
+    # the page parses it back to the axis value (whole milliseconds, as _epoch_ms)
+    local = datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%f").replace(tzinfo=timezone.utc) - offset
+    assert int(local.timestamp() * 1000 + 0.5) == report._epoch_ms(stamp)
+    with open(report.__file__, encoding="utf-8") as handle:
+        assert 'step="0.001"' in handle.read()
+
+
 def test_empty_book_renders_and_path_rules(tmp_path):
     empty = ScenarioGridBook(grids={}, provenance={"why": "nothing"})
     path = render_scenario_grid_report(empty, tmp_path / "noext")

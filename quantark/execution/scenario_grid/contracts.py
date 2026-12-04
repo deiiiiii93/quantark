@@ -199,9 +199,10 @@ class PositionGrid:
     position_id: str
     product_type: str
     quantity: float
-    unit_notional: float
+    unit_notional: float                       # the gate's "1 bp" scale only: initial price x multiplier; a DCN's
+    #                                            notional; a one-touch's payout. Never scales a value.
     contract_multiplier: float
-    mesh: str                                  # "shared" | "own"
+    mesh: str                                 # "shared" | "own"
     gate: GateRecord
     states: Tuple[str, ...]
     default_state: str

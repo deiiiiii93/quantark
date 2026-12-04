@@ -1,7 +1,7 @@
 """Scenario grid demo: build a small (S, t) exposure map, query it, save it, reload it, render the HTML report.
 
 A scenario grid is built once (one backward PDE solve per position per vol level on the intraday trading clock,
-gated against the intraday PDE route) and then read by lookup with no solve. This demo builds a 5-position book on one
+gated against the intraday PDE route) and then read by lookup with no solve. This demo builds a 4-position book on one
 underlying (two European options, one American call, one discrete-KI snowball with about one month left), prints the
 gate table, three lookups, saves the artifact, reloads it (no engine needed to query it) and writes the report.
 
