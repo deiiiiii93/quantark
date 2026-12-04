@@ -306,8 +306,56 @@ Each line says what the evidence is. "Tested" means this backtest, daily closes.
 
 ## Deviations
 
-None after unblinding: the test slice was run once, on 2026-11-14, and no defect has been
-found since.
+None after unblinding that changed a number: the test slice was first run on 2026-11-14 and no
+defect has been found since. It was re-run once, on 2026-12-04, at the owner's request, with
+the same results (below).
+
+### Deviation 2026-12-04: re-run on quantark 0.19.0
+
+**Why.** The guard's hashes no longer matched the committed `results/selection.json`, so
+`05_report.py` would have rendered without test numbers. Two causes, neither a defect of the
+study:
+
+- Hashed study files were edited by library refactors after the run, as call-site updates
+  only: `s2ts/runner.py` (the QUAD V1 import path, quantark 0.17.1) and `gpin/pricing.py`,
+  `s2ts/note.py`, `s2ts/runner.py` (the 0.19.0 parameter redesign removed
+  `CarryCurve.to_dividend_yield`; the carry curve now goes into the pricing environment as
+  is). Two unhashed scripts were updated too: `00_ki_gap_probe.py` (the dividend-yield class
+  renamed) and the sibling study's `03_backtest.py`.
+- Both `gpin.measures.code_hash` and the pricing fingerprint embed `quantark.__version__`:
+  0.5.5 in the first run, 0.19.0 now (numpy 2.4.6 and scipy 1.17.1 unchanged; python
+  3.11.8).
+
+**What was re-run**, on quantark 0.19.0, 4 workers, the commands of "Reproduce":
+`03_pricing.py` (all 321 coupons and state files: 6,536 s for the note pool, about 1.9 h for
+the stage with the coupon solves; peak group RSS 5.29 GB; no system sleep in the window),
+`04_ledger.py --slice train`, `04_ledger.py --slice test` and `05_report.py`. `00_ki_gap_probe.py`
+and `02_events.py` were re-run as checks: `results/ki_gap_probe.json` and
+`results/events.json` came out byte-identical. `01_data.py` was not re-run: the board and the
+chain are the frozen inputs, and their digests inside the inputs hash did not change. The
+pre-registration, the hypotheses, the verdict rule, the event definitions and every parameter
+are untouched; the hashes were recomputed by the scripts, not edited.
+
+**Old -> new numbers.** No headline number changed at the precision shown in this README or
+in the report, and every verdict is the same: under `close` one KO row passes
+(`mo_ko@2,payoff`, not robust) and no KI row does; the training picks and both composites are
+the same. The engine numbers moved by float noise only: across the 321 state files the
+largest change is 1.0e-7 CNY in a price and 2.3e-10 in a delta, and 4.7e-15 in a coupon. In
+`results/backtest.json` the largest of 2,914 numbers moved by 1.2e-11 bp; p values, Holm p
+values, event, clip and fill counts and verdict flags are identical. In
+`results/selection.json` the largest move is 4.2e-12 bp (the KI baseline's training ES10).
+
+**Hashes** (first run -> re-run):
+
+| Hash | 2026-11-14 | 2026-12-04 |
+| --- | --- | --- |
+| `prereg_hash` | `28c00dfb54f4...` | unchanged |
+| `events_hash` | `3f637ee6ca40...` | unchanged |
+| `code_hash` | `b29e812a696d...` | `08307fdb9759...` |
+| `inputs_hash` | `cf2426778989...` | `ebca1a99ccd1...` |
+| pricing fingerprint (state files) | `b903ed12af85...` | `cdb36bb5f7da...` |
+
+### Before unblinding
 
 Changes made before any test-slice number existed (all in `RESEARCH.md` section 9 or the
 pre-registration's amendments):
@@ -347,7 +395,8 @@ read-only from the sibling study `snowball_2y_tail_stability`.
 - A desk's own execution on limit days; the daily data cannot say what was tradable.
 - A `quantark`, numpy or scipy version change alters the code hash, so `05_report.py` then
   renders without test numbers until the selection and the test slice are re-run. A re-run
-  after unblinding is a deviation and has to be reported as one.
+  after unblinding is a deviation and has to be reported as one (done once, 2026-12-04, see
+  Deviations).
 - The docstring of `04_ledger.py` still describes the code hash as four files; the file is
   inside the hash, so it was not edited after the selection was committed. The current
   definition is `gpin.measures.code_hash`.
