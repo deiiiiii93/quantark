@@ -7,6 +7,283 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-04
+
+`quantark.param` is the single source of market inputs. Three families: rate, carry (dividend and futures basis are
+one object), vol. Each has a constant form and a piecewise term structure with an interpolation and an extrapolation
+menu; vol also has 2D surfaces. Inputs: rates; dividend yields, or carry yields / cumulative carry / futures prices
+with the rate (carry); vol values or option quotes. Engines and risk modules ask a market what it is (capabilities)
+and derive bumped, stressed and rolled markets through params operations; no market class is defined outside
+`quantark/param`. Clean break: the old classes are removed, not deprecated (migration table below). Usage guide:
+`docs/params.md`.
+
+Same market values with default settings price bitwise as on 0.18.1. Base (db1391c4) vs 0.19.0 capture over 229 cases
+(products × engines × markets, and stress / VaR / dynamic-scenario / pnlexplain / report runs): 153 cases and 5,965
+of 6,856 numbers bitwise, 84 of 90 replay frames byte-identical. All 76 non-bitwise cases are the five sanctioned
+moves below; none is unexplained. Inside a moved case every number other than the moved quantity is bitwise. Every
+existing golden and numeric pin passes after the rename, except tests re-pinned for a sanctioned move: move 3
+(`test_curve_quoting_shifts`, `test_basis_stress`, `test_curve_quoting_relationships`, the futures-built basis stress
+in `test_cp2_carry_fixes`), move 4 (`test_greek_component_summaries`, the pnlexplain waterfall step numbers) and
+move 5 (`test_curve_carry_curve`, shift field instead of node shift, values within the existing 1e-14). No tolerance
+was loosened.
+
+### Params model
+
+- **Rate** (`RateCurve`): `FlatRateCurve`, `ZeroCurve` (`CurveInterpolation` × `RateExtrapolation`),
+  `TradingClockRateCurve`.
+- **Carry** (`Carry`, new package `quantark.param.carry`): dividend input `FlatDividendYield`, `DividendCurve`; carry
+  input `FlatCarryYield`, `CarryCurve` (from `B = ln(F/S)` nodes, `from_yields`, `from_forward_nodes`,
+  `from_index_futures`, `from_futures_quotes`, `from_dividend_yields`). Every carry object has `input_kind`,
+  `dividend_yield(T, rate_curve)` and `carry_yield(T, rate_curve)`; the view it does not store is derived from the
+  rate curve passed in. `TradingClockDividendYield` wraps any `Carry`.
+- **Vol** (`BlackImpliedVolSurface`): `FlatVolSurface`, `TermVolSurface` (`VolInterpolation` LINEAR_TOTAL_VARIANCE /
+  LINEAR_VOL × `VolExtrapolation` FLAT_TOTAL_IMPLIED_VOL / FLAT_FORWARD_VOL), `GridVolSurface`, SVI, SABR,
+  Vanna-Volga, the trading-clock wrappers.
+- **Adjustment fields**, identity by default: rate `zero_shift`, carry `q_shift`, vol `iv_scale` / `iv_shift` on every
+  vol class (`vol = model·iv_scale + iv_shift`). `adjusted(shift=, scale=)` sets them.
+- **Operations** (return a params object of the same family, never mutate): `parallel_shifted`, `adjusted`, `scaled`,
+  `rolled`, `pillar_bumped`, `with_knots`, `forward_bucket_bumped`, `node_values` / `with_node_values` /
+  `with_pillar_inserted`, `flattened`, `with_skew_smile`, `describe`; carry also `tail_stressed`, `shape_stressed`,
+  `carry_invariant`, `dividend_held`.
+- **Capabilities** (`quantark.param.capabilities`): `deterministic_variance`, `total_variance_law`,
+  `log_discount_law`, `dividend_law` (`CumulativeLaw(knots, degree)`; `None` = no declared law), `vol_knots`,
+  `rate_knots`, `dividend_knots`. QUAD V2 admission, continuous knock-in refinement, intraday coefficients and
+  admissibility, and the digital engine use only these. Laws are declared for exactly the configurations that were
+  exact in 0.18.1.
+- **`PricingEnvironment`.** `div_yield` holds any `Carry` (or `None`). `get_div_yield(T)` and `get_basis_yield(T)`
+  read the carry object under the environment's own rate curve at call time.
+
+### Migration (breaking)
+
+Every removed name and its replacement. "Bitwise" rows were checked with `==` against frozen copies of the removed
+classes on a 13-tenor grid for this entry, and are pinned by the test suite.
+
+| removed (0.18.1) | 0.19.0 | note |
+|---|---|---|
+| `LinearRateCurve(p)` | `ZeroCurve(p, CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)` | bitwise; accepts a `T = 0` pillar |
+| `LogLinearRateCurve(p)` | `ZeroCurve(p, CurveInterpolation.LOG_LINEAR_DF, RateExtrapolation.FLAT_ZERO_RATE)` | bitwise; `T = 0` pillar read only by `get_rate(0)` |
+| `CubicSplineRateCurve(p)` | `ZeroCurve(p, CurveInterpolation.CUBIC_ZERO, RateExtrapolation.FLAT_ZERO_RATE)` | bitwise; accepts a `T = 0` pillar |
+| `InterpolatedRateCurve` | `ZeroCurve` (or `RateCurve` as a type) | |
+| `ParallelShiftRateCurve(c, s)` | `c.adjusted(s)` (`zero_shift`, `DF·exp(−sT)`) | bitwise; `c.parallel_shifted(s)` is unchanged |
+| `AnchoredParallelShiftRateCurve` | `ZeroCurve(p, CurveInterpolation.MONOTONE_CONVEX).parallel_shifted(s)` | bitwise |
+| `TermStructureVolSurface(t, v)` | `TermVolSurface(t, v)` | bitwise defaults |
+| `ParallelShiftVolSurface(s, h)` | `s.adjusted(shift=h)` | bitwise; `s.parallel_shifted(h)` is unchanged |
+| `quantark.param.div`, `quantark.param.basis` | `quantark.param.carry` (also exported from `quantark.param`) | |
+| `DividendYield`, `BasisYield` | `Carry` | |
+| `ContinuousDividendYield(q)` | `FlatDividendYield(q)` | bitwise |
+| `NoDividend()` | `FlatDividendYield(0.0)` (or `div_yield=None`) | bitwise |
+| `TermStructureDividendYield(t, y)` | `DividendCurve(t, y)` | bitwise defaults |
+| `ParallelShiftDividendYield(d, s)` | `d.adjusted(s)` (`q_shift`) | bitwise |
+| `CarryInvariantDividendYield(d, r0, r1)` | `d.carry_invariant(r0)`, read under `r1` (the environment's rate) | bitwise |
+| `FlatBasisYield(b)` | `FlatCarryYield(b)` | bitwise |
+| `ZeroBasis()` | `FlatCarryYield(0.0)` | bitwise carry view; its dividend view is `r` |
+| `TermStructureBasisYield(t, b)` | `CarryCurve.from_yields(t, b)` | bitwise |
+| `ForwardCarryCurve(nodes, …)` | `CarryCurve(nodes, …)` (defaults `LOG_LINEAR_DF`, `FLAT_FORWARD_CARRY`; `ZERO_FORWARD_CARRY` also) | bitwise; `from_index_futures`, `from_forward_nodes`, `extended_with` keep their names |
+| `ForwardCarryCurve(…).to_dividend_yield(r)`, `_CarryImpliedDividendYield` | the `CarryCurve` itself, placed in `div_yield` | bitwise |
+| `CarryCurve.to_dividend_yield(r)`, `CarryImpliedDividendYield` | the `CarryCurve` itself, placed in `div_yield`; its anchor check moved into the environment | rounding (move 5) |
+| `TradingClockBasisYield(b, m)` | `TradingClockDividendYield(carry, m)` (wraps any `Carry`) | |
+| `x.get_yield(T)` | `x.dividend_yield(T, rate_curve)`, or `env.get_div_yield(T)` | |
+| `b.get_basis_yield(T)` on a basis object | `carry.carry_yield(T, rate_curve)`, or `env.get_basis_yield(T)` | |
+| `PricingEnvironment(basis_yield=…, basis_yield_quoting=…)` | fold the basis into the one carry object in `div_yield` (`FlatCarryYield` / `CarryCurve`) | `get_basis_yield` is derived |
+| `basis_yield` / `basis_yield_quoting` market keywords of the rfq builders; `basis_yield_quoting` of `util.marketdata.converter` | the carry object | |
+| `calculate_basis_from_rate_dividend`, `calculate_dividend_from_rate_basis`, `validate_basis_dividend_consistency` | `carry.carry_yield(T, r)` / `carry.dividend_yield(T, r)` | |
+| `BasisRelationshipMode`, `BasisDividendRelationshipMode` (`quantark.stresstest`) | removed (a basis shock is a carry shock, move 3) | |
+| `relationship_mode=` of `ScenarioBuilder.div_yield_stress` / `basis_stress`; `DynamicScenarioConfig.basis_dividend_relationship_mode` | removed | |
+| pnlexplain `Factor.BASIS`, the `basis_pct` move / frame column | `Factor.DIVIDEND` (a quoted futures leg's beyond-spot row is DIVIDEND, term `"carry"`) | move 4 |
+| report `TenorBucket`, `default_tenor_buckets` (`asset.equity.report.term_structure`) | `quantark.asset.equity.riskmeasures.TenorBucket` / `default_tenor_buckets` | module removed |
+| report `BucketedVolSurface`, `BucketedDividendYield` | removed with the implied-vol window step; `BucketedGreeksRequest(bump_shape=…)`, or `pillar_bumped` / `forward_bucket_bumped` | move 1 |
+| report `ScaledVolSurface(s, k)`, sacva `ScaledVolSurface(s, k)` | `s.adjusted(scale=k)` (report `_scale_vol_surface`: `scaled(k)` on Flat / TermVol) | bitwise, clock-wrapped: move 5 |
+| report `SkewSmileVolSurface(s, skew, smile)` | `s.with_skew_smile(skew, smile)` (a params composite of the same name) | bitwise |
+| report `ShiftedDividendYield(d, s)` | `d.adjusted(s)` | bitwise |
+| intraday `ShiftedRateCurve(c, dt)`, `ShiftedDividendYield(d, dt)`, `ShiftedTradingVolSurface(s, du)` | `c.rolled(dt)`, `d.rolled(dt)`, `s.rolled(du)` | bitwise |
+| sacva `ForwardRateCurve(c, t0)` | `c.rolled(t0)` | bitwise for `t0 > 0` |
+| replay `SignedDividendYield(q)`, `ClockSignedDividendYield(q)` | `FlatDividendYield(q, bound=None)` (finiteness only) | bitwise |
+| replay `ImpliedBasisYield`, `ClockImpliedBasisYield` | removed (the basis is derived) | |
+| replay `TailStressedDividendYield(d, T, s)`, `ShapeStressedDividendYield(d, a, b, h)` | `d.tail_stressed(T, s)`, `d.shape_stressed(a, b, h)` | bitwise |
+| `bump_term_vol_node(s, i, h)` | `s.pillar_bumped(s.times[i], h)` | bitwise |
+| `IndexFuturesCurve.to_dividend_yield_curve(r)` | same call; returns `CarryInvariantCarry` over the 0.18 `DividendCurve` (input kind CARRY) | bitwise at `r`; move 2 under a rate bump |
+
+`CarryCurve` accepts nodes in any order and sorts them (`ForwardCarryCurve` refused non-increasing tenors); duplicate
+tenors are still refused, with the message "duplicate node time".
+
+### Changed: moved values (sanctioned)
+
+Owner rulings of the 2026-11-30 design review; spec `.ship/2026-11-30-params-redesign-0190/spec.md` §Sanctioned moves
+and amendments A3 / A4 / A6 / A8 / A16. Numbers: base db1391c4 vs 0.19.0 capture (T12) unless marked; spot 100,
+1y products, flat market r 3 %, σ 20 %, q 1 %, term markets rate 2.0–3.4 %, vol 22–19 %, q 1.2–0.9 % on pillars
+0.25 / 0.5 / 1 / 2 y. Rho and dividend rho per 1 % (1 bp bump); bucketed values as reported.
+
+**Move 1 — bucketed vega / rho-q bump pillars, not an implied-vol window (D9 / D10 / A6).** `BucketedGreeksRequest`
+gains `bump_shape: BucketedBumpShape = PILLAR`; `FORWARD_BUCKET` is opt-in. The 0.18 window step is removed. Markets
+that took the window path move: flat vol / flat dividend / `div_yield=None`, `GridVolSurface`, any request with
+explicit `tenor_buckets`, clock-wrapped carry, and carry input. Term vol / term dividend without explicit buckets
+(the node path) and `RATE_KEYRATE` are bitwise.
+
+- Flat market, snowball (monthly KO 103, continuous KI 75), `VOL_TENOR_VEGA` 1M / 3M / 6M / 1Y: QUAD V1 −0.026907 /
+  −0.049077 / −0.058447 / −0.22817 → −0.033396 / −0.056902 / −0.071222 / −0.20121. PDE raised `NumericalError`
+  (calendar arbitrage) → −0.033413 / −0.056864 / −0.070972 / −0.20197. MC raised too (T10).
+- Flat market, European call: the bucket set changes, not the total (vega 1Y 0.38715 → `node_1y` 0.38715).
+- `GridVolSurface`, European call: 1Y 0.38715 → `node_0.75y` 0.19351, `node_1.5y` 0.19351 (pillars are the grid
+  maturities).
+- Term markets with explicit buckets (0, 0.3], (0.3, 0.7], (0.7, 1]: snowball vega QUAD raised
+  `UnderResolvedStepError`, PDE `NumericalError` → QUAD −0.09703 / −0.091436 / −0.1803, PDE −0.09693 / −0.090844 /
+  −0.18005. Rho-q QUAD −0.0076645 / −0.045326 / −0.25623 → −0.014275 / −0.082935 / −0.212.
+- Carry input (`CarryCurve` in `div_yield`), `CARRY_RHOQ`: European 1Y −0.56086 → `node_1y` −0.56098; futures-built
+  (`CarryCurve.from_index_futures`) 1Y −0.55568 → `node_0.5y` +0.2779, `node_0.75y` −0.83371 (the pillar bump
+  `B_i − h·T_i` splits signed). Clock-wrapped term dividend: 1Y −0.58352 → `node_1y` −0.57406, `node_2y` −0.0095943.
+- Base leg (T10): converting a flat / `None` dividend to its pillar form moves the snowball base price QUAD +4.66e-10,
+  PDE −5.64e-11, MC −0.05103 (98.82009 → 98.76906, MC's term-structure path). Knot insertion for explicit buckets:
+  TermVol QUAD −5.15e-6, PDE −1.80e-8, MC +4.69e-2; DividendCurve QUAD −2.98e-6, PDE +2.04e-9, MC +4.85e-2. Base and
+  bumped legs price on the same converted market.
+- Pillar greeks sum to the parallel greek to first order (T10, QUAD snowball, flat market): vega 1.13e-3 relative
+  (1 vol pt), rho-q 1.05e-8 (1 bp); `FORWARD_BUCKET` vega 7.35e-4; explicit buckets on a term vol 3.24e-3 (QUAD),
+  3.14e-3 (PDE).
+- Explicit buckets under `PILLAR` must be ordered, non-overlapping and have end > start (`ValidationError`); each
+  bucket `(start, end]` bumps its end knot and every pillar inside it, so buckets partition the pillars (pillars
+  beyond the last end are not bumped). Cases that raised in 0.18.1 now return values. `FORWARD_BUCKET` refuses where
+  the scheme is not linear in the cumulative quantity (`TermVolSurface` LINEAR_VOL, the default `DividendCurve`, grids).
+
+**Move 2 — rate-bumped greeks on carry-input and futures-built markets hold the forward (owner ruling 10, D6, A16).**
+The environment derives `q = r − b` from its own rate at call time, so a rate bump holds the forward of a `CarryCurve`
+/ `FlatCarryYield` / futures-built carry (flat builders, carry-curve buckets, surface shocks, replay and simulation
+carry paths, `IndexFuturesCurve.to_dividend_yield_curve`). Dividend-input markets are bitwise. Futures-built prices,
+futures rho-q (`IMPLIED_FUTURES_CARRY`) and futures delta buckets are bitwise at the build rate. Price, delta, gamma,
+vega, theta and dividend rho are bitwise on every captured carry-input market (bar the move-5 rounding of the former
+`CarryCurve` view); scalar rho moves.
+
+- On deterministic engines the 0.19.0 rho equals the 0.18.1 rho + dividend rho to within 1.0e-4 to 1.94e-4 (the
+  two-bump cross term).
+- `ForwardCarryCurve` view → `CarryCurve`: European (BS) 0.47561796 → −0.085432773; snowball QUAD V1 −0.10822077 →
+  −0.41969186, QUAD V2 −0.10824775 → −0.41975089, PDE −0.10814801 → −0.41974134; snowball with discrete KI QUAD V1
+  −0.13549202 → −0.4242381.
+- Futures-built q (`to_dividend_yield_curve`): European 0.47613484 → −0.085582697; snowball QUAD V1 −0.11256753 →
+  −0.42722661, PDE −0.11243276 → −0.42727166.
+- MC (4,000 paths): the 0.18.1 rho and dividend rho on these markets were finite-difference noise, because both
+  bumps moved the drift (flat builders snowball MC rho 1.1605283 against QUAD −0.11833689). On 0.19.0 MC rho is
+  −0.427 to −0.441, within 0.007–0.010 of QUAD.
+- Stress, book of BS European ×100 and QUAD snowball ×−10: rate +100 bp portfolio P&L 49.368482 → −4.3198903
+  (`ForwardCarryCurve` view), 49.462882 → −4.2596268 (futures-built); combined scenario (spot −5 %, vol ×1.1, rate
+  −50 bp) −163.86607 → −144.0806 and −164.13571 → −144.39315.
+- Dynamic scenario crash path, same book: rho day 0 / 1 / 2 44.711119 / 40.668637 / 36.68346 → −2.5667495 /
+  −0.92552004 / 0.53206898.
+
+**Move 3 — a basis shock is a carry shock (D15 / A8).** A basis shock `h` moves the dividend view by `−h` with the rate
+held: ABSOLUTE `h`, PERCENTAGE `h = pct·b(T*)`, VALUE `h = target − b(T*)`, with `b(T*) = env.get_basis_yield(T*)`. In
+0.18.1 INDEPENDENT (the default) wrote a basis field no engine read, and AUTO_ADJUST_DIVIDEND derived `q = r − h`
+from a stored basis of 0 when none was set, so it changed sign; 0.19.0 gives every mode the same carry shock,
+`q − h`. Dividend input keeps the 0.18 floors (`max(0, ·)` on `DividendCurve` nodes
+and on the flat rebuild); carry input takes `parallel_shifted(−h)` with no floor (re-pinned: futures-built,
+q-shifted basis stress `q(1y)` 0.0 → −0.0015768776152166042).
+
+| market (book as move 2, basis +50 bp ABSOLUTE, `T*` = 1y) | INDEPENDENT (0.18 default) | AUTO_ADJUST_DIVIDEND | SYNCHRONIZED | 0.19.0, every mode |
+|---|---|---|---|---|
+| flat | 0 | −78.499313 | −26.832442 | 27.50241 |
+| log-linear term | 0 | −78.397343 | −26.795652 | 27.462937 |
+| `ForwardCarryCurve` view | 0 | −51.130966 | −25.656155 | 26.824149 |
+| futures-built q | 0 | −53.031388 | −26.175758 | 26.843316 |
+
+Dynamic scenario (day 0 basis +30 bp, day 1 spot −2 %), flat market: day 0 P&L 0 → 16.421343, day 1 cumulative
+−103.33112 → −88.692152; day 0 q 0.01 → 0.007.
+
+**Move 4 — fingerprints, reprs and reported fields.**
+
+- Reprs of renamed classes (e.g. `ContinuousDividendYield(yield=1.00%)` → `FlatDividendYield(yield=1.00%)`;
+  `LinearRateCurve(pillars=4)` → `ZeroCurve(pillars=4, interpolation=linear_zero, extrapolation=flat_zero_rate)`;
+  `TermStructureVolSurface(points=4)` → `TermVolSurface(points=4)`; a futures-built curve →
+  `CarryInvariantCarry(base=DividendCurve(points=3), …, futures_built=True)`).
+- Execution summaries: legacy rate configurations summarise as the `ZeroCurve` configuration tuple (re-pinned
+  `test_greek_component_summaries`); a bumped curve as `("zero_shift", …)` (was `("parallel_shift", …)`); a
+  futures-built environment's dividend summary is the composite object. `RATE_KEYRATE` metadata `rebuild_rule` text.
+  Fingerprint bytes of identity objects are unchanged (23 objects checked).
+- pnlexplain: the `Factor.BASIS` row (pnl 0.0 in 0.18.1) and the `basis_pct` column are gone; the waterfall `model`
+  step renumbers 7 → 6. Replay `explain_df` drops the `basis_pct` header (6 replays; the frames had 0 rows).
+- Dynamic scenario `basis_yield` column and stress summaries report the derived `r − q` (0.18.1 reported the stored
+  basis, 0 or absent when none was set), e.g. 0.018333 on crash day 0 (flat market). `get_basis_yield` with `div_yield=None` is `r(T)` (was 0).
+- Intraday `market_snapshot_id` drops its basis element.
+
+**Move 5 — merging duplicate classes (A3 / A4): rounding and grid moves.** Where two removed classes computed the
+same mathematics with different rounding, the one with the larger pinned footprint kept its arithmetic
+(`ForwardCarryCurve`, the 0.18 rate classes); the other's consumers move.
+
+- `ZeroCurve(LOG_LINEAR_DF, FLAT_ZERO_RATE)` vs the 0.18 kernel path: rates ≤ 1.3e-14 (t ≥ 1e-3), DF ≤ 2.2e-16
+  relative; LINEAR / CUBIC ≤ 3.5e-18. No pin moved (T1).
+- `CarryCurve` on the `ForwardCarryCurve` arithmetic: |dB| ≤ 8.9e-16, |dq| ≤ 1.7e-16 over 500 random curves;
+  `parallel_shifted` of the (`LOG_LINEAR_DF`, `FLAT_FORWARD_CARRY`) curve uses `q_shift` instead of a node shift,
+  ≤ 1.4e-17 (T3).
+- A market built from a 0.18 `CarryCurve(nodes).to_dividend_yield(r)` view: snowball dividend rho QUAD V1
+  −0.31157495235163424 → −0.31157495235447641 (−2.84e-12); default QUAD V2 with continuous KI refused
+  (`NotImplementedError`, no declared law) → 98.49232549496581; V2 `piecewise_constant` 98.492325494965741 →
+  98.492325494965812 (+7.1e-14). QUAD V1, PDE and MC prices bitwise. The merged curve declares the law and exposes
+  its nodes as continuous-KI knots.
+- Continuous-KI grids follow the declared laws (T4): rolled markets and `ZeroCurve(LOG_LINEAR_DF, FLAT_ZERO_RATE)`
+  answer their law; an anchored `MONOTONE_CONVEX` shift exposes no pillars (the 0.18.1 grid). Intraday admits the
+  default `CarryCurve` (the former `ForwardCarryCurve` view) and the `FLAT_ZERO_RATE` rate configurations, which it
+  refused. A `CarryCurve` in `div_yield` exposes its nodes as knots (the 0.18 view exposed none); report q-scenarios
+  keep the flat law under `adjusted` (T5). Prices were unchanged in the T4 / T5 checks; the T12 capture's moved cells
+  are the `CarryCurve`-view row above.
+- Explicit vol scale on a clock-wrapped surface (report, SA-CVA): ≤ 2.2e-16 relative over 24,000 points; the result
+  is clock-wrapped and exposes exact total variance. Report scale k = 1.0 returns the base surface: centre cell
+  bitwise on MC, QUAD V1 and PDE, flat and term markets (T12).
+
+### Changed: behaviour (accepted rulings)
+
+- `PricingEnvironment` refuses (`ValidationError`, naming the field) a market field that is not a family object,
+  including duck-typed objects, on construction, `dataclasses.replace` and assignment. The rate and carry
+  `valuation_date` anchors must agree.
+- A BUSINESS_DAYS environment with a TRADING_YEAR native rate next to a CALENDAR_YEAR carry-input object refuses
+  (A2): a forward-held object needs both curves on one time map. Replay's clock path declares both CALENDAR_YEAR and
+  is unaffected.
+- `FlatDividendYield` is frozen; it takes `bound` (default 1.0; `None` = finiteness only, replay and simulation).
+- `FlatCarryYield(0.0).is_identically_zero()` is False: its dividend view is `r`.
+- `env.get_div_yield(ndarray)` on a flat yield returns an array (same values).
+- The local-vol / SLV / Heston-SLV, SABR MC and Vanna-Volga engines refuse a surface whose `iv_scale` / `iv_shift` is
+  not the identity; they read the model's own data and would price the unadjusted model.
+- `VOL_TENOR_VEGA` on a smile model surface (SABR, SVI, Vanna-Volga, sticky view) raises `ValidationError` naming
+  `MARKET_IV_VEGA`.
+- Historical / MC VaR shocks go through the constructors: an extreme scenario (r < −10 %, q > 100 %) raises
+  `ValidationError` instead of pricing an invalid market.
+- The rfq vol solve refuses a `FlatVolSurface` with `iv_scale` / `iv_shift` (the setter used to drop them).
+- PERCENTAGE / VALUE stresses of an adjusted flat vol, rate or dividend act on the effective level; absolute shifts
+  keep the field.
+- A dividend stress on a rho-q-bumped (q-shifted) futures-built carry takes the flat rebuild (0.18.1 stressed its
+  nodes); a basis stress on it takes `parallel_shifted(−h)` (move 3).
+- SA-CVA as-of roll at τ ≤ 0 returns the one-second instantaneous forward instead of raising (A13).
+- Intraday refuses every clock-wrapped vol surface, including `CalendarQuotedVolSurface` (it was double-wrapped).
+- The sticky-moneyness view carries its own `iv_scale` / `iv_shift`, no longer delegates attributes, and
+  deep-copies and pickles (it raised `RecursionError`).
+- A vol ≤ 0 or NaN after `iv_scale` / `iv_shift` raises; the 0.18 shift wrapper returned NaN.
+- The autocallable report checks `|q + shift| ≤ 1` when it builds a q scenario (it checked at read time); carry
+  input and composites are not bounded (`# TODO`).
+- `CarryCurve` (`LOG_LINEAR_DF`, `ZERO_FORWARD_CARRY`) `interval_carry` / `forward_carry` at t ≥ T_n return 0.0;
+  `ForwardCarryCurve` returned the last segment's slope. No consumer calls them.
+
+### Guards
+
+`test/test_param/test_params_only_guards.py` (96 tests) scans the git-tracked tree with an import resolver (aliases,
+attribute access, dotted and relative imports):
+
+- no class in `quantark` outside `quantark/param` subclasses `RateCurve`, `Carry`, `BlackImpliedVolSurface` or
+  `HazardCurve`, and the 15 removed inventor classes plus `SignedDividendYield` / `ImpliedBasisYield` are gone;
+- no `isinstance` / `type()` / class-name / `match` test, and no class collection, against a concrete params market
+  class outside `quantark/param`, except `D12_ALLOWLIST` (17 counted entries: model-data engines for
+  `GridVolSurface`, `SABRVolSurface` and the Vanna-Volga surfaces); clock wrappers are recognised only via
+  `is_clock_wrapped`;
+- the stress / VaR / scenario / bump / report modules construct no params market class beyond a counted allowlist of
+  constants and user inputs (stressed markets come from operations);
+- no removed name in `quantark/`, `test/`, `example/`, `README.md`, `docs/*.md` or `docs/execution/` code, and in
+  comments or prose only on a line marked historical (`0.18`, `0.19.0`, `removed`, `was`, `replaced`), except the
+  three frozen reference modules `test/test_param/_legacy_{carry,consumers,rate_vol}.py` and the hashed 2Y study file
+  `s2ts/tails.py`; `quantark.param` and its family subpackages export no removed name.
+- Each guard fails on a planted violation (permanent planted tests in the file).
+
+### Open items
+
+- Laws are declared only for the 0.18.1 exactness sets; widening (e.g. every `ZeroCurve` `LOG_LINEAR_DF`) is not in
+  this release.
+- Replay's simple basis `(F − S)/S/T` stays its data convention; it does not reproduce `F` under continuous carry.
+- `SpotQuote` is still mutated in place by several engines (not a params family object).
+- Credit hazard curves are outside the family model; credit code still tests `FlatHazardCurve`.
+
 ## [0.18.1] - 2026-11-30
 
 QUAD V1 speedups, bitwise. No number moves: the equivalence harness's 27,612 numbers (every pv, greek and statistic of

@@ -617,6 +617,15 @@ execution fingerprints dispatch on the pillar-curve protocol (`pillars` + `with_
 `(P(t_a)/P(t_b) − 1)/dcf` over the index window in the leg's own day count, via `simple_forward_rate`; the old
 continuously-compounded shortcut is gone. See the guide for the size of the move per index type.
 
+### Market parameters (0.19.0)
+
+`quantark.param` is the only source of market inputs: rate (`FlatRateCurve`, `ZeroCurve`), carry (`FlatDividendYield`,
+`DividendCurve` for dividend input; `FlatCarryYield`, `CarryCurve` for carry / futures input; one object in
+`div_yield`, the basis is derived) and vol (`FlatVolSurface`, `TermVolSurface`, grids and smile surfaces). Bumped,
+stressed and rolled markets come from params operations; engines ask capabilities instead of testing classes.
+Bucketed vega / rho-q bump pillars by default (`BucketedBumpShape.PILLAR`; `FORWARD_BUCKET` is opt-in). Guide:
+`docs/params.md`; the migration table for the classes 0.19.0 removed is in the CHANGELOG.
+
 ## RQMC Target Std Scaling (MC Benchmarking)
 
 Randomized QMC uses a target standard error for adaptive batching. For large

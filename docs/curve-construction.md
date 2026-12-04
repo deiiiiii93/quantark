@@ -92,7 +92,11 @@ so a bootstrapped curve is rolled forward like an interpolated one. A
 (every zero rate shifted by `s`), which equals `DF·exp(−sT)` for the four
 linear-operator schemes and differs from it only where monotone-convex
 clipping binds. Pillars at `T = 0`
-are rejected (`DF(0) = 1` is implicit); `T < 0` raises `ValidationError`.
+are rejected (`DF(0) = 1` is implicit); `T < 0` raises `ValidationError`. The exception is
+the three `RateExtrapolation.FLAT_ZERO_RATE` configurations that reproduce the 0.18 rate classes
+(`LINEAR_ZERO`, `LOG_LINEAR_DF`, `CUBIC_ZERO`): they accept a `T = 0` pillar, as those classes did.
+Under `LOG_LINEAR_DF` it is read only by `get_rate(0)` (and node roles / key-rate buckets); under
+`LINEAR_ZERO` and `CUBIC_ZERO` it is the level's first node.
 
 `parallel_shifted` returns a pillar-shifted `ZeroCurve` for the four linear
 schemes with the default `FLAT_FORWARD_RATE` long end (the shift is exact there).
