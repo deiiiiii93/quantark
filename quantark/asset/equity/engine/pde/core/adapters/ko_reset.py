@@ -109,6 +109,17 @@ class KOResetAdapter(SnowballAdapter):
     def readout_mode(self, prepared) -> str:
         return "final column"   # no t0 capture (see _t0_readout)
 
+    def read_value_surface(self, prepared, result):
+        """The snowball's slabs, with one staged column: at the pre-KI maturity index the not-knocked-in contract
+        ends, so its seed (written there by ``_two_surface_events``, after the pre capture) is that contract's
+        terminal column. As at maturity (the life-surface convention), its pre column is its post column: the
+        payoff after the instant's events. Above that index the alive slab is the march's zero continuation."""
+        sol = super().read_value_surface(prepared, result)
+        seed = self.solver._v0_seed_idx
+        if seed is not None:
+            sol.pre["alive"][:, seed] = sol.post["alive"][:, seed]
+        return sol
+
     def _t0_readout(self, prepared, result, sel):
         # KO-reset's result carried no readout_vec / readout_override: price and
         # Greeks read the post-event column 0 (a characterized oddity, kept)

@@ -247,12 +247,26 @@ class _BarrierFamilyAdapter(FamilyAdapter):
         return BaseFamilyEvents(tuple(rows), projection)
 
 
+def _hard_bounds(solution) -> tuple:
+    """A part's hard bounds (``HardBound``): the domain edges its layout request fixes (a continuous knock-out
+    barrier), each with the part's edge row -- the absorbed value at and beyond the barrier -- per column."""
+    from quantark.asset.equity.engine.pde.base_pde_solver import HardBound
+
+    request, post = solution.layout.request, solution.post["alive"]
+    bounds = []
+    if request.hard_lower is not None:
+        bounds.append(HardBound("lower", float(request.hard_lower), np.array(post[0, :], dtype=float)))
+    if request.hard_upper is not None:
+        bounds.append(HardBound("upper", float(request.hard_upper), np.array(post[-1, :], dtype=float)))
+    return tuple(bounds)
+
+
 class _KnockInAdapter(_BarrierFamilyAdapter):
     """Barrier and double barrier: knock-in = participation × vanilla + R DF(T_pay) − knock-out(R)."""
 
     def validate(self, product, env, request, lifecycle_state) -> None:
         super().validate(product, env, request, lifecycle_state)
-        if request.operation not in _FACADE or not getattr(product, "is_knock_in", False):
+        if request.operation not in _CHECKED or not getattr(product, "is_knock_in", False):
             return
         schedule = getattr(product, "observation_schedule", None)
         if schedule is None:
@@ -296,12 +310,76 @@ class _KnockInAdapter(_BarrierFamilyAdapter):
         the constant is R x DF(0, T_pay), per contract."""
         return self._participation(product), self._rebate_constant(product, env)
 
-    def _rebate_constant(self, product, env) -> float:
-        """R x DF(0, T_pay), per contract: the cash a knock-in pays at the terminal payment time when it never
-        knocks in (spec 3C §5.2 (a))."""
+    def _rebate_constant(self, product, env, t: float = 0.0) -> float:
+        """R x DF(t, T_pay), per contract: the cash a knock-in pays at the terminal payment time when it never
+        knocks in, valued at ``t`` (spec 3C §5.2 (a); price() values it at valuation, ``t = 0``)."""
         solver = self.solver
-        return solver._cashflow_value_at_time(env, product.rebate, 0.0,
+        return solver._cashflow_value_at_time(env, product.rebate, t,
                                               solver._terminal_payment_time(product, env)) * solver._multiplier(product)
+
+    # --- value surface (scenario-grid spec A9) -----------------------------------------------
+
+    def value_surface_composite(self, product, env, request, frozen):
+        """A knock-in not knocked in at valuation: its parts' value surfaces (the vanilla on a fresh vanilla
+        solver, the knock-out leg on this solver, each on its own layout), composed into a
+        ``CompositeValueSurface``. ``frozen``: ``None`` or one layout per part (vanilla, knock-out leg).
+        A knock-out answers ``None`` (it marches alone).
+
+        Raises:
+            CapabilityError: expired, priced by static replication (EXPIRY / monitoring ended), or knocked in at
+                valuation (carried or decided at the spot: the claim is the vanilla alone, no composite).
+            ValidationError: ``frozen`` is not ``None`` or a tuple of two layouts.
+        """
+        if not isinstance(product, self._product_class()) or not getattr(product, "is_knock_in", False):
+            return None
+        from quantark.asset.equity.engine.monitoring_ended import knock_in_carried
+
+        self.validate(product, env, request, None)
+        if product.get_maturity(env) <= 0:
+            refuse_value_surface(self.solver, "the product is expired at valuation")
+        carried = knock_in_carried(product)
+        if self.replication(product, env, carried) is not None:
+            refuse_value_surface(self.solver, "it is priced by static replication (EXPIRY observation before "
+                                              "maturity or monitoring ended), not on a grid")
+        if carried or self.decision_at(product, env, env.spot)[3]:
+            refuse_value_surface(self.solver, "it is knocked in at valuation: the claim is the vanilla alone, "
+                                              "not a knock-in composite")
+        if frozen is None:
+            frozen = (None, None)
+        if not isinstance(frozen, tuple) or len(frozen) != 2:
+            raise ValidationError(
+                "a knock-in's value surface freezes one layout per part: frozen_layout must be a tuple "
+                "(vanilla layout, knock-out leg layout)")
+        solver = self.solver
+        parts = (prepare(solver._vanilla_solver(), self._vanilla_product(product), env, request, frozen=frozen[0]),
+                 prepare(solver, self._knock_out_product(product), env, request, frozen=frozen[1]))
+        participation, constant0 = self._composition(product, env)
+        has_constant = bool(constant0)
+
+        def scale(value):
+            return value if participation is None else participation * value
+
+        def constant(t):
+            # R x DF(t, T_pay): at t = 0 the very call _composition made (constant0)
+            if np.ndim(t) == 0:
+                return self._rebate_constant(product, env, float(t))
+            return np.array([self._rebate_constant(product, env, float(u)) for u in np.ravel(t)]).reshape(np.shape(t))
+
+        def combine(values, t, *, derivative=False):
+            vanilla, leg = values
+            # price()'s composition, operation for operation (participation x vanilla + constant - knock-out)
+            if derivative or not has_constant:
+                return scale(vanilla) - leg
+            return scale(vanilla) + constant(t) - leg
+
+        def compose(outs):
+            from quantark.asset.equity.engine.pde.base_pde_solver import CompositeValueSurface
+
+            return CompositeValueSurface(parts=tuple(outs), combine=combine, ki_part=0, knocked_in=scale,
+                                         bounds=tuple(_hard_bounds(out) for out in outs), state_at_valuation="alive")
+
+        return CompositeProblem(parts=parts, compose=compose, request=request,
+                                description="knock-in value surface = participation x vanilla + rebate - knock-out")
 
     def maturity_value(self, product, env, spot, knocked_in: bool = False):
         """Repair (a)'s identity on terminal values (spec 3C decision 30 table): knocked in -- carried as triggered

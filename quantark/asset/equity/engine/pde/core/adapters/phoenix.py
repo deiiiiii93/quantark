@@ -16,6 +16,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..groups import VALUE, Backend, ColumnGroup
+from .base import capture_value_surface_pre
 from .snowball import LocalVolAdapterMixin, SnowballAdapter
 
 __all__ = ["PhoenixAdapter", "LocalVolPhoenixAdapter", "Heston2DPhoenixAdapter"]
@@ -193,6 +194,7 @@ class PhoenixAdapter(SnowballAdapter):
         # are captured BEFORE their events.
         solver, product = self.solver, prepared.product
         grid_v0_list, grid_v1_list = self._lists(states)
+        capture_value_surface_pre(captures, states, j)     # a value surface's pre columns, before the events
         if j == 0 and solver._t0_has_events(product):
             solver._t0_pre_event_cols = (
                 grid_v0_list[0][:, 0].copy(),
@@ -203,6 +205,71 @@ class PhoenixAdapter(SnowballAdapter):
             grid_v0_list, grid_v1_list, sp.x, sp.s, j, prepared.tau - prepared.layout.time.t[j],
             product, prepared.env,
         )
+
+    # --- value surface (scenario-grid spec D5) ---------------------------------------------------
+    #
+    # The march carries v0[k] / v1[k], k in {0} (no memory) or {0, 1} (memory), plus W (w0, w1) under EXPIRY.
+    # State 0 in a column carries the arrears ``_state_arrears(m, 0)`` into the coupon observation ``m`` that column
+    # is indexed by, state 1 one unit (1.0 of arrears cash) more; every stage is affine in the arrears (the solver's
+    # own representation: a path owing A more than state 0 is v[0] + A x (v[1] - v[0]), the edges equal on both
+    # states), so the slabs below are exact re-expressions of the march, not approximations:
+    #
+    # - ``alive`` / ``ki``: the claim at ZERO arrears, ``v[0] - carried x (v[1] - v[0])`` (``v[0]`` where state 0
+    #   carries none: after the first coupon observation, and always without memory);
+    # - ``alive_arrears_unit`` / ``ki_arrears_unit`` (memory only): ``v[1] - v[0]``, one more unit of arrears.
+    #
+    # A holder owing ``m`` is worth ``slab + m x unit``. A column is indexed by the arrears owed INTO the next coupon
+    # observation at or after it -- except a pre column at an observation (not the terminal one): it is the
+    # continuation past that observation's fan-in, indexed by the arrears into the NEXT one (its ``before`` side is
+    # the ex-coupon value; ``post - pre`` is the coupon where it is paid). ``arrears_at_valuation`` is what state 0
+    # carries in the valuation column (the contract's ``initial_coupon_arrears`` while its first observation is
+    # ahead). The termination surfaces W are not slabs: an EXPIRY coupon earned in the march enters v at the fan-in
+    # as ``earned x W`` (price() reads v alone); one earned before valuation is cash outside the claim (spec A1).
+
+    def value_surface_names(self, prepared) -> tuple:
+        levels = range(self._max_k(prepared.product) + 1)
+        return tuple(f"v0[{k}]" for k in levels) + tuple(f"v1[{k}]" for k in levels)
+
+    def _carried_arrears(self, prepared):
+        """``(pre, post)``: per column the arrears state 0 carries (see the section comment)."""
+        n_t = len(prepared.layout.time.t)
+        pre, post = np.zeros(n_t), np.zeros(n_t)
+        if not prepared.product.has_memory_coupon:
+            return pre, post
+        solver = self.solver
+        observations = solver._coupon_observation_indices          # step -> obs index (a group: its first record)
+        after = 0.0                                                 # what the next observation strictly after carries
+        for j in range(n_t - 1, -1, -1):
+            obs_idx = observations.get(j)
+            if obs_idx is None:
+                pre[j] = post[j] = after
+                continue
+            here = solver._state_arrears(obs_idx, 0)
+            post[j] = here
+            pre[j] = here if j == n_t - 1 else after             # the terminal column: pre is post
+            after = here
+        return pre, post
+
+    def value_surface_slabs(self, prepared, result):
+        captured = result.captures.get("value_surface_pre", {})
+        carried_pre, carried_post = self._carried_arrears(prepared)
+        memory = bool(prepared.product.has_memory_coupon)
+        pre, post = {}, {}
+        for out, arrays, carried in ((pre, captured, carried_pre), (post, result.states, carried_post)):
+            for regime, state in (("v0", "alive"), ("v1", "ki")):
+                level0 = np.array(arrays[f"{regime}[0]"], dtype=float)
+                if not memory:
+                    out[state] = level0
+                    continue
+                unit = np.array(arrays[f"{regime}[1]"], dtype=float) - level0
+                owed = np.flatnonzero(carried)
+                if owed.size:
+                    level0[:, owed] = level0[:, owed] - carried[owed] * unit[:, owed]
+                out[state], out[f"{state}_arrears_unit"] = level0, unit
+        return pre, post
+
+    def value_surface_arrears_at_valuation(self, prepared) -> float:
+        return float(self._carried_arrears(prepared)[1][0])
 
     def _value_surface(self, sel):
         # Result is from state 0 (no accumulated memory at valuation)

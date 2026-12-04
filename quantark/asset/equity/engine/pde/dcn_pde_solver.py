@@ -153,6 +153,21 @@ class DCNPDEEngine(BasePDESolver):
         return float(self._run(product, pricing_env, OutputRequest(Operation.PRICE, fold=overlay),
                                lifecycle_state=lifecycle_state))
 
+    def solve_value_surface(self, product, pricing_env, *, extra_times, frozen_layout=None, lifecycle_state=None):
+        """``BasePDESolver.solve_value_surface`` on the DCN's own time axis: ``extra_times`` are year fractions on
+        the axis of its event times (the environment's, ``build_dcn_grid_context``), in ``[0, T]`` with ``T`` the
+        final observation date (the grid's horizon, not the product's nominal maturity). Slabs ``alive`` and
+        ``ki`` carry ``direction_sign``; neither carries the lifecycle state's pending receivables nor a coupon
+        decided at the valuation instant (build-instant cash, scenario-grid spec A1).
+
+        Raises:
+            CapabilityError: a knocked-out or matured lifecycle state, the final observation date, a knock-out at
+                the valuation instant (no grid).
+            ValidationError: a node outside ``[0, T]``.
+        """
+        return self._solve_value_surface(product, pricing_env, extra_times, frozen_layout,
+                                         lifecycle_state=lifecycle_state)
+
     def calculate_greeks(self, product, pricing_env, *, lifecycle_state=None):
         return self._run(product, pricing_env, OutputRequest(Operation.GREEKS, greeks=True),
                          lifecycle_state=lifecycle_state)

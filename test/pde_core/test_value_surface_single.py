@@ -221,8 +221,10 @@ def _expiry_one_touch():
                           observation_type=ObservationType.EXPIRY)
 
 
-def _up_in_call():
-    return BarrierOption(strike=100.0, maturity=1.0, option_type=OptionType.CALL, barrier=120.0,
+def _knocked_in_up_in_call():
+    """Knocked in at valuation (spot 100 at or above 95): the vanilla alone, no knock-in composite. A knock-in
+    not yet knocked in returns a ``CompositeValueSurface`` (T2, test_value_surface_multi.py)."""
+    return BarrierOption(strike=100.0, maturity=1.0, option_type=OptionType.CALL, barrier=95.0,
                          barrier_type=BarrierType.UP_IN, observation_type=ObservationType.CONTINUOUS)
 
 
@@ -235,7 +237,7 @@ def _hit_up_out():
     (BarrierPDESolver, expired_barrier, "expired"),
     (EuropeanPDESolver, lambda: replace_maturity(european()), "expired"),
     (OneTouchPDESolver, _expiry_one_touch, "replication"),
-    (BarrierPDESolver, _up_in_call, "knock-in"),
+    (BarrierPDESolver, _knocked_in_up_in_call, "knocked in"),
     (BarrierPDESolver, _hit_up_out, "valuation"),
 ])
 def test_products_without_a_grid_raise_capability_error(cls, make, reason):

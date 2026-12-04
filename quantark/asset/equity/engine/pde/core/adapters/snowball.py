@@ -19,7 +19,8 @@ from ..components import validate_readout
 from ..groups import VALUE, Backend, ColumnGroup
 from ..samples import SampleKind
 from ..prepare import Operation, TerminalOutcome
-from .base import FamilyAdapter, continuous_knock_in
+from .base import (FamilyAdapter, capture_value_surface_pre, continuous_knock_in, refuse_value_surface,
+                   surface_interior_times)
 
 __all__ = ["SnowballAdapter", "LocalVolAdapterMixin", "LocalVolSnowballAdapter", "Heston2DSnowballAdapter"]
 
@@ -67,6 +68,13 @@ class SnowballAdapter(FamilyAdapter):
                 raise ValidationError("a life surface needs a product that is alive at valuation")
             if any(t <= 0.0 or t >= tau for t in request.extra_times):
                 raise ValidationError(f"extra_times must lie strictly inside (0, {tau})")
+            return None
+        if op is Operation.VALUE_SURFACE:
+            # no grid: an expired product, one knocked out at valuation (scenario-grid spec, Contracts)
+            if tau <= 0:
+                refuse_value_surface(solver, "the product is expired at valuation")
+            if self._valuation_decision(product, env).knocked_out:
+                refuse_value_surface(solver, "the product is knocked out at valuation")
             return None
         if op is Operation.EVENT_STATS:
             # the statistics sweep's preamble: no statistics once expired, then the PDE compatibility
@@ -138,7 +146,12 @@ class SnowballAdapter(FamilyAdapter):
         """The two-surface solve never collapsed a smile explicitly (no guard in its _solve)."""
 
     def grid_request(self, product, market, tau, request):
-        return self.solver.grid_request(product, market, tau, extra_times=tuple(request.extra_times))
+        extra = tuple(request.extra_times)
+        if request.value_surface:
+            # a value surface's readout nodes strictly inside the life (scenario-grid spec D1): 0 and maturity
+            # are the end columns; prepare's continuous-KI node merge runs on the request as on price()
+            extra = surface_interior_times(extra, tau)
+        return self.solver.grid_request(product, market, tau, extra_times=extra)
 
     def prepare_events(self, product, env, layout, tau, request):
         # _solve built the interior event table right after the grids; the march's
@@ -483,6 +496,7 @@ class SnowballAdapter(FamilyAdapter):
         if branch is not None:
             branch[0][:, j] = grid_v0[:, j]
             branch[1][:, j] = grid_v1[:, j]
+        capture_value_surface_pre(captures, states, j)     # a value surface's pre column: the branch's place
         if j == 0 and solver._t0_has_events(product):
             captures["t0_pre_event"] = (grid_v0[:, 0].copy(), grid_v1[:, 0].copy())
         schedule = prepared.events
@@ -500,6 +514,18 @@ class SnowballAdapter(FamilyAdapter):
                 grid_v0, grid_v1, sp.x, sp.s, j, prepared.tau - prepared.layout.time.t[j],
                 product, prepared.env,
             )
+
+    # --- value surface (scenario-grid spec D2, D5) ----------------------------------------
+
+    #: Events run in ``step_events``; ``pre`` is captured there, where the life surface's branch is. Under
+    #: continuous KI the alive pre column is the UNCOUPLED alive value: before the step's knock-in copy and its
+    #: FIRST_PASSAGE correction (both part of ``post``, the alive claim).
+    value_surface_in_step_events = True
+    value_surface_states = {"alive": "alive", "ki": "ki"}
+
+    def value_surface_state_at_valuation(self, prepared) -> str:
+        """``"ki"`` when the contract is knocked in at valuation (carried or decided today), else ``"alive"``."""
+        return "ki" if prepared.solve_state["knocked_in"] else "alive"
 
     # --- read ---------------------------------------------------------------------
 
@@ -540,6 +566,8 @@ class SnowballAdapter(FamilyAdapter):
         op = prepared.request.operation
         if op is Operation.EVENT_STATS:
             return self._read_statistics(prepared, result)
+        if op is Operation.VALUE_SURFACE:
+            return self.read_value_surface(prepared, result)
         solver, layout = self.solver, prepared.layout
         spot = prepared.env.spot
         readout = prepared.readout

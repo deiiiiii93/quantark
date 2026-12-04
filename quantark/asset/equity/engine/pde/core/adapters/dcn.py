@@ -12,7 +12,7 @@ from quantark.util.exceptions import PricingError
 
 from ..groups import VALUE, Backend, ColumnGroup
 from ..prepare import Operation, TerminalOutcome
-from .base import FamilyAdapter
+from .base import FamilyAdapter, capture_value_surface_pre, refuse_value_surface
 
 __all__ = ["DCNAdapter", "DCNEvents"]
 
@@ -174,6 +174,15 @@ class DCNAdapter(FamilyAdapter):
         Any other date marches."""
         from quantark.asset.equity.engine.dcn_valuation import observe_valuation_row, settled_row_delta
         state = _receivables(product, env, lifecycle_state)
+        if request.operation is Operation.VALUE_SURFACE:
+            # no grid: a knocked-out / matured lifecycle state, the final observation date, a knock-out today
+            if state is not None and state.terminal:
+                refuse_value_surface(self.solver, "the lifecycle state is knocked out or matured")
+            row = observe_valuation_row(product, env)
+            if row is not None and row.ends_contract:
+                refuse_value_surface(self.solver, "the final observation date" if row.is_final
+                                     else "the contract knocks out at the valuation instant")
+            return None
         if state is not None and state.terminal:
             if request.fold is not None:
                 from quantark.asset.equity.engine.dcn_valuation import refuse_terminal_fold
@@ -244,6 +253,7 @@ class DCNAdapter(FamilyAdapter):
     after_solve.noop = True
 
     def step_events(self, prepared, states, captures, j) -> None:
+        capture_value_surface_pre(captures, states, j)     # a value surface's pre columns, before the date's events
         ev = prepared.events
         if j == 0 or j not in ev.event_nodes:
             return
@@ -251,7 +261,33 @@ class DCNAdapter(FamilyAdapter):
         v0, v1 = ev.apply(states["alive"][:, j].copy(), states["ki"][:, j].copy(), ev.obs_at_node.get(j), t_j)
         states["alive"][:, j], states["ki"][:, j] = v0, v1
 
+    # --- value surface (scenario-grid spec D2, D5) ----------------------------------------------
+    #
+    # The slabs carry ``direction_sign`` (price() applies it in ``read``), so a slab's column read at the spot is
+    # price()'s value on the same layout. A daily date's events (coupon, knock-out, knock-in) split pre from post;
+    # the valuation column carries none: the march never applies t = 0 (price() decides today's row pointwise at the
+    # spot). A knock-in decided today is ``state_at_valuation``; a coupon decided today and a lifecycle state's
+    # pending receivables are build-instant cash, in no column (spec A1); a knock-out today has no grid.
+
+    value_surface_in_step_events = True
+    value_surface_states = {"alive": "alive", "ki": "ki"}
+
+    def value_surface_state_at_valuation(self, prepared) -> str:
+        """price()'s surface at valuation: knocked in when flagged, or monitored today with the spot at or below
+        the knock-in barrier."""
+        product, spot = prepared.product, prepared.env.spot
+        monitored = prepared.events.ctx.valuation_monitored
+        knocked_in = bool(product.knocked_in_at_valuation) or (monitored and spot <= product.ki_barrier)
+        return "ki" if knocked_in else "alive"
+
+    def value_surface_slabs(self, prepared, result):
+        pre, post = super().value_surface_slabs(prepared, result)
+        sign = float(prepared.product.direction_sign)        # +1 / -1: the product is exact, as read's sign x price
+        return {k: sign * v for k, v in pre.items()}, {k: sign * v for k, v in post.items()}
+
     def read(self, prepared, result):
+        if prepared.request.operation is Operation.VALUE_SURFACE:
+            return self.read_value_surface(prepared, result)
         from quantark.asset.equity.engine.pde.base_pde_solver import BranchSolution
         from ..components import validate_readout
         product, env, layout, readout = prepared.product, prepared.env, prepared.layout, prepared.readout

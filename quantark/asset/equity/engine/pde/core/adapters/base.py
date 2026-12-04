@@ -21,7 +21,8 @@ from quantark.util.enum import ObservationType
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import same_instant
 
-__all__ = ["FamilyAdapter", "continuous_knock_in", "refuse_value_surface", "surface_interior_times"]
+__all__ = ["FamilyAdapter", "allocate_value_surface_pre", "capture_value_surface_pre", "continuous_knock_in",
+           "refuse_value_surface", "surface_interior_times"]
 
 
 def continuous_knock_in(product) -> bool:
@@ -58,6 +59,27 @@ def surface_interior_times(times, tau: float) -> tuple:
             raise ValidationError(f"value-surface nodes must lie in [0, {tau}], got {t}")
         out.append(t)
     return tuple(out)
+
+
+def allocate_value_surface_pre(states, captures, names) -> dict:
+    """``captures["value_surface_pre"]``: per surface in ``names`` an ``(n_x, n_t)`` array seeded with its terminal
+    column (the payoff after the terminal events, which no later event follows: ``pre`` is ``post`` there)."""
+    pre = {}
+    for name in names:
+        surface = states[name]
+        pre[name] = column = np.empty_like(surface)
+        column[:, -1] = surface[:, -1]
+    captures["value_surface_pre"] = pre
+    return pre
+
+
+def capture_value_surface_pre(captures, states, j) -> None:
+    """A step-event family's value-surface capture: column ``j`` of every captured surface after the node's
+    diffusion, before its events. Nothing on a request that is not a value surface."""
+    pre = captures.get("value_surface_pre")
+    if pre is not None:
+        for name, column in pre.items():
+            column[:, j] = states[name][:, j]
 
 
 class FamilyAdapter:
@@ -162,8 +184,11 @@ class FamilyAdapter:
         if request.value_surface:
             # a value surface's readout nodes (scenario-grid spec D1); no other request forwards them,
             # so every other request builds the identical grid request
+            # the grid's own horizon: a family whose grid outlives the product's maturity (the DCN's final
+            # observation date) takes its nodes on its own axis
             grid_request = replace(grid_request, extra_times=tuple(sorted(
-                set(grid_request.extra_times) | set(surface_interior_times(request.extra_times, tau)))))
+                set(grid_request.extra_times)
+                | set(surface_interior_times(request.extra_times, grid_request.tau)))))
         return grid_request
 
     def observation_maps(self, product, env, layout, tau) -> None:
@@ -264,6 +289,14 @@ class FamilyAdapter:
     #: falls below (American exercise, scenario-grid spec A10): ``pre`` is ``post``.
     after_solve_is_event = True
 
+    #: Whether the family applies its events in ``step_events`` (the autocallables, the DCN): the value surface
+    #: then captures each column there, before them (``capture_value_surface_pre``), not around ``after_solve``.
+    value_surface_in_step_events = False
+
+    def value_surface_names(self, prepared) -> tuple:
+        """The march surfaces a value surface captures (step-event families): ``value_surface_states``' keys."""
+        return tuple(self.value_surface_states)
+
     def value_surface_hook(self, prepared, states, captures, after_solve):
         """The ``after_solve`` a value-surface march runs (scenario-grid spec D2).
 
@@ -271,15 +304,16 @@ class FamilyAdapter:
         diffusion and BEFORE its after-solve events -- seeded with the terminal column (the payoff,
         which no event follows: the life-surface convention), and returns ``after_solve`` wrapped to
         copy column ``j`` of the group's surfaces before it runs. ``after_solve`` itself (None for an
-        adapter with none) when no event sits between the solve and the carried column.
+        adapter with none) when no event sits between the solve and the carried column. A family whose
+        events run in ``step_events`` gets the allocation and ``after_solve`` unchanged: its
+        ``step_events`` captures (``capture_value_surface_pre``).
         """
+        if self.value_surface_in_step_events:
+            allocate_value_surface_pre(states, captures, self.value_surface_names(prepared))
+            return after_solve
         if after_solve is None or not self.after_solve_is_event:
             return after_solve
-        pre = {}
-        for name, surface in states.items():
-            pre[name] = column = np.empty_like(surface)
-            column[:, -1] = surface[:, -1]
-        captures["value_surface_pre"] = pre
+        pre = allocate_value_surface_pre(states, captures, tuple(states))
 
         def capture_then_events(prepared, group, states, j):
             for name in group.surfaces:
@@ -287,6 +321,11 @@ class FamilyAdapter:
             after_solve(prepared, group, states, j)
 
         return capture_then_events
+
+    def value_surface_composite(self, product, env, request, frozen):
+        """A value surface composed of several solves (``CompositeProblem``), or ``None``: the product marches
+        alone (scenario-grid spec A9). ``frozen`` is ``solve_value_surface``'s ``frozen_layout``."""
+        return None
 
     # --- read ---------------------------------------------------------------------
 
@@ -304,12 +343,7 @@ class FamilyAdapter:
         from quantark.asset.equity.engine.pde.base_pde_solver import ValueSurfaceSolution
 
         layout = prepared.layout
-        captured = result.captures.get("value_surface_pre", {})
-        pre, post = {}, {}
-        for surface, state in self.value_surface_states.items():
-            carried = result.states[surface]
-            post[state] = np.array(carried, dtype=float)
-            pre[state] = np.array(captured.get(surface, carried), dtype=float)
+        pre, post = self.value_surface_slabs(prepared, result)
         t = np.array(layout.time.t, dtype=float)
         step_of = dict(layout.time.step_of)
         tau = float(t[-1])
@@ -325,7 +359,22 @@ class FamilyAdapter:
             t=t, x=np.array(layout.spatial.x, dtype=float), s=np.array(layout.spatial.s, dtype=float),
             pre=pre, post=post, step_of=step_of, requested_steps=int(layout.time.requested_steps),
             actual_steps=int(layout.time.actual_steps),
-            state_at_valuation=self.value_surface_state_at_valuation(prepared), layout=layout)
+            state_at_valuation=self.value_surface_state_at_valuation(prepared), layout=layout,
+            arrears_at_valuation=float(self.value_surface_arrears_at_valuation(prepared)))
+
+    def value_surface_slabs(self, prepared, result):
+        """``(pre, post)``: per state the captured pre-event columns and the carried ones, as new arrays."""
+        captured = result.captures.get("value_surface_pre", {})
+        pre, post = {}, {}
+        for surface, state in self.value_surface_states.items():
+            carried = result.states[surface]
+            post[state] = np.array(carried, dtype=float)
+            pre[state] = np.array(captured.get(surface, carried), dtype=float)
+        return pre, post
+
+    def value_surface_arrears_at_valuation(self, prepared) -> float:
+        """The memory arrears owed at the valuation column (the Phoenix's ``arrears_unit`` slabs); none here."""
+        return 0.0
 
     def read(self, prepared, result):
         if prepared.request.operation is Operation.VALUE_SURFACE:

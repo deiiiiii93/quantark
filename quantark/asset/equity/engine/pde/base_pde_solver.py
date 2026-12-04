@@ -11,7 +11,7 @@ import weakref
 from collections import OrderedDict
 from dataclasses import dataclass, field
 import math
-from typing import Dict, Mapping, Optional, Tuple, List, NamedTuple, Sequence
+from typing import Callable, Dict, Mapping, Optional, Tuple, List, NamedTuple, Sequence
 import numpy as np
 
 from quantark.asset.equity.engine.base_engine import BaseEngine
@@ -60,7 +60,7 @@ from quantark.asset.equity.engine.pde.grid import (
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
 from quantark.asset.equity.param import PDEParams
 from quantark.priceenv import PricingEnvironment
-from quantark.util.exceptions import PricingError, NumericalError
+from quantark.util.exceptions import PricingError, NumericalError, ValidationError
 from quantark.util.numerical import is_close, safe_divide, same_instant
 from quantark.util.enum.option_enums import ExerciseType, ObservationType
 from quantark.util.enum import ObservationAggregation
@@ -311,6 +311,50 @@ class ValueSurfaceSolution(NamedTuple):
     actual_steps: int
     state_at_valuation: str
     layout: Optional[Layout] = None
+    #: The arrears (cash, the unit ``coupon_config.initial_coupon_arrears`` is quoted in) a memory Phoenix
+    #: owes at the valuation column: its claim there is ``pre["alive"] + arrears_at_valuation x
+    #: pre["alive_arrears_unit"]`` (scenario-grid spec D5). ``0.0`` for every other family.
+    arrears_at_valuation: float = 0.0
+
+
+class HardBound(NamedTuple):
+    """A composite part's domain edge (a continuously monitored knock-out barrier) and the part's value at and
+    beyond it, per column of that part: once the barrier is touched the claim is absorbed, so the value beyond the
+    edge is the edge row (scenario-grid spec A9). A caller extends the part onto a wider spot axis with it."""
+
+    side: str               # "lower" or "upper"
+    level: float            # the barrier: the part's first or last spot node
+    values: np.ndarray      # (n_t,) of the part: its value at and beyond the bound per column
+
+
+class CompositeValueSurface(NamedTuple):
+    """The value surface of a product priced as a composite of solves (a knock-in barrier: participation x vanilla
+    + rebate constant - knock-out leg, each part on its own layout; scenario-grid spec A9).
+
+    ``parts`` are the parts' ``ValueSurfaceSolution`` (``parts[0]`` the vanilla, ``parts[1]`` the knock-out leg),
+    each with its own ``t``, ``x`` and ``step_of``. A caller reads every part at a requested node (its own
+    ``step_of[node]``) onto one common spot axis, then:
+
+    - ``combine(values, t, *, derivative=False)`` maps the parts' arrays (same shape, in part order) at the column
+      instant ``t`` (year fraction from valuation: a requested node, ``0.0`` or maturity) to the not-yet-knocked-in
+      (``alive``) slab. It is linear in the part values: with ``derivative=True`` it omits the rebate constant
+      ``R x DF(t, T_pay) x multiplier``, so it maps delta and gamma arrays too. ``t`` may be an array broadcastable
+      against the values. At ``t = 0`` it repeats ``price()``'s composition operation for operation.
+    - ``knocked_in(value)`` maps the ``ki_part``'s array to the knocked-in (``ki``) slab: the vanilla times the
+      participation (as it is, without one); linear, so it maps delta and gamma arrays too.
+    - ``bounds[i]`` are part ``i``'s hard bounds (``()`` when it has none).
+
+    Apply ``combine`` to the parts' ``pre`` arrays for the before side and to their ``post`` arrays for the after
+    side of an observation. ``state_at_valuation`` is ``"alive"``: a knock-in already knocked in at valuation has
+    no composite and raises ``CapabilityError``.
+    """
+
+    parts: Tuple[ValueSurfaceSolution, ...]
+    combine: Callable[..., np.ndarray]
+    ki_part: int
+    knocked_in: Callable[[np.ndarray], np.ndarray]
+    bounds: Tuple[Tuple[HardBound, ...], ...]
+    state_at_valuation: str = "alive"
 
 
 class PDESessionOutputs(NamedTuple):
@@ -941,27 +985,41 @@ class BasePDESolver(BaseEngine):
         pricing_env: PricingEnvironment,
         *,
         extra_times: Sequence[float],
-        frozen_layout: Optional[Layout] = None,
-    ) -> ValueSurfaceSolution:
+        frozen_layout=None,
+    ):
         """One solve with ``extra_times`` as grid nodes; every state slab's pre- and post-event
-        columns on every node (scenario-grid spec D2).
+        columns on every node (scenario-grid spec D2): a ``ValueSurfaceSolution``, or for a product
+        priced as a composite of solves (a knock-in barrier) a ``CompositeValueSurface`` (spec A9).
 
         ``extra_times`` are year fractions from valuation in ``[0, tau]`` (``0`` and maturity are
         the end columns). The extra nodes move the time layout, so this is not ``price``'s solve; the
         nodes travel in the request, so a later ``price`` is byte-identical to one on a fresh solver.
         ``frozen_layout`` (e.g. a previous solution's ``layout``) is marched as a bump context's
         frozen layout: reused by identity for the same request, else its time layout is rebound
-        around the same spatial grid.
+        around the same spatial grid. A composite takes a tuple of them, one per part, in part order.
 
         Raises:
-            CapabilityError: the product is priced without a grid (expired, hit or knocked out at
-                valuation, static replication, monitoring ended) or composed of several solves.
-            ValidationError: a node outside ``[0, tau]``.
+            CapabilityError: the product is priced without a grid (expired, hit, knocked in or out at
+                valuation, static replication, monitoring ended).
+            ValidationError: a node outside ``[0, tau]``; a ``frozen_layout`` tuple for a product that
+                is not a composite, or a single layout for one that is.
         """
+        return self._solve_value_surface(product, pricing_env, extra_times, frozen_layout)
+
+    def _solve_value_surface(self, product, pricing_env, extra_times, frozen_layout, lifecycle_state=None):
+        """``solve_value_surface`` with a lifecycle state (the DCN's facade passes one)."""
         nodes = tuple(sorted(float(t) for t in extra_times))
         request = OutputRequest(Operation.VALUE_SURFACE, value_surface=True, extra_times=nodes)
-        out = run(prepare(self, product, pricing_env, request, frozen=frozen_layout))
-        if not isinstance(out, ValueSurfaceSolution):
+        problem = self.adapter.value_surface_composite(product, pricing_env, request, frozen_layout)
+        if problem is None:
+            if isinstance(frozen_layout, tuple):
+                raise ValidationError(
+                    f"{type(self).__name__}: a tuple of frozen layouts (one per part) is for a composite value "
+                    "surface; this product marches one layout")
+            problem = prepare(self, product, pricing_env, request, lifecycle_state=lifecycle_state,
+                              frozen=frozen_layout)
+        out = run(problem)
+        if not isinstance(out, (ValueSurfaceSolution, CompositeValueSurface)):
             # a family whose adapter does not build the surface answers its price: refuse it
             refuse_value_surface(self, f"{type(self.adapter).__name__} does not build value surfaces")
         return out
