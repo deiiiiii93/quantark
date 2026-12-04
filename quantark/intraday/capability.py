@@ -45,8 +45,10 @@ def engine_class_path(engine) -> str:
 
 
 def _rows() -> Tuple[IntradayCapability, ...]:
+    from quantark.asset.equity.product.option.american_option import AmericanOption
     from quantark.asset.equity.product.option.barrier_option import BarrierOption
     from quantark.asset.equity.product.option.digital_option import CashOrNothingDigitalOption
+    from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
     from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
     from quantark.asset.equity.product.option.one_touch_option import OneTouchOption
     from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
@@ -75,7 +77,9 @@ def _rows() -> Tuple[IntradayCapability, ...]:
             (PhoenixOption, "phoenix_pde_solver.PhoenixPDESolver", ("discrete", "continuous")),
             (KnockOutResetSnowballOption, "ko_reset_snowball_pde_solver.KOResetSnowballPDESolver", ("discrete", "continuous")),
             (BarrierOption, "barrier_pde_solver.BarrierPDESolver", ("discrete", "continuous", "terminal")),
-            (OneTouchOption, "one_touch_pde_solver.OneTouchPDESolver", ("discrete", "continuous", "terminal"))):
+            (OneTouchOption, "one_touch_pde_solver.OneTouchPDESolver", ("discrete", "continuous", "terminal")),
+            (EuropeanVanillaOption, "european_pde_solver.EuropeanPDESolver", ("terminal",)),
+            (AmericanOption, "american_pde_solver.AmericanPDESolver", ("terminal",))):
         pde_rows += [IntradayCapability(product, pde + path, mode, anywhere, price_only, "supported", pde_note) for mode in modes]
     mc = "quantark.asset.equity.engine.mc."
     mc_note = "paths, seed, standard error and estimator reported per price"

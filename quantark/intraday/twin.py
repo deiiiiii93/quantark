@@ -251,6 +251,48 @@ def _verify_autocallable_cash(twin, kos, coupons, ts, phoenix) -> None:
                 raise ValidationError(f"twin coupon[{c.index}] pays {amount!r}, contract pays {c.cash!r}")
 
 
+def _vanilla_twin(product, timeline: ContractTimeline, remaining, ts: datetime):
+    """Float-time twin of a European or American vanilla: one terminal event, exercise from the valuation instant.
+
+    The twin's expiry is the seconds-exact time to the terminal instant. A European pays at the terminal payment
+    instant, whatever the settlement (a date, a day-based lag): the twin's year-fraction lag is that interval.
+    An American's exercise nodes are floats on the intraday clock and have no calendar date, so the settlement of an
+    EARLY exercise is the product's convention applied to the node: a zero lag or a year-fraction lag carry over
+    exactly; a day-based lag needs a date at every node and is refused. An explicit settlement date (or a lag unit
+    mismatch) that makes the terminal payment differ from the early-exercise payment is refused too: the single
+    year-fraction lag of the twin would move one of the two.
+    """
+    from quantark.asset.equity.product.option.american_option import AmericanOption
+    terminal = timeline.terminal()
+    name = type(product).__name__
+    if terminal not in remaining:
+        raise ValidationError(f"the {name}'s terminal fixing is already history; a product without a lifecycle "
+                              "ledger has nothing left to value in intraday mode")
+    maturity = calendar_year_fraction(ts, terminal.timestamp)
+    terminal_lag = calendar_year_fraction(ts, terminal.payment_timestamp) - maturity
+    lag = terminal_lag
+    if isinstance(product, AmericanOption):
+        convention = getattr(product, "settlement_convention", None)
+        if convention is None or float(convention.lag) == 0.0:
+            early_lag = 0.0
+        elif convention.lag_unit is SettlementLagUnit.YEAR_FRACTION:
+            early_lag = float(convention.lag)
+        else:
+            raise CapabilityError(f"an American option's early exercise settles {convention.lag:g} "
+                                  f"{convention.lag_unit.name.lower()} after the exercise node, which needs a calendar date "
+                                  "at every node; the intraday clock's exercise nodes are floats")
+        if not is_close(early_lag, terminal_lag, rel_tol=1e-9, abs_tol=1e-9):
+            raise CapabilityError(f"an American option's terminal payment lags its expiry by {terminal_lag:.9g} years "
+                                  f"but its early exercise by {early_lag:.9g}: one year-fraction lag cannot carry both "
+                                  "(an explicit settlement date governs the terminal payment only)")
+        lag = early_lag
+    twin = deepcopy(product)
+    twin.maturity = maturity
+    _clear_dates(twin)
+    twin.settlement_convention = _settlement(lag)
+    return twin
+
+
 def _digital_twin(product, timeline: ContractTimeline, remaining, ts: datetime):
     terminal = timeline.terminal()
     if terminal not in remaining:
@@ -394,7 +436,9 @@ def build_numerical_contract(product, timeline: ContractTimeline, reconstruction
     taus = {e.event_id: calendar_year_fraction(ts, e.timestamp) for e in remaining}
     if any(t < 0.0 for t in taus.values()) or (phase is EventPhase.AFTER and any(t == 0.0 for t in taus.values())):
         raise ValidationError("remaining events must be strictly future (or at valuation under BEFORE)")
+    from quantark.asset.equity.product.option.american_option import AmericanOption
     from quantark.asset.equity.product.option.barrier_option import BarrierOption
+    from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
     from quantark.asset.equity.product.option.one_touch_option import OneTouchOption
     if state is None:
         raise ValidationError("a reconstructed lifecycle state is required for every intraday product family")
@@ -410,6 +454,8 @@ def build_numerical_contract(product, timeline: ContractTimeline, reconstruction
         twin = _autocallable_twin(product, timeline, remaining, ts, state)
     elif type(product) in (BarrierOption, OneTouchOption):
         twin = _barrier_twin(product, timeline, remaining, ts, state)
+    elif type(product) in (EuropeanVanillaOption, AmericanOption):
+        twin = _vanilla_twin(product, timeline, remaining, ts)
     else:
         twin = _digital_twin(product, timeline, remaining, ts)
     pending, paid = [], 0.0

@@ -422,8 +422,10 @@ def resolve_timeline(product, session_calendar: TradingSessionCalendar, template
                      fixing_time_of_day: Optional[time] = None,
                      schedule_origin: Optional[datetime] = None) -> ContractTimeline:
     """Resolve every contractual event of ``product`` to aware instants (the product is not mutated)."""
+    from quantark.asset.equity.product.option.american_option import AmericanOption
     from quantark.asset.equity.product.option.barrier_option import BarrierOption
     from quantark.asset.equity.product.option.digital_option import CashOrNothingDigitalOption
+    from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
     from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
     from quantark.asset.equity.product.option.one_touch_option import OneTouchOption
     from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
@@ -445,7 +447,7 @@ def resolve_timeline(product, session_calendar: TradingSessionCalendar, template
         events, continuous = _autocallable_events(product, session_calendar, env, schedule_origin, fixing_time_of_day, True)
     elif type(product) is SnowballOption:
         events, continuous = _autocallable_events(product, session_calendar, env, schedule_origin, fixing_time_of_day, False)
-    elif type(product) is CashOrNothingDigitalOption:
+    elif type(product) in (CashOrNothingDigitalOption, EuropeanVanillaOption, AmericanOption):
         events = [_terminal_event(product, session_calendar, env, schedule_origin, fixing_time_of_day)]
         continuous = None
     else:

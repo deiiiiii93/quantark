@@ -41,6 +41,8 @@ PDE_SOLVER_PATHS = {
     "KOResetSnowballPDESolver": "quantark.asset.equity.engine.pde.ko_reset_snowball_pde_solver.KOResetSnowballPDESolver",
     "BarrierPDESolver": "quantark.asset.equity.engine.pde.barrier_pde_solver.BarrierPDESolver",
     "OneTouchPDESolver": "quantark.asset.equity.engine.pde.one_touch_pde_solver.OneTouchPDESolver",
+    "EuropeanPDESolver": "quantark.asset.equity.engine.pde.european_pde_solver.EuropeanPDESolver",
+    "AmericanPDESolver": "quantark.asset.equity.engine.pde.american_pde_solver.AmericanPDESolver",
 }
 for _path in PDE_SOLVER_PATHS.values():
     register_route(_path, PDERoute)
