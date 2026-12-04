@@ -350,11 +350,14 @@ def build(runs: Sequence[Mapping[str, Any]], static: Mapping[str, Any], runs_dir
     for s in INPUT_SETS:
         rs = [r for r in runs if r["input_set"] == s]
         status[s] = dict(Counter(r["status"] for r in rs))
+        strip_cells = [c for c in cells if c["input_set"] == s and c.get("strip")]
+        theta = {"backtest": theta_by_day_type(rs)}
+        if strip_cells:                      # the strip exists for the constant set only (D13)
+            theta["strip"] = strip_theta_by_day_type(strip_cells)
         sets[s] = {
             "n_runs": len(rs),
             "inceptions": sorted(r["inception"] for r in rs),
-            "theta": {"backtest": theta_by_day_type(rs),
-                      "strip": strip_theta_by_day_type([c for c in cells if c["input_set"] == s])},
+            "theta": theta,
             "pnl_by_type": pnl_by_day_type(rs),
             "pnl": pnl_std(rs),
             "terminal": terminal(rs),

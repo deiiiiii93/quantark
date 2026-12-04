@@ -15,9 +15,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from s2cm import RESULTS_DIR, RUNS_DIR  # noqa: E402
+from s2cm import OUTPUT_DIR, RESULTS_DIR, RUNS_DIR  # noqa: E402
 from s2cm.html import render  # noqa: E402
 from s2cm.measures import build, load_runs  # noqa: E402
+
+
+def _display_path(p: Path) -> str:
+    """Repo-relative form of a path under ``OUTPUT_DIR`` (no machine path in a tracked file)."""
+    try:
+        return str(Path("example/output") / OUTPUT_DIR.name / p.resolve().relative_to(OUTPUT_DIR.resolve()))
+    except ValueError:
+        return p.name
 
 
 def main() -> int:
@@ -29,7 +37,7 @@ def main() -> int:
 
     static = json.loads(args.static.read_text())
     runs = load_runs(args.runs_dir)
-    data = build(runs, static, runs_dir=str(args.runs_dir))
+    data = build(runs, static, runs_dir=_display_path(args.runs_dir))
     args.out_dir.mkdir(parents=True, exist_ok=True)
     (args.out_dir / "backtest.json").write_text(json.dumps(data, indent=1, allow_nan=False))
     (args.out_dir / "report.html").write_text(render(data), encoding="utf-8")

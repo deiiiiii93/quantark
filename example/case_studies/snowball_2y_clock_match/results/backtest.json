@@ -1,6 +1,6 @@
 {
  "meta": {
-  "runs_dir": "/Users/fuxinyao/quant-ark/example/output/snowball_2y_clock_match/runs",
+  "runs_dir": "example/output/snowball_2y_clock_match/runs",
   "n_runs": 26,
   "n_expected": 26,
   "missing": [],
@@ -6410,80 +6410,6 @@
       },
       "n": 1209,
       "total_bp": 8510.113701254402
-     }
-    },
-    "strip": {
-     "cal": {
-      "by_type": {
-       "regular": {
-        "n": 0,
-        "mean": null,
-        "median": null,
-        "std": null,
-        "mean_abs": null
-       },
-       "weekend": {
-        "n": 0,
-        "mean": null,
-        "median": null,
-        "std": null,
-        "mean_abs": null
-       },
-       "holiday": {
-        "n": 0,
-        "mean": null,
-        "median": null,
-        "std": null,
-        "mean_abs": null
-       }
-      },
-      "ratio": {
-       "weekend": null,
-       "holiday": null
-      },
-      "share": {
-       "theta": null,
-       "calendar_days": null,
-       "trading_days": null
-      },
-      "n": 0,
-      "total_bp": null
-     },
-     "td": {
-      "by_type": {
-       "regular": {
-        "n": 0,
-        "mean": null,
-        "median": null,
-        "std": null,
-        "mean_abs": null
-       },
-       "weekend": {
-        "n": 0,
-        "mean": null,
-        "median": null,
-        "std": null,
-        "mean_abs": null
-       },
-       "holiday": {
-        "n": 0,
-        "mean": null,
-        "median": null,
-        "std": null,
-        "mean_abs": null
-       }
-      },
-      "ratio": {
-       "weekend": null,
-       "holiday": null
-      },
-      "share": {
-       "theta": null,
-       "calendar_days": null,
-       "trading_days": null
-      },
-      "n": 0,
-      "total_bp": null
      }
     }
    },

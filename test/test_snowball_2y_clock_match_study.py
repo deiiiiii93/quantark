@@ -545,8 +545,8 @@ def _static_cell(inception="2024-01-04", input_set="constant", strip=True):
 
 def test_bp_is_cny_per_notional_times_1e4():
     from s2cm.measures import bp
-    assert bp(1000.0) == 1.0
-    assert bp(-2500.0, notional=5e6) == -5.0
+    assert is_close(bp(1000.0), 1.0, rel_tol=1e-15)
+    assert is_close(bp(-2500.0, notional=5e6), -5.0, rel_tol=1e-15)
 
 
 def test_theta_is_bucketed_by_the_step_it_rolls_to():

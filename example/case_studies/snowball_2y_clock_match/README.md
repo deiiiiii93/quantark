@@ -14,7 +14,7 @@ history. Both arms run inside the same run, on the same closes, with the same co
 | --- | --- |
 | Trade | Short 2Y standard snowball, notional 10 mio CNY, strike = KO ref = inception spot; KO 100% monthly from month 3 to 24 (anniversaries rolled FOLLOWING on the SSE calendar); KI 75% discrete daily; coupon = KO coupon = rebate, ACT/365 contract accrual on both arms; principal excluded |
 | Arms | **CAL**: ACT/365 env, r / q / σ per calendar year. **TD**: `BUSINESS_DAYS` env on the SSE calendar, 244 days a year, curves declared `TRADING_YEAR`, σ per trading year |
-| Fair match | On every valuation day d, totals to the final fixing M: W = σ²·t_td(M), R = r·t_cal(M), Q = q·t_cal(M). Each arm takes flat σ_a = √(W/T_a), r_a = R/T_a, q_a = Q/T_a on its own clock T_a(M). The study's t_cal / t_td equal the engine's env time on both arms (checked on every close) |
+| Fair match | On every valuation day d, totals to the final fixing M: W = σ²·t_td(M), R = r·t_cal(M), Q = q·t_cal(M). Each arm takes flat σ_a = √(W/T_a), r_a = R/T_a, q_a = Q/T_a on its own clock T_a(M). The study's t_cal / t_td equal the engine's env time on both arms (checked in the tests and at every inception's KO dates) |
 | Inputs | **constant**: σ 25%, q 8%, r 1.4%. **market**: daily q from the far IM future, daily σ from the MO chain (same daily chain as the tail-stability study), r 1.4%. Both sets run every inception |
 | Coupon | One per inception, solved to PV = 0 on the TD arm and shared by both arms; the CAL arm's own fair coupon is reported as a gap |
 | Engine | `SnowballQuadEngineV2(QuadV2Params())`, flat BSM. Refinement (`cells_per_sd=4`) moves inception PV by about 1e-10 bp, so every gap below is a clock effect and not a mesh effect |
@@ -26,7 +26,7 @@ history. Both arms run inside the same run, on the same closes, with the same co
 ## Headline numbers
 
 Full run of 2026-12-04: 13 inceptions × 2 input sets = 26 runs, 0 failed. Wall time 1,552 s on 4 workers
-(0.35–0.50 s per price, peak about 820 MB per worker). Figures are in bp of notional, holder side, per daily close.
+(0.35–0.50 s per price, peak about 820 MB per worker). Figures are in bp of notional: θ, PV and Δ holder side, hedged P&L desk side; P&L and θ per daily close, static gaps per inception.
 
 **1. Theta moves to where the clock puts the time.** This is the headline.
 
@@ -38,8 +38,8 @@ Full run of 2026-12-04: 13 inceptions × 2 input sets = 26 runs, 0 failed. Wall 
 
 Weekend and holiday steps hold 49% of calendar days but only 22% of trading days, and each arm's theta
 follows its own clock. The TD arm's regular-day theta is about 35–40% larger (constant: 5.77 vs 4.14 bp;
-market: 6.54 vs 4.85 bp). Total theta over each life is the same on both arms: 7,451 vs 7,452 bp summed
-over all constant runs, 8,435 vs 8,510 bp on market. The fair match moves decay between days, but it does
+market: 6.54 vs 4.85 bp). Total theta over each life is the same on both arms for constant inputs (7,451 vs 7,452 bp summed
+over all runs) and within 1% for market inputs (8,435 vs 8,510 bp). The fair match moves decay between days, but it does
 not create or remove decay.
 
 **2. The daily hedged P&L std hardly differs.** The paired difference is the sharper statistic.
@@ -53,7 +53,8 @@ Futures basis (limit-locked IM closes, roll days) dominates the daily P&L of bot
 std ≈ 57–60 bp on both. So the pooled std cannot separate the clocks, and the 10 bp-per-day paired
 difference is the size of what the clock choice actually changes. Turnover is the same (≈ 73 / 84 lots per
 run, ≈ 8–10 bp of cost per run). On the 11 completed runs the terminal P&L difference TD − CAL has a
-median of −0.9 bp (constant) and −6.9 bp (market), with a std of 120 / 70 bp. Its sign is not stable.
+mean of −37.9 / +1.5 bp and a median of −0.9 / −6.9 bp (constant / market), with a std of 120 / 70 bp:
+the constant-set mean is about one standard error, and the sign is not stable.
 
 **3. PV, fair coupon and P(KI) gaps are small and seasonal.**
 

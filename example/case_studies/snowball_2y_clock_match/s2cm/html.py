@@ -16,6 +16,8 @@ import math
 from datetime import date
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from quantark.util.numerical import is_close, is_zero
+
 from . import ARMS, IM_MULT, INPUT_SETS, NOTIONAL, RATE, TD_YEAR, CAL_YEAR, CONSTANT
 from .measures import BIN_LABEL, BINS, DAY_TYPES
 
@@ -62,7 +64,7 @@ def snum(v: Any, d: int = 2) -> str:
     if not _ok(v):
         return "–"
     v = _r(v, d)
-    return _m(f"{v:,.{d}f}" if v == 0 else f"{v:+,.{d}f}")
+    return _m(f"{v:,.{d}f}" if is_zero(v) else f"{v:+,.{d}f}")
 
 
 def signed(v: Any, d: int = 2, unit: str = "") -> str:
@@ -78,7 +80,7 @@ def sci(v: Any, d: int = 1) -> str:
     """Scientific notation for tiny magnitudes (refinement changes), true minus."""
     if not _ok(v):
         return "–"
-    return "0" if v == 0 else _m(f"{float(v):.{d}e}")
+    return "0" if is_zero(v) else _m(f"{float(v):.{d}e}")
 
 
 def pct(v: Any, d: int = 2) -> str:
@@ -134,7 +136,7 @@ def bars(cats: Sequence[str], series: Sequence[Tuple[str, str, Sequence[Any]]], 
     vals = [v for _, _, vs in series for v in vs if _ok(v)]
     hi = max(vals + [0.0])
     lo = min(vals + [0.0])
-    if hi == lo:
+    if is_close(hi, lo):
         hi = 1.0
     span = hi - lo
     hi_p = hi + 0.08 * span if hi > 0 else 0.0      # an axis anchored at zero is not padded past zero
@@ -190,7 +192,7 @@ def xy_chart(series: Sequence[Dict[str, Any]], *, xticks: Sequence[float], xfmt:
     ylo, yhi = lo - pad, hi + pad
     yt = [t for t in _nice_ticks(ylo, yhi) if ylo <= t <= yhi]
     xlo, xhi = min(xs_all), max(xs_all)
-    if xhi == xlo:
+    if is_close(xhi, xlo):
         xhi = xlo + 1.0
 
     def X(v: float) -> float:
@@ -428,7 +430,7 @@ def section_theta(data: Mapping[str, Any]) -> str:
                      missing_note(f"no {s} runs"))
         if d["n_runs"]:
             parts.append(_pnl_by_type(d["pnl_by_type"]))
-        if any(d["theta"]["strip"][a]["n"] for a in ARMS):
+        if "strip" in d["theta"] and any(d["theta"]["strip"][a]["n"] for a in ARMS):
             parts.append(sub(f"{SET_NAME[s]} · static strip (D13), all inceptions"))
             parts.append(_theta_block(d["theta"]["strip"], "strip", s))
     parts.append(sub("The weekend staircase"))
