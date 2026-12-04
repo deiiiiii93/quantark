@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import List, Sequence, Union
 
-from quantark.param import ContinuousDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
 from quantark.priceenv.date_axis import env_time
 from quantark.util.calendar import DayCountConvention
@@ -135,7 +135,7 @@ def make_env(arm: str, inputs: ArmInputs, d: Day, spot: float) -> PricingEnviron
             valuation_date=as_datetime(d),
             spot_quote=SpotQuote(spot=float(spot)),
             rate_curve=FlatRateCurve(inputs.r),
-            div_yield=ContinuousDividendYield(inputs.q),
+            div_yield=FlatDividendYield(inputs.q),
             vol_surface=FlatVolSurface(volatility=inputs.vol),
         )
     if arm == "td":
@@ -143,7 +143,7 @@ def make_env(arm: str, inputs: ArmInputs, d: Day, spot: float) -> PricingEnviron
             valuation_date=as_datetime(d),
             spot_quote=SpotQuote(spot=float(spot)),
             rate_curve=FlatRateCurve(inputs.r),
-            div_yield=ContinuousDividendYield(inputs.q),
+            div_yield=FlatDividendYield(inputs.q),
             vol_surface=FlatVolSurface(volatility=inputs.vol),
             day_count_convention=DayCountConvention.BUSINESS_DAYS,
             bus_days_in_year=int(TD_YEAR),
