@@ -71,6 +71,10 @@ separates concerns across composable layers:
 - **Evidence**: an independent Gaussian-transition reference gates every route on a one-day-to-one-second
   time-to-fixing ladder; see `quantark/intraday/README.md` and the generated
   [intraday capability matrix](docs/execution/intraday-capability-matrix.md)
+- **Scenario grid** (`quantark.execution.build_scenario_grid`): per-underlying (spot, time) maps of price, delta,
+  gamma, theta and vega for the 1D-PDE equity products, gated against the intraday PDE route, with an instant
+  `(S, t)` lookup, a saved artifact and an HTML heatmap report; see
+  [scenario grid](docs/execution/scenario-grid.md)
 
 #### Cross-cutting
 - **Greeks**: analytical (closed-form) and numerical (finite-difference) — Delta, Gamma, Vega, Theta, Rho, DV01

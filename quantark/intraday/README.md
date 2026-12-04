@@ -114,7 +114,8 @@ fingerprint is appended to `result.records`).
 Requests outside the matrix raise `CapabilityError` naming the limitation and the
 intraday alternatives; an engine subclass does not inherit a row. The full matrix —
 QUAD V2, PDE, MC and closed-form routes for snowballs, phoenixes, KO-reset snowballs,
-digitals, barriers and one-touches — is generated into
+digitals, barriers and one-touches, plus 1D PDE routes for European and American vanillas
+and DCNs — is generated into
 [`docs/execution/intraday-capability-matrix.md`](../../docs/execution/intraday-capability-matrix.md)
 (`python -m quantark.intraday.publish`).
 
@@ -195,6 +196,16 @@ roll-through-events row.
   `continuous_assumption`, the lifecycle, the profile/session/context identities and the
   engine. Each point carries its own price evidence (`numerical`, `method`), because a
   route that prices every spot separately can resolve one and not the next.
+
+## Value surfaces for the scenario grid
+
+`prepare_surface(engine, request)` resolves a 1D PDE route once at the build instant and
+`solve_value_surfaces(plan, taus, spots)` marches it once with the requested instants as time
+nodes, returning price, delta and gamma per `(instant, spot)` on both sides of every fixing
+(and a central vega when `vol_bump` is given), for the alive and knocked-in branches. It is
+the seam under `quantark.execution.build_scenario_grid`; see
+[`docs/execution/scenario-grid.md`](../../docs/execution/scenario-grid.md). A position
+without an exact surface is reported not covered with the reason; nothing is approximated.
 
 ## Not covered — these fail closed
 

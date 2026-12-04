@@ -24,6 +24,9 @@ Spec of record:
 - [Intraday capability matrix](intraday-capability-matrix.md) — generated
   intraday routes with Gate C qualified horizons and demonstrated point Greeks
   (`python -m quantark.intraday.publish`; CI-enforced freshness).
+- [Scenario grid](scenario-grid.md) — (S, t) exposure maps per underlying for
+  the 1D-PDE equity products: build, gate, lookup, artifact and HTML report,
+  with the measured build cost (`example/execution/scenario_grid_demo.py`).
 - [Policy guide](policy-guide.md) — precedence, environment variables,
   budgets, backend × capability matrix.
 - [Internals and legacy duplicates](internals-and-legacy.md) — what is
