@@ -292,9 +292,8 @@ def reconstruct_lifecycle(product, timeline: ContractTimeline, checkpoint, fixin
                           spot_timestamp: Optional[datetime], schedule_env, session_calendar) -> LifecycleReconstruction:
     """Authoritative checkpoint + supplied fixings + assumed missing fixings, replayed chronologically."""
     from quantark.asset.equity.product.option.barrier_option import BarrierOption
-    from quantark.asset.equity.product.option.one_touch_option import OneTouchOption
-
     from quantark.asset.equity.product.option.dcn_option import DCNOption
+    from quantark.asset.equity.product.option.one_touch_option import OneTouchOption
 
     require_aware(valuation_timestamp, "valuation_timestamp")
     if type(product) is DCNOption:

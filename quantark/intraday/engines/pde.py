@@ -61,8 +61,9 @@ def _barrier_placement(ctx, plan, solver) -> str:
     from quantark.util.enum.option_enums import ObservationType
     from quantark.util.numerical import is_close
 
-    twin = ctx.numerical.product
     from quantark.asset.equity.product.option.dcn_option import DCNOption
+
+    twin = ctx.numerical.product
     if isinstance(twin, DCNOption):
         return _dcn_level_placement(ctx, plan, solver, twin)
     barrier = getattr(twin, "barrier", None)
