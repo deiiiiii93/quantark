@@ -201,6 +201,33 @@ def test_totals_at_spot0_now_are_the_quantity_weighted_route_values(book):
     assert np.isnan(total[THETA]).any() and not np.isnan(total[[PV, DELTA, GAMMA, VEGA]]).any()
 
 
+def test_query_on_the_built_book_matches_the_route_per_position(book):
+    portfolio, spec, built = book
+    grid = built["IDX"]
+    got = grid.query(100.0, TS)
+    total = grid.total()
+    assert got.pv == total[PV, 0, 10] and got.delta == total[DELTA, 0, 10] and got.gamma == total[GAMMA, 0, 10]
+    assert not got.complete and got.uncovered_positions == ("digital",) and got.legs_excluded_positions == ("legs",)
+    assert got.gate_failed_positions == ()
+    for pid in ("call", "put"):                      # smooth fixtures: x10 multiplier long, short put
+        p = next(q for q in grid.positions if q.position_id == pid)
+        ref = _reference(portfolio, spec, pid, EuropeanPDESolver(PDEParams()) if pid == "put" else None)
+        mine = got.per_position[pid]
+        print(f"QUERY {pid}: pv {mine['pv']!r} vs {p.quantity * ref.contingent_pv!r}; delta {mine['delta']!r} vs "
+              f"{p.quantity * ref.greek('delta').value!r}; gamma {mine['gamma']!r} vs "
+              f"{p.quantity * ref.greek('gamma').value!r}")
+        assert abs(mine["pv"] - p.quantity * ref.contingent_pv) <= abs(p.quantity) * 1e-4 * p.unit_notional
+        assert mine["delta"] == pytest.approx(p.quantity * ref.greek("delta").value, rel=0.01)
+        assert mine["gamma"] == pytest.approx(p.quantity * ref.greek("gamma").value, rel=0.05)
+        assert mine["delta"] > 0.0                                           # long call; short put is long delta
+    assert got.per_position["call"]["delta"] > 25.0                          # 7 contracts x multiplier 10 x ~0.5
+    assert got.per_position["sb"]["pv"] == -3.0 * next(q for q in grid.positions
+                                                       if q.position_id == "sb").values["alive"][PV, 0, 10]
+    pnl = grid.pnl(101.0, TS)
+    assert pnl.value == grid.query(101.0, TS).pv - got.pv and not pnl.cash_events_between
+    assert grid.pnl(101.0, grid.columns[-1].timestamp).cash_events_between   # the snowball observes on the way
+
+
 def test_columns_theta_and_before_after_sides(book):
     _, _, built = book
     grid = built["IDX"]

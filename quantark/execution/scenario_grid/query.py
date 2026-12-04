@@ -1,0 +1,202 @@
+"""Scenario-grid lookup (spec D12, A3, A11-A13): exposure at (spot, instant) with no solve.
+
+Interpolation: linear in ln S between spot nodes; linear in calendar time
+between adjacent instants, from the earlier instant's ``after`` column to the
+later instant's ``before`` column, so never across a fixing. No extrapolation
+in spot or time. At a node the stored value is returned untouched (no blend
+with a neighbour), so a lookup at a node equals ``total`` there bit for bit.
+
+Each position's contribution is ``quantity x per-contract value``; the total is
+their sum in position order. This module imports numpy only.
+"""
+from __future__ import annotations
+
+from bisect import bisect_right
+from datetime import datetime, timezone
+from math import isfinite, log
+from typing import Mapping, Optional
+
+import numpy as np
+
+from quantark.execution.scenario_grid.aggregate import resolve_selection, selected_slabs
+from quantark.execution.scenario_grid.contracts import ColumnSide, GridExposure, GridPnl
+from quantark.util.exceptions import ValidationError
+
+__all__ = ["pnl", "query"]
+
+_CACHE = "_lookup_cache"
+
+
+def _utc(timestamp, name: str = "timestamp") -> datetime:
+    if not isinstance(timestamp, datetime) or timestamp.tzinfo is None or timestamp.utcoffset() is None:
+        raise ValidationError(f"{name} must be a timezone-aware datetime, got {timestamp!r}")
+    return timestamp.astimezone(timezone.utc)
+
+
+class _Lookup:
+    """Everything a query reads, derived once per grid."""
+
+    def __init__(self, grid):
+        self.instants, self.columns_of = [], []          # utc instants; (before-or-at column, after-or-at column)
+        for k, column in enumerate(grid.columns):
+            stamp = _utc(column.timestamp)
+            if self.instants and self.instants[-1] == stamp:
+                self.columns_of[-1] = (self.columns_of[-1][0], k)
+            else:
+                self.instants.append(stamp)
+                self.columns_of.append((k, k))
+        self.spots = np.asarray(grid.spots, dtype=float)
+        self.spot_list = self.spots.tolist()
+        self.log_spots = np.log(self.spots).tolist()
+        positions = grid.positions
+        self.ids = tuple(p.position_id for p in positions)
+        self.index = {pid: n for n, pid in enumerate(self.ids)}
+        self.quantity = np.asarray([float(p.quantity) for p in positions], dtype=float)
+        shape = (len(grid.measures), len(grid.columns), len(self.spots))
+        self.default = (np.stack([p.values[p.default_state] for p in positions]) if positions
+                        else np.zeros((0,) + shape))
+        levels = {}
+        for p in positions:
+            for k, values in p.event_levels.items():
+                levels.setdefault(int(k), set()).update(float(v) for v in values)
+        self.levels = {k: tuple(sorted(v)) for k, v in levels.items()}
+        self.event_instants = sorted({_utc(grid.columns[int(k)].timestamp) for p in positions for k in p.event_levels})
+        self.gate_failed = tuple(p.position_id for p in positions if not p.gate.passed)
+        self.legs_excluded = tuple(p.position_id for p in positions if p.legs_excluded)
+        self.uncovered = tuple(u.position_id for u in grid.uncovered)
+        self.complete = not (self.gate_failed or self.legs_excluded or self.uncovered)
+        self.measures = tuple(grid.measures)
+        self.gaps = np.asarray(grid.theta_gap_seconds, dtype=float).tolist()
+
+
+def _lookup(grid) -> _Lookup:
+    cached = getattr(grid, _CACHE, None)
+    if cached is None:
+        cached = _Lookup(grid)
+        object.__setattr__(grid, _CACHE, cached)
+    return cached
+
+
+def _parse_side(side) -> Optional[ColumnSide]:
+    if side is None or isinstance(side, ColumnSide):
+        return side
+    try:
+        return ColumnSide(str(side))
+    except ValueError:
+        raise ValidationError(f"side must be one of {[s.value for s in ColumnSide]}, got {side!r}") from None
+
+
+def _locate_time(lookup: _Lookup, timestamp, side):
+    """``(first column, second column or None, weight of the second, reported side)``."""
+    stamp = _utc(timestamp)
+    instants = lookup.instants
+    if stamp < instants[0] or stamp > instants[-1]:
+        raise ValidationError(f"{timestamp.isoformat()} is outside the grid's time axis "
+                              f"[{instants[0].isoformat()}, {instants[-1].isoformat()}]: no extrapolation")
+    side = _parse_side(side)
+    j = bisect_right(instants, stamp) - 1
+    if instants[j] == stamp:
+        before, after = lookup.columns_of[j]
+        if before == after:
+            return before, None, 0.0, ColumnSide.AT
+        if side is ColumnSide.AT:
+            raise ValidationError(f"{timestamp.isoformat()} is a fixing instant: ask for side 'before' or 'after'")
+        if side is ColumnSide.AFTER:
+            return after, None, 0.0, ColumnSide.AFTER
+        return before, None, 0.0, ColumnSide.BEFORE
+    if side not in (None, ColumnSide.AT):
+        raise ValidationError(f"{timestamp.isoformat()} is not a fixing instant of the grid: it has no "
+                              f"{side.value!r} side")
+    span = (instants[j + 1] - instants[j]).total_seconds()
+    weight = (stamp - instants[j]).total_seconds() / span
+    return lookup.columns_of[j][1], lookup.columns_of[j + 1][0], weight, ColumnSide.AT
+
+
+def _locate_spot(lookup: _Lookup, spot):
+    """``(first node, second node or None, weight of the second)``; linear in ln S."""
+    try:
+        spot = float(spot)
+    except (TypeError, ValueError):
+        raise ValidationError(f"spot must be a number, got {spot!r}") from None
+    spots = lookup.spot_list
+    if not isfinite(spot) or spot < spots[0] or spot > spots[-1]:
+        raise ValidationError(f"spot {spot!r} is outside the grid's spot axis [{spots[0]!r}, {spots[-1]!r}]: "
+                              "no extrapolation")
+    i = bisect_right(spots, spot) - 1
+    if spots[i] == spot:
+        return spot, i, None, 0.0
+    logs = lookup.log_spots
+    return spot, i, i + 1, (log(spot) - logs[i]) / (logs[i + 1] - logs[i])
+
+
+def _read(values: np.ndarray, where) -> np.ndarray:
+    """``values[..., column, spot]`` at the located cell: a node's value untouched, else the blend."""
+    ka, kb, wt, i, i2, ws = where
+
+    def column(k):
+        first = values[..., k, i]
+        return first if i2 is None else (1.0 - ws) * first + ws * values[..., k, i2]
+
+    first = column(ka)
+    return first if kb is None else (1.0 - wt) * first + wt * column(kb)
+
+
+def _near_level(lookup: _Lookup, where) -> bool:
+    ka, kb, _, i, i2, _ = where
+    spots = lookup.spot_list
+    lo, hi = (spots[max(i - 1, 0)], spots[min(i + 1, len(spots) - 1)]) if i2 is None else (spots[i], spots[i2])
+    return any(lo <= level <= hi for k in ((ka,) if kb is None else (ka, kb)) for level in lookup.levels.get(k, ()))
+
+
+def query(grid, spot: float, timestamp: datetime, *, side=None, states: Optional[Mapping[str, str]] = None,
+          arrears: Optional[Mapping[str, int]] = None) -> GridExposure:
+    """The underlying's exposure at ``(spot, timestamp)``.
+
+    ``side``: at a fixing instant ``"before"`` (default) or ``"after"``; elsewhere leave it out. ``states`` maps a
+    position id to ``"alive"`` / ``"ki"`` and ``arrears`` to a missed-period count; other positions keep their
+    defaults.
+
+    Raises:
+        ValidationError: spot or timestamp outside the axes (no extrapolation), a naive timestamp, an unknown side,
+            position id, state or arrears count.
+    """
+    lookup = _lookup(grid)
+    states, arrears = resolve_selection(grid, states, arrears)
+    ka, kb, wt, reported = _locate_time(lookup, timestamp, side)
+    spot, i, i2, ws = _locate_spot(lookup, spot)
+    where = (ka, kb, wt, i, i2, ws)
+    # (n_position, n_measure); a COPY: at a node the read is a view of the cached array, and a toggle writes below
+    values = np.array(_read(lookup.default, where))
+    for pid in set(states) | set(arrears):
+        n = lookup.index[pid]
+        slab, extra_cash, unit = selected_slabs(grid.positions[n], states.get(pid), arrears.get(pid))
+        row = _read(slab, where)
+        values[n] = row if unit is None else row + extra_cash * _read(unit, where)
+    contributions = lookup.quantity[:, None] * values
+    totals = (np.cumsum(contributions, axis=0)[-1] if len(contributions) else np.zeros(len(lookup.measures))).tolist()
+    by_measure = dict(zip(lookup.measures, totals))
+    names = lookup.measures
+    per_position = {pid: dict(zip(names, row)) for pid, row in zip(lookup.ids, contributions.tolist())}
+    return GridExposure(
+        spot=spot, timestamp=timestamp, side=reported, pv=by_measure["pv"], delta=by_measure["delta"],
+        gamma=by_measure["gamma"], theta=by_measure["theta"], vega=by_measure["vega"],
+        delta_cash=by_measure["delta"] * spot, gamma_cash_1pct=by_measure["gamma"] * spot * spot / 100.0,
+        theta_gap_seconds=lookup.gaps[ka], near_event_level=_near_level(lookup, where), per_position=per_position,
+        gate_failed_positions=lookup.gate_failed, uncovered_positions=lookup.uncovered,
+        legs_excluded_positions=lookup.legs_excluded, complete=lookup.complete)
+
+
+def pnl(grid, spot: float, timestamp: datetime, *, side=None, states: Optional[Mapping[str, str]] = None,
+        arrears: Optional[Mapping[str, int]] = None) -> GridPnl:
+    """Claim-value change of the covered positions against (spot0, build instant) at the default states (spec A3).
+
+    Cash fixed between the build instant and the query (a coupon, a knock-out payment) is not credited:
+    ``cash_events_between`` says when a position has an event instant on the way.
+    """
+    lookup = _lookup(grid)
+    there = query(grid, spot, timestamp, side=side, states=states, arrears=arrears)
+    here = query(grid, grid.spot0, grid.built_at)
+    start, stamp = lookup.instants[0], _utc(timestamp)
+    crossed = any(start <= event and (event < stamp or (event == stamp and there.side is ColumnSide.AFTER))
+                  for event in lookup.event_instants)
+    return GridPnl(value=there.pv - here.pv, cash_events_between=bool(crossed))
