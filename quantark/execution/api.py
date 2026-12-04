@@ -156,6 +156,18 @@ class PricingSession:
         )
         return value_intraday(engine, request, session=self)
 
+    def build_scenario_grid(self, portfolio, spec, *, underlyings=None):
+        """Precompute the (S, t) exposure maps of ``portfolio``, one per underlying.
+
+        Serial; returns a ``ScenarioGridBook`` to query by lookup, save or
+        render (``quantark.execution.scenario_grid``; see
+        ``docs/execution/scenario-grid.md``).
+        """
+        self._ensure_open()
+        from quantark.execution.scenario_grid import build_scenario_grid
+
+        return build_scenario_grid(portfolio, spec, underlyings=underlyings)
+
     def value_intraday_many(self, items, *, collect_errors: bool = False) -> list:
         """Caller-ordered intraday valuation of (engine, IntradayValuationRequest) pairs through this session.
 

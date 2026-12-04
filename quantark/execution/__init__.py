@@ -57,6 +57,19 @@ from quantark.execution.scenario.contracts import (
     WorkerSpec,
 )
 from quantark.execution.scenario.planner import plan_scenarios
+from quantark.execution.scenario_grid import (
+    GridExposure,
+    GridGate,
+    GridPnl,
+    PositionGrid,
+    ScenarioGridBook,
+    ScenarioGridSpec,
+    UncoveredPosition,
+    UnderlyingScenarioGrid,
+    build_scenario_grid,
+    load_scenario_grid,
+    render_scenario_grid_report,
+)
 from quantark.execution.scenario.validate import (
     ScenarioComparisonReport,
     compare_scenario_outcomes,
@@ -105,6 +118,17 @@ __all__ = [
     "TaskExecutionError",
     "ValidationGateError",
     "WorkerSpec",
+    "GridExposure",
+    "GridGate",
+    "GridPnl",
+    "PositionGrid",
+    "ScenarioGridBook",
+    "ScenarioGridSpec",
+    "UncoveredPosition",
+    "UnderlyingScenarioGrid",
+    "build_scenario_grid",
+    "load_scenario_grid",
+    "render_scenario_grid_report",
     "compare_scenario_outcomes",
     "default_context",
     "plan_scenarios",

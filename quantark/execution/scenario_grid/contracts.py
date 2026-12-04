@@ -61,12 +61,19 @@ class GridGate:
     pv_bp: float = 1.0
     delta_rel: float = 0.01
     delta_abs_floor: float = 1e-3
+    #: Sample spots as multiples of spot0; each is clipped to the reporting range and read at the nearest node.
+    #: Every sample costs one intraday PDE valuation per sampled instant, so fewer spots build faster.
+    sample_spots: Tuple[float, ...] = (0.90, 0.95, 1.00, 1.05, 1.10)
 
     def __post_init__(self):
         for name in ("pv_bp", "delta_rel", "delta_abs_floor"):
             value = getattr(self, name)
             if not np.isfinite(value) or value <= 0.0:
                 raise ValidationError(f"GridGate.{name} must be positive and finite, got {value!r}")
+        spots = tuple(float(s) for s in self.sample_spots)
+        if not spots or not all(np.isfinite(s) and s > 0.0 for s in spots):
+            raise ValidationError(f"GridGate.sample_spots must be positive multiples of spot0, got {self.sample_spots!r}")
+        object.__setattr__(self, "sample_spots", spots)
 
 
 @dataclass(frozen=True)
@@ -78,6 +85,8 @@ class ScenarioGridSpec:
     ``Fixing`` objects. ``pde_params`` is used for a position whose own engine is
     not the 1D BSM PDE solver of its product type. ``min_num_std`` (opt-in)
     widens every surface mesh to at least that many standard deviations.
+    ``shared_mesh_points`` (opt-in) sets the shared mesh's point count; by
+    default it is the largest among the positions sharing it.
     """
 
     session_calendar: Any
@@ -93,6 +102,7 @@ class ScenarioGridSpec:
     fixings: Optional[Mapping[str, tuple]] = None
     shared_mesh: bool = True
     min_num_std: Optional[float] = None
+    shared_mesh_points: Optional[int] = None
 
     def __post_init__(self):
         from quantark.intraday.events import EventPhase
@@ -111,6 +121,9 @@ class ScenarioGridSpec:
             raise ValidationError("spot_step must be positive")
         if self.min_num_std is not None and (not np.isfinite(self.min_num_std) or self.min_num_std <= 0.0):
             raise ValidationError("min_num_std must be positive when given")
+        points = self.shared_mesh_points
+        if points is not None and (isinstance(points, bool) or int(points) != points or points <= 0):
+            raise ValidationError("shared_mesh_points must be a positive whole number when given")
         if not isinstance(self.gate, GridGate):
             raise ValidationError("gate must be a GridGate")
         object.__setattr__(self, "spot_range", (float(self.spot_range[0]), float(self.spot_range[1])))
@@ -149,14 +162,17 @@ class GateRecord:
 
     ``shared_mesh_failed`` is True when the position was first tried on the
     shared mesh and moved to its own. ``skipped`` counts samples that could not
-    be compared (a crossed fixing at the sample spot ends or changes the
-    contract's branch).
+    be compared, each with its reason in ``skip_reasons`` (the sample spot ends
+    the contract or changes its branch, or the route refuses the scenario). A
+    record with no compared sample is not passed. A sample whose reference
+    point delta is undefined is compared on PV only (its delta fields are NaN).
     """
 
     passed: bool
     samples: Tuple[GateSample, ...] = ()
     skipped: int = 0
     shared_mesh_failed: bool = False
+    skip_reasons: Tuple[str, ...] = ()
 
     @property
     def max_pv_gap_bp(self) -> float:
@@ -199,6 +215,7 @@ class PositionGrid:
     arrears_period_cash: float = 0.0
     resolution: str = ""
     solve_seconds: float = 0.0
+    continuous_levels: Tuple[float, ...] = ()  # levels monitored continuously (every live column)
 
 
 @dataclass(frozen=True)
