@@ -84,7 +84,9 @@ class SurfacePlan:
         continuous_levels: levels monitored continuously (reported once, not per instant).
         states: the slabs available ("alive", "ki"); default_state: the reconstructed lifecycle's.
         arrears0: a memory Phoenix's arrears at the build instant in the unit the unit slab multiplies (cash);
-            arrears_count0: the missed periods it counts; arrears_period_cash: the cash of one missed period.
+            arrears_count0: the missed periods it counts; arrears_period_cash: the cash of one missed period when
+            every period pays the same coupon (a fixed period fraction, or a per-period rate), else 0.0: a count
+            of missed periods then has no cash value and readers must not convert one.
         has_arrears_unit: a memory Phoenix (unit slabs exist); hard_bounded: an absorbing domain edge (continuous
             knock-out or touch, a part of a continuous knock-in); composite: a knock-in barrier (parts on own meshes).
     """
@@ -318,7 +320,12 @@ def _phoenix_arrears(ctx, solver) -> Tuple[bool, float, int, float]:
     count = int(getattr(state, "coupon_memory_count", 0) or 0) if state is not None else 0
     product = ctx.request.product
     fixed = product.coupon_config.fixed_coupon_year_fraction
-    period = float(product.get_coupon_payoff(0, year_fraction=1.0 if fixed is None else fixed))
+    if fixed is not None:
+        period = float(product.get_coupon_payoff(0, year_fraction=fixed))
+    elif not product.is_coupon_rate_annualized:
+        period = float(product.get_coupon_payoff(0, year_fraction=1.0))     # the rate IS the period's amount
+    else:
+        period = 0.0        # periods accrue their own year fractions: no single cash per missed period
     return True, float(twin.coupon_config.initial_coupon_arrears or 0.0), count, period
 
 

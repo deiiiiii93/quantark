@@ -288,6 +288,11 @@ def test_family_states_and_defaults(sse_calendar, sse_sessions):
     assert prepare_surface(*_family("ki_discrete", sse_calendar, sse_sessions)[:2]).composite
     assert prepare_surface(*_family("phoenix_memory", sse_calendar, sse_sessions)[:2]).has_arrears_unit
     assert not prepare_surface(*_family("phoenix_plain", sse_calendar, sse_sessions)[:2]).has_arrears_unit
+    # the cash of one missed period exists only when every period pays the same coupon
+    equal = prepare_surface(*_family("phoenix_memory", sse_calendar, sse_sessions)[:2])
+    assert equal.arrears_period_cash == pytest.approx(100.0 * 0.12 / 12.0, rel=1e-15)
+    accrued = prepare_surface(PhoenixPDESolver(PDEParams()), _req(dated_phoenix(sse_calendar, T0, memory=True), sse_sessions))
+    assert accrued.covered and accrued.has_arrears_unit and accrued.arrears_period_cash == 0.0
 
 
 # --- uncovered plans ----------------------------------------------------------------------------------------------
