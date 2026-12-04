@@ -231,8 +231,9 @@ class FIPosition:
 
         Computes *independently shocked* key-rate DV01: each of the twelve SIMM
         IR curve vertices is bumped by 1bp in isolation (the curve is
-        represented on those vertices and linearly interpolated, so a single
-        vertex bump is a localized tent shift), the bond is repriced, and the
+        re-expressed on those vertices by the params op ``resampled_on`` and
+        linearly interpolated, so a single vertex bump -- ``pillar_bumped`` --
+        is a localized tent shift), the bond is repriced, and the
         market-value change is the IR delta at that vertex. No total-DV01
         allocation is used; vertices the bond is insensitive to drop out.
 
@@ -241,8 +242,6 @@ class FIPosition:
         """
         import dataclasses
 
-        from quantark.param.curve import CurveInterpolation, ZeroCurve
-        from quantark.param.extrapolation import RateExtrapolation
         from quantark.simm.sensitivity import (
             IRDeltaSensitivity,
             SensitivityCollection,
@@ -261,27 +260,16 @@ class FIPosition:
                 f"Missing FI pricing environment for {self.underlying}"
             )
 
-        base_curve = env.rate_curve
         vertices = list(IR_TENORS)
-        base_rates = [base_curve.get_rate(t) for t in vertices]
+        # the curve re-expressed on the SIMM vertices (linear zero rates, flat outside), bumped one vertex at a time
+        vertex_curve = env.rate_curve.resampled_on(vertices)
         bump = 1e-4  # 1 basis point
         currency = (self.underlying or config.calculation_currency).upper()
 
         result = SensitivityCollection()
-        for k, tenor in enumerate(vertices):
-            up_rates = list(base_rates)
-            down_rates = list(base_rates)
-            up_rates[k] += bump
-            down_rates[k] -= bump
-            # linear zero rates, flat outside the vertices (the 0.18 linear rate curve's configuration)
-            up_env = dataclasses.replace(
-                env, rate_curve=ZeroCurve(list(zip(vertices, up_rates)), CurveInterpolation.LINEAR_ZERO,
-                                          RateExtrapolation.FLAT_ZERO_RATE)
-            )
-            down_env = dataclasses.replace(
-                env, rate_curve=ZeroCurve(list(zip(vertices, down_rates)), CurveInterpolation.LINEAR_ZERO,
-                                          RateExtrapolation.FLAT_ZERO_RATE)
-            )
+        for tenor in vertices:
+            up_env = dataclasses.replace(env, rate_curve=vertex_curve.pillar_bumped(tenor, bump))
+            down_env = dataclasses.replace(env, rate_curve=vertex_curve.pillar_bumped(tenor, -bump))
             delta = (
                 self.get_market_value(up_env) - self.get_market_value(down_env)
             ) / 2.0

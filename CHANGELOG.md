@@ -44,7 +44,10 @@ was loosened.
 - **Operations** (return a params object of the same family, never mutate): `parallel_shifted`, `adjusted`, `scaled`,
   `rolled`, `pillar_bumped`, `with_knots`, `forward_bucket_bumped`, `node_values` / `with_node_values` /
   `with_pillar_inserted`, `flattened`, `with_skew_smile`, `describe`; carry also `tail_stressed`, `shape_stressed`,
-  `carry_invariant`, `dividend_held`.
+  `carry_invariant`, `dividend_held`; rate also `resampled_on(vertices)` (the curve re-expressed on vertices as
+  `ZeroCurve(LINEAR_ZERO, FLAT_ZERO_RATE)` of its zero rates: the FI SIMM key-rate curve); Vanna-Volga also
+  `quote_vols_shifted(change, floor)` (FX VaR's quote move). `futures_quote_carry(spot=, maturity=, price=,
+  rate_curve=)` is the one-quote futures carry (replay's single-contract chain). All bitwise the code they replace.
 - **Capabilities** (`quantark.param.capabilities`): `deterministic_variance`, `total_variance_law`,
   `log_discount_law`, `dividend_law` (`CumulativeLaw(knots, degree)`; `None` = no declared law), `vol_knots`,
   `rate_knots`, `dividend_knots`. QUAD V2 admission, continuous knock-in refinement, intraday coefficients and
@@ -139,8 +142,9 @@ explicit `tenor_buckets`, clock-wrapped carry, and carry input. Term vol / term 
   (1 vol pt), rho-q 1.05e-8 (1 bp); `FORWARD_BUCKET` vega 7.35e-4; explicit buckets on a term vol 3.24e-3 (QUAD),
   3.14e-3 (PDE).
 - Explicit buckets under `PILLAR` must be ordered, non-overlapping and have end > start (`ValidationError`); each
-  bucket `(start, end]` bumps its end knot and every pillar inside it, so buckets partition the pillars (pillars
-  beyond the last end are not bumped). Cases that raised in 0.18.1 now return values. `FORWARD_BUCKET` refuses where
+  bucket `(start, end]` bumps its end knot and every pillar inside it, so buckets partition the pillars they cover.
+  Gaps between buckets are allowed: a pillar in a gap, at or before the first bucket's start, or after the last
+  bucket's end is bumped by no bucket. Cases that raised in 0.18.1 now return values. `FORWARD_BUCKET` refuses where
   the scheme is not linear in the cumulative quantity (`TermVolSurface` LINEAR_VOL, the default `DividendCurve`, grids).
 
 **Move 2 — rate-bumped greeks on carry-input and futures-built markets hold the forward (owner ruling 10, D6, A16).**
@@ -259,17 +263,20 @@ same mathematics with different rounding, the one with the larger pinned footpri
 
 ### Guards
 
-`test/test_param/test_params_only_guards.py` (96 tests) scans the git-tracked tree with an import resolver (aliases,
-attribute access, dotted and relative imports):
+`test/test_param/test_params_only_guards.py` scans the git-tracked tree with an import resolver (import aliases,
+plain alias assignments `F = FlatRateCurve`, attribute access, `getattr(module, "Name")` lookups, dotted and relative
+imports):
 
 - no class in `quantark` outside `quantark/param` subclasses `RateCurve`, `Carry`, `BlackImpliedVolSurface` or
   `HazardCurve`, and the 15 removed inventor classes plus `SignedDividendYield` / `ImpliedBasisYield` are gone;
 - no `isinstance` / `type()` / class-name / `match` test, and no class collection, against a concrete params market
-  class outside `quantark/param`, except `D12_ALLOWLIST` (17 counted entries: model-data engines for
+  class outside `quantark/param`, except `D12_ALLOWLIST` (15 counted entries: model-data engines for
   `GridVolSurface`, `SABRVolSurface` and the Vanna-Volga surfaces); clock wrappers are recognised only via
-  `is_clock_wrapped`;
-- the stress / VaR / scenario / bump / report modules construct no params market class beyond a counted allowlist of
-  constants and user inputs (stressed markets come from operations);
+  `is_clock_wrapped`; no `from <params module> import *` and no `getattr` string lookup of a concrete params class
+  outside `quantark/param`;
+- the stress / VaR / scenario / bump / report / FI SIMM / replay carry / SA-CVA / intraday-roll modules construct no
+  params market class beyond a counted allowlist of constants, user inputs and replay data (stressed markets come
+  from operations);
 - no removed name in `quantark/`, `test/`, `example/`, `README.md`, `docs/*.md` or `docs/execution/` code, and in
   comments or prose only on a line marked historical (`0.18`, `0.19.0`, `removed`, `was`, `replaced`), except the
   three frozen reference modules `test/test_param/_legacy_{carry,consumers,rate_vol}.py` and the hashed 2Y study file

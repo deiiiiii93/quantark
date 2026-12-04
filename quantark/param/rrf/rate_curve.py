@@ -143,6 +143,25 @@ class RateCurve(ABC):
         ``zero_shift`` folded into the level). What the risk stack's flat rate stresses and scenarios start from."""
         return FlatRateCurve(self.get_rate(tenor))
 
+    def resampled_on(self, vertices: Sequence[float]) -> "ZeroCurve":
+        """This curve RE-EXPRESSED on ``vertices``: ``ZeroCurve(LINEAR_ZERO, FLAT_ZERO_RATE)`` whose pillar at each
+        vertex is ``get_rate(vertex)``.
+
+        A re-expression, not a curve-preserving copy: the result equals this curve AT the vertices only; between
+        them it interpolates linearly in the zero rate and beyond the ends it holds the end zero rates flat,
+        whatever this curve's own scheme. Everything ``get_rate`` folds in is sampled into the pillar levels and
+        nothing else is carried: a ``zero_shift`` (the result's is 0.0), a trading-clock wrapper's time map (the
+        vertices are read on this curve's own axis and the result is a plain numeric-axis curve), a roll, node
+        roles and the valuation date (``None``). This is the vertex curve of the SIMM IR key-rate delta (its
+        ``pillar_bumped(vertex, ±1bp)`` legs); vertices follow the ``ZeroCurve`` rules (distinct, ``>= 0``).
+        """
+        from quantark.param.curve.interpolation import CurveInterpolation
+        from quantark.param.curve.zero_curve import ZeroCurve
+        from quantark.param.extrapolation import RateExtrapolation
+
+        rates = [self.get_rate(t) for t in vertices]
+        return ZeroCurve(list(zip(vertices, rates)), CurveInterpolation.LINEAR_ZERO, RateExtrapolation.FLAT_ZERO_RATE)
+
     def describe(self):
         """The curve's fingerprintable VALUE identity (what execution fingerprints).
 

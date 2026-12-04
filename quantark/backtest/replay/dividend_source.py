@@ -7,11 +7,10 @@ dividend input.
 """
 from __future__ import annotations
 
-import math
 from typing import Any, Optional, Sequence
 
 from quantark.asset.equity.market import IndexFuturesCurve, IndexFuturesQuote
-from quantark.param.carry import CarryCurve, FlatDividendYield
+from quantark.param.carry import CarryCurve, futures_quote_carry
 from quantark.util.exceptions import ValidationError
 
 EXTRAPOLATIONS = ("flat_q", "flat_forward_carry", "surface_forward_carry")
@@ -57,9 +56,7 @@ def term_dividend_yield(
     if len(quotes) == 1:
         # the one-node limit of both conventions: the flat q at that node, held as carry at the build rate
         q = quotes[0]
-        return FlatDividendYield(
-            float(rate_curve.get_rate(q.maturity)) - math.log(q.price / float(spot)) / q.maturity
-        ).carry_invariant(rate_curve, futures_built=True)
+        return futures_quote_carry(spot=spot, maturity=q.maturity, price=q.price, rate_curve=rate_curve)
     curve = IndexFuturesCurve(underlying=underlying or "index", spot=float(spot), quotes=list(quotes))
     if extrapolation == "flat_forward_carry":
         return CarryCurve.from_index_futures(curve, rate_curve)

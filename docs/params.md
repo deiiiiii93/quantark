@@ -121,6 +121,8 @@ another market's data.
 | `flattened(tenor, …)` | all | the flat market at the effective level read at `tenor` |
 | `with_skew_smile(skew, smile)` | vol | `vol + skew·m + smile·m²`, `m = ln(K/S)` (a smile surface) |
 | `tail_stressed`, `shape_stressed`, `carry_invariant`, `dividend_held` | carry | the replay carry stresses and the key-rate conventions |
+| `resampled_on(vertices)` | rate | the curve re-expressed on `vertices`: `ZeroCurve(LINEAR_ZERO, FLAT_ZERO_RATE)` of its zero rates there (equal at the vertices only; a `zero_shift` or clock map is sampled in, not carried) |
+| `quote_vols_shifted(change, floor)` | Vanna-Volga | ATM / 25C / 25P quote vols each + `change`, floored, ATM / RR / BF rebuilt |
 
 ```python
 print(rate.parallel_shifted(0.001).get_rate(1.0))                    # 0.031
@@ -177,7 +179,8 @@ the bump for `VOL_TENOR_VEGA` and `CARRY_RHOQ`:
   with explicit `tenor_buckets` uses the bucket END tenors as pillars; the base and every bumped leg then price on
   that converted market, so a greek never mixes two engine paths. Explicit buckets must be ordered and
   non-overlapping, and each bucket `(start, end]` bumps its end knot and every pillar inside it, so the buckets
-  partition the pillars. Points are named `vol_tenor_vega.node_{tenor:g}y` / `carry_rhoq.node_{tenor:g}y`.
+  partition the pillars they cover. Gaps between buckets are allowed: a pillar in a gap, at or before the first
+  bucket's start, or after the last bucket's end is bumped by no bucket. Points are named `vol_tenor_vega.node_{tenor:g}y` / `carry_rhoq.node_{tenor:g}y`.
 - **`FORWARD_BUCKET` (opt-in).** The forward vol (or forward dividend) over each bucket is raised by the bump, through
   `forward_bucket_bumped`. It is exact where the scheme is linear in the cumulative quantity and refuses elsewhere
   (`TermVolSurface` `LINEAR_VOL`, the default `DividendCurve`'s `LINEAR_ZERO`, grids). Points are named by bucket

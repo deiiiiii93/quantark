@@ -17,6 +17,7 @@ from quantark.priceenv.clock_validation import (
 from quantark.priceenv import PricingEnvironment
 from quantark.param import SpotQuote
 from quantark.param.carry import CarryInput, FlatDividendYield
+from quantark.param.carry.composites import is_dividend_curve
 from quantark.param.carry.dividend import is_flat_dividend_yield
 from quantark.param.rrf.rate_curve import is_flat_rate_curve
 from quantark.param.vol.vol_surface import is_flat_vol_surface
@@ -756,7 +757,9 @@ def _q_node_curve(div) -> bool:
 
     Only without a ``q_shift`` (on the object or on the base it wraps): the nodes then ARE the dividend view, so the
     stress and its ``max(0, .)`` floor act on it. A shifted curve (the 0.18 shift wrapper, which had no nodes) takes
-    the flat rebuild from its dividend view at the stress tenor, as 0.18 did."""
-    return (getattr(div, "yields", None) is not None and callable(getattr(div, "with_node_values", None))
+    the flat rebuild from its dividend view at the stress tenor, as 0.18 did. The curve kind is the params predicate
+    ``is_dividend_curve`` (spec A15), the same answer as the former ``yields`` / ``with_node_values`` probe on every
+    concrete carry class."""
+    return (is_dividend_curve(div)
             and getattr(div, "q_shift", 0.0) == 0.0
             and getattr(getattr(div, "base", None), "q_shift", 0.0) == 0.0)

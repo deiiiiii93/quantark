@@ -15,7 +15,7 @@ from typing import Dict
 from quantark.param import SpotQuote
 from quantark.param.rrf.rate_curve import is_flat_rate_curve, is_pillar_curve
 from quantark.param.vol.vol_surface import is_flat_vol_surface, is_term_vol_surface
-from quantark.param.vol.vannavolga import VannaVolgaVolSurface, SmileQuotes
+from quantark.param.vol.vannavolga import is_vanna_volga_surface
 from quantark.priceenv import FxPricingEnvironment
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import is_zero
@@ -46,23 +46,10 @@ def _shift_vol(surface, change: float):
         return flat.with_node_values([max(_MIN_VOL, flat.node_values[0] + change)])
     if is_term_vol_surface(surface) and surface.iv_scale == 1.0 and surface.iv_shift == 0.0:
         return surface.with_node_values([max(_MIN_VOL, float(v) + change) for v in surface.node_values])
-    if isinstance(surface, VannaVolgaVolSurface):
-        # Additive parallel vol move. Shift the three ABSOLUTE vols (ATM, 25C,
-        # 25P) and floor each at _MIN_VOL, then rebuild ATM/RR/BF. Flooring only
-        # the ATM level (keeping RR/BF fixed) could leave a derived wing vol
-        # negative under a large negative shift, which SmileQuotes rejects.
-        q = surface.quotes
-        sigma_25p, sigma_25c = q.sigma_25d()
-        atm = max(_MIN_VOL, q.sigma_atm + change)
-        s25c = max(_MIN_VOL, sigma_25c + change)
-        s25p = max(_MIN_VOL, sigma_25p + change)
-        return surface.with_quotes(
-            SmileQuotes(
-                sigma_atm=atm,
-                rr25=s25c - s25p,
-                bf25_2vol=0.5 * (s25c + s25p) - atm,
-            )
-        )
+    if is_vanna_volga_surface(surface):
+        # Additive parallel vol move of the three ABSOLUTE quote vols (ATM, 25C, 25P), each floored at _MIN_VOL,
+        # ATM/RR/BF rebuilt -- the params quote op (A11)
+        return surface.quote_vols_shifted(change, floor=_MIN_VOL)
     raise ValidationError(
         f"Cannot bump FX vol surface type {type(surface).__name__} for VaR."
     )

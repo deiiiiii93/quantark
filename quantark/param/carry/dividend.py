@@ -357,3 +357,15 @@ def is_flat_dividend_yield(div) -> bool:
     the risk stack's flat stresses, scenarios and solvers edit (``node_values`` / ``with_node_values`` /
     ``flattened``). ``None`` is not one. Consumers ask this instead of testing the class (spec A15)."""
     return isinstance(div, FlatDividendYield)
+
+
+def futures_quote_carry(*, spot: float, maturity: float, price: float, rate_curve) -> Carry:
+    """The carry of ONE futures quote: the flat dividend yield ``q = r(T) - ln(F / S) / T`` at the quote's maturity
+    ``T`` under ``rate_curve``, held as ``.carry_invariant(rate_curve, futures_built=True)`` -- the one-node limit of
+    the futures builders (``IndexFuturesCurve.to_dividend_yield_curve`` / ``CarryCurve.from_index_futures``).
+
+    Under ``rate_curve`` its dividend view is that flat q (bitwise ``q + 0.0``); under any other rate the forward
+    is held (owner ruling 10). The flat q takes ``FlatDividendYield``'s default bound (``|q| <= 1``).
+    """
+    q = float(rate_curve.get_rate(maturity)) - math.log(price / float(spot)) / maturity
+    return FlatDividendYield(q).carry_invariant(rate_curve, futures_built=True)

@@ -190,9 +190,11 @@ class FXDynamicScenarioEngine(BaseDynamicScenarioEngine):
         elif param in ("vol", "volatility"):
             if env.vol_surface is None:
                 return
-            new = change.apply(env.vol_surface.volatility)
-            portfolio.pricing_environments[pair] = bump_env(
-                env, vol_change=new - env.vol_surface.volatility)
+            # the effective flat vol (an adjustment field folded in, as the equity dynamic scenario): a relative
+            # change acts on the level the market prices with; an identity surface is itself (bitwise)
+            current = env.vol_surface.flattened().volatility
+            new = change.apply(current)
+            portfolio.pricing_environments[pair] = bump_env(env, vol_change=new - current)
         elif param in ("domestic_rate", "rate_dom", "rate"):
             new = change.apply(env.domestic_curve.get_rate(1.0))
             portfolio.pricing_environments[pair] = bump_env(
@@ -232,7 +234,7 @@ class FXDynamicScenarioEngine(BaseDynamicScenarioEngine):
     def _market_state(portfolio: FXPortfolio) -> MarketState:
         spot = {p: e.spot_quote.spot for p, e in portfolio.pricing_environments.items()}
         vol = {
-            p: (e.vol_surface.volatility if e.vol_surface else 0.0)
+            p: (e.vol_surface.flattened().volatility if e.vol_surface else 0.0)
             for p, e in portfolio.pricing_environments.items()
         }
         first = next(iter(portfolio.pricing_environments.values()))

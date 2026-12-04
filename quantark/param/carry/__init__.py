@@ -5,7 +5,7 @@ Dividend input -- :class:`FlatDividendYield`, :class:`DividendCurve`; carry inpu
 ``carry_yield(T, rate_curve)``). Operations (spec C3) return params ``Carry`` objects, composites included.
 """
 from quantark.param.carry.base import Carry, CarryInput
-from quantark.param.carry.dividend import DividendCurve, FlatDividendYield
+from quantark.param.carry.dividend import DividendCurve, FlatDividendYield, futures_quote_carry
 from quantark.param.carry.carry_curve import CarryCurve, FlatCarryYield
 from quantark.param.carry.composites import (
     CarryInvariantCarry,
@@ -29,4 +29,5 @@ __all__ = [
     "DividendHeldCarry",
     "CarryInvariantCarry",
     "TradingClockDividendYield",
+    "futures_quote_carry",
 ]

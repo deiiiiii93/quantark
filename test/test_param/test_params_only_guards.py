@@ -98,11 +98,14 @@ def _module_of(rel: str) -> Tuple[str, str]:
 
 
 class _Imports:
-    """Local name -> the dotted paths it may be bound to, from every import statement in a module (any scope)."""
+    """Local name -> the dotted paths it may be bound to, from every import statement in a module (any scope) and
+    every plain alias assignment ``Name = <expression naming an imported path>`` (any scope, alias chains followed:
+    ``F = param.FlatRateCurve``, ``G = F``, ``H = getattr(param, "FlatRateCurve")``)."""
 
     def __init__(self, tree: ast.AST, rel: str):
         self.package = _module_of(rel)[1]
         self.bound: Dict[str, Set[str]] = {}
+        aliases: List[Tuple[str, ast.AST]] = []
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for a in node.names:
@@ -116,6 +119,17 @@ class _Imports:
                 for a in node.names:
                     if a.name != "*":
                         self._bind(a.asname or a.name, f"{base}.{a.name}" if base else a.name)
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                aliases += [(t.id, node.value) for t in targets if isinstance(t, ast.Name)]
+        changed = True
+        while changed:                       # fixpoint: an alias of an alias
+            changed = False
+            for name, value in aliases:
+                new = self.resolve(value) - self.bound.get(name, set())
+                if new:
+                    self.bound.setdefault(name, set()).update(new)
+                    changed = True
 
     def absolute(self, node: ast.ImportFrom) -> str:
         base = node.module or ""
@@ -130,12 +144,25 @@ class _Imports:
         self.bound.setdefault(name, set()).add(dotted)
 
     def resolve(self, node: ast.AST) -> Set[str]:
-        """Dotted paths an expression names (``Name`` / ``Attribute`` chains), through the imports."""
+        """Dotted paths an expression names (``Name`` / ``Attribute`` chains and ``getattr(<path>, "<name>"[,
+        default])`` string lookups), through the imports and aliases."""
         if isinstance(node, ast.Name):
             return set(self.bound.get(node.id, ()))
         if isinstance(node, ast.Attribute):
             return {f"{base}.{node.attr}" for base in self.resolve(node.value)}
+        attr = _getattr_string(node)
+        if attr is not None:
+            return {f"{base}.{attr}" for base in self.resolve(node.args[0])}
         return set()
+
+
+def _getattr_string(node: ast.AST) -> Optional[str]:
+    """``"Name"`` for a ``getattr(<expr>, "Name"[, default])`` call, else ``None``."""
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr"
+            and len(node.args) in (2, 3) and isinstance(node.args[1], ast.Constant)
+            and isinstance(node.args[1].value, str)):
+        return node.args[1].value
+    return None
 
 
 @lru_cache(maxsize=None)
@@ -359,9 +386,12 @@ def test_subclass_guard_follows_a_class_defined_in_another_scanned_module():
 _KINDS = ("isinstance", "type-compare", "name-compare", "match", "collection")
 
 #: D12: an engine that consumes a model's OWN data names the model, not a capability -- local vol / SLV /
-#: Heston-SLV and the vol-model risk read a ``GridVolSurface``'s cells (Dupire), SABR MC reads the SABR
-#: parameters, the VV engines / FX bumps / FX VaR read the VV quotes (ATM / RR / BF) or rebound the VV smile.
-#: (path, class name) -> (number of tests, reason). rfq's flat-only solvers ask the params predicates (no entry).
+#: Heston-SLV read a ``GridVolSurface``'s cells (Dupire), SABR MC reads the SABR parameters, the VV engines / FX
+#: bumps read the VV quotes (ATM / RR / BF) or rebound the VV smile. (path, class name) -> (number of tests, reason).
+#: rfq's flat-only solvers ask the params predicates (no entry). Final review: FX VaR's VV quote shift is the params
+#: op ``quote_vols_shifted`` behind ``is_vanna_volga_surface`` and the vol-model market vega asks
+#: ``is_grid_vol_surface`` (both bitwise; entries removed); the vol-model scenario bump keeps its entry by the
+#: controller's ruling (it READS the grid's shape, it builds nothing).
 _GRID_LV = "D12: local-vol / SLV engine builds Dupire local vol from the GridVolSurface's market IV grid"
 D12_ALLOWLIST: Dict[Tuple[str, str], Tuple[int, str]] = {
     ("quantark/asset/equity/engine/mc/local_vol_mc_engine.py", "GridVolSurface"): (1, _GRID_LV),
@@ -372,10 +402,9 @@ D12_ALLOWLIST: Dict[Tuple[str, str], Tuple[int, str]] = {
     ("quantark/asset/equity/engine/mc/snowball_vol_mc_engines.py", "GridVolSurface"): (2, _GRID_LV + " (LV + SLV)"),
     ("quantark/asset/equity/engine/pde/local_vol_surface.py", "GridVolSurface"): (1, _GRID_LV + " (PDE)"),
     ("quantark/asset/fx/engine/localvol_common.py", "GridVolSurface"): (1, _GRID_LV + " (FX)"),
-    ("quantark/asset/vol_model_risk.py", "GridVolSurface"): (
-        1, "D12: market vega of the vol models bumps the GridVolSurface's IV cells they calibrate to"),
     ("quantark/volmodels/risk/scenarios.py", "GridVolSurface"): (
-        1, "D12: a vol-model scenario bump reads the grid's (maturity x strike) shape"),
+        1, "D12: a vol-model scenario bump reads the grid's (maturity x strike) shape (a read; controller ruling, "
+           "final review)"),
     ("quantark/asset/equity/engine/mc/sabr_mc_engine.py", "SABRVolSurface"): (
         1, "D12: SABR MC simulates the SABR model with the surface's own SABR parameters"),
     ("quantark/asset/fx/engine/analytical/garman_kohlhagen_engine.py", "VannaVolgaVolSurface"): (
@@ -388,8 +417,6 @@ D12_ALLOWLIST: Dict[Tuple[str, str], Tuple[int, str]] = {
         2, "D12: FX spot / vega bumps rebound the VV smile and scale its quotes (sticky-delta)"),
     ("quantark/asset/fx/engine/base_fx_engine.py", "TermStructureVannaVolgaVolSurface"): (
         2, "D12: FX spot / vega bumps re-anchor every VV tenor slice and scale its quotes"),
-    ("quantark/var/fx/revaluation.py", "VannaVolgaVolSurface"): (
-        1, "D12: FX VaR shifts the three absolute VV vols (ATM, 25C, 25P) and rebuilds ATM / RR / BF"),
 }
 
 
@@ -518,9 +545,103 @@ def test_type_test_guard_counts_an_extra_test_in_an_allowlisted_file():
     assert _over_allowlist(type_test_violations(path, _source(path))) == {}
 
 
+# ---- resolver evasions (final review): local aliases, star imports, getattr string lookups
+
+
+def _is_param_module(dotted: str) -> bool:
+    head = dotted.split(".")[0]
+    full = f"quantark.{dotted}" if head in _LEGACY_ROOTS else dotted
+    return full == "quantark.param" or full.startswith("quantark.param.")
+
+
+def star_import_violations(rel: str, text: str) -> List[Tuple[str, str, int]]:
+    """``(path, module, line)`` for every ``from <a quantark.param module> import *``: a star import binds the
+    concrete classes under names no resolver can follow, so outside ``quantark/param`` it is forbidden."""
+    tree = ast.parse(text)
+    imports = _Imports(tree, rel)
+    return [(rel, imports.absolute(node), node.lineno) for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and any(a.name == "*" for a in node.names)
+            and _is_param_module(imports.absolute(node))]
+
+
+def getattr_lookup_violations(rel: str, text: str) -> List[Tuple[str, str, int]]:
+    """``(path, class, line)`` for every ``getattr(<params module or class path>, "<ConcreteName>")``: a string
+    lookup of a concrete params market class (whatever it is then used for)."""
+    concrete = concrete_market_classes()
+    tree = ast.parse(text)
+    imports = _Imports(tree, rel)
+    out = []
+    for node in ast.walk(tree):
+        if _getattr_string(node) is not None:
+            out += [(rel, cls.__name__, node.lineno) for cls, _ in _classes_named(node, imports, concrete)]
+    return out
+
+
+def test_no_star_import_of_a_params_module_outside_param():
+    assert [v for p in _quantark_outside_param() for v in star_import_violations(p, _source(p))] == []
+
+
+def test_no_getattr_lookup_of_a_concrete_params_class_outside_param():
+    assert [v for p in _quantark_outside_param() for v in getattr_lookup_violations(p, _source(p))] == []
+
+
+@pytest.mark.parametrize("source, expected", [
+    ("from quantark.param import *\n", ["quantark.param"]),
+    ("from quantark.param.vol.vol_surface import *\n", ["quantark.param.vol.vol_surface"]),
+    ("from ...param.carry import *\n", ["quantark.param.carry"]),                 # relative, from backtest/replay
+    ("from param import *\n", ["param"]),                                          # the legacy flat root
+    ("def f():\n    from quantark.param.rrf import *\n", ["quantark.param.rrf"]),
+    ("from quantark.util.numerical import *\nfrom quantark.param import FlatRateCurve\n", []),
+    ("from ..param import *\n", []),                         # quantark.backtest.param: not the params package
+])
+def test_star_import_guard_fires_on_a_planted_import(source, expected):
+    assert [mod for _, mod, _ in star_import_violations(_PLANT, source)] == expected
+
+
+@pytest.mark.parametrize("source, expected", [
+    ("from quantark import param\nC = getattr(param, 'FlatRateCurve')\n", ["FlatRateCurve"]),
+    ("import quantark.param.vol as v\nx = getattr(v, 'TermVolSurface', None)\n", ["TermVolSurface"]),
+    ("import quantark\nx = getattr(quantark.param.carry, 'CarryCurve')\n", ["CarryCurve"]),
+    ("from quantark import param\nb = getattr(param, 'RateCurve')\n", []),            # a family base: allowed
+    ("def f(s):\n    return getattr(s, 'iv_scale', 1.0)\n", []),                       # an attribute, not a class
+    ("from quantark import param\nx = getattr(param, name)\n", []),                    # not a string literal
+])
+def test_getattr_guard_fires_on_a_planted_lookup(source, expected):
+    assert [cls for _, cls, _ in getattr_lookup_violations(_PLANT, source)] == expected
+
+
+@pytest.mark.parametrize("source, expected", [
+    # module-level alias, alias chain, alias inside a function, annotated alias, getattr alias
+    ("from quantark.param import FlatVolSurface\nF = FlatVolSurface\nok = isinstance(v, F)\n",
+     [("FlatVolSurface", "isinstance")]),
+    ("from quantark import param\nA = param.ZeroCurve\nB = A\nok = type(v) is B\n", [("ZeroCurve", "type-compare")]),
+    ("from quantark.param.carry import CarryCurve\ndef f(v):\n    C = CarryCurve\n    return isinstance(v, C)\n",
+     [("CarryCurve", "isinstance")]),
+    ("from typing import Any\nfrom quantark.param import FlatRateCurve\nR: Any = FlatRateCurve\n"
+     "ok = isinstance(v, R)\n", [("FlatRateCurve", "isinstance")]),
+    ("from quantark import param\nisinstance(v, getattr(param, 'GridVolSurface'))\n", [("GridVolSurface", "isinstance")]),
+    ("from quantark import param\nG = getattr(param, 'GridVolSurface')\nok = isinstance(v, G)\n",
+     [("GridVolSurface", "isinstance")]),
+    # an alias of a base, or of a non-class value, is not a test of a concrete class
+    ("from quantark.param import RateCurve\nR = RateCurve\nok = isinstance(v, R)\n", []),
+    ("from quantark.param import FlatVolSurface\nF = FlatVolSurface(0.2)\nok = isinstance(v, type(F))\n", []),
+])
+def test_type_test_guard_follows_aliases_and_getattr(source, expected):
+    assert [(cls, kind) for _, cls, _, kind in type_test_violations(_PLANT, source)] == expected
+
+
+def test_subclass_guard_follows_an_alias():
+    src = "from quantark.param import FlatRateCurve\nBase = FlatRateCurve\nclass X(Base):\n    pass\n"
+    assert [name for _, name, _ in subclass_violations({_PLANT: src})] == ["X"]
+    src = "from quantark import param\nclass Y(getattr(param, 'DividendCurve')):\n    pass\n"
+    assert [name for _, name, _ in subclass_violations({_PLANT: src})] == ["Y"]
+
+
 # ==================== 3. rebuild-site constructors (A11)
 
-#: modules that derive a stressed / bumped / scenario market from another market (T9 rebuild sites, T10 bumps)
+#: modules that derive a stressed / bumped / scenario market from another market (T9 rebuild sites, T10 bumps, and
+#: the final review's additions: FI SIMM key-rate curve, replay futures carry / carry stress, SA-CVA sensitivities,
+#: intraday roll, the bucketed coordinates and the surface-shock pipeline, vol-model market vega)
 REBUILD_MODULES = (
     "quantark/stresstest/stress/stress_applicator.py",
     "quantark/stresstest/fx/fx_stress_applicator.py",
@@ -548,6 +669,19 @@ REBUILD_MODULES = (
     "quantark/volmodels/risk/scenarios.py",
     "quantark/backtest/replay/product_replay.py",
     "quantark/backtest/simulation/engine.py",
+    "quantark/portfolio/fi/position.py",
+    "quantark/backtest/replay/dividend_source.py",
+    "quantark/backtest/replay/carry_stress.py",
+    "quantark/sacva/sensitivities/__init__.py",
+    "quantark/sacva/sensitivities/curve_bump.py",
+    "quantark/sacva/sensitivities/engine.py",
+    "quantark/sacva/sensitivities/shifts.py",
+    "quantark/intraday/roll.py",
+    "quantark/asset/equity/riskmeasures/bucketed_coordinates/carry_rhoq.py",
+    "quantark/asset/equity/riskmeasures/bucketed_coordinates/vol_tenor_vega.py",
+    "quantark/asset/equity/riskmeasures/surface_shock_pipeline.py",
+    "quantark/asset/equity/riskmeasures/surface_shock_scenarios.py",
+    "quantark/asset/vol_model_risk.py",
 )
 
 _ZERO = "the 'no carry object' zero constant FlatDividendYield(0.0) (A6 / RATE_KEYRATE), not another market's data"
@@ -581,6 +715,9 @@ CONSTRUCTOR_ALLOWLIST: Dict[Tuple[str, str], Tuple[int, str]] = {
         2, "replay futures nodes / surface-tail yields (D16 data convention)"),
     ("quantark/backtest/replay/product_replay.py", "CalendarQuotedVolSurface"): (
         1, "0.15.0 business-day clock wrapper of a calendar surface, built where the clock is known"),
+    ("quantark/backtest/replay/dividend_source.py", "CarryCurve"): (
+        1, "the params futures builder CarryCurve.from_index_futures itself (C4: futures prices -> carry), called on "
+           "the replay chain (D16 data); no market arithmetic outside params"),
 }
 
 
@@ -596,7 +733,8 @@ def constructor_calls(rel: str, text: str) -> List[Tuple[str, str, int]]:
         func = node.func
         if isinstance(func, ast.Attribute) and func.attr.startswith("from_"):
             func = func.value
-        for cls, _ in _classes_named(func, imports, concrete) if isinstance(func, (ast.Name, ast.Attribute)) else ():
+        named = isinstance(func, (ast.Name, ast.Attribute)) or _getattr_string(func) is not None
+        for cls, _ in _classes_named(func, imports, concrete) if named else ():
             out.append((rel, cls.__name__, node.lineno))
     return out
 
@@ -622,6 +760,12 @@ def test_rebuild_sites_construct_only_the_allowlisted_markets():
      ["TermVolSurface"]),
     ("from quantark.param.carry import CarryCurve\nx = CarryCurve.from_forward_nodes(100.0, [])\n", ["CarryCurve"]),
     ("from quantark.param import FlatRateCurve\nx = base.parallel_shifted(0.01)\ny = FlatRateCurve\n", []),
+    # resolver evasions (final review): an alias, an alias chain, a getattr lookup called directly or via from_*
+    ("from quantark.param import FlatRateCurve\nF = FlatRateCurve\nx = F(0.01)\n", ["FlatRateCurve"]),
+    ("from quantark import param\nA = param.ZeroCurve\nB = A\nx = B([(1.0, 0.02)])\n", ["ZeroCurve"]),
+    ("from quantark import param\nx = getattr(param, 'FlatVolSurface')(0.2)\n", ["FlatVolSurface"]),
+    ("import quantark.param.carry as c\nx = getattr(c, 'CarryCurve').from_forward_nodes(100.0, [])\n",
+     ["CarryCurve"]),
 ])
 def test_constructor_guard_fires_on_a_planted_rebuild(source, expected):
     assert [cls for _, cls, _ in constructor_calls("quantark/stresstest/stress/stress_applicator.py", source)] \

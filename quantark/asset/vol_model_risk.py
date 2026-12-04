@@ -34,7 +34,7 @@ from quantark.volmodels.risk import (
     bump_local_vol_surface,
 )
 from quantark.volmodels.slv import BinMethod, LeverageSurface, calibrate_leverage_surface
-from quantark.param.vol.vol_surface import require_unadjusted_model_surface
+from quantark.param.vol.vol_surface import is_grid_vol_surface, require_unadjusted_model_surface
 
 
 _HESTON_NAMES = ("v0", "kappa", "theta", "sigma", "rho")
@@ -138,7 +138,7 @@ class BaseVolModelRiskCalculator:
     @staticmethod
     def _grid_surface(env) -> GridVolSurface:
         require_unadjusted_model_surface(env.vol_surface, 'vol_model_risk')
-        if not isinstance(env.vol_surface, GridVolSurface):
+        if not is_grid_vol_surface(env.vol_surface):
             raise PricingError("market vega requires a GridVolSurface in the pricing environment")
         return env.vol_surface
 

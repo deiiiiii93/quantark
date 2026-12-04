@@ -121,6 +121,26 @@ class VannaVolgaVolSurface(VolatilitySurface):
             iv_shift=self.iv_shift,
         )
 
+    def quote_vols_shifted(self, change: float, floor: float) -> "VannaVolgaVolSurface":
+        """The smile with its three ABSOLUTE quote vols -- ATM, 25-delta call, 25-delta put -- each moved by
+        ``change`` and floored at ``floor``, then ATM / RR / BF rebuilt (``rr25 = s25c - s25p``,
+        ``bf25_2vol = (s25c + s25p) / 2 - atm``); anchor, convention and ``iv_scale`` / ``iv_shift`` kept
+        (``with_quotes``). An additive parallel move of the quotes: flooring each vol (not only ATM with RR / BF
+        held) keeps a derived wing vol positive under a large negative move, which ``SmileQuotes`` would reject.
+        The quotes are the unadjusted model, so ``change`` moves the model vols, not the adjusted output."""
+        q = self.quotes
+        sigma_25p, sigma_25c = q.sigma_25d()
+        atm = max(floor, q.sigma_atm + change)
+        s25c = max(floor, sigma_25c + change)
+        s25p = max(floor, sigma_25p + change)
+        return self.with_quotes(
+            SmileQuotes(
+                sigma_atm=atm,
+                rr25=s25c - s25p,
+                bf25_2vol=0.5 * (s25c + s25p) - atm,
+            )
+        )
+
     def _vv_price(self, strike: float) -> Tuple[float, float]:
         """VV-adjusted call price at the strike and the BS vega (at ATM vol)."""
         sigma_atm = self.quotes.sigma_atm
@@ -207,4 +227,12 @@ class VannaVolgaVolSurface(VolatilitySurface):
         )
 
 
-__all__ = ["VannaVolgaVolSurface"]
+def is_vanna_volga_surface(surface) -> bool:
+    """True for a single-expiry ``VannaVolgaVolSurface`` (with or without adjustment fields): a smile built from
+    ATM / RR / BF quotes whose quote operations (``with_quotes``, ``quote_vols_shifted``, ``rebound``) the risk
+    stack calls. ``None`` and the term-structure VV surface are not one. Consumers ask this instead of testing the
+    class (spec A15)."""
+    return isinstance(surface, VannaVolgaVolSurface)
+
+
+__all__ = ["VannaVolgaVolSurface", "is_vanna_volga_surface"]
