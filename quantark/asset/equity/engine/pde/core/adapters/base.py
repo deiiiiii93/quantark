@@ -6,6 +6,7 @@ names; a family adapter overrides only what its solver overrode.
 from __future__ import annotations
 
 from contextlib import nullcontext
+from dataclasses import replace
 
 import numpy as np
 
@@ -17,8 +18,10 @@ from ..identity import coefficient_key, component_fingerprint
 from ..prepare import Operation, TerminalOutcome
 from ..samples import SampleKind, sample_bsm
 from quantark.util.enum import ObservationType
+from quantark.util.exceptions import ValidationError
+from quantark.util.numerical import same_instant
 
-__all__ = ["FamilyAdapter", "continuous_knock_in"]
+__all__ = ["FamilyAdapter", "continuous_knock_in", "refuse_value_surface", "surface_interior_times"]
 
 
 def continuous_knock_in(product) -> bool:
@@ -31,6 +34,30 @@ def continuous_knock_in(product) -> bool:
         return False
     bc = product.barrier_config
     return bool(bc.ki_continuous or bc.ki_observation_type == ObservationType.CONTINUOUS)
+
+
+def refuse_value_surface(solver, reason: str):
+    """Raise ``CapabilityError``: no grid exists for this value surface (scenario-grid spec, Contracts)."""
+    from quantark.execution.errors import CapabilityError   # lazily: the execution package imports the engines
+
+    raise CapabilityError(f"{type(solver).__name__} has no value surface for this product: {reason}")
+
+
+def surface_interior_times(times, tau: float) -> tuple:
+    """A value surface's requested node times strictly inside the life (the grid's extra nodes).
+
+    ``0.0`` (valuation) and an instant ``same_instant`` as ``tau`` (maturity) are the end columns
+    and need no node; any other time outside ``(0, tau)`` raises ``ValidationError``.
+    """
+    out = []
+    for t in times:
+        t = float(t)
+        if t == 0.0 or same_instant(t, tau):
+            continue
+        if not 0.0 < t < tau:
+            raise ValidationError(f"value-surface nodes must lie in [0, {tau}], got {t}")
+        out.append(t)
+    return tuple(out)
 
 
 class FamilyAdapter:
@@ -95,6 +122,8 @@ class FamilyAdapter:
         tau = product.get_maturity(env)
         if tau > 0:
             return None
+        if request.operation is Operation.VALUE_SURFACE:
+            refuse_value_surface(self.solver, "the product is expired at valuation")
         spot = env.spot
         solver = self.solver
         if request.operation is Operation.GREEKS:
@@ -129,7 +158,13 @@ class FamilyAdapter:
                            strict=getattr(solver.params, "strict_smile", False))
 
     def grid_request(self, product, market, tau, request):
-        return self.solver.grid_request(product, market, tau)
+        grid_request = self.solver.grid_request(product, market, tau)
+        if request.value_surface:
+            # a value surface's readout nodes (scenario-grid spec D1); no other request forwards them,
+            # so every other request builds the identical grid request
+            grid_request = replace(grid_request, extra_times=tuple(sorted(
+                set(grid_request.extra_times) | set(surface_interior_times(request.extra_times, tau)))))
+        return grid_request
 
     def observation_maps(self, product, env, layout, tau) -> None:
         self.solver._populate_observation_maps(product, env, layout, tau)
@@ -224,9 +259,77 @@ class FamilyAdapter:
     def step_events(self, prepared, states, captures, j) -> None:
         pass
 
+    #: Whether ``after_solve`` applies the node's EVENTS (a barrier observation): the value surface
+    #: then captures each column before it. False where it applies an obstacle the value never
+    #: falls below (American exercise, scenario-grid spec A10): ``pre`` is ``post``.
+    after_solve_is_event = True
+
+    def value_surface_hook(self, prepared, states, captures, after_solve):
+        """The ``after_solve`` a value-surface march runs (scenario-grid spec D2).
+
+        Allocates ``captures["value_surface_pre"]`` -- per surface, the column after each node's
+        diffusion and BEFORE its after-solve events -- seeded with the terminal column (the payoff,
+        which no event follows: the life-surface convention), and returns ``after_solve`` wrapped to
+        copy column ``j`` of the group's surfaces before it runs. ``after_solve`` itself (None for an
+        adapter with none) when no event sits between the solve and the carried column.
+        """
+        if after_solve is None or not self.after_solve_is_event:
+            return after_solve
+        pre = {}
+        for name, surface in states.items():
+            pre[name] = column = np.empty_like(surface)
+            column[:, -1] = surface[:, -1]
+        captures["value_surface_pre"] = pre
+
+        def capture_then_events(prepared, group, states, j):
+            for name in group.surfaces:
+                pre[name][:, j] = states[name][:, j]
+            after_solve(prepared, group, states, j)
+
+        return capture_then_events
+
     # --- read ---------------------------------------------------------------------
 
+    #: The value surface's state key per march surface (scenario-grid spec D5): the base family's one
+    #: surface is the alive claim.
+    value_surface_states = {"value": "alive"}
+
+    def value_surface_state_at_valuation(self, prepared) -> str:
+        """The state slab in force at valuation (scenario-grid spec D5)."""
+        return "alive"
+
+    def read_value_surface(self, prepared, result):
+        """``ValueSurfaceSolution`` of a value-surface march: per state, the pre- and post-event
+        columns on every node; ``pre`` is ``post`` where no event follows the solve."""
+        from quantark.asset.equity.engine.pde.base_pde_solver import ValueSurfaceSolution
+
+        layout = prepared.layout
+        captured = result.captures.get("value_surface_pre", {})
+        pre, post = {}, {}
+        for surface, state in self.value_surface_states.items():
+            carried = result.states[surface]
+            post[state] = np.array(carried, dtype=float)
+            pre[state] = np.array(captured.get(surface, carried), dtype=float)
+        t = np.array(layout.time.t, dtype=float)
+        step_of = dict(layout.time.step_of)
+        tau = float(t[-1])
+        for node in prepared.request.extra_times:
+            node = float(node)
+            if node == 0.0:
+                step_of[node] = 0
+            elif same_instant(node, tau):
+                step_of[node] = len(t) - 1
+            else:
+                step_of[node] = int(layout.time.step_at(node))
+        return ValueSurfaceSolution(
+            t=t, x=np.array(layout.spatial.x, dtype=float), s=np.array(layout.spatial.s, dtype=float),
+            pre=pre, post=post, step_of=step_of, requested_steps=int(layout.time.requested_steps),
+            actual_steps=int(layout.time.actual_steps),
+            state_at_valuation=self.value_surface_state_at_valuation(prepared), layout=layout)
+
     def read(self, prepared, result):
+        if prepared.request.operation is Operation.VALUE_SURFACE:
+            return self.read_value_surface(prepared, result)
         column = result.states["value"][:, 0]
         spot = prepared.env.spot
         readout, layout = prepared.readout, prepared.layout

@@ -11,7 +11,7 @@ import weakref
 from collections import OrderedDict
 from dataclasses import dataclass, field
 import math
-from typing import Dict, Optional, Tuple, List, NamedTuple, Sequence
+from typing import Dict, Mapping, Optional, Tuple, List, NamedTuple, Sequence
 import numpy as np
 
 from quantark.asset.equity.engine.base_engine import BaseEngine
@@ -34,7 +34,7 @@ from quantark.asset.equity.engine.pde.core.components import (
 )
 from quantark.asset.equity.engine.pde.core.identity import market_fingerprints
 from quantark.asset.equity.engine.pde.core.samples import sample_bsm
-from quantark.asset.equity.engine.pde.core.adapters.base import FamilyAdapter
+from quantark.asset.equity.engine.pde.core.adapters.base import FamilyAdapter, refuse_value_surface
 from quantark.asset.equity.engine.pde.core.prepare import (
     Operation,
     OutputRequest,
@@ -283,6 +283,34 @@ class LifeSurfaceSolution(NamedTuple):
     knocked_in_at_valuation: bool
     requested_steps: int
     actual_steps: int
+
+
+class ValueSurfaceSolution(NamedTuple):
+    """Every state slab of one solve on every time node (``solve_value_surface``, scenario-grid spec D2).
+
+    ``pre[state]`` / ``post[state]`` have shape ``(n_x, n_t)``. Column ``k`` of ``pre`` is the
+    value at ``t[k]`` after that node's diffusion and BEFORE its event transforms (a discrete
+    observation's knock-out); ``post`` is what the march carries, after them (cell projected).
+    Where no event follows the solve the two are equal; the terminal column is the payoff the
+    march starts from (the life-surface convention) in both. An exercise obstacle is not an event
+    (spec A10): an American's ``pre`` is its ``post``, never below the obstacle.
+
+    ``step_of`` maps every event time and every requested node to its column (``0.0`` to the
+    valuation column, maturity to the last). ``state_at_valuation`` names the slab in force at
+    valuation. ``requested_steps`` / ``actual_steps`` are the time layout's own; ``layout`` is the
+    bound ``Layout`` (pass it back as ``frozen_layout`` to march the same grid).
+    """
+
+    t: np.ndarray
+    x: np.ndarray
+    s: np.ndarray
+    pre: Mapping[str, np.ndarray]
+    post: Mapping[str, np.ndarray]
+    step_of: Dict[float, int]
+    requested_steps: int
+    actual_steps: int
+    state_at_valuation: str
+    layout: Optional[Layout] = None
 
 
 class PDESessionOutputs(NamedTuple):
@@ -906,6 +934,37 @@ class BasePDESolver(BaseEngine):
     ) -> Dict[str, float]:
         """Calculate Delta and Gamma directly from the PDE solution surface."""
         return self._run(product, pricing_env, OutputRequest(Operation.GREEKS, greeks=True))
+
+    def solve_value_surface(
+        self,
+        product: BaseEquityProduct,
+        pricing_env: PricingEnvironment,
+        *,
+        extra_times: Sequence[float],
+        frozen_layout: Optional[Layout] = None,
+    ) -> ValueSurfaceSolution:
+        """One solve with ``extra_times`` as grid nodes; every state slab's pre- and post-event
+        columns on every node (scenario-grid spec D2).
+
+        ``extra_times`` are year fractions from valuation in ``[0, tau]`` (``0`` and maturity are
+        the end columns). The extra nodes move the time layout, so this is not ``price``'s solve; the
+        nodes travel in the request, so a later ``price`` is byte-identical to one on a fresh solver.
+        ``frozen_layout`` (e.g. a previous solution's ``layout``) is marched as a bump context's
+        frozen layout: reused by identity for the same request, else its time layout is rebound
+        around the same spatial grid.
+
+        Raises:
+            CapabilityError: the product is priced without a grid (expired, hit or knocked out at
+                valuation, static replication, monitoring ended) or composed of several solves.
+            ValidationError: a node outside ``[0, tau]``.
+        """
+        nodes = tuple(sorted(float(t) for t in extra_times))
+        request = OutputRequest(Operation.VALUE_SURFACE, value_surface=True, extra_times=nodes)
+        out = run(prepare(self, product, pricing_env, request, frozen=frozen_layout))
+        if not isinstance(out, ValueSurfaceSolution):
+            # a family whose adapter does not build the surface answers its price: refuse it
+            refuse_value_surface(self, f"{type(self.adapter).__name__} does not build value surfaces")
+        return out
 
     def calculate_spot_greeks_curve(
         self,

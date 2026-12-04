@@ -37,6 +37,9 @@ class Operation(Enum):
     EVENT_STATS = "event_stats"
     LIFE_SURFACE = "life_surface"
     SESSION_OUTPUTS = "session_outputs"
+    #: Every state slab's pre- and post-event column on every node (``solve_value_surface``,
+    #: scenario-grid spec D2); separate from LIFE_SURFACE, which stays byte-identical
+    VALUE_SURFACE = "value_surface"
 
 
 @dataclass(frozen=True)
@@ -48,6 +51,9 @@ class OutputRequest:
     streams: Optional[frozenset] = None
     grid: bool = False
     life_surface: bool = False
+    #: Capture each node's pre-event columns and forward ``extra_times`` to every family's grid
+    #: request (scenario-grid spec D2). False on every other request: their grids are unchanged.
+    value_surface: bool = False
     extra_times: tuple = ()
     external_pv: Optional[float] = None
     #: False: no valuation-date short-circuit (a spot curve reads the solved surface itself)

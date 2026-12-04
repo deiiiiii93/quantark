@@ -10,18 +10,21 @@ __all__ = ["EuropeanAdapter"]
 
 #: The operations the solver's facades define; the session seam follows ``price`` (spec 3C decision 29).
 _FACADE = (Operation.PRICE, Operation.GREEKS, Operation.SESSION_OUTPUTS)
+#: The operations ``validate`` checks: the facades and a value surface (it refuses what price refuses).
+_CHECKED = _FACADE + (Operation.VALUE_SURFACE,)
 
 
 class EuropeanAdapter(FamilyAdapter):
     """``price`` / ``calculate_greeks`` moved verbatim."""
 
     def validate(self, product, env, request, lifecycle_state) -> None:
-        if request.operation not in _FACADE:
+        if request.operation not in _CHECKED:
             return
         from quantark.asset.equity.engine.settlement_support import validate_settlement_capability
         from quantark.asset.equity.product.option import EuropeanVanillaOption
 
-        if request.operation is Operation.PRICE and not isinstance(product, EuropeanVanillaOption):
+        if (request.operation in (Operation.PRICE, Operation.VALUE_SURFACE)
+                and not isinstance(product, EuropeanVanillaOption)):
             raise PricingError(
                 f"EuropeanPDESolver only supports EuropeanVanillaOption, "
                 f"got {type(product).__name__}"

@@ -36,6 +36,7 @@ def march(prepared) -> MarchResult:
     cache.clear()
     value = prepared.request.price           # False only for a statistics-only request (2D, external pv)
     states, captures = (adapter.allocate(prepared) if value else {}), {}
+    # captures["value_surface_pre"] (a value-surface request): {surface: (n_x, n_t) pre-event columns}
     if stats is not None:
         stats.allocate(states)
     if value:
@@ -59,6 +60,10 @@ def march(prepared) -> MarchResult:
              advance[g.backend] if builtin else stepper.step)
             for g in prepared.groups]
     after_solve = None if getattr(type(adapter).after_solve, "noop", False) else adapter.after_solve
+    if value and prepared.request.value_surface:
+        # decided once, outside the loop: a value-surface request swaps in a hook that copies
+        # each column before the node's after-solve events; every other request marches as before
+        after_solve = adapter.value_surface_hook(prepared, states, captures, after_solve)
     for j in range(len(layout.time.t) - 2, -1, -1):
         dt = dt_vec[j]
         k = set_of[j]

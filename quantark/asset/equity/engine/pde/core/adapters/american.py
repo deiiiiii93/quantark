@@ -18,10 +18,15 @@ class AmericanAdapter(FamilyAdapter):
     """``price`` moved verbatim; ``_prepare_solve_state`` runs on every operation (the
     base ``solve_state``), so Greeks on a fresh solver resolve the exercise dates too."""
 
+    #: The exercise obstacle ``after_solve`` applies is not an event (scenario-grid spec A10): every
+    #: value-surface column is max(continuation, obstacle), ``pre`` is ``post``.
+    after_solve_is_event = False
+
     def validate(self, product, env, request, lifecycle_state) -> None:
         from quantark.asset.equity.product.option.american_option import AmericanOption
 
-        if request.operation is Operation.PRICE and not isinstance(product, AmericanOption):
+        if (request.operation in (Operation.PRICE, Operation.VALUE_SURFACE)
+                and not isinstance(product, AmericanOption)):
             raise PricingError(
                 f"AmericanPDESolver only supports AmericanOption, "
                 f"got {type(product).__name__}"

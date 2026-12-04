@@ -21,11 +21,13 @@ from quantark.util.enum import ObservationAggregation, ObservationType
 from quantark.util.exceptions import PricingError, ValidationError
 
 from ..prepare import CompositeProblem, Operation, TerminalOutcome, prepare
-from .base import FamilyAdapter
+from .base import FamilyAdapter, refuse_value_surface
 
 __all__ = ["BaseFamilyEvents", "BarrierAdapter", "DoubleBarrierAdapter", "OneTouchAdapter", "DoubleOneTouchAdapter"]
 
 _FACADE = (Operation.PRICE, Operation.GREEKS, Operation.SESSION_OUTPUTS)
+#: The operations ``validate`` checks: the facades and a value surface (it refuses what price refuses).
+_CHECKED = _FACADE + (Operation.VALUE_SURFACE,)
 _MATURITY_OPS = (Operation.PRICE, Operation.GREEKS, Operation.SESSION_OUTPUTS)
 _GREEK_KEYS = ("price", "delta", "gamma")
 
@@ -49,7 +51,7 @@ class _BarrierFamilyAdapter(FamilyAdapter):
         raise NotImplementedError
 
     def validate(self, product, env, request, lifecycle_state) -> None:
-        if request.operation not in _FACADE:
+        if request.operation not in _CHECKED:
             return
         product_class = self._product_class()
         if not isinstance(product, product_class):
@@ -169,8 +171,29 @@ class _BarrierFamilyAdapter(FamilyAdapter):
             return self._session_outputs(price, None)
         return price
 
+    def _refuse_gridless_value_surface(self, product, env, lifecycle_state) -> None:
+        """A value surface exists only for a product this solver marches alone (scenario-grid spec,
+        Contracts): an expired product, a knock-in (a composite of solves), a product priced by static
+        replication (EXPIRY before maturity, monitoring ended) and one hit at valuation raise
+        ``CapabilityError``."""
+        from quantark.asset.equity.engine.monitoring_ended import knock_in_carried
+
+        if product.get_maturity(env) <= 0:
+            refuse_value_surface(self.solver, "the product is expired at valuation")
+        if getattr(product, "is_knock_in", False):
+            refuse_value_surface(self.solver, "a knock-in is a composite of solves (vanilla and knock-out), "
+                                              "not one marched surface")
+        if self.replication(product, env, knock_in_carried(product, lifecycle_state)) is not None:
+            refuse_value_surface(self.solver, "it is priced by static replication (EXPIRY observation before "
+                                              "maturity or monitoring ended), not on a grid")
+        if self.decision_at(product, env, env.spot)[3]:
+            refuse_value_surface(self.solver, "its barrier is hit at the valuation instant")
+
     def terminal_outcome(self, product, env, request, lifecycle_state):
         op = request.operation
+        if op is Operation.VALUE_SURFACE:
+            self._refuse_gridless_value_surface(product, env, lifecycle_state)
+            return None
         if op in _MATURITY_OPS and product.get_maturity(env) <= 0:
             from quantark.asset.equity.engine.monitoring_ended import knock_in_carried
             # the carried knock-in state first (ruling 2026-10-10), as the composite before maturity reads it
@@ -530,7 +553,7 @@ class _TouchAdapter(_BarrierFamilyAdapter):
 
     def validate(self, product, env, request, lifecycle_state) -> None:
         super().validate(product, env, request, lifecycle_state)
-        if request.operation in _FACADE:
+        if request.operation in _CHECKED:
             refuse_no_touch_record_payoff(product)      # one rule for every route (2026-10-15)
 
     def _is_touch_paying(self, product) -> bool:
