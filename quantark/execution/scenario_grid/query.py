@@ -66,7 +66,10 @@ class _Lookup:
         self.uncovered = tuple(u.position_id for u in grid.uncovered)
         self.complete = not (self.gate_failed or self.legs_excluded or self.uncovered)
         self.measures = tuple(grid.measures)
+        self.pv, self.theta = self.measures.index("pv"), self.measures.index("theta")
         self.gaps = np.asarray(grid.theta_gap_seconds, dtype=float).tolist()
+        self.live = (np.stack([np.asarray(p.live, dtype=bool) for p in positions]) if positions
+                     else np.zeros((0, len(grid.columns)), dtype=bool))
 
 
 def _lookup(grid) -> _Lookup:
@@ -141,6 +144,19 @@ def _read(values: np.ndarray, where) -> np.ndarray:
     return first if kb is None else (1.0 - wt) * first + wt * column(kb)
 
 
+def _measures_at(lookup: _Lookup, values: np.ndarray, where) -> np.ndarray:
+    """A COPY of ``values[..., measure, column, spot]`` at the located cell, shape ``(..., n_measure)``.
+
+    Between two instants theta is not a blend of two stored rolls (their gaps differ): it is the roll from the
+    query instant to the next instant, ``pv(next instant, before side) - pv(query)``, over the remaining gap.
+    """
+    ka, kb, _, i, i2, ws = where
+    out = np.array(_read(values, where))
+    if kb is not None:
+        out[..., lookup.theta] = _read(values, (kb, None, 0.0, i, i2, ws))[..., lookup.pv] - out[..., lookup.pv]
+    return out
+
+
 def _near_level(lookup: _Lookup, where) -> bool:
     ka, kb, _, i, i2, _ = where
     spots = lookup.spot_list
@@ -166,14 +182,21 @@ def query(grid, spot: float, timestamp: datetime, *, side=None, states: Optional
     spot, i, i2, ws = _locate_spot(lookup, spot)
     where = (ka, kb, wt, i, i2, ws)
     # (n_position, n_measure); a COPY: at a node the read is a view of the cached array, and a toggle writes below
-    values = np.array(_read(lookup.default, where))
+    values = _measures_at(lookup, lookup.default, where)
     for pid in set(states) | set(arrears):
         n = lookup.index[pid]
         slab, extra_cash, unit = selected_slabs(grid.positions[n], states.get(pid), arrears.get(pid))
-        row = _read(slab, where)
-        values[n] = row if unit is None else row + extra_cash * _read(unit, where)
+        row = _measures_at(lookup, slab, where)
+        values[n] = row if unit is None else row + extra_cash * _measures_at(lookup, unit, where)
+    gap = lookup.gaps[ka]
+    if kb is not None:
+        # a position on its last live instant has no next instant to roll to (spec A2)
+        values[lookup.live[:, ka] & ~lookup.live[:, kb], lookup.theta] = np.nan
+        gap = (1.0 - wt) * gap
     contributions = lookup.quantity[:, None] * values
-    totals = (np.cumsum(contributions, axis=0)[-1] if len(contributions) else np.zeros(len(lookup.measures))).tolist()
+    # the position-order sum from an exact zero, as ``total`` (np.cumsum adds sequentially)
+    totals = (0.0 + np.cumsum(contributions, axis=0)[-1] if len(contributions)
+              else np.zeros(len(lookup.measures))).tolist()
     by_measure = dict(zip(lookup.measures, totals))
     names = lookup.measures
     per_position = {pid: dict(zip(names, row)) for pid, row in zip(lookup.ids, contributions.tolist())}
@@ -181,7 +204,7 @@ def query(grid, spot: float, timestamp: datetime, *, side=None, states: Optional
         spot=spot, timestamp=timestamp, side=reported, pv=by_measure["pv"], delta=by_measure["delta"],
         gamma=by_measure["gamma"], theta=by_measure["theta"], vega=by_measure["vega"],
         delta_cash=by_measure["delta"] * spot, gamma_cash_1pct=by_measure["gamma"] * spot * spot / 100.0,
-        theta_gap_seconds=lookup.gaps[ka], near_event_level=_near_level(lookup, where), per_position=per_position,
+        theta_gap_seconds=gap, near_event_level=_near_level(lookup, where), per_position=per_position,
         gate_failed_positions=lookup.gate_failed, uncovered_positions=lookup.uncovered,
         legs_excluded_positions=lookup.legs_excluded, complete=lookup.complete)
 

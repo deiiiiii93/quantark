@@ -173,6 +173,7 @@ class GateRecord:
     skipped: int = 0
     shared_mesh_failed: bool = False
     skip_reasons: Tuple[str, ...] = ()
+    shared_mesh_note: str = ""                 # why the shared mesh was abandoned (gate gaps or the error raised)
 
     @property
     def max_pv_gap_bp(self) -> float:
@@ -180,7 +181,8 @@ class GateRecord:
 
     @property
     def max_delta_gap(self) -> float:
-        return max((s.delta_gap for s in self.samples), default=0.0)
+        """Largest compared delta gap (samples compared on PV only carry NaN and are left out)."""
+        return max((s.delta_gap for s in self.samples if s.delta_gap == s.delta_gap), default=0.0)
 
 
 @dataclass(frozen=True, eq=False)
@@ -216,6 +218,8 @@ class PositionGrid:
     resolution: str = ""
     solve_seconds: float = 0.0
     continuous_levels: Tuple[float, ...] = ()  # levels monitored continuously (every live column)
+    desk_engine: str = ""                      # the engine class the position is booked on
+    map_engine: str = ""                       # the 1D BSM PDE solver class the map was solved with
 
 
 @dataclass(frozen=True)

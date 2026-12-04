@@ -181,14 +181,19 @@ def _js_lookup(data, spot, when, side=""):
         i2, ws = i + 1, (math.log(spot) - math.log(spots[i])) / (math.log(spots[i + 1]) - math.log(spots[i]))
     nan = lambda v: float("nan") if v is None else v                                         # noqa: E731
 
-    def read(m):
-        def col(k):
-            first = nan(data["total"][m][k][i])
-            return first if i2 is None else (1 - ws) * first + ws * nan(data["total"][m][k][i2])
-        first = col(ka)
-        return first if kb is None else (1 - wt) * first + wt * col(kb)
+    def col(m, k):
+        first = nan(data["total"][m][k][i])
+        return first if i2 is None else (1 - ws) * first + ws * nan(data["total"][m][k][i2])
 
-    return {name: read(m) for m, name in enumerate(data["measures"])}
+    def read(m):
+        first = col(m, ka)
+        return first if kb is None else (1 - wt) * first + wt * col(m, kb)
+
+    out = {name: read(m) for m, name in enumerate(data["measures"])}
+    if kb is not None:                           # between instants: the roll to the next instant
+        pv = data["measures"].index("pv")
+        out["theta"] = float("nan") if data["theta_dead"][ka] else col(pv, kb) - out["pv"]
+    return out
 
 
 def test_in_page_lookup_arithmetic_equals_python_query(book, tmp_path):

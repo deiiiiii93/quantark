@@ -70,7 +70,8 @@ def test_query_is_exact_at_nodes_and_per_position_sums_to_the_total(grid):
                 acc = 0.0
                 for p in grid.positions:
                     contribution = got.per_position[p.position_id][name]
-                    assert contribution == p.quantity * p.values[p.default_state][m, k, i] or math.isnan(contribution)
+                    cell = p.quantity * p.values[p.default_state][m, k, i]
+                    assert contribution == cell or (math.isnan(contribution) and math.isnan(cell))
                     acc = acc + contribution
                 assert acc == value or (math.isnan(acc) and math.isnan(value))
             assert got.delta_cash == got.delta * spot and got.gamma_cash_1pct == got.gamma * spot * spot / 100.0
@@ -96,6 +97,45 @@ def test_spot_interpolation_is_linear_in_log_spot_and_time_interpolation_in_cale
     # an aware timestamp in another zone is the same instant
     utc = grid.query(100.0, t.astimezone(timezone.utc))
     assert utc.pv == got.pv
+
+
+def test_theta_between_instants_is_the_roll_to_the_next_instant_over_the_remaining_gap():
+    """CP3: two stored rolls with different gaps are never blended; the label is the gap the number covers."""
+    a, b = _position("a", 4.0, 1, theta_nan_cols=(2, 3, 4)), _position("b", -2.5, 2, theta_nan_cols=(4,))
+    gaps = np.array([1800.0, 5400.0, 86400.0, 86400.0, np.nan])
+    grid = UnderlyingScenarioGrid(underlying="IDX", built_at=NOW, spot0=100.0, spots=SPOTS, columns=COLUMNS,
+                                  theta_gap_seconds=gaps, positions=(a, b), uncovered=(), provenance={})
+    total = grid.total()
+    got = grid.query(100.0, NOW + timedelta(minutes=15))                  # a quarter of the way to column 1
+    assert got.theta == pytest.approx(total[PV, 1, 2] - got.pv, rel=1e-12)
+    assert got.theta == pytest.approx(0.75 * (total[PV, 1, 2] - total[PV, 0, 2]), rel=1e-12)
+    assert got.theta_gap_seconds == 0.75 * 1800.0
+    for pid, p in (("a", a), ("b", b)):
+        mine = got.per_position[pid]
+        assert mine["theta"] == pytest.approx(p.quantity * p.values["alive"][PV, 1, 2] - mine["pv"], rel=1e-12)
+    # after a fixing the stored theta of the event column is NaN (A2), the roll to the next instant is not
+    late = grid.query(100.0, NOW + timedelta(hours=2, minutes=30))
+    assert late.theta == pytest.approx(total[PV, 4, 2] - late.pv, rel=1e-12) and late.theta_gap_seconds == 43200.0
+    # at a node the stored value and gap are returned untouched
+    node = grid.query(100.0, NOW)
+    assert node.theta == total[THETA, 0, 2] and node.theta_gap_seconds == 1800.0
+    # a position on its last live instant has no next instant to roll to
+    live = np.array([True, True, False, False, False])
+    dying = replace(b, live=live)
+    grid = UnderlyingScenarioGrid(underlying="IDX", built_at=NOW, spot0=100.0, spots=SPOTS, columns=COLUMNS,
+                                  theta_gap_seconds=gaps, positions=(a, dying), uncovered=(), provenance={})
+    last = grid.query(100.0, NOW + timedelta(hours=1, minutes=30))
+    assert math.isnan(last.per_position["b"]["theta"]) and math.isnan(last.theta)
+    assert not math.isnan(last.per_position["a"]["theta"])
+    assert not math.isnan(grid.query(100.0, NOW + timedelta(minutes=30)).theta)
+
+
+def test_a_lone_short_position_in_a_zero_cell_totals_positive_zero_like_total():
+    p = _position("a", -1.0, 1)
+    p.values["alive"][PV] = 0.0
+    grid = _grid(p)
+    got = grid.query(100.0, NOW)
+    assert got.pv == 0.0 and math.copysign(1.0, got.pv) == 1.0 == math.copysign(1.0, grid.total()[PV, 0, 2])
 
 
 def test_a_fixing_instant_defaults_to_before_and_is_never_interpolated_across(grid):

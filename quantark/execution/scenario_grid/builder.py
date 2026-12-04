@@ -69,9 +69,30 @@ def pde_solver_type(product) -> Optional[type]:
     return table.get(type(product))
 
 
+# Desk engines that price under Black-Scholes with term structure, by exact class name (spec D11, AC8). Only a
+# position booked on one of these may be mapped with the BSM PDE solver of its product; every other engine (local
+# vol, Heston, SLV, SABR, a subclass, a class added later) prices under a model the map does not carry.
+_BSM_DESK_ENGINES = frozenset({
+    "BlackScholesEngine", "AmericanOptionAnalyticalEngine", "BarrierAnalyticalEngine", "OneTouchAnalyticalEngine",
+    "EuropeanMCEngine", "AmericanOptionMCEngine", "BarrierOptionMCEngine", "SnowballMCEngine", "PhoenixMCEngine",
+    "DCNMCEngine",
+    "EuropeanQuadEngine", "DiscreteQuadEngine", "SnowballQuadEngine", "PhoenixQuadEngine",
+    "KOResetSnowballQuadEngine", "AutocallableQuadEngineV2", "SnowballQuadEngineV2", "PhoenixQuadEngineV2",
+    "KOResetSnowballQuadEngineV2",
+    "PDEEngine", "EuropeanPDESolver", "AmericanPDESolver", "BarrierPDESolver", "OneTouchPDESolver",
+    "SnowballPDESolver", "PhoenixPDESolver", "KOResetSnowballPDESolver", "DCNPDEEngine",
+})
+
+
+def _is_bsm_desk_engine(engine) -> bool:
+    kind = type(engine)
+    return kind.__name__ in _BSM_DESK_ENGINES and kind.__module__.startswith("quantark.asset.equity.engine.")
+
+
 def _engine_for(position, spec: ScenarioGridSpec):
     """The solver the map is built with (spec D11): the position's own engine when it is exactly the 1D BSM PDE
-    solver of its product type, otherwise that solver type with ``spec.pde_params``."""
+    solver of its product type; that solver type with ``spec.pde_params`` when the position is booked on another
+    Black-Scholes engine; uncovered when it is booked on any other model."""
     from quantark.asset.equity.param import PDEParams
 
     product = position.product
@@ -81,8 +102,8 @@ def _engine_for(position, spec: ScenarioGridSpec):
     own = getattr(position, "engine", None)
     if type(own) is solver_type:
         engine = deepcopy(own)
-    elif isinstance(own, solver_type):
-        raise _Uncovered(f"{type(own).__name__} prices under another model than the 1D BSM PDE of "
+    elif own is not None and not _is_bsm_desk_engine(own):
+        raise _Uncovered(f"{type(own).__name__} is not a Black-Scholes engine the map can stand in for with "
                          f"{solver_type.__name__}; the map is BSM with term structure only")
     else:
         engine = solver_type(deepcopy(spec.pde_params) if spec.pde_params is not None else PDEParams())
@@ -203,11 +224,16 @@ def _solve_position(cand: _Candidate, layout, shared_failed: bool, *, instants, 
     position = cand.position
     event_levels = {int(k): tuple(surface.event_columns[int(j)]) for k, j in enumerate(col_instant)
                     if int(j) in surface.event_columns}
+    live = np.asarray(surface.live[col_instant], dtype=bool)
+    for array in (live, *values.values(), *(units or {}).values()):
+        array.setflags(write=False)             # a grid is read-only: lookups cache views of these arrays
+    own = getattr(position, "engine", None)
     return PositionGrid(
+        desk_engine="" if own is None else type(own).__name__, map_engine=type(cand.engine).__name__,
         position_id=str(position.position_id), product_type=type(position.product).__name__,
         quantity=float(position.quantity), unit_notional=cand.unit_notional, contract_multiplier=cand.multiplier,
         mesh="shared" if layout is not None else "own", gate=record, states=tuple(surface.states),
-        default_state=default, values=values, live=np.asarray(surface.live[col_instant], dtype=bool),
+        default_state=default, values=values, live=live,
         event_levels=event_levels, legs_excluded=bool(getattr(position, "cash_legs", None)),
         pending_receivable_pv0=float(plan.pending_receivable_pv0), paid_cash0=float(plan.paid_cash0),
         arrears_unit=units, arrears0=a0, arrears_count0=int(plan.arrears_count0),
@@ -225,7 +251,6 @@ def _build_underlying(underlying: str, env, positions: Sequence, spec: ScenarioG
     from quantark.asset.equity.engine.pde.base_pde_solver import bind_shared_surface_layout
     from quantark.intraday.context import market_snapshot_id
     from quantark.intraday.timestamp import calendar_year_fraction, require_aware, seconds_between
-    from quantark.util.exceptions import QuantArkException
 
     started = time.perf_counter()
     built_at = require_aware(env.valuation_date, f"pricing environment of {underlying!r}: valuation_date")
@@ -262,7 +287,7 @@ def _build_underlying(underlying: str, env, positions: Sequence, spec: ScenarioG
             layouts = {id(c): layout for c, layout in zip(shareable, bound)}
             shared["members"] = [str(c.position.position_id) for c in shareable]
             shared["points"] = int(len(bound[0].spatial.x)) if hasattr(bound[0], "spatial") else None
-        except QuantArkException as exc:                                  # spec R5: every position on its own mesh
+        except Exception as exc:                                          # spec R5: every position on its own mesh
             shared["note"] = f"no shared mesh, every position on its own: {type(exc).__name__}: {exc}"
     elif spec.shared_mesh:
         shared["note"] = "fewer than two positions admit a shared mesh"
@@ -271,17 +296,22 @@ def _build_underlying(underlying: str, env, positions: Sequence, spec: ScenarioG
     grids = {}
     for cand in candidates:
         layout = layouts.get(id(cand))
-        grid, shared_failed = None, False
+        grid, shared_failed, note = None, False, ""
         if layout is not None:
             try:
                 grid = _solve_position(cand, layout, False, **common)
-            except QuantArkException:
+            except Exception as exc:                                      # the own mesh is tried next
+                grid, note = None, f"shared-mesh solve raised {_reason(exc)}"
+            if grid is not None and not grid.gate.passed:
+                note = (f"shared mesh failed the gate: max |dPV| {grid.gate.max_pv_gap_bp:.4g} bp, "
+                        f"max |dDelta| {grid.gate.max_delta_gap:.4g}, {len(grid.gate.samples)} samples")
                 grid = None
-            if grid is None or not grid.gate.passed:
-                grid, shared_failed = None, True
+            shared_failed = grid is None
         if grid is None:
             try:
                 grid = _solve_position(cand, None, shared_failed, **common)
+                if note:
+                    grid = replace(grid, gate=replace(grid.gate, shared_mesh_note=note))
             except Exception as exc:                                      # one position never fails the build
                 position = cand.position
                 failed[id(position)] = UncoveredPosition(str(position.position_id), type(position.product).__name__,

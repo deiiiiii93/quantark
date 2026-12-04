@@ -345,10 +345,15 @@ def _gate_rows(grid):
         pv_gap = _finite_max(s.pv_gap_bp for s in record.samples)
         delta_gap = _finite_max(s.delta_gap for s in record.samples)
         status = ('<span class="dn">FAILED</span>' if not record.passed else "PASSED")
-        rows.append([_esc(p.position_id), _esc(p.product_type), _num(p.quantity, 4), _esc(p.mesh), status,
-                     str(len(record.samples)), str(record.skipped), _num(pv_gap, 4), _sci(delta_gap),
+        fails_at = sorted({s.timestamp for s in record.samples if not s.passed})
+        engines = p.map_engine if p.desk_engine in ("", p.map_engine) else f"{p.desk_engine} → {p.map_engine}"
+        rows.append([_esc(p.position_id), _esc(p.product_type), _esc(engines), _num(p.quantity, 4), _esc(p.mesh),
+                     status, str(len(record.samples)), str(record.skipped), _num(pv_gap, 4), _sci(delta_gap),
+                     _esc(", ".join(t.isoformat(timespec="minutes") for t in fails_at)) or "—",
                      "yes" if record.shared_mesh_failed else "no"])
         classes.append("" if record.passed else "fail")
+        if record.shared_mesh_note:
+            reasons.append(f"<li><b>{_esc(p.position_id)}</b> · {_esc(record.shared_mesh_note)}</li>")
         for reason in record.skip_reasons:
             reasons.append(f"<li><b>{_esc(p.position_id)}</b> · {_esc(reason)}</li>")
     return rows, classes, reasons
@@ -373,8 +378,8 @@ def _underlying(n: int, name: str, grid) -> str:
     blocks = [summary, _lookup_block(uid, grid)]
     blocks += [_measure_block(uid, m, measure, grid, total, stamps) for m, measure in enumerate(grid.measures)]
     rows, classes, reasons = _gate_rows(grid)
-    gate = _table(["ID", "PRODUCT", "QTY", "MESH", "GATE", "COMPARED", "SKIPPED", "MAX |dPV| BP", "MAX |dΔ|",
-                   "SHARED MESH FAILED"], rows, row_class=classes) if rows else '<p class="note">No covered positions.</p>'
+    gate = _table(["ID", "PRODUCT", "DESK → MAP ENGINE", "QTY", "MESH", "GATE", "COMPARED", "SKIPPED",
+                   "MAX |dPV| BP", "MAX |dΔ|", "FAILS AT", "SHARED MESH FAILED"], rows, row_class=classes) if rows else '<p class="note">No covered positions.</p>'
     if reasons:
         gate += f'<details><summary>Skip reasons</summary><ul class="points dim">{"".join(reasons)}</ul></details>'
     blocks.append(f'<div class="blk" id="{uid}-gate" data-nav data-u="{uid}">{_sub("GATE · AGAINST THE INTRADAY PDE ROUTE")}{gate}</div>')
@@ -404,6 +409,7 @@ def _underlying(n: int, name: str, grid) -> str:
         "columns": [{"ms": _epoch_ms(c.timestamp), "side": c.side.value} for c in grid.columns],
         "theta_gap_seconds": _clean(np.asarray(grid.theta_gap_seconds, dtype=float)),
         "levels": _levels(grid),
+        "theta_dead": _theta_dead(grid),
         "flags": {"gate_failed": failed, "uncovered": [u.position_id for u in uncovered], "legs_excluded": legs},
         "total": _clean(total),
     }
@@ -411,6 +417,17 @@ def _underlying(n: int, name: str, grid) -> str:
             f'<h2>{_esc(name)}</h2></div>')
     return (f'<section id="{uid}" data-nav data-u="{uid}">{head}<div class="body">{"".join(blocks)}</div></section>'
             + _json_script(uid, data))
+
+
+def _theta_dead(grid) -> list:
+    """Per column: True when a position is on its last live instant there, so the total has no theta to the next
+    instant (the rule ``query`` applies between two instants)."""
+    columns = grid.columns
+    out = []
+    for k, column in enumerate(columns):
+        later = next((n for n in range(k + 1, len(columns)) if columns[n].timestamp != column.timestamp), None)
+        out.append(bool(later is not None and any(bool(p.live[k]) and not bool(p.live[later]) for p in grid.positions)))
+    return out
 
 
 def _levels(grid) -> dict:
@@ -652,12 +669,16 @@ document.querySelectorAll('.lookup').forEach(box=>{
       ka=colsOf[j][1];kb=colsOf[j+1][0];wt=(ms-inst[j])/(inst[j+1]-inst[j])}
     const i=bisectRight(spots,spot)-1;let i2=null,ws=0;
     if(spots[i]!==spot){i2=i+1;ws=(Math.log(spot)-logs[i])/(logs[i+1]-logs[i])}
-    const col=(m,k)=>{const f=T[m][k][i];return i2===null?f:(1-ws)*f+ws*T[m][k][i2]};
-    const val=m=>{const f=col(m,ka);return kb===null?f:(1-wt)*f+wt*col(m,kb)};
+    const mix=(w,f,g)=>(f===null||g===null)?null:(1-w)*f+w*g;
+    const col=(m,k)=>{const f=T[m][k][i];return i2===null?f:mix(ws,f,T[m][k][i2])};
+    const val=m=>{const f=col(m,ka);return kb===null?f:mix(wt,f,col(m,kb))};
     const v={};D.measures.forEach((n,m)=>{v[n]=val(m)});
+    let gap=D.theta_gap_seconds[ka];
+    if(kb!==null){const P=D.measures.indexOf('pv'),nxt=col(P,kb);
+      v.theta=(D.theta_dead[ka]||nxt===null||v.pv===null)?null:nxt-v.pv;if(gap!==null)gap=(1-wt)*gap}
     const rows=[];
     D.measures.forEach((n,m)=>{let t=fmt(v[n],D.decimals[m]);
-      if(n==='theta'){const g=D.theta_gap_seconds[ka];t+=g===null?'  (no next instant)':'  (value change over '+fmt(g/3600,2)+' h)'}
+      if(n==='theta'){const g=gap;t+=g===null?'  (no next instant)':'  (value change over '+fmt(g/3600,2)+' h)'}
       rows.push([n,t])});
     rows.push(['delta_cash',fmt(v.delta*spot,2)]);
     rows.push(['gamma_cash_1pct',fmt(v.gamma*spot*spot/100,2)]);

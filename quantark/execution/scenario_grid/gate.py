@@ -93,7 +93,6 @@ def run_gate(*, plan, engine, request, instants: Sequence, live: np.ndarray, eve
     """
     from quantark.intraday.context import resolve_context
     from quantark.intraday.service import value_intraday
-    from quantark.util.exceptions import QuantArkException
 
     samples, reasons = [], []
     for j in sample_instants(instants, live, event_instants):
@@ -109,7 +108,7 @@ def run_gate(*, plan, engine, request, instants: Sequence, live: np.ndarray, eve
                     reasons.append(f"{label}: {changed}")
                     continue
                 reference = value_intraday(engine, scenario)
-            except QuantArkException as exc:
+            except Exception as exc:               # no reference at this sample: recorded, never raised (AC8)
                 reasons.append(f"{label}: the route refuses the scenario ({type(exc).__name__}: {exc})")
                 continue
             pv_grid, delta_grid = float(pv[j, i]), float(delta[j, i])

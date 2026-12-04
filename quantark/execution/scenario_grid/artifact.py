@@ -75,11 +75,13 @@ def _position_manifest(position: PositionGrid, gate: GateRecord) -> Dict[str, An
         "arrears_period_cash": _enc(position.arrears_period_cash), "resolution": position.resolution,
         "solve_seconds": _enc(position.solve_seconds),
         "continuous_levels": [_enc(v) for v in position.continuous_levels],
+        "desk_engine": position.desk_engine, "map_engine": position.map_engine,
         "event_levels": {str(int(k)): [_enc(v) for v in levels] for k, levels in position.event_levels.items()},
         "has_arrears_unit": position.arrears_unit is not None,
         "gate": {
             "passed": bool(gate.passed), "skipped": int(gate.skipped),
             "shared_mesh_failed": bool(gate.shared_mesh_failed), "skip_reasons": list(gate.skip_reasons),
+            "shared_mesh_note": gate.shared_mesh_note,
             "samples": [{"spot": _enc(s.spot), "timestamp": _stamp(s.timestamp), "pv_grid": _enc(s.pv_grid),
                          "pv_ref": _enc(s.pv_ref), "delta_grid": _enc(s.delta_grid),
                          "delta_ref": _enc(s.delta_ref), "pv_gap_bp": _enc(s.pv_gap_bp),
@@ -132,7 +134,9 @@ def _array(archive: Mapping[str, np.ndarray], files: frozenset, key: str, shape:
     value = archive[key]
     if value.shape != shape:
         raise ValidationError(f"scenario-grid artifact array {key!r} has shape {value.shape}, expected {shape}")
-    return value.astype(dtype, copy=False)
+    value = value.astype(dtype, copy=False)
+    value.setflags(write=False)                 # a grid is read-only: lookups cache views of these arrays
+    return value
 
 
 def _gate_record(raw: Mapping[str, Any]) -> GateRecord:
@@ -142,7 +146,8 @@ def _gate_record(raw: Mapping[str, Any]) -> GateRecord:
                                pv_gap_bp=_dec(s["pv_gap_bp"]), delta_gap=_dec(s["delta_gap"]),
                                delta_tol=_dec(s["delta_tol"]), passed=bool(s["passed"])) for s in raw["samples"])
     return GateRecord(passed=bool(raw["passed"]), samples=samples, skipped=int(raw["skipped"]),
-                      shared_mesh_failed=bool(raw["shared_mesh_failed"]), skip_reasons=tuple(raw["skip_reasons"]))
+                      shared_mesh_failed=bool(raw["shared_mesh_failed"]), skip_reasons=tuple(raw["skip_reasons"]),
+                      shared_mesh_note=str(raw["shared_mesh_note"]))
 
 
 def _position(raw: Mapping[str, Any], base: str, archive: Mapping[str, np.ndarray], files: frozenset,
@@ -163,7 +168,8 @@ def _position(raw: Mapping[str, Any], base: str, archive: Mapping[str, np.ndarra
         paid_cash0=_dec(raw["paid_cash0"]), arrears_unit=unit, arrears0=_dec(raw["arrears0"]),
         arrears_count0=int(raw["arrears_count0"]), arrears_period_cash=_dec(raw["arrears_period_cash"]),
         resolution=raw["resolution"], solve_seconds=_dec(raw["solve_seconds"]),
-        continuous_levels=tuple(_dec(v) for v in raw["continuous_levels"]))
+        continuous_levels=tuple(_dec(v) for v in raw["continuous_levels"]),
+        desk_engine=str(raw["desk_engine"]), map_engine=str(raw["map_engine"]))
 
 
 def _underlying(raw: Mapping[str, Any], i: int, archive: Mapping[str, np.ndarray],

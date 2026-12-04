@@ -55,7 +55,7 @@
       "required": ["position_id", "product_type", "quantity", "unit_notional", "contract_multiplier", "mesh",
                    "states", "default_state", "legs_excluded", "pending_receivable_pv0", "paid_cash0", "arrears0",
                    "arrears_count0", "arrears_period_cash", "resolution", "solve_seconds", "continuous_levels",
-                   "event_levels", "has_arrears_unit", "gate"],
+                   "desk_engine", "map_engine", "event_levels", "has_arrears_unit", "gate"],
       "properties": {
         "position_id": {"type": "string"},
         "product_type": {"type": "string"},
@@ -74,6 +74,8 @@
         "resolution": {"type": "string"},
         "solve_seconds": {"$ref": "#/$defs/float"},
         "continuous_levels": {"type": "array", "items": {"$ref": "#/$defs/float"}},
+        "desk_engine": {"description": "Engine class the position is booked on.", "type": "string"},
+        "map_engine": {"description": "1D BSM PDE solver class the map was solved with.", "type": "string"},
         "event_levels": {
           "description": "Column index (as a string) to the spot levels of the position's events in that column.",
           "type": "object",
@@ -85,8 +87,9 @@
     },
     "gate": {
       "type": "object",
-      "required": ["passed", "skipped", "shared_mesh_failed", "skip_reasons", "samples"],
+      "required": ["passed", "skipped", "shared_mesh_failed", "skip_reasons", "shared_mesh_note", "samples"],
       "properties": {
+        "shared_mesh_note": {"description": "Why the shared mesh was abandoned, if it was.", "type": "string"},
         "passed": {"type": "boolean"},
         "skipped": {"type": "integer"},
         "shared_mesh_failed": {"type": "boolean"},

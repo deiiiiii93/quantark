@@ -43,7 +43,8 @@ def _gate():
                          delta_ref=float("nan"), pv_gap_bp=0.0, delta_gap=float("nan"), delta_tol=float("nan"),
                          passed=True)
     return GateRecord(True, (sample, pv_only), skipped=2, shared_mesh_failed=True,
-                      skip_reasons=("spot ends the contract", "route refuses"))
+                      skip_reasons=("spot ends the contract", "route refuses"),
+                      shared_mesh_note="shared mesh failed the gate: max |dPV| 1.2 bp")
 
 
 def _position(pid, quantity, seed, *, states=("alive",), phoenix=False, **kw):
@@ -55,7 +56,8 @@ def _position(pid, quantity, seed, *, states=("alive",), phoenix=False, **kw):
         arrears_unit={s: _slab(seed + 5 + 10 * k) for k, s in enumerate(states)} if phoenix else None,
         arrears0=2.0 if phoenix else 0.0, arrears_count0=2 if phoenix else 0,
         arrears_period_cash=1.0 if phoenix else 0.0, resolution="v2", solve_seconds=1.25,
-        continuous_levels=(80.0, 120.0), pending_receivable_pv0=0.5, paid_cash0=0.125, **kw)
+        continuous_levels=(80.0, 120.0), pending_receivable_pv0=0.5, paid_cash0=0.125,
+        desk_engine="SnowballQuadEngine", map_engine="SnowballPDESolver", **kw)
 
 
 def _grid(name, *positions, built_at=NOW, uncovered=()):
@@ -109,8 +111,11 @@ def _assert_books_equal(a, b):
                 elif f.name == "live":
                     _same(u, v)
                 elif f.name == "gate":
-                    assert (u.passed, u.skipped, u.shared_mesh_failed, u.skip_reasons) == \
-                           (v.passed, v.skipped, v.shared_mesh_failed, v.skip_reasons)
+                    assert (u.passed, u.skipped, u.shared_mesh_failed, u.skip_reasons, u.shared_mesh_note) == \
+                           (v.passed, v.skipped, v.shared_mesh_failed, v.skip_reasons, v.shared_mesh_note)
+                    assert v.shared_mesh_note.startswith("shared mesh failed")
+                    with pytest.raises(ValueError):                # a loaded grid is read-only
+                        q.values[q.default_state][0, 0, 0] = 1.0
                     assert len(u.samples) == len(v.samples)
                     for s, t in zip(u.samples, v.samples):
                         for g in dataclasses.fields(GateSample):

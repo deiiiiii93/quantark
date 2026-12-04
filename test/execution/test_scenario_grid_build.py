@@ -55,9 +55,11 @@ def _position(pid, product, quantity, engine, underlying="IDX"):
                           entry_timestamp=TS, position_id=pid)
 
 
-def _history(product, sessions, level=100.0):
+def _history(product, sessions, level=100.0, overrides=None):
+    """A fixing at every contract instant before TS (``overrides``: instant index -> level)."""
     timeline = resolve_timeline(product, sessions, flat_env(TS))
-    return tuple(Fixing(t, level) for t in sorted({e.timestamp for e in timeline.events if e.timestamp < TS}))
+    instants = sorted({e.timestamp for e in timeline.events if e.timestamp < TS})
+    return tuple(Fixing(t, (overrides or {}).get(i, level)) for i, t in enumerate(instants))
 
 
 def _barrier(kind, observation, barrier=110.0):
@@ -315,3 +317,167 @@ def test_session_entry_point_underlying_filter_and_bad_inputs(book, sse_sessions
     naive.positions[p.position_id] = p
     with pytest.raises(ValidationError):
         build_scenario_grid(naive, _spec(sse_sessions))
+
+
+# --- CP3: the aggregation paths on real data (arrears, knocked-in default, a maturity inside the horizon) -----------
+
+SHORT_EXPIRY = datetime(2026, 9, 17)
+
+
+@pytest.fixture(scope="module")
+def risk_book(sse_calendar, sse_sessions):
+    from quantark.asset.equity.engine.mc.snowball_vol_mc_engines import LocalVolSnowballMCEngine
+    from quantark.asset.equity.engine.pde import PhoenixPDESolver
+
+    from intraday.conftest import dated_phoenix
+
+    phoenix = dated_phoenix(sse_calendar, T0, memory=True, fixed_fraction=1.0 / 12.0)
+    knocked = dated_snowball(sse_calendar, T0, months=7)
+    short = EuropeanVanillaOption(strike=100.0, option_type=OptionType.CALL, exercise_date=SHORT_EXPIRY)
+    portfolio = EquityPortfolio("desk", {"IDX": flat_env(TS)})
+    positions = [
+        _position("ph", phoenix, -2.0, PhoenixPDESolver(PDEParams())),
+        _position("sb_ki", knocked, 3.0, SnowballPDESolver(PDEParams())),
+        _position("short", short, 4.0, EuropeanPDESolver(PDEParams())),
+        # booked on a local-vol MC engine: another model, never mapped under BSM (the instance is never priced)
+        _position("lv", dated_snowball(sse_calendar, T0, months=7), 1.0, object.__new__(LocalVolSnowballMCEngine)),
+    ]
+    for p in positions:
+        portfolio.positions[p.position_id] = p
+    fixings = {"ph": _history(phoenix, sse_sessions, overrides={4: 78.0}),       # the August coupon is missed
+               "sb_ki": _history(knocked, sse_sessions, overrides={2: 70.0})}     # knocked in in June
+    spec = _spec(sse_sessions, fixings=fixings, gate=GridGate(sample_spots=(0.95, 1.0, 1.05)))
+    return portfolio, spec, build_scenario_grid(portfolio, spec)["IDX"]
+
+
+def test_a_position_booked_on_another_model_is_uncovered_and_bsm_desk_engines_are_mapped(risk_book):
+    import importlib
+    import inspect
+    import pkgutil
+
+    import quantark.asset.equity.engine as engines
+    from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
+    from quantark.asset.equity.engine.pde.barrier_vol_pde_solvers import HestonBarrierPDESolver
+    from quantark.execution.scenario_grid import builder
+
+    _, _, grid = risk_book
+    assert [(u.position_id, u.product_type) for u in grid.uncovered] == [("lv", "SnowballOption")]
+    assert "LocalVolSnowballMCEngine is not a Black-Scholes engine" in grid.uncovered[0].reason
+    assert builder._is_bsm_desk_engine(object.__new__(SnowballMCEngine))
+    assert not builder._is_bsm_desk_engine(object.__new__(HestonBarrierPDESolver))
+
+    impostor = type("SnowballMCEngine", (), {})           # the right name from the wrong package is not the engine
+    assert not builder._is_bsm_desk_engine(impostor())
+    # every allowlisted name is a real engine class, and none of them is a vol-model engine
+    defined = set()
+    for info in pkgutil.walk_packages(engines.__path__, engines.__name__ + "."):
+        module = importlib.import_module(info.name)
+        defined |= {name for name, kind in inspect.getmembers(module, inspect.isclass)
+                    if kind.__module__ == module.__name__}
+    assert builder._BSM_DESK_ENGINES <= defined, sorted(builder._BSM_DESK_ENGINES - defined)
+    other_models = ("LocalVol", "Heston", "QE", "SABR", "Coupled", "TwoSurface")
+    assert not [name for name in builder._BSM_DESK_ENGINES if name.startswith(other_models)]
+    by_id = {p.position_id: p for p in grid.positions}
+    assert by_id["ph"].desk_engine == by_id["ph"].map_engine == "PhoenixPDESolver"
+
+
+def test_a_memory_phoenix_with_arrears_carries_them_once_in_every_measure(risk_book):
+    portfolio, spec, grid = risk_book
+    ph = next(p for p in grid.positions if p.position_id == "ph")
+    j0 = int(np.argmin(np.abs(grid.spots - 100.0)))
+    assert ph.arrears_count0 == 1 and ph.arrears0 > 0.0 and ph.arrears_unit is not None
+    assert ph.arrears0 == pytest.approx(ph.arrears_period_cash, rel=1e-15)
+    ref = _reference(portfolio, spec, "ph")
+    claim, unit = ph.values[ph.default_state], ph.arrears_unit[ph.default_state]
+    pv_tol = 1e-4 * ph.unit_notional
+    print(f"PHOENIX arrears: grid pv {claim[PV, 0, j0]!r} ref {ref.contingent_pv!r}; delta {claim[DELTA, 0, j0]!r} "
+          f"ref {ref.greek('delta').value!r}; arrears cash {ph.arrears0!r} x unit {unit[PV, 0, j0]!r}")
+    assert abs(claim[PV, 0, j0] - ref.contingent_pv) <= pv_tol
+    assert abs(claim[DELTA, 0, j0] - ref.greek("delta").value) <= max(0.01 * abs(ref.greek("delta").value), 1e-3)
+    # applied exactly once: neither the zero-arrears slab nor a doubled addition is inside the gate
+    once = ph.arrears0 * unit[PV, 0, j0]
+    assert abs(once) > 10.0 * pv_tol
+    assert abs(claim[PV, 0, j0] - once - ref.contingent_pv) > pv_tol
+    assert abs(claim[PV, 0, j0] + once - ref.contingent_pv) > pv_tol
+    assert ph.gate.passed and ph.gate.samples
+    # the same addition in delta, gamma and vega; theta is the roll of the final pv
+    cleared = grid.total(arrears={"ph": 0}) - grid.total()
+    for m in (PV, DELTA, GAMMA, VEGA):
+        assert np.allclose(cleared[m], -ph.quantity * ph.arrears0 * unit[m], rtol=1e-9, atol=1e-12)
+    k = 1                                                    # a plain intraday column
+    assert np.array_equal(claim[THETA, k], claim[PV, k + 1] - claim[PV, k])
+    here = grid.query(100.0, TS)
+    assert here.per_position["ph"]["pv"] == -2.0 * claim[PV, 0, j0]
+    assert grid.query(100.0, TS, arrears={"ph": 0}).pv == pytest.approx(here.pv + 2.0 * once, rel=1e-12)
+
+
+def test_a_knocked_in_position_defaults_to_its_ki_slab_in_totals_and_lookups(risk_book):
+    portfolio, spec, grid = risk_book
+    sb = next(p for p in grid.positions if p.position_id == "sb_ki")
+    j0 = int(np.argmin(np.abs(grid.spots - 100.0)))
+    assert sb.default_state == "ki" and "ki" in sb.states
+    ref = _reference(portfolio, spec, "sb_ki")
+    assert abs(sb.values["ki"][PV, 0, j0] - ref.contingent_pv) <= 1e-4 * sb.unit_notional
+    assert abs(sb.values["ki"][DELTA, 0, j0] - ref.greek("delta").value) <= 0.01 * abs(ref.greek("delta").value)
+    assert sb.gate.passed and sb.gate.samples
+    got = grid.query(100.0, TS)
+    assert got.per_position["sb_ki"]["pv"] == 3.0 * sb.values["ki"][PV, 0, j0]
+    explicit = np.zeros_like(grid.total())
+    for p in grid.positions:
+        explicit = explicit + p.quantity * p.values[p.default_state]
+    assert np.array_equal(grid.total(), explicit, equal_nan=True)
+    if "alive" in sb.states:
+        assert not np.array_equal(sb.values["ki"][PV], sb.values["alive"][PV])
+
+
+def test_a_position_maturing_inside_the_horizon_has_no_theta_on_its_last_live_instant(risk_book):
+    portfolio, spec, grid = risk_book
+    short = next(p for p in grid.positions if p.position_id == "short")
+    j0 = int(np.argmin(np.abs(grid.spots - 100.0)))
+    values, live, cols = short.values["alive"], short.live, grid.columns
+    assert live[0] and not live[-1]
+    last = max(k for k in range(len(cols)) if live[k])
+    last_instant = cols[last].timestamp
+    assert last_instant.astimezone(SHANGHAI).date() == SHORT_EXPIRY.date()
+    for k, c in enumerate(cols):
+        if c.timestamp == last_instant:
+            assert np.all(np.isnan(values[THETA, k]))                       # A2: no next live instant
+        elif not live[k]:
+            assert np.all(values[:, k] == 0.0)                              # past maturity: nothing left
+        elif cols[k + 1].timestamp < last_instant:
+            assert np.all(np.isfinite(values[THETA, k]))
+    ref = _reference(portfolio, spec, "short")
+    assert abs(values[PV, 0, j0] - ref.contingent_pv) <= 1e-4 * short.unit_notional
+    print(f"SHORT gate: passed {short.gate.passed} max |dPV| {short.gate.max_pv_gap_bp:.4f} bp "
+          f"max |dDelta| {short.gate.max_delta_gap:.3e}")
+    # the total past the maturity is the other positions alone
+    others = np.zeros_like(grid.total())
+    for p in grid.positions:
+        if p.position_id != "short":
+            others = others + p.quantity * p.values[p.default_state]
+    assert np.array_equal(grid.total()[PV, -1], others[PV, -1])
+    # a stored grid is read-only
+    with pytest.raises(ValueError):
+        values[PV, 0, 0] = 1.0
+
+
+def test_an_unexpected_error_on_the_shared_mesh_falls_back_to_the_own_mesh(sse_sessions, monkeypatch):
+    from quantark.execution.scenario_grid import builder
+
+    portfolio = EquityPortfolio("desk", {"IDX": flat_env(TS)})
+    for p in (_position("a", _vanilla(100.0, OptionType.CALL), 1.0, EuropeanPDESolver(PDEParams())),
+              _position("b", _vanilla(97.0, OptionType.PUT), -1.0, EuropeanPDESolver(PDEParams()))):
+        portfolio.positions[p.position_id] = p
+    real = builder._solve_position
+
+    def flaky(cand, layout, shared_failed, **kw):
+        if layout is not None and cand.position.position_id == "a":
+            raise KeyError("step_of")
+        return real(cand, layout, shared_failed, **kw)
+
+    monkeypatch.setattr(builder, "_solve_position", flaky)
+    grid = build_scenario_grid(portfolio, _spec(sse_sessions, horizon_trading_days=1,
+                                                gate=GridGate(sample_spots=(1.0,))))["IDX"]
+    a, b = grid.positions
+    assert grid.uncovered == () and a.mesh == "own" and a.gate.shared_mesh_failed and a.gate.passed
+    assert "KeyError" in a.gate.shared_mesh_note and b.mesh == "shared" and b.gate.shared_mesh_note == ""
