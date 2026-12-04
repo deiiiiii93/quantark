@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quantark.dev/schemas/scenario-grid.v1.schema.json",
+  "title": "Scenario-grid artifact manifest, schema scenario-grid/v1",
+  "description": "The JSON manifest stored as the 0-d unicode array 'manifest' of a scenario-grid .npz artifact. Arrays live beside it under index-based keys: u{i}/spots, u{i}/theta_gap_seconds (float64), u{i}/p{j}/values/{state} and u{i}/p{j}/arrears_unit/{state} (float64, shape (n_measure, n_col, n_spot)), u{i}/p{j}/live (bool, shape (n_col)); u{i} is underlyings[i], p{j} is its positions[j]. Non-finite floats are encoded as the strings NaN, Infinity, -Infinity (see $defs/float); timestamps are ISO 8601 with a +HH:MM offset.",
+  "type": "object",
+  "required": ["schema", "provenance", "underlyings"],
+  "properties": {
+    "schema": {"const": "scenario-grid/v1"},
+    "provenance": {"type": "object"},
+    "underlyings": {"type": "array", "items": {"$ref": "#/$defs/underlying"}}
+  },
+  "$defs": {
+    "float": {
+      "description": "A finite JSON number, or one of the strings NaN, Infinity, -Infinity for a non-finite value.",
+      "oneOf": [{"type": "number"}, {"enum": ["NaN", "Infinity", "-Infinity"]}]
+    },
+    "timestamp": {"type": "string", "description": "ISO 8601 with a +HH:MM offset (datetime.fromisoformat)."},
+    "underlying": {
+      "type": "object",
+      "required": ["underlying", "built_at", "spot0", "measures", "columns", "provenance", "build_seconds",
+                   "uncovered", "positions"],
+      "properties": {
+        "underlying": {"type": "string"},
+        "built_at": {"$ref": "#/$defs/timestamp"},
+        "spot0": {"$ref": "#/$defs/float"},
+        "measures": {"type": "array", "items": {"type": "string"}},
+        "columns": {"type": "array", "items": {"$ref": "#/$defs/column"}},
+        "provenance": {"type": "object"},
+        "build_seconds": {"$ref": "#/$defs/float"},
+        "uncovered": {"type": "array", "items": {"$ref": "#/$defs/uncovered"}},
+        "positions": {"type": "array", "items": {"$ref": "#/$defs/position"}}
+      }
+    },
+    "column": {
+      "type": "object",
+      "required": ["timestamp", "side", "tau"],
+      "properties": {
+        "timestamp": {"$ref": "#/$defs/timestamp"},
+        "side": {"enum": ["at", "before", "after"]},
+        "tau": {"$ref": "#/$defs/float"}
+      }
+    },
+    "uncovered": {
+      "type": "object",
+      "required": ["position_id", "product_type", "reason"],
+      "properties": {
+        "position_id": {"type": "string"},
+        "product_type": {"type": "string"},
+        "reason": {"type": "string"}
+      }
+    },
+    "position": {
+      "type": "object",
+      "required": ["position_id", "product_type", "quantity", "unit_notional", "contract_multiplier", "mesh",
+                   "states", "default_state", "legs_excluded", "pending_receivable_pv0", "paid_cash0", "arrears0",
+                   "arrears_count0", "arrears_period_cash", "resolution", "solve_seconds", "continuous_levels",
+                   "event_levels", "has_arrears_unit", "gate"],
+      "properties": {
+        "position_id": {"type": "string"},
+        "product_type": {"type": "string"},
+        "quantity": {"$ref": "#/$defs/float"},
+        "unit_notional": {"$ref": "#/$defs/float"},
+        "contract_multiplier": {"$ref": "#/$defs/float"},
+        "mesh": {"enum": ["shared", "own"]},
+        "states": {"type": "array", "items": {"enum": ["alive", "ki"]}},
+        "default_state": {"enum": ["alive", "ki"]},
+        "legs_excluded": {"type": "boolean"},
+        "pending_receivable_pv0": {"$ref": "#/$defs/float"},
+        "paid_cash0": {"$ref": "#/$defs/float"},
+        "arrears0": {"$ref": "#/$defs/float"},
+        "arrears_count0": {"type": "integer"},
+        "arrears_period_cash": {"$ref": "#/$defs/float"},
+        "resolution": {"type": "string"},
+        "solve_seconds": {"$ref": "#/$defs/float"},
+        "continuous_levels": {"type": "array", "items": {"$ref": "#/$defs/float"}},
+        "event_levels": {
+          "description": "Column index (as a string) to the spot levels of the position's events in that column.",
+          "type": "object",
+          "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/float"}}
+        },
+        "has_arrears_unit": {"type": "boolean"},
+        "gate": {"$ref": "#/$defs/gate"}
+      }
+    },
+    "gate": {
+      "type": "object",
+      "required": ["passed", "skipped", "shared_mesh_failed", "skip_reasons", "samples"],
+      "properties": {
+        "passed": {"type": "boolean"},
+        "skipped": {"type": "integer"},
+        "shared_mesh_failed": {"type": "boolean"},
+        "skip_reasons": {"type": "array", "items": {"type": "string"}},
+        "samples": {"type": "array", "items": {"$ref": "#/$defs/sample"}}
+      }
+    },
+    "sample": {
+      "type": "object",
+      "required": ["spot", "timestamp", "pv_grid", "pv_ref", "delta_grid", "delta_ref", "pv_gap_bp", "delta_gap",
+                   "delta_tol", "passed"],
+      "properties": {
+        "spot": {"$ref": "#/$defs/float"},
+        "timestamp": {"$ref": "#/$defs/timestamp"},
+        "pv_grid": {"$ref": "#/$defs/float"},
+        "pv_ref": {"$ref": "#/$defs/float"},
+        "delta_grid": {"$ref": "#/$defs/float"},
+        "delta_ref": {"$ref": "#/$defs/float"},
+        "pv_gap_bp": {"$ref": "#/$defs/float"},
+        "delta_gap": {"$ref": "#/$defs/float"},
+        "delta_tol": {"$ref": "#/$defs/float"},
+        "passed": {"type": "boolean"}
+      }
+    }
+  }
+}
