@@ -434,3 +434,229 @@ def test_run_path_theta_is_a_frozen_spot_roll_to_the_next_trading_day():
     # the frozen-spot roll across a weekend carries three calendar days on CAL, one trading day on TD
     fri = next(i for i, r in enumerate(run["days"]) if r["day"] == "2024-01-05")
     assert run["days"][fri + 1]["day_type"] == "weekend"
+
+
+# ---------------------------------------------------------------------------
+# T6: measures and report (AC8) -- synthetic run dicts, no pricing
+# ---------------------------------------------------------------------------
+
+
+def _arm(theta=0.0, theta_to=None, pnl=0.0, pv=0.0, delta=0.0, gamma=0.0, lots=0.0, knocked_in=False, **kw):
+    a = {"vol": 0.25, "q": 0.08, "r": 0.014, "cash": 0.0, "knocked_in": knocked_in, "pv": pv, "delta": delta,
+         "gamma": gamma, "dfds": 1.0, "far_fit": 0.0, "mo_fit": 0.0, "theta": theta, "theta_to": theta_to,
+         "lots": lots, "fut_pnl": 0.0, "cost": 0.0, "traded": 0.0, "pnl": pnl, "note_spot": 0.0,
+         "note_theta": 0.0, "note_rest": 0.0, "hedge_spot": 0.0, "hedge_rest": 0.0}
+    a.update(kw)
+    return a
+
+
+def _day(day, day_type, spot=6000.0, cal=None, td=None):
+    return {"day": day, "day_type": day_type, "spot": spot, "far_code": "IM2406", "far_close": spot,
+            "cal": cal or _arm(), "td": td or _arm()}
+
+
+def _run(inception, days, status="truncated", input_set="constant", s0=6000.0):
+    return {"inception": inception, "input_set": input_set, "coupon": 0.2, "s0": s0, "notional": 1e7,
+            "maturity": "2026-01-05", "status": status,
+            "end_day": None if status == "truncated" else days[-1]["day"], "days": days}
+
+
+#: Thu 2024-01-04 -> Fri -> (weekend) Mon -> Tue; the last theta rolls to Wed.
+_WEEK = ["2024-01-04", "2024-01-05", "2024-01-08", "2024-01-09", "2024-01-10"]
+
+
+def _theta_run():
+    th_cal, th_td = [1000.0, 3000.0, 1000.0, 1000.0], [2000.0, 2000.0, 2000.0, 2000.0]
+    types = [None, "regular", "weekend", "regular"]
+    pnl_cal = [0.0, 100.0, -300.0, 300.0]
+    days = [_day(_WEEK[i], types[i],
+                 cal=_arm(theta=th_cal[i], theta_to=_WEEK[i + 1], pnl=pnl_cal[i]),
+                 td=_arm(theta=th_td[i], theta_to=_WEEK[i + 1], pnl=2 * pnl_cal[i]))
+            for i in range(4)]
+    return _run("2024-01-04", days)
+
+
+def _static_arm(pv=0.0, own=0.30, pki=0.33, pko=0.72, ref=0.0):
+    return {"pv": pv, "own_coupon": own, "p_ki": pki, "p_ko": pko, "vega": -30000.0, "theta_1d": 5000.0,
+            "theta_1d_day_type": "regular", "delta": 1000.0, "gamma": -1.0, "refined": {"pv": pv + ref}}
+
+
+def _static_cell(inception="2024-01-04", input_set="constant", strip=True):
+    cell = {"inception": inception, "input_set": input_set, "s0": 6000.0, "coupon": 0.30, "maturity": "2026-01-05",
+            "quotes": {"vol": 0.25, "q": 0.08, "r": 0.014},
+            "arms": {"cal": _static_arm(15000.0, 0.305, 0.32, 0.71, 1.0), "td": _static_arm(ref=-2.0)}}
+    if strip:
+        rows = [{"day": "2024-01-04", "pv": 0.0, "day_type": None, "theta": None},
+                {"day": "2024-01-05", "pv": 1000.0, "day_type": "regular", "theta": 1000.0},
+                {"day": "2024-01-08", "pv": 4000.0, "day_type": "weekend", "theta": 3000.0}]
+        cell["strip"] = {"cal": rows, "td": rows}
+    return cell
+
+
+def test_bp_is_cny_per_notional_times_1e4():
+    from s2cm.measures import bp
+    assert bp(1000.0) == 1.0
+    assert bp(-2500.0, notional=5e6) == -5.0
+
+
+def test_theta_is_bucketed_by_the_step_it_rolls_to():
+    from s2cm.measures import theta_by_day_type
+    out = theta_by_day_type([_theta_run()])
+    cal, td = out["cal"], out["td"]
+    # Thu->Fri, Mon->Tue, Tue->Wed regular; Fri->Mon weekend
+    assert cal["by_type"]["regular"]["n"] == 3 and cal["by_type"]["weekend"]["n"] == 1
+    assert is_close(cal["by_type"]["regular"]["mean"], 1.0) and is_close(cal["by_type"]["weekend"]["mean"], 3.0)
+    assert cal["by_type"]["holiday"]["n"] == 0 and cal["by_type"]["holiday"]["mean"] is None
+    assert is_close(cal["ratio"]["weekend"], 3.0) and cal["ratio"]["holiday"] is None
+    assert is_close(td["ratio"]["weekend"], 1.0)
+    # theta share on weekend+holiday steps vs the calendar / trading days they span
+    assert is_close(cal["share"]["theta"], 3000.0 / 6000.0)
+    assert is_close(cal["share"]["calendar_days"], 3.0 / 6.0)
+    assert is_close(cal["share"]["trading_days"], 1.0 / 4.0)
+    assert is_close(td["share"]["theta"], 0.25)
+
+
+def test_theta_skips_dead_closes():
+    from s2cm.measures import theta_by_day_type
+    run = _theta_run()
+    run["days"][-1]["cal"]["theta_to"] = None
+    run["days"][-1]["td"]["theta_to"] = None
+    assert theta_by_day_type([run])["cal"]["by_type"]["regular"]["n"] == 2
+
+
+def test_strip_theta_uses_each_row_step_type():
+    from s2cm.measures import strip_theta_by_day_type
+    cells = [_static_cell(), _static_cell(input_set="market", strip=False)]
+    out = strip_theta_by_day_type(cells)
+    assert out["cal"]["by_type"]["weekend"]["n"] == 1 and out["cal"]["by_type"]["regular"]["n"] == 1
+    assert is_close(out["cal"]["ratio"]["weekend"], 3.0)
+    assert is_close(out["cal"]["share"]["calendar_days"], 3.0 / 4.0)
+
+
+def test_pnl_by_day_type_uses_the_step_into_the_close():
+    from s2cm.measures import pnl_by_day_type
+    out = pnl_by_day_type([_theta_run()])
+    # day 0 is excluded; Fri (regular) +100, Mon (weekend) -300, Tue (regular) +300 CNY
+    assert out["cal"]["regular"]["n"] == 2 and is_close(out["cal"]["regular"]["mean"], 0.2)
+    assert is_close(out["cal"]["weekend"]["mean"], -0.3)
+    assert is_close(out["td"]["weekend"]["mean"], -0.6)
+
+
+def test_daily_std_paired_ratio_and_difference():
+    import numpy as np
+    from s2cm.measures import pnl_std
+    a = _theta_run()
+    b = _theta_run()
+    b["inception"] = "2024-04-01"
+    for r in b["days"]:
+        r["td"]["pnl"] = 0.5 * r["cal"]["pnl"]
+    out = pnl_std([a, b])
+    cal = np.array([100.0, -300.0, 300.0] * 2) / 1000.0
+    assert is_close(out["pooled_std"]["cal"], float(np.std(cal, ddof=1)), rel_tol=1e-12)
+    rows = {r["inception"]: r for r in out["per_inception"]}
+    assert is_close(rows["2024-01-04"]["ratio"], 2.0) and is_close(rows["2024-04-01"]["ratio"], 0.5)
+    assert out["n_td_lower"] == 1 and out["n_paired"] == 2
+    diff = np.array([100.0, -300.0, 300.0, -50.0, 150.0, -150.0]) / 1000.0
+    assert is_close(out["diff_std"], float(np.std(diff, ddof=1)), rel_tol=1e-12)
+
+
+def test_attribution_and_turnover():
+    from s2cm.measures import pnl_std
+    run = _theta_run()
+    for r in run["days"]:
+        r["cal"].update(note_spot=1000.0, hedge_spot=-1000.0, traded=0.5, cost=100.0)
+    run["days"][1]["cal"]["note_spot"] = 3000.0
+    out = pnl_std([run])
+    att = out["attribution"]["cal"]
+    assert is_close(att["spot"]["mean"], 2.0 / 3.0)
+    assert is_close(att["cost"]["mean"], -0.1)
+    assert is_close(out["turnover"]["cal"]["lots"], 2.0)       # day 0 included
+    assert is_close(out["turnover"]["cal"]["cost_bp"], 0.4)
+
+
+def test_terminal_counts_completed_runs_only():
+    from s2cm.measures import terminal
+    done = _theta_run()
+    done["status"] = "ko"
+    trunc = _theta_run()
+    trunc["inception"] = "2024-04-01"
+    out = terminal([done, trunc])
+    assert out["n_complete"] == 1 and out["n_truncated"] == 1
+    (row,) = out["rows"]
+    # sum of pnl from day 0 inclusive: 0 + 100 - 300 + 300 CNY on CAL, twice that on TD
+    assert row["inception"] == "2024-01-04" and is_close(row["cal"], 0.1) and is_close(row["td"], 0.2)
+    assert is_close(row["diff"], 0.1)
+
+
+def test_moneyness_bins():
+    from s2cm.measures import moneyness_bin
+    assert moneyness_bin(0.70, True) == "knocked_in"
+    assert moneyness_bin(1.20, True) == "knocked_in"
+    assert moneyness_bin(0.75, False) == "near_ki"
+    assert moneyness_bin(0.7999, False) == "near_ki"
+    assert moneyness_bin(0.80, False) == "mid"
+    assert moneyness_bin(0.97, False) == "near_ko"
+    assert moneyness_bin(1.00, False) == "above_ko"
+    with pytest.raises(ValidationError):
+        moneyness_bin(0.70, False)
+
+
+def test_greek_gaps_by_bin_cash_delta_and_lots():
+    from s2cm.measures import greek_gaps
+    days = [_day("2024-01-04", None, spot=6000.0,
+                 cal=_arm(theta_to="2024-01-05", delta=1000.0, lots=5.0, gamma=-1.0),
+                 td=_arm(theta_to="2024-01-05", delta=1100.0, lots=5.5, gamma=-2.0)),
+            _day("2024-01-05", "regular", spot=4600.0,
+                 cal=_arm(theta_to="2024-01-08", delta=1000.0, lots=5.0, knocked_in=True),
+                 td=_arm(theta_to="2024-01-08", delta=1000.0, lots=5.0, knocked_in=True)),
+            _day("2024-01-08", "weekend", spot=4600.0, cal=_arm(), td=_arm())]   # dead (KO) close
+    out = greek_gaps([_run("2024-01-04", days, status="ko")])
+    assert out["all"]["n"] == 2
+    ab = out["above_ko"]
+    # (1100 - 1000) * 6000 / 1e7 = 6% of notional; lots +0.5; cash gamma per 1% move, % of notional
+    assert ab["n"] == 1 and is_close(ab["delta_pct"]["mean"], 6.0) and is_close(ab["lots"]["mean"], 0.5)
+    assert is_close(ab["gamma_pct"]["mean"], -1.0 * 6000.0 ** 2 * 0.01 / 1e7 * 100)
+    assert out["knocked_in"]["n"] == 1 and is_close(out["knocked_in"]["delta_pct"]["mean"], 0.0)
+    assert out["near_ki"]["n"] == 0 and out["near_ki"]["delta_pct"]["mean"] is None
+
+
+def test_static_gaps_and_refinement():
+    from s2cm.measures import static_gaps
+    (row,) = static_gaps([_static_cell()])["constant"]["rows"]
+    assert is_close(row["pv_gap_bp"], 15.0)
+    assert is_close(row["coupon_gap_bp"], 50.0)
+    assert is_close(row["p_ki_gap"], -0.01) and is_close(row["p_ko_gap"], -0.01)
+    assert is_close(row["refine_bp"]["cal"], 0.001) and is_close(row["refine_bp"]["td"], -0.002)
+    assert is_close(row["vega_bp"]["cal"], -30.0) and is_close(row["theta_1d_bp"]["td"], 5.0)
+
+
+def test_build_lists_missing_runs_and_counts_states(tmp_path):
+    import json
+    from s2cm.measures import build, load_runs
+    (tmp_path / "constant__2024-01-04.json").write_text(json.dumps(_theta_run()))
+    (tmp_path / "constant__2024-04-01.tmp").write_text("{")
+    runs = load_runs(tmp_path)
+    assert len(runs) == 1
+    static = {"cells": [_static_cell(i, s, strip=(s == "constant"))
+                        for i in ("2024-01-04", "2024-04-01") for s in ("constant", "market")]}
+    out = build(runs, static)
+    assert out["meta"]["n_runs"] == 1 and out["meta"]["n_expected"] == 4
+    assert sorted(out["meta"]["missing"]) == ["constant__2024-04-01", "market__2024-01-04", "market__2024-04-01"]
+    assert out["meta"]["status"]["constant"] == {"truncated": 1}
+    assert out["sets"]["market"]["n_runs"] == 0
+    json.dumps(out, allow_nan=False)   # plain JSON, no NaN
+
+
+def test_report_renders_self_contained_with_nav_switcher_and_sections():
+    from s2cm.html import SECTIONS, render
+    from s2cm.measures import build
+    static = {"cells": [_static_cell(), _static_cell(input_set="market", strip=False)]}
+    page = render(build([_theta_run()], static))
+    assert page.startswith("<!doctype html>")
+    assert "position: sticky" in page and 'id="menu"' in page and "IntersectionObserver" in page
+    assert 'id="theme"' in page and "localStorage" in page and "prefers-color-scheme" in page
+    assert [s for s, _ in SECTIONS][:6] == ["summary", "theta", "pnl", "pv", "greeks", "fit"]
+    for sid, _ in SECTIONS:
+        assert f'<section id="{sid}"' in page and f'href="#{sid}"' in page
+    assert "<svg" in page and "NaN" not in page and ">nan<" not in page and "inf<" not in page
+    assert "http://" not in page and "https://" not in page and "@import" not in page
