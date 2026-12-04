@@ -293,6 +293,15 @@ def test_family_states_and_defaults(sse_calendar, sse_sessions):
     assert equal.arrears_period_cash == pytest.approx(100.0 * 0.12 / 12.0, rel=1e-15)
     accrued = prepare_surface(PhoenixPDESolver(PDEParams()), _req(dated_phoenix(sse_calendar, T0, memory=True), sse_sessions))
     assert accrued.covered and accrued.has_arrears_unit and accrued.arrears_period_cash == 0.0
+    # per-record accrual factors outrank the fixed fraction: unequal factors are unequal coupons
+    factored = dated_phoenix(sse_calendar, T0, memory=True, fixed_fraction=1.0 / 12.0)
+    count = len(factored.barrier_config.ko_observation_schedule.records)
+    factored.accrual_config = replace(factored.accrual_config,
+                                      accrual_factors=[(1.0 + 0.1 * (i % 2)) / 12.0 for i in range(count)])
+    factored.validate()
+    assert len({factored.coupon_period_fraction(i) for i in range(count)}) == 2
+    uneven = prepare_surface(PhoenixPDESolver(PDEParams()), _req(factored, sse_sessions))
+    assert uneven.has_arrears_unit and uneven.arrears_period_cash == 0.0
 
 
 # --- uncovered plans ----------------------------------------------------------------------------------------------

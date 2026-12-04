@@ -38,7 +38,7 @@ from quantark.intraday.events import EventKind, monitoring_of
 from quantark.intraday.request import IntradayValuationRequest
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import PricingError, ValidationError
-from quantark.util.numerical import same_instant, snap_to_anchors
+from quantark.util.numerical import is_close, same_instant, snap_to_anchors
 
 __all__ = ["MEASURES", "IntradaySurface", "SurfaceEvent", "SurfacePlan", "prepare_surface", "solve_value_surfaces"]
 
@@ -319,13 +319,15 @@ def _phoenix_arrears(ctx, solver) -> Tuple[bool, float, int, float]:
     state = ctx.numerical.lifecycle_state
     count = int(getattr(state, "coupon_memory_count", 0) or 0) if state is not None else 0
     product = ctx.request.product
-    fixed = product.coupon_config.fixed_coupon_year_fraction
-    if fixed is not None:
-        period = float(product.get_coupon_payoff(0, year_fraction=fixed))
-    elif not product.is_coupon_rate_annualized:
-        period = float(product.get_coupon_payoff(0, year_fraction=1.0))     # the rate IS the period's amount
-    else:
-        period = 0.0        # periods accrue their own year fractions: no single cash per missed period
+    # One cash per missed period exists only when every record's own coupon fraction is the same (a fixed fraction
+    # with no per-record factors, or a per-period rate); otherwise 0.0: a count then has no cash value.
+    records = product.barrier_config.ko_observation_schedule.records
+    try:
+        fractions = [float(product.coupon_period_fraction(i)) for i in range(len(records))]
+    except ValidationError:
+        fractions = []
+    equal = bool(fractions) and all(is_close(f, fractions[0]) for f in fractions)
+    period = float(product.get_coupon_payoff(0, year_fraction=fractions[0])) if equal else 0.0
     return True, float(twin.coupon_config.initial_coupon_arrears or 0.0), count, period
 
 
