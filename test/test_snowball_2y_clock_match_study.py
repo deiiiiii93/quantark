@@ -22,6 +22,7 @@ from quantark.util.numerical import is_close  # noqa: E402
 
 from s2cm import CONSTANT, SSE  # noqa: E402
 from s2cm.clocks import (  # noqa: E402
+    TRADING_DAYS,
     SourceQuotes, futures_dfds, make_env, match, t_cal, t_td, totals, variance_profile,
 )
 
@@ -434,6 +435,55 @@ def test_run_path_theta_is_a_frozen_spot_roll_to_the_next_trading_day():
     # the frozen-spot roll across a weekend carries three calendar days on CAL, one trading day on TD
     fri = next(i for i, r in enumerate(run["days"]) if r["day"] == "2024-01-05")
     assert run["days"][fri + 1]["day_type"] == "weekend"
+
+
+def test_run_path_lives_to_maturity(monkeypatch):
+    """CP2: the maturity close and the theta roll into it reuse the last matched scalars (T = 0 there).
+
+    A 10-trading-day note (one KO date = maturity) keeps the walk fast; the code path is the 2Y one.
+    """
+    import s2cm.runner as runner
+    from s2cm.note import Terms
+    ki = tuple(x.date() for x in sorted(TRADING_DAYS) if D0 < x)[:10]
+    terms = Terms(inception=D0.date(), maturity=ki[-1], ko_dates=(ki[-1],), ki_dates=ki)
+    monkeypatch.setattr(runner, "build_terms", lambda inception: terms)
+    run_path = runner.run_path
+    days = [D0.date()] + list(terms.ki_dates)
+    seq = _synthetic_inputs(days, [S0] + [0.9 * S0] * (len(days) - 1))   # never KO, never KI
+    run = run_path(D0.date(), "constant", seq, engine=_FakeEngine(), coupon=0.20)
+    assert run["status"] == "maturity" and run["end_day"] == terms.maturity.isoformat()
+    last, before = run["days"][-1], run["days"][-2]
+    rebate = 0.20 * (terms.maturity - D0.date()).days / 365 * 1e7
+    for arm in ("cal", "td"):
+        assert last[arm]["pv"] == 0.0 and is_close(last[arm]["cash"], rebate, rel_tol=1e-12)
+        # the scalars of the maturity close are those matched on the close before
+        assert (last[arm]["vol"], last[arm]["q"], last[arm]["r"]) == \
+            (before[arm]["vol"], before[arm]["q"], before[arm]["r"])
+        # theta of the close before maturity: the settled cash minus today's PV
+        assert is_close(before[arm]["theta"], rebate - before[arm]["pv"], rel_tol=1e-12)
+        assert before[arm]["theta_to"] == terms.maturity.isoformat()
+        d_pv = last[arm]["pv"] - before[arm]["pv"]
+        assert is_close(last[arm]["pnl"], -d_pv - last[arm]["cash"] + last[arm]["fut_pnl"] - last[arm]["cost"],
+                        rel_tol=1e-12, abs_tol=1e-6)
+
+
+def test_run_path_fails_closed_on_a_missing_trading_day():
+    from s2cm.runner import run_path
+    _, seq = _ko_path()
+    with pytest.raises(ValidationError, match="rolled to"):
+        run_path(D0.date(), "constant", seq[:3] + seq[4:6], engine=_FakeEngine(), coupon=0.20)
+
+
+def test_run_all_skips_finished_runs(tmp_path, monkeypatch):
+    import s2cm.runner as runner
+    _, seq = _ko_path()
+    seq = seq[:5]                                    # one quarter: one inception, two runs
+    monkeypatch.setattr(runner, "load_inputs", lambda *a, **k: seq)
+    for s in ("constant", "market"):
+        runner.run_file(tmp_path, D0.date(), s).write_text("{}")
+    logs = []
+    assert runner.run_all(["constant", "market"], 1, tmp_path, log=logs.append) == []
+    assert logs[0].startswith("0 pending runs (2 already done)")
 
 
 # ---------------------------------------------------------------------------

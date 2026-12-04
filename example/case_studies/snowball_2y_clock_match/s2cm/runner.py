@@ -38,11 +38,14 @@ from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import is_close, safe_exp
 
 from . import ARMS, IM_MULT, NOTIONAL, RUNS_DIR
-from .clocks import ArmInputs, clock_time, day_type, futures_dfds, next_trading_day
+from .clocks import ArmInputs, clock_time, day_type, futures_dfds, make_env, next_trading_day
 from .hedge import FuturesBook, target_lots
 from .inputs import DayInputs, MoQuote, inception_days, load_inputs
 from .note import NoteDay, NoteLife, build_note, build_terms, price, solve_coupon
 from .static import SPOT_BUMP_REL, arm_env, engine as base_engine
+
+#: Arms must book the same lifecycle cash (AC2): one cent on a 10m note.
+CASH_MATCH_ABS_TOL = 1e-9 * NOTIONAL
 
 #: ``--quick``: inceptions x closes of the smoke run.
 QUICK_INCEPTIONS = 2
@@ -59,18 +62,28 @@ def _mo_fit(arm: str, inputs: ArmInputs, d: date, spot: float, mo: MoQuote) -> f
     return model - (mo.call + mo.put)
 
 
+def _env_on(arm: str, quotes, d: date, maturity: date, spot: float, held: Optional[ArmInputs]):
+    """``arm_env`` before maturity; ON the maturity date (no life left, T = 0) the last matched
+    scalars ``held``. The note settles and dies there, so they feed only the diagnostics."""
+    if d < maturity:
+        return arm_env(arm, quotes, d, maturity, spot)
+    if held is None:
+        raise ValidationError(f"{arm}: no matched scalars to carry onto the maturity date {d}")
+    return held, make_env(arm, held, d, spot)
+
+
 def _arm_close(eng, life: NoteLife, arm: str, quotes, d: date, maturity: date, spot: float,
-               di: DayInputs) -> Tuple[NoteDay, Dict[str, Any]]:
-    inputs, env = arm_env(arm, quotes, d, maturity, spot)
+               di: DayInputs, held: Optional[ArmInputs] = None) -> Tuple[NoteDay, Dict[str, Any]]:
+    inputs, env = _env_on(arm, quotes, d, maturity, spot, held)
     nd = life.step(d, spot, env)
     out: Dict[str, Any] = {"vol": inputs.vol, "q": inputs.q, "r": inputs.r, "cash": nd.cash,
                            "knocked_in": nd.knocked_in}
     if nd.alive:
         pv = price(eng, nd, env, life.lifecycle)
         h = SPOT_BUMP_REL * spot
-        up = float(eng.price(nd.product, arm_env(arm, quotes, d, maturity, spot + h)[1],
+        up = float(eng.price(nd.product, _env_on(arm, quotes, d, maturity, spot + h, held)[1],
                              lifecycle_state=life.lifecycle))
-        dn = float(eng.price(nd.product, arm_env(arm, quotes, d, maturity, spot - h)[1],
+        dn = float(eng.price(nd.product, _env_on(arm, quotes, d, maturity, spot - h, held)[1],
                              lifecycle_state=life.lifecycle))
         out.update(pv=pv, delta=(up - dn) / (2.0 * h), gamma=(up - 2.0 * pv + dn) / (h * h))
     else:
@@ -85,7 +98,8 @@ def _theta(eng, life: NoteLife, arm: str, quotes, d: date, maturity: date, spot:
     """Holder theta of the step to the next trading day at frozen spot and quotes (spec D11b)."""
     nxt = next_trading_day(d)
     shadow = deepcopy(life)
-    _, env = arm_env(arm, quotes, nxt, maturity, spot)
+    today = _env_on(arm, quotes, d, maturity, spot, None)[0]
+    _, env = _env_on(arm, quotes, nxt, maturity, spot, today)
     nd = shadow.step(nxt, spot, env)
     return price(eng, nd, env, shadow.lifecycle) + nd.cash - pv, nxt
 
@@ -118,7 +132,8 @@ def run_path(inception: date, input_set: str, seq: Sequence[DayInputs], engine=N
                                "spot": di.spot, "far_code": di.far_code, "far_close": di.far_close}
         alive = {}
         for arm in ARMS:
-            nd, a = _arm_close(eng, lives[arm], arm, quotes, d, terms.maturity, di.spot, di)
+            held = ArmInputs(arm, prev[arm]["vol"], prev[arm]["q"], prev[arm]["r"]) if prev else None
+            nd, a = _arm_close(eng, lives[arm], arm, quotes, d, terms.maturity, di.spot, di, held)
             alive[arm] = nd
             prices += 3 if nd.alive else 0
             if nd.alive:
@@ -148,7 +163,7 @@ def run_path(inception: date, input_set: str, seq: Sequence[DayInputs], engine=N
                 a["pnl"] = note_leg + a["fut_pnl"] - a["cost"]
             row[arm] = a
         cal, td = alive["cal"], alive["td"]
-        if cal.alive != td.alive or not is_close(cal.cash, td.cash, rel_tol=1e-12, abs_tol=1e-6):
+        if cal.alive != td.alive or not is_close(cal.cash, td.cash, rel_tol=1e-12, abs_tol=CASH_MATCH_ABS_TOL):
             raise ValidationError(f"{d}: the arms disagree on the lifecycle (alive {cal.alive}/{td.alive}, "
                                   f"cash {cal.cash}/{td.cash})")
         rows.append(row)

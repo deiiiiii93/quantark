@@ -20,6 +20,7 @@ from quantark.asset.equity.engine.quad import SnowballQuadEngineV2
 from quantark.asset.equity.param import QuadV2Params
 from quantark.priceenv.date_axis import env_time
 from quantark.util.exceptions import ValidationError
+from quantark.util.numerical import is_zero
 
 from . import ARMS, SourceQuotes
 from .clocks import (
@@ -116,7 +117,7 @@ def theta_strip(eng, terms: Terms, coupon: float, s0: float, quotes: SourceQuote
         for i, d in enumerate(days):
             inputs, env = arm_env(arm, quotes, d, terms.maturity, s0)
             nd = life.step(d, s0, env)
-            if not nd.alive or nd.cash != 0.0 or nd.knocked_in:
+            if not nd.alive or not is_zero(nd.cash) or nd.knocked_in:
                 raise ValidationError(f"theta strip: an event fired on {d} at frozen spot")
             pv = price(eng, nd, env, life.lifecycle)
             row = {"day": d.isoformat(), "pv": pv, "vol": inputs.vol, "q": inputs.q, "r": inputs.r,
@@ -137,12 +138,13 @@ def static_cell(inception: date, input_set: str, s0: float, quotes: SourceQuotes
     _, env_td = arm_env("td", quotes, inception, terms.maturity, s0)
     coupon = solve_coupon(terms, s0, env_td, base)
     note = build_note(coupon, s0, terms)
+    one_day_all = theta_strip(base, terms, coupon, s0, quotes, max_steps=1)
     arms: Dict[str, Any] = {}
     for arm in ARMS:
         inputs, env = arm_env(arm, quotes, inception, terms.maturity, s0)
         g = spot_greeks(base, note, arm, quotes, inception, terms.maturity, s0)
         g_ref = spot_greeks(refined, note, arm, quotes, inception, terms.maturity, s0)
-        one_day = theta_strip(base, terms, coupon, s0, quotes, max_steps=1)[arm]
+        one_day = one_day_all[arm]
         arms[arm] = {
             "inputs": {"vol": inputs.vol, "q": inputs.q, "r": inputs.r},
             **g,
