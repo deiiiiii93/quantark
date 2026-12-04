@@ -22,7 +22,8 @@ maturity, with a flat-forward long end) priced on both legs; each bucket's forwa
 scheme not linear in the cumulative (the params operation's own ``ValidationError``) and for a grid.
 
 A trading-clock wrapper is bumped through its inner on the inner's axis (pillars / edges mapped by the wrapper's
-time map, as ``_edge_to_calendar`` always did for the dividend) and re-wrapped with ``with_inner``. A smile model
+time map, as ``_edge_to_calendar`` always did for the dividend) and re-wrapped with ``with_inner``; native-pillar
+points under a wrapper are labelled on the inner axis (see ``_native_slots``). A smile model
 surface (SABR, SVI, Vanna-Volga, the sticky view) or any other surface without a pillar form refuses VOL_TENOR_VEGA
 naming MARKET_IV_VEGA (no implied-vol window invention).
 """
@@ -125,7 +126,14 @@ def _set_field(name: str) -> Callable[[Any, Any], None]:
 
 
 def _native_slots(market, pillars: Sequence[float], h: float, bump: Callable[[float, float], Any]):
-    """CALIBRATED native pillars (node roles as the node path reads them) and their roles info."""
+    """CALIBRATED native pillars (node roles as the node path reads them) and their roles info.
+
+    The point label (``node_<t>y``) and ``maturity`` are the market's own pillar times. Under a trading-clock wrapper
+    that is the INNER axis (trading time for ``TradingClockVolSurface``, calendar time for the calendar-quoted
+    wrappers), not the environment's: the wrappers expose no exact inverse map in general (``BusinessTimeMap``'s
+    ``to_calendar`` is deliberately not the pointwise inverse of ``to_trading``), so the pillars are reported as
+    stored rather than through an approximate mapping. Converted (bucket-end) points are on the environment axis.
+    """
     from quantark.param.node_roles import NodeRole, resolve_node_roles
 
     info = resolve_node_roles(
@@ -140,6 +148,22 @@ def _native_slots(market, pillars: Sequence[float], h: float, bump: Callable[[fl
     return tuple(slots), info.roles_inferred
 
 
+def _same_pillar(a: float, b: float) -> bool:
+    """The pillar-match rule of the params pillar operations (``pillar_bumped`` / ``with_knots``: atol 1e-12)."""
+    return bool(np.isclose(a, b, rtol=0.0, atol=_PILLAR_MATCH_ATOL))
+
+
+def _in_bucket(t: float, lo: float, hi: float) -> bool:
+    """Whether pillar ``t`` belongs to the bucket ``(lo, hi]`` (inner axis). A pillar matching an edge within the
+    pillar tolerance belongs to the bucket whose END that edge is (``pillar_bumped(end)`` finds it), so it is in
+    ``(lo, hi]`` when it matches ``hi`` and never when it matches ``lo > 0``: every pillar lands in one bucket."""
+    if _same_pillar(t, hi):
+        return True
+    if lo > 0.0 and _same_pillar(t, lo):
+        return False
+    return lo < t <= hi
+
+
 def _pillar_slots(buckets, to_inner, h: float, bump: Callable[[float, float], Any], base=None,
                   existing: Sequence[float] = ()):
     """One slot per bucket ``(start, end]``, named by its end (env axis).
@@ -151,16 +175,15 @@ def _pillar_slots(buckets, to_inner, h: float, bump: Callable[[float, float], An
     the bucket greeks sum to the parallel greek to first order (AC8). Pillars beyond the last bucket end (and before
     the first bucket's start) are never bumped.
     """
-    pillars = np.asarray([float(t) for t in existing], dtype=float)
+    pillars = [float(t) for t in existing]
 
     def legs(b) -> Tuple[Any, Any]:
         lo = 0.0 if float(b.start) == 0.0 else to_inner(b.start)
         hi = to_inner(b.end)
-        if pillars.size == 0:
+        if not pillars:
             return bump(hi, +h), bump(hi, -h)
-        inside = [float(t) for t in pillars
-                  if lo < t <= hi and not np.isclose(t, hi, rtol=0.0, atol=_PILLAR_MATCH_ATOL)]
-        tenors = sorted(inside + [hi])
+        # the end knot (matched within tolerance by pillar_bumped) + the interior pillars, by one membership rule
+        tenors = [hi] + [t for t in pillars if _in_bucket(t, lo, hi) and not _same_pillar(t, hi)]
         up, down = base, base
         for t in tenors:
             up, down = up.pillar_bumped(t, +h), down.pillar_bumped(t, -h)

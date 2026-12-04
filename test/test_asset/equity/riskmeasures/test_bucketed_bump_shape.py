@@ -181,9 +181,13 @@ def test_term_vol_with_explicit_buckets_inserts_the_bucket_ends_as_pillars():
 
 
 def test_explicit_buckets_sharing_an_end_are_refused():
+    from quantark.asset.equity.riskmeasures.bucketed_coordinates.bump_plans import vol_plan
+
     buckets = (TenorBucket("a", 0.0, 0.5), TenorBucket("b", 0.25, 0.5))
-    with pytest.raises(ValidationError, match="same end"):
+    with pytest.raises(ValidationError, match="tenor_buckets"):     # CP5: the request refuses the overlap
         _points(CALL, _env(), BS, VEGA, tenor_buckets=buckets)
+    with pytest.raises(ValidationError, match="same end"):          # and the plan its shared end
+        vol_plan(FlatVolSurface(0.2), BucketedBumpShape.PILLAR, buckets, True, 0.5, H)
 
 
 def _grid():
@@ -453,3 +457,40 @@ def test_explicit_buckets_partition_carry_pillars():
     # the 1.0 pillar lies beyond the last bucket end: never bumped
     assert pts[1].up_price == BS.price(CALL, _with(
         env, div_yield=knotted.pillar_bumped(0.45, Q_H).pillar_bumped(0.5, Q_H)))
+
+
+def test_explicit_buckets_partition_a_pillar_within_tolerance_of_a_bucket_start_lands_once():
+    """CP5: a pillar within the pillar-match tolerance above a bucket START belongs to the bucket whose END matches
+    it (the tolerant end match), never also to the next bucket's interior: every pillar is bumped in exactly one
+    slot."""
+    from quantark.asset.equity.riskmeasures.bucketed_coordinates.bump_plans import _vol_core, vol_plan
+
+    near = 0.1 + 0.2                      # 0.30000000000000004, within 1e-12 of the 0.3 edge
+    surface = TermVolSurface([0.1, near, 0.5, 1.0], [0.2, 0.21, 0.22, 0.23])
+    buckets = (TenorBucket("a", 0.0, 0.3), TenorBucket("b", 0.3, 1.0))
+
+    def moves(plan):
+        return [[u - v for u, v in zip(s.up.vols, plan.base.vols)] for s in plan.slots]
+
+    for plan in (vol_plan(surface, BucketedBumpShape.PILLAR, buckets, True, 1.0, H),
+                 # a mapped edge landing within tolerance of a pillar (a clock map's rounding)
+                 _vol_core(surface, BucketedBumpShape.PILLAR, buckets, True, 1.0, H, lambda t: t + 1e-13,
+                           wrapped=False)):
+        assert plan.base.times == surface.times          # no knot within tolerance of an existing pillar
+        per_pillar = np.sum(np.abs(np.array(moves(plan))) > 0.0, axis=0)
+        assert per_pillar.tolist() == [1, 1, 1, 1]       # each pillar in exactly one bucket
+        assert [m > 0.0 for m in moves(plan)[0]] == [True, True, False, False]
+
+
+@pytest.mark.parametrize("buckets", [
+    (TenorBucket("a", 0.5, 1.0), TenorBucket("b", 0.0, 0.5)),     # unordered
+    (TenorBucket("a", 0.0, 0.6), TenorBucket("b", 0.5, 1.0)),     # overlapping
+    (TenorBucket("a", 0.0, 0.5), TenorBucket("b", 0.7, 0.7)),     # end <= start
+    (TenorBucket("a", 0.4, 0.2),),                                 # end <= start
+], ids=["unordered", "overlapping", "empty", "reversed"])
+def test_pillar_refuses_buckets_that_do_not_partition(buckets):
+    with pytest.raises(ValidationError, match="tenor_buckets"):
+        BucketedGreeksRequest(tenor_buckets=buckets)
+    if all(b.end > b.start for b in buckets):
+        # FORWARD_BUCKET bumps each window on its own: an unordered or overlapping set is a valid request there
+        BucketedGreeksRequest(tenor_buckets=buckets, bump_shape=FB)

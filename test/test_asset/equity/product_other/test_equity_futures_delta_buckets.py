@@ -139,7 +139,7 @@ def test_futures_delta_buckets_mode_rejection():
         )
 
 
-# --- rhoq buckets: implied node bump / theoretical BucketedDividendYield ---
+# --- rhoq buckets: implied node bump / theoretical pillar bump at the contract maturities (0.19.0) ---
 
 def test_rhoq_buckets_implied_mode_matches_manual_node_bump():
     from quantark.asset.equity.market import bump_term_yield_node

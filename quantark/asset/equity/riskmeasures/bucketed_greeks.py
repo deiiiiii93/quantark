@@ -175,7 +175,24 @@ class BucketedGreeksRequest:
                 raise ValidationError(
                     "tenor_buckets must contain TenorBucket values"
                 )
+            if self.bump_shape is BucketedBumpShape.PILLAR:
+                self._validate_pillar_partition(tenor_buckets)
             object.__setattr__(self, "tenor_buckets", tenor_buckets)
+
+    @staticmethod
+    def _validate_pillar_partition(buckets: Tuple[TenorBucket, ...]) -> None:
+        """Under PILLAR explicit buckets partition the pillars: each ``(start, end]`` non-empty, in increasing order,
+        no two overlapping (gaps allowed)."""
+        prev_end = None
+        for b in buckets:
+            if not (math.isfinite(float(b.start)) and math.isfinite(float(b.end))) or float(b.end) <= float(b.start):
+                raise ValidationError(f"tenor_buckets: bucket {b.label!r} needs start < end, got ({b.start}, {b.end}]")
+            if prev_end is not None and float(b.start) < prev_end:
+                raise ValidationError(
+                    f"tenor_buckets must be ordered and non-overlapping under PILLAR (they partition the pillars); "
+                    f"bucket {b.label!r} starts at {b.start} before the previous end {prev_end}"
+                )
+            prev_end = float(b.end)
 
     @staticmethod
     def _validate_positive_bump(name: str, value: float) -> None:
