@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import sys
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -120,3 +120,120 @@ def test_sse_calendar_spans_the_last_maturity():
     # 2028 Spring Festival week must be non-trading (a narrow year_range would make it trading)
     assert not SSE.is_business_day(datetime(2028, 1, 27))
     assert SSE.is_business_day(datetime(2028, 1, 24))
+
+
+# ---------------------------------------------------------------------------
+# T2: the note, per-arm lifecycle, coupon (AC2, AC4); daily inputs
+# ---------------------------------------------------------------------------
+
+S0 = 6000.0
+
+
+@pytest.fixture(scope="module")
+def engine():
+    from quantark.asset.equity.engine.quad import SnowballQuadEngineV2
+    from quantark.asset.equity.param import QuadV2Params
+    return SnowballQuadEngineV2(params=QuadV2Params())
+
+
+def _env_on(arm, day, spot, quotes=CONSTANT):
+    from s2cm.note import build_terms
+    mat = build_terms(D0.date()).maturity
+    return make_env(arm, match(totals(quotes, day, mat), arm, day, mat), day, spot)
+
+
+def test_terms_schedule():
+    from s2cm.note import build_terms
+    t = build_terms(D0.date())
+    assert len(t.ko_dates) == 22 and t.ko_dates[-1] == t.maturity
+    assert t.ko_dates[0] == date(2024, 4, 2)
+    assert all(SSE.is_business_day(datetime(x.year, x.month, x.day)) for x in t.ki_dates)
+    assert t.ki_dates[0] > D0.date() and t.ki_dates[-1] == t.maturity
+
+
+def test_ko_on_first_date_pays_identical_cash_on_both_arms(engine):
+    from s2cm.note import NoteLife, build_note, build_terms, price
+    terms = build_terms(D0.date())
+    note = build_note(0.20, S0, terms)
+    ko_day = terms.ko_dates[0]
+    out = {}
+    for arm in ("cal", "td"):
+        life = NoteLife(note, D0.date())
+        nd = life.step(D0.date(), S0, _env_on(arm, D0, S0))
+        assert nd.alive
+        assert math.isfinite(price(engine, nd, _env_on(arm, D0, S0), life.lifecycle))
+        for x in terms.ki_dates:
+            if x > ko_day:
+                break
+            spot = S0 * (1.01 if x == ko_day else 0.97)
+            day = datetime(x.year, x.month, x.day)
+            nd = life.step(x, spot, _env_on(arm, day, spot))
+        assert not nd.alive and nd.end_reason == "ko"
+        assert price(engine, nd, _env_on(arm, day, spot), life.lifecycle) == 0.0
+        out[arm] = nd.cash
+    expected = 0.20 * (ko_day - D0.date()).days / 365 * 1e7
+    assert is_close(out["cal"], out["td"], rel_tol=1e-15)
+    assert is_close(out["cal"], expected, rel_tol=1e-12)
+
+
+def test_both_arms_price_a_fresh_note_close_together(engine):
+    from s2cm.note import build_note, build_terms
+    note = build_note(0.20, S0, build_terms(D0.date()))
+    pv = {arm: engine.price(note, _env_on(arm, D0, S0)) for arm in ("cal", "td")}
+    assert all(math.isfinite(v) for v in pv.values())
+    assert abs(pv["cal"] - pv["td"]) < 0.01 * 1e7
+    for arm in ("cal", "td"):
+        st = engine.calculate_event_stats(note, _env_on(arm, D0, S0))
+        assert 0.0 < st.knock_in.probability < 1.0
+
+
+def test_coupon_solve_reprices_to_zero(engine):
+    from s2cm.note import build_note, build_terms, solve_coupon
+    terms = build_terms(D0.date())
+    env = _env_on("td", D0, S0)
+    c = solve_coupon(terms, S0, env, engine)
+    assert 0.0 < c < 1.0
+    assert abs(engine.price(build_note(c, S0, terms), env)) <= 1e-6 * 1e7
+
+
+class _Mo:
+    def __init__(self, day, expiry, vol):
+        self.expiry, self.tenor, self.vol = expiry, (expiry - day).days / 365, vol
+        self.series, self.strike, self.forward, self.call, self.put = "MO2406", 6000.0, 5950.0, 300.0, 350.0
+
+
+class _Im:
+    def __init__(self, day, code, expiry, close):
+        self.code, self.expiry, self.tenor = code, expiry, (expiry - day).days / 365
+        self.close = self.settle = close
+
+
+class _Chain:
+    """The fields of an ``s2ts.chain.DayChain`` the inputs stage reads."""
+
+    def __init__(self, day, spot):
+        self.day, self.spot = day, spot
+        self.mo = _Mo(day, date(2024, 6, 21), 0.22)
+        self.im = (_Im(day, "IM2401", date(2024, 1, 19), 5980.0), _Im(day, "IM2406", date(2024, 6, 21), 5800.0))
+        self.far_carry = math.log(5800.0 / spot) / self.im[-1].tenor
+
+
+def test_market_quotes_convert_mo_vol_to_trading_quote_and_q_from_far_carry():
+    from s2cm.inputs import day_inputs
+    dc = _Chain(date(2024, 1, 2), 6000.0)
+    di = day_inputs(dc)
+    # total variance at the MO expiry is preserved by the quote conversion
+    assert is_close(di.quotes["market"].vol ** 2 * t_td(dc.day, dc.mo.expiry), 0.22 ** 2 * dc.mo.tenor,
+                    rel_tol=1e-12)
+    assert is_close(di.quotes["market"].q, 0.014 - dc.far_carry, rel_tol=1e-12)
+    assert di.quotes["market"].r == 0.014
+    assert di.quotes["constant"] == CONSTANT
+    assert di.far_code == "IM2406" and di.far_expiry == date(2024, 6, 21)
+    assert di.im_closes == {"IM2401": 5980.0, "IM2406": 5800.0}
+
+
+def test_inceptions_are_first_chain_day_of_each_quarter():
+    from s2cm.inputs import inception_days
+    days = [date(2023, 9, 28), date(2023, 10, 9), date(2023, 10, 10), date(2024, 1, 2), date(2024, 1, 3),
+            date(2026, 10, 9), date(2026, 11, 2)]
+    assert inception_days(days) == [date(2023, 10, 9), date(2024, 1, 2), date(2026, 10, 9)]
