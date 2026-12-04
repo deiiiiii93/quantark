@@ -74,6 +74,36 @@ Reading notes (fixed before the run):
 
 The full write-up, with every table and chart, is `results/report.html` (self-contained, opens offline).
 
+## Re-run 2026-12-04 on quantark 0.19.0 (deviation)
+
+**Why.** The run above was made on quantark 0.5.5. Since then library refactors edited this
+study's code as call-site updates only: `s2ts/runner.py` (the QUAD V1 import path, quantark
+0.17.1), and `s2ts/note.py`, `s2ts/runner.py` and `03_backtest.py` (the 0.19.0 parameter
+redesign removed `CarryCurve.to_dividend_yield`; the carry curve now goes into the pricing
+environment as is). `s2ts/note.py` and `s2ts/runner.py` are hashed, with the quantark version,
+by the sibling gamma-pin study (`gpin.measures.code_hash`, `gpin.pricing.pricing_fingerprint`),
+whose hashes this made stale. This study has no hash of its own. The owner asked for both
+studies to be re-run.
+
+**What was re-run**, from 2026-12-04 to 2026-12-05, unchanged settings, 4 workers:
+`02_stability.py`, `03_backtest.py` on an emptied runs directory and coupon cache (all 13
+coupons re-solved, all 78 runs re-priced) and `04_report.py`. `01_data.py` was not re-run: the
+daily chain is the frozen input. 78 runs, 0 failed, 0 V1 parity flags, peak group RSS 6.1 GB.
+No comparable wall-clock figure: the machine slept on battery for about 5.6 h of the window
+(logged wall 34,662 s; 14,517 s on the pool's own clock, which stops in sleep), and another
+study's test suite shared the machine for part of it, so neither figure can be set against the
+11,598 s above.
+
+**Old -> new numbers.** Every number in the headline table and in "What the table says" is
+unchanged, and so is the verdict: `converge_hl100` is the only qualifying tail, passing in both
+books. The coupons moved by at most 1e-15. In `results/backtest.json` the largest change of a
+hedge statistic is 6.8e-9 bp (a single run's terminal P&L); pooled stds, terminal stds,
+counts, p values and verdict flags are unchanged at any displayed precision. In
+`results/stability.json` the largest change is 1.9e-9 on a sum of squares (bp²). The V1 parity
+check moved by up to 3e-5 bp (the V1 engine itself changed between the two versions), which
+turns one cell of the report's parity table from 0.079 to 0.078 bp (2026-04-01, hold carry
+yield); the flag threshold is 0.5 bp.
+
 ## Rerun
 
 ```bash
