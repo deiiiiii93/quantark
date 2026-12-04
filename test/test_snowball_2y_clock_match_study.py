@@ -290,3 +290,147 @@ def test_theta_strip_places_weekend_decay_by_clock(engine):
     td_regular = sum(abs(x) for x in td[:3]) / 3
     assert abs(cal[3]) > 1.5 * cal_regular      # Fri -> Mon carries three calendar days
     assert abs(td[3]) < 1.5 * td_regular        # ... but one trading day
+
+
+# ---------------------------------------------------------------------------
+# T4: hedge ledger and the paired daily runner (AC6, AC7)
+# ---------------------------------------------------------------------------
+
+
+def test_target_lots_formula():
+    from s2cm.hedge import target_lots
+    # holder delta 1000 CNY/pt hedged by a contract with dF/dS 0.98: 1000 / (0.98 * 200) lots
+    assert is_close(target_lots(1000.0, 0.98), 1000.0 / (0.98 * 200.0), rel_tol=1e-15)
+
+
+def test_futures_book_marks_rolls_and_costs():
+    from s2cm.hedge import IM_COST_RATE, FuturesBook
+    book = FuturesBook()
+    pnl0, trades0, cost0 = book.step("IM2406", 5.0, {"IM2406": 5800.0, "IM2403": 5900.0})
+    assert pnl0 == 0.0 and trades0 == {"IM2406": 5.0}
+    assert is_close(cost0, IM_COST_RATE * 5.0 * 5800.0 * 200.0, rel_tol=1e-15)
+    # next day IM2409 lists: the old contract is marked, closed, and the new one opened
+    pnl1, trades1, cost1 = book.step("IM2409", 6.0, {"IM2406": 5810.0, "IM2409": 5700.0})
+    assert is_close(pnl1, 5.0 * 200.0 * 10.0, rel_tol=1e-15)
+    assert trades1 == {"IM2406": -5.0, "IM2409": 6.0}
+    assert is_close(cost1, IM_COST_RATE * 200.0 * (5.0 * 5810.0 + 6.0 * 5700.0), rel_tol=1e-15)
+    assert book.positions == {"IM2409": 6.0}
+
+
+def test_futures_book_fails_closed_without_a_mark():
+    from s2cm import StudyDataError
+    from s2cm.hedge import FuturesBook
+    book = FuturesBook()
+    book.step("IM2406", 5.0, {"IM2406": 5800.0})
+    with pytest.raises(StudyDataError):
+        book.step("IM2409", 5.0, {"IM2409": 5700.0})
+
+
+class _FakeEngine:
+    """Deterministic stand-in for QUAD (fast): PV linear in spot and in the env's own scalars."""
+
+    def price(self, product, env, lifecycle_state=None):
+        s = float(env.spot_quote.spot)
+        return 1000.0 * (s - 6000.0) + 1e6 * float(env.vol_surface.volatility) - 5e4 * s / 6000.0
+
+
+def _synthetic_inputs(days, spots):
+    from s2cm.inputs import DayInputs, MoQuote
+    mo = MoQuote("MO2412", date(2024, 12, 20), 6000.0, 5900.0, 400.0, 450.0, 0.22)
+    out = []
+    for d, s in zip(days, spots):
+        far = "IM2406" if d < date(2024, 1, 15) else "IM2409"
+        closes = {"IM2406": s * 0.98, "IM2409": s * 0.96}
+        out.append(DayInputs(d, s, far, {"IM2406": date(2024, 6, 21), "IM2409": date(2024, 9, 20)}[far],
+                             closes[far], closes, {"IM2406": date(2024, 6, 21), "IM2409": date(2024, 9, 20)},
+                             mo, {"constant": CONSTANT, "market": CONSTANT}))
+    return out
+
+
+def _ko_path():
+    from s2cm.note import build_terms
+    terms = build_terms(D0.date())
+    days = [D0.date()] + [x for x in terms.ki_dates if x <= terms.ko_dates[0]]
+    spots = [S0] + [S0 * (0.97 + 0.01 * (i % 3)) for i in range(len(days) - 2)] + [S0 * 1.02]
+    return terms, _synthetic_inputs(days, spots)
+
+
+def test_run_path_identities_and_ko_day(monkeypatch):
+    from s2cm.runner import run_path
+    terms, seq = _ko_path()
+    run = run_path(D0.date(), "constant", seq, engine=_FakeEngine(), coupon=0.20)
+    assert run["status"] == "ko" and run["end_day"] == terms.ko_dates[0].isoformat()
+    rows = run["days"]
+    assert len(rows) == len(seq)
+    assert rows[0]["day_type"] is None and rows[1]["day_type"] == "regular"
+    for arm in ("cal", "td"):
+        prev = None
+        for r in rows:
+            a = r[arm]
+            if prev is None:
+                assert is_close(a["pnl"], -a["pv"] - a["cost"], rel_tol=1e-12, abs_tol=1e-9)
+            else:
+                d_pv = a["pv"] - prev["pv"]
+                assert is_close(a["pnl"], -d_pv - a["cash"] + a["fut_pnl"] - a["cost"], rel_tol=1e-12, abs_tol=1e-6)
+                assert is_close(a["note_spot"] + a["note_theta"] + a["note_rest"], -d_pv - a["cash"],
+                                rel_tol=1e-12, abs_tol=1e-6)
+                assert a["note_theta"] == -prev["theta"]
+                assert is_close(a["hedge_spot"] + a["hedge_rest"], a["fut_pnl"], rel_tol=1e-12, abs_tol=1e-6)
+            prev = a
+        last = rows[-1][arm]
+        # KO day: dead note PV 0, the coupon booked once as cash, the hedge closed
+        expected = 0.20 * (terms.ko_dates[0] - D0.date()).days / 365 * 1e7
+        assert last["pv"] == 0.0 and is_close(last["cash"], expected, rel_tol=1e-12)
+        assert last["lots"] == 0.0
+        total = sum(r[arm]["pnl"] for r in rows)
+        hedge = sum(r[arm]["fut_pnl"] - r[arm]["cost"] for r in rows)
+        assert is_close(total, -sum(r[arm]["cash"] for r in rows) + hedge, rel_tol=1e-9, abs_tol=1e-4)
+    # the far contract rolled on 2024-01-15
+    roll = next(r for r in rows if r["day"] == "2024-01-15")
+    assert roll["far_code"] == "IM2409"
+
+
+def test_run_path_hedges_the_arm_delta_through_the_arm_futures_model():
+    from s2cm.clocks import futures_dfds, match, totals
+    from s2cm.hedge import target_lots
+    from s2cm.runner import run_path
+    terms, seq = _ko_path()
+    run = run_path(D0.date(), "constant", seq[:3], engine=_FakeEngine(), coupon=0.20)
+    r = run["days"][1]
+    d = date.fromisoformat(r["day"])
+    for arm in ("cal", "td"):
+        inputs = match(totals(CONSTANT, d, terms.maturity), arm, d, terms.maturity)
+        dfds = futures_dfds(arm, inputs, d, seq[1].far_expiry)
+        assert is_close(r[arm]["dfds"], dfds, rel_tol=1e-15)
+        assert is_close(r[arm]["lots"], target_lots(r[arm]["delta"], dfds), rel_tol=1e-15)
+    assert run["status"] == "truncated"
+
+
+def test_run_path_theta_is_a_frozen_spot_roll_to_the_next_trading_day():
+    """D11b: theta of close t = shadow lifecycle stepped to the next trading day at S_t and Q_t."""
+    from s2cm.note import NoteLife, build_note, price
+    from s2cm.runner import run_path
+    from s2cm.static import arm_env
+    terms, seq = _ko_path()
+    eng = _FakeEngine()
+    run = run_path(D0.date(), "constant", seq[:5], engine=eng, coupon=0.20)
+    note = build_note(0.20, S0, terms)
+    for arm in ("cal", "td"):
+        life = NoteLife(note, D0.date())
+        for i in range(4):
+            di, nxt = seq[i], seq[i + 1].day
+            _, env = arm_env(arm, CONSTANT, di.day, terms.maturity, di.spot)
+            nd = life.step(di.day, di.spot, env)
+            pv = price(eng, nd, env, life.lifecycle)
+            # an independent shadow: a fresh life replayed to day i, then stepped at frozen spot
+            shadow = NoteLife(note, D0.date())
+            for j in range(i + 1):
+                _, ej = arm_env(arm, CONSTANT, seq[j].day, terms.maturity, seq[j].spot)
+                shadow.step(seq[j].day, seq[j].spot, ej)
+            _, e1 = arm_env(arm, CONSTANT, nxt, terms.maturity, di.spot)
+            nd1 = shadow.step(nxt, di.spot, e1)
+            theta = price(eng, nd1, e1, shadow.lifecycle) + nd1.cash - pv
+            assert is_close(run["days"][i][arm]["theta"], theta, rel_tol=1e-12, abs_tol=1e-9)
+    # the frozen-spot roll across a weekend carries three calendar days on CAL, one trading day on TD
+    fri = next(i for i, r in enumerate(run["days"]) if r["day"] == "2024-01-05")
+    assert run["days"][fri + 1]["day_type"] == "weekend"

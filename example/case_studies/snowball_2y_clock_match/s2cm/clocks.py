@@ -71,6 +71,14 @@ def t_td(d: Day, x: Day) -> float:
     return (bisect_right(TRADING_DAYS, hi) - bisect_right(TRADING_DAYS, lo)) / TD_YEAR
 
 
+def next_trading_day(d: Day) -> date:
+    """The first SSE trading day strictly after ``d``."""
+    i = bisect_right(TRADING_DAYS, as_datetime(d))
+    if i == len(TRADING_DAYS):
+        raise ValidationError(f"{d} is past the study's SSE calendar range")
+    return TRADING_DAYS[i].date()
+
+
 def clock_time(arm: str, d: Day, x: Day) -> float:
     """The arm's own fraction from ``d`` to ``x``."""
     if arm == "cal":
