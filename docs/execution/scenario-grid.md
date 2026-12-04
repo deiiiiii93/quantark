@@ -110,8 +110,9 @@ volatility over the remaining life, so a position a few days from maturity has a
 barely wider than the ±10% axis. If the mesh does not hold the axis the position is
 uncovered ("outside the solver mesh domain"); if it only just holds it, values near the
 axis edge pick up the solver's far-field boundary error and the gate fails. Measured on a
-DCN three days from maturity: 58 bp of notional at 95% of spot on the default mesh, 0.002 bp
-with `ScenarioGridSpec(min_num_std=8.0)`. Set `min_num_std` when the book holds such
+DCN three days from maturity: on the default ±10% axis it is uncovered; on a ±5% axis the
+default mesh gives 58 bp of notional at 95% of spot; with `ScenarioGridSpec(min_num_std=8.0)`
+it is covered on the ±10% axis with at most 0.002 bp at the sampled spots. Set `min_num_std` when the book holds such
 positions; it widens every solver mesh to at least that many standard deviations.
 
 ## Build cost
