@@ -12,7 +12,8 @@ which family member a market is comes from the params predicates (spec A15), nev
   nodes are bumped; the base leg is the market itself;
 * a flat market, a ``None`` dividend, or explicit ``tenor_buckets`` -- the bucket END tenors become the pillars
   (``with_knots``: curve-preserving knot insertion) and the base and the bumped legs price on that pillar form
-  (D10). A single pillar is the flat market itself (a one-node curve: its pillar bump is its node value + h).
+  (D10). On a market with its own pillars a bucket ``(start, end]`` bumps its end knot and every pre-existing
+  pillar inside it (explicit buckets partition the pillars); pillars beyond the last bucket end stay unbumped. A single pillar is the flat market itself (a one-node curve: its pillar bump is its node value + h).
   A grid inserts no rows (insertion is not curve-preserving across strikes): explicit bucket ends must be grid
   maturities.
 
@@ -139,13 +140,37 @@ def _native_slots(market, pillars: Sequence[float], h: float, bump: Callable[[fl
     return tuple(slots), info.roles_inferred
 
 
-def _pillar_slots(buckets, to_inner, h: float, bump: Callable[[float, float], Any]):
-    """One slot per bucket at its end (env axis), bumped at the end on the market's own axis."""
-    return tuple(
-        BumpSlot(label=f"node_{float(b.end):g}y", up=bump(to_inner(b.end), +h), down=bump(to_inner(b.end), -h),
-                 maturity=float(b.end), bucket=b)
-        for b in buckets
-    )
+def _pillar_slots(buckets, to_inner, h: float, bump: Callable[[float, float], Any], base=None,
+                  existing: Sequence[float] = ()):
+    """One slot per bucket ``(start, end]``, named by its end (env axis).
+
+    Without ``existing`` pillars (a flat market's pillar form) the slot bumps the end pillar (``bump``). With them
+    (a term / dividend / carry curve, a grid's maturity rows -- on the market's own axis) the slot bumps the end
+    knot AND every pre-existing pillar ``t`` with ``start < t <= end``, each by the same additive ``h`` in the
+    class's pillar space (``pillar_bumped``, as the native node path): explicit buckets partition the pillars, so
+    the bucket greeks sum to the parallel greek to first order (AC8). Pillars beyond the last bucket end (and before
+    the first bucket's start) are never bumped.
+    """
+    pillars = np.asarray([float(t) for t in existing], dtype=float)
+
+    def legs(b) -> Tuple[Any, Any]:
+        lo = 0.0 if float(b.start) == 0.0 else to_inner(b.start)
+        hi = to_inner(b.end)
+        if pillars.size == 0:
+            return bump(hi, +h), bump(hi, -h)
+        inside = [float(t) for t in pillars
+                  if lo < t <= hi and not np.isclose(t, hi, rtol=0.0, atol=_PILLAR_MATCH_ATOL)]
+        tenors = sorted(inside + [hi])
+        up, down = base, base
+        for t in tenors:
+            up, down = up.pillar_bumped(t, +h), down.pillar_bumped(t, -h)
+        return up, down
+
+    slots = []
+    for b in buckets:
+        up, down = legs(b)
+        slots.append(BumpSlot(label=f"node_{float(b.end):g}y", up=up, down=down, maturity=float(b.end), bucket=b))
+    return tuple(slots)
 
 
 def _forward_slots(buckets, to_inner, h: float, bump: Callable[[float, float, float], Any]):
@@ -230,8 +255,10 @@ def _vol_core(s, shape, buckets, explicit, maturity, h, to_inner, wrapped: bool)
     else:
         base = s.with_knots(ends)
         bump = base.pillar_bumped
-    return BumpPlan(base=base, slots=_pillar_slots(buckets, to_inner, h, bump), source="pillar_bump", native=False,
-                    rebuild_rule="bucket-end pillar vol bump on the pillar form (D10)", assign=assign)
+    existing = () if flat else (list(s.times) if term else list(s.maturities))
+    return BumpPlan(base=base, slots=_pillar_slots(buckets, to_inner, h, bump, base, existing), source="pillar_bump",
+                    native=False, rebuild_rule="bucket-end pillar vol bump on the pillar form (D10); every "
+                    "pre-existing pillar inside the bucket bumped with it", assign=assign)
 
 
 def _vol_forward(s, flat, term, buckets, maturity, h, to_inner, assign) -> BumpPlan:
@@ -327,5 +354,7 @@ def _carry_core(div, shape, buckets, explicit, maturity, h, to_inner) -> BumpPla
     else:
         base = div.with_knots(ends)
         bump = base.pillar_bumped
-    return BumpPlan(base=base, slots=_pillar_slots(buckets, to_inner, h, bump), source="pillar_bump", native=False,
-                    rebuild_rule="bucket-end pillar dividend bump on the pillar form (D10)", assign=assign)
+    existing = () if flat else (list(div.times) if term else list(div.tenors))
+    return BumpPlan(base=base, slots=_pillar_slots(buckets, to_inner, h, bump, base, existing), source="pillar_bump",
+                    native=False, rebuild_rule="bucket-end pillar dividend bump on the pillar form (D10); every "
+                    "pre-existing pillar inside the bucket bumped with it", assign=assign)

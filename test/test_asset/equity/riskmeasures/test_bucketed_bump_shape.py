@@ -417,3 +417,39 @@ def test_report_bucket_table_pairs_vega_and_rho_q_by_pillar():
                                   "node_2y"]
     assert np.isnan(df["bucket_rho_q"].iloc[-1]) and np.isnan(df["bucket_vega"].iloc[0])
     assert df["bucket_vega"].iloc[1:].notna().all() and df["bucket_rho_q"].iloc[:-1].notna().all()
+
+
+# ----------------------------------------------------------------------------------------------- explicit buckets
+
+
+def test_explicit_buckets_partition_a_term_vols_pillars_and_sum_to_the_parallel_vega():
+    """Controller ruling (CP5 prep): a bucket (start, end] bumps its inserted end knot AND every pre-existing pillar
+    inside it, so explicit buckets partition the pillars and their vegas sum to the parallel vega to first order
+    (AC8). Measured 2026-12-04 (QUAD snowball, term vol with pillars inside each bucket, h = 1 vol pt): sum of
+    bucket vegas -36.89821 vs parallel -37.01816, rel diff 3.24e-3 (PDE 3.14e-3; QUAD at h = 0.25 pt 2.74e-3, the
+    lattice noise). Tolerance 3x the QUAD measurement."""
+    surface = TermVolSurface([0.1, 0.2, 0.45, 0.6, 0.8, 1.0], [0.23, 0.22, 0.21, 0.205, 0.2, 0.195])
+    product, engine, env = _snowball(), SnowballQuadEngine(), _env(vol=surface)
+    buckets = (TenorBucket("a", 0.0, 0.3), TenorBucket("b", 0.3, 0.7), TenorBucket("c", 0.7, 1.0))
+    pts = _points(product, env, engine, VEGA, vol_bump=H, tenor_buckets=buckets)
+    knotted = surface.with_knots([0.3, 0.7])
+    # the facade prices every leg through the bump context resolved on the (converted) base env
+    bump_engine = GreeksCalculator()._resolve_bump_engine(product, _with(env, vol_surface=knotted), engine)
+    assert pts[0].up_price == bump_engine.price(product, _with(
+        env, vol_surface=knotted.pillar_bumped(0.1, H).pillar_bumped(0.2, H).pillar_bumped(0.3, H)))
+    parallel = (engine.price(product, _with(env, vol_surface=knotted.parallel_shifted(H)))
+                - engine.price(product, _with(env, vol_surface=knotted.parallel_shifted(-H)))) / (2.0 * H)
+    assert abs(sum(p.derivative for p in pts) - parallel) <= 9.7e-3 * abs(parallel)
+
+
+def test_explicit_buckets_partition_carry_pillars():
+    curve = DividendCurve([0.1, 0.2, 0.45, 1.0], [0.012, 0.011, 0.01, 0.009])
+    env = _env(div=curve)
+    buckets = (TenorBucket("a", 0.0, 0.3), TenorBucket("b", 0.3, 0.5))
+    pts = _points(CALL, env, BS, RHOQ, carry_bump=Q_H, tenor_buckets=buckets)
+    knotted = curve.with_knots([0.3, 0.5])
+    assert pts[0].up_price == BS.price(CALL, _with(
+        env, div_yield=knotted.pillar_bumped(0.1, Q_H).pillar_bumped(0.2, Q_H).pillar_bumped(0.3, Q_H)))
+    # the 1.0 pillar lies beyond the last bucket end: never bumped
+    assert pts[1].up_price == BS.price(CALL, _with(
+        env, div_yield=knotted.pillar_bumped(0.45, Q_H).pillar_bumped(0.5, Q_H)))
