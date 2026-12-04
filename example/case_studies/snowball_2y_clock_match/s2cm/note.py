@@ -12,6 +12,7 @@ Values are HOLDER-side (the engine prices the long note). The desk is short.
 from __future__ import annotations
 
 import calendar as _calendar
+from bisect import bisect_left
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Optional, Tuple
@@ -24,9 +25,9 @@ from quantark.asset.equity.product.option.observation_schedule import Observatio
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig, PayoffConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.util.calendar import DayCountConvention
-from quantark.util.calendar.business_calendar import BusinessDayConvention
 from quantark.util.enum import ObservationType
 from quantark.util.exceptions import ValidationError
+from quantark.util.numerical import is_zero
 
 from . import NOTIONAL, SSE
 from .clocks import TRADING_DAYS, as_datetime
@@ -45,7 +46,15 @@ def add_months(d: date, months: int) -> date:
 
 
 def _following(d: date) -> date:
-    return SSE.adjust_date(as_datetime(d), BusinessDayConvention.FOLLOWING).date()
+    """First SSE trading day on or after ``d``.
+
+    Not ``SSE.adjust_date(..., FOLLOWING)``: that search gives up after 10 days, and a
+    Spring Festival close (e.g. Fri 2024-02-09 -> Mon 2024-02-19) is longer.
+    """
+    i = bisect_left(TRADING_DAYS, as_datetime(d))
+    if i == len(TRADING_DAYS):
+        raise ValidationError(f"{d} is past the study's SSE calendar range")
+    return TRADING_DAYS[i].date()
 
 
 @dataclass(frozen=True)
@@ -184,7 +193,7 @@ def price(engine, note_day: NoteDay, env, lifecycle_state) -> float:
     if not note_day.alive:
         return 0.0
     pending = float(pending_receivable_pv(lifecycle_state, env))
-    if pending != 0.0:
+    if not is_zero(pending):
         raise ValidationError(f"pending ledger PV {pending} on a live note: cash would be counted twice")
     return float(engine.price(note_day.product, env, lifecycle_state=lifecycle_state))
 

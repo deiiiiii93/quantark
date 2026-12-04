@@ -26,7 +26,7 @@ from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
 from quantark.priceenv.date_axis import env_time
 from quantark.util.calendar import DayCountConvention
 from quantark.util.exceptions import ValidationError
-from quantark.util.numerical import safe_exp, safe_sqrt
+from quantark.util.numerical import is_zero, safe_exp, safe_sqrt
 
 from . import ARMS, CAL_YEAR, SSE, TD_YEAR, SourceQuotes
 
@@ -151,11 +151,26 @@ def futures_dfds(arm: str, inputs: ArmInputs, d: Day, expiry: Day) -> float:
     return float(safe_exp((inputs.r - inputs.q) * clock_time(arm, d, expiry)))
 
 
+def day_type(prev: Day, cur: Day) -> str:
+    """The step from close ``prev`` to close ``cur`` (spec D12).
+
+    ``regular``: one calendar day; ``weekend``: Friday to Monday; ``holiday``: anything else.
+    """
+    gap = (as_datetime(cur) - as_datetime(prev)).days
+    if gap == 1:
+        return "regular"
+    if gap == 3 and as_datetime(prev).weekday() == 4:
+        return "weekend"
+    if gap < 1:
+        raise ValidationError(f"a step must move forward: {prev} -> {cur}")
+    return "holiday"
+
+
 def variance_profile(env: PricingEnvironment, dates: Sequence[Day]) -> List[float]:
     """Cumulative variance ``sigma(t)^2 * t`` at each date's own env time (AC3)."""
     spot = float(env.spot_quote.spot)
     out = []
     for x in dates:
         t = env_time(env, as_datetime(x))
-        out.append(0.0 if t == 0.0 else float(env.get_vol(spot, t)) ** 2 * t)
+        out.append(0.0 if is_zero(t) else float(env.get_vol(spot, t)) ** 2 * t)
     return out

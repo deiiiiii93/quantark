@@ -98,7 +98,7 @@ def test_study_fractions_equal_each_env_axis():
 
 
 def test_variance_profile_places_weekend_variance_by_clock():
-    _, cal, td, e_cal, e_td = _pair()
+    tot, cal, td, e_cal, e_td = _pair()
     days = [FRIDAY, datetime(2024, 1, 6), datetime(2024, 1, 7), MONDAY, MAT]
     w_cal = variance_profile(e_cal, days)
     w_td = variance_profile(e_td, days)
@@ -107,6 +107,7 @@ def test_variance_profile_places_weekend_variance_by_clock():
     assert is_close(w_cal[3] - w_cal[0], cal.vol ** 2 * 3 / 365, rel_tol=1e-9)
     assert w_cal[1] > w_cal[0]
     assert is_close(w_cal[-1], w_td[-1], rel_tol=1e-12)
+    assert is_close(w_td[-1], tot.W, rel_tol=1e-12)
 
 
 def test_futures_dfds_uses_the_arm_clock():
@@ -149,6 +150,9 @@ def test_terms_schedule():
     assert t.ko_dates[0] == date(2024, 4, 2)
     assert all(SSE.is_business_day(datetime(x.year, x.month, x.day)) for x in t.ki_dates)
     assert t.ki_dates[0] > D0.date() and t.ki_dates[-1] == t.maturity
+    # a KO anniversary inside Spring Festival 2024 (Fri Feb 9 -> Mon Feb 19, an 10-day roll)
+    assert date(2024, 2, 19) in build_terms(date(2023, 10, 9)).ko_dates
+    assert date(2027, 2, 15) in build_terms(date(2026, 1, 5)).ko_dates
 
 
 def test_ko_on_first_date_pays_identical_cash_on_both_arms(engine):
@@ -237,3 +241,52 @@ def test_inceptions_are_first_chain_day_of_each_quarter():
     days = [date(2023, 9, 28), date(2023, 10, 9), date(2023, 10, 10), date(2024, 1, 2), date(2024, 1, 3),
             date(2026, 10, 9), date(2026, 11, 2)]
     assert inception_days(days) == [date(2023, 10, 9), date(2024, 1, 2), date(2026, 10, 9)]
+
+
+# ---------------------------------------------------------------------------
+# T3: static decomposition (AC5)
+# ---------------------------------------------------------------------------
+
+
+def test_day_type_by_step():
+    from s2cm.clocks import day_type
+    assert day_type(date(2024, 1, 3), date(2024, 1, 4)) == "regular"
+    assert day_type(date(2024, 1, 5), date(2024, 1, 8)) == "weekend"
+    assert day_type(date(2024, 2, 8), date(2024, 2, 19)) == "holiday"
+    # Tue -> Fri around a two-day midweek holiday is not a weekend
+    assert day_type(date(2024, 1, 2), date(2024, 1, 5)) == "holiday"
+    # Wed -> Mon across Qingming 2024
+    assert day_type(date(2024, 4, 3), date(2024, 4, 8)) == "holiday"
+
+
+def test_greeks_central_bumps_and_vega_rematches_source_vol(engine):
+    from s2cm.note import build_note, build_terms
+    from s2cm.static import spot_greeks, vega
+    terms = build_terms(D0.date())
+    note = build_note(0.20, S0, terms)
+    g = {arm: spot_greeks(engine, note, arm, CONSTANT, D0.date(), terms.maturity, S0) for arm in ("cal", "td")}
+    for arm in ("cal", "td"):
+        assert math.isfinite(g[arm]["delta"]) and math.isfinite(g[arm]["gamma"])
+        assert g[arm]["pv"] == engine.price(note, _env_on(arm, D0, S0))
+    v = {arm: vega(engine, note, arm, CONSTANT, D0.date(), terms.maturity, S0) for arm in ("cal", "td")}
+    # the same total-variance bump on both arms: vegas agree to within a few percent
+    assert abs(v["cal"] - v["td"]) < 0.05 * abs(v["td"])
+
+
+def test_theta_strip_places_weekend_decay_by_clock(engine):
+    from s2cm.note import build_terms
+    from s2cm.static import theta_strip
+    terms = build_terms(D0.date())
+    strip = theta_strip(engine, terms, 0.20, S0, CONSTANT, max_steps=4)
+    for arm in ("cal", "td"):
+        rows = strip[arm]
+        assert [r["day_type"] for r in rows] == [None, "regular", "regular", "regular", "weekend"]
+        assert [r["day"] for r in rows][:2] == ["2024-01-02", "2024-01-03"]
+        theta = [r["theta"] for r in rows[1:]]
+        assert is_close(sum(theta), rows[-1]["pv"] - rows[0]["pv"], rel_tol=1e-9, abs_tol=1e-6)
+    cal = [r["theta"] for r in strip["cal"][1:]]
+    td = [r["theta"] for r in strip["td"][1:]]
+    cal_regular = sum(abs(x) for x in cal[:3]) / 3
+    td_regular = sum(abs(x) for x in td[:3]) / 3
+    assert abs(cal[3]) > 1.5 * cal_regular      # Fri -> Mon carries three calendar days
+    assert abs(td[3]) < 1.5 * td_regular        # ... but one trading day
