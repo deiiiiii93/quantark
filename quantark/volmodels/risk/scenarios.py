@@ -76,13 +76,7 @@ def bump_grid_vol_surface(
         raise ValidationError(
             f"cannot bump a GridVolSurface with iv_scale={surface.iv_scale!r}: the bump would be scaled"
         )
-    return GridVolSurface(
-        strikes=list(surface.strikes),
-        maturities=list(surface.maturities),
-        iv_grid=_bumped_grid(surface.iv_grid, bump, direction, relative=False),
-        strike_interpolation=surface.strike_interpolation,
-        iv_shift=surface.iv_shift,
-    )
+    return surface.with_node_values(_bumped_grid(surface.node_values, bump, direction, relative=False))
 
 
 def bump_local_vol_surface(

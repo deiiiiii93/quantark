@@ -9,7 +9,7 @@ from datetime import timedelta
 from typing import Dict, Optional
 
 from quantark.asset.fx.product.base_fx_product import BaseFxProduct
-from quantark.param import FlatVolSurface, TermVolSurface
+from quantark.param.vol.vol_surface import is_flat_vol_surface, is_term_vol_surface
 from quantark.param.vol.vannavolga import (
     VannaVolgaVolSurface,
     TermStructureVannaVolgaVolSurface,
@@ -193,10 +193,10 @@ class BaseFxEngine(ABC):
     ) -> FxPricingEnvironment:
         env = deepcopy(fx_env)
         surface = fx_env.vol_surface
-        if isinstance(surface, FlatVolSurface):
+        if is_flat_vol_surface(surface):
             # scaled() keeps iv_scale / iv_shift (identity: FlatVolSurface(volatility * factor), bitwise)
             env.vol_surface = surface.scaled(factor)
-        elif isinstance(surface, TermVolSurface):
+        elif is_term_vol_surface(surface):
             # scaled() keeps the menu and the iv fields (identity: node vols * factor, bitwise the 0.18 rebuild)
             env.vol_surface = surface.scaled(factor)
         elif isinstance(surface, VannaVolgaVolSurface):

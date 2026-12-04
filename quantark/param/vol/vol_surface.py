@@ -224,6 +224,28 @@ class VolFamilyOperations:
 
         return SkewSmileVolSurface(self, skew, smile)
 
+    def flattened(self, tenor: Optional[float] = None, strike: Optional[float] = None,
+                  spot: Optional[float] = None) -> "FlatVolSurface":
+        """The flat surface at this surface's implied vol at ``(strike, tenor)``:
+        ``FlatVolSurface(get_vol(strike, tenor, spot))`` (adjustment fields folded into the level). ``tenor`` is
+        required; a smile surface also needs ``strike`` and ``spot`` (a strike-independent one reads its ATM
+        term vol, strike and spot ignored). A flat surface overrides it (itself, or its folded level)."""
+        if tenor is None:
+            raise ValidationError(f"flattened on a {type(self).__name__} needs the tenor to read the vol at")
+        if getattr(self, "is_smile", False) and (strike is None or spot is None):
+            raise ValidationError(
+                f"flattened on a smile surface ({type(self).__name__}) needs the strike and the spot"
+            )
+        vol = self.get_vol(0.0 if strike is None else strike, tenor, 0.0 if spot is None else spot)
+        return FlatVolSurface(volatility=float(vol))
+
+    def describe(self):
+        """The surface's fingerprintable VALUE identity (what execution fingerprints): two surfaces with the
+        same description are the same market. The default is the object itself (a fingerprinter
+        canonicalises a value dataclass, else reports it unfingerprintable); classes with a compact value form
+        override (a flat vol is its float, a default-menu term vol its pillars)."""
+        return self
+
     # ------------------------------------------------------------------ capabilities (C6 / A3)
 
     def deterministic_variance(self) -> bool:
@@ -367,6 +389,36 @@ class FlatVolSurface(BlackImpliedVolSurface):
         if self.iv_scale == 1.0 and self.iv_shift == 0.0:
             return FlatVolSurface(volatility=float(self.volatility) * factor)
         return self.adjusted(scale=factor)
+
+    @property
+    def node_values(self) -> Tuple[float, ...]:
+        """The one stored level, before the adjustment fields: a flat surface is a one-node curve (spec A11)."""
+        return (float(self.volatility),)
+
+    def with_node_values(self, values: Sequence[float]) -> "FlatVolSurface":
+        """The same surface at a new stored level (exactly one value); the adjustment fields are kept and a
+        non-identity ``iv_scale`` is refused, as on :meth:`TermVolSurface.with_node_values` (spec A11)."""
+        _refuse_iv_scale_bump(self, "with_node_values")
+        vals = [float(v) for v in values]
+        if len(vals) != 1:
+            raise ValidationError(f"a flat surface has one node; with_node_values got {len(vals)} values")
+        return dataclasses.replace(self, volatility=vals[0])
+
+    def flattened(self, tenor: Optional[float] = None, strike: Optional[float] = None,
+                  spot: Optional[float] = None) -> "FlatVolSurface":
+        """This flat surface with its adjustment folded into the level: ``FlatVolSurface(get_vol)`` (the
+        effective vol a level stress acts on); the surface itself when the fields are at identity. The
+        arguments are not needed (a flat vol is the same at every strike and tenor)."""
+        if self.iv_scale == 1.0 and self.iv_shift == 0.0:
+            return self
+        return FlatVolSurface(volatility=_apply_iv(self.volatility, self.iv_scale, self.iv_shift))
+
+    def describe(self):
+        """The vol as a float; an adjusted surface ``("iv_adjusted", vol, iv_scale, iv_shift)`` (never the same
+        description as its unadjusted base)."""
+        if self.iv_scale == 1.0 and self.iv_shift == 0.0:
+            return float(self.volatility)
+        return ("iv_adjusted", float(self.volatility), float(self.iv_scale), float(self.iv_shift))
 
     def with_knots(
         self,
@@ -704,6 +756,15 @@ class TermVolSurface(BlackImpliedVolSurface):
             self, times=[t for t, _ in merged], vols=[v for _, v in merged], node_roles=None
         )
 
+    def describe(self):
+        """The default menu, unadjusted: ``(times, vols)`` (the 0.18 term vol summary bytes); any other menu or an
+        adjusted surface is a different value, described as the object."""
+        if (self.iv_scale == 1.0 and self.iv_shift == 0.0
+                and self.interpolation is VolInterpolation.LINEAR_TOTAL_VARIANCE
+                and self.extrapolation is VolExtrapolation.FLAT_TOTAL_IMPLIED_VOL):
+            return (tuple(float(t) for t in self.times), tuple(float(v) for v in self.vols))
+        return self
+
     # ------------------------------------------------------------------ capabilities (A3)
 
     def _model_deterministic_variance(self) -> bool:
@@ -835,11 +896,38 @@ class GridVolSurface(BlackImpliedVolSurface):
         grid[i, :] = grid[i, :] + float(bump)
         return dataclasses.replace(self, iv_grid=grid)
 
+    @property
+    def node_values(self) -> np.ndarray:
+        """The stored implied-vol cells (a copy, shape ``(nT, nK)``), before the adjustment fields (spec A11)."""
+        return np.array(self.iv_grid, dtype=float, copy=True)
+
+    def with_node_values(self, values) -> "GridVolSurface":
+        """The same strikes and maturities with new cells (shape ``(nT, nK)``); the adjustment fields are kept
+        and a non-identity ``iv_scale`` is refused (it would scale the edit), as on the term class."""
+        _refuse_iv_scale_bump(self, "with_node_values")
+        grid = np.asarray(values, dtype=float)
+        if grid.shape != self.iv_grid.shape:
+            raise ValidationError(f"with_node_values needs shape {self.iv_grid.shape}, got {grid.shape}")
+        return dataclasses.replace(self, iv_grid=grid)
+
     # capabilities: a grid is a smile (not deterministic); refinement grids never collected its maturities
     # (continuous-KI read ``times``), so knots() is ``()``. Its pillars for bucketed vega are ``maturities``.
 
     def __repr__(self):
         return f"GridVolSurface(nK={len(self.strikes)}, nT={len(self.maturities)}{_iv_repr_suffix(self)})"
+
+
+def is_flat_vol_surface(surface) -> bool:
+    """True for a ``FlatVolSurface`` (with or without adjustment fields): a one-node surface whose level the risk
+    stack's flat stresses and scenarios edit (``node_values`` / ``with_node_values`` / ``flattened``). ``None`` is
+    not one. Consumers ask this instead of testing the class (spec A15)."""
+    return isinstance(surface, FlatVolSurface)
+
+
+def is_term_vol_surface(surface) -> bool:
+    """True for a ``TermVolSurface`` (any menu, with or without adjustment fields): the ATM pillar term structure
+    the risk stack's node stresses edit. ``None`` is not one (spec A15)."""
+    return isinstance(surface, TermVolSurface)
 
 
 # Backward-compatible alias. The abstraction was renamed to make explicit that

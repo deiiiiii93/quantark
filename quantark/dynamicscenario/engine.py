@@ -15,12 +15,11 @@ from quantark.priceenv.clock_validation import (
     calendar_quoted_view, is_clock_wrapped, relationship_tenor,
 )
 from quantark.priceenv import PricingEnvironment
-from quantark.param import (
-    SpotQuote,
-    FlatVolSurface,
-    FlatRateCurve,
-)
-from quantark.param.carry import FlatDividendYield
+from quantark.param import SpotQuote
+from quantark.param.carry import CarryInput, FlatDividendYield
+from quantark.param.carry.dividend import is_flat_dividend_yield
+from quantark.param.rrf.rate_curve import is_flat_rate_curve
+from quantark.param.vol.vol_surface import is_flat_vol_surface
 from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.asset.equity.product.deltaone import SpotInstrument, Futures
 from quantark.asset.equity.engine.analytical import DeltaOneEngine
@@ -478,26 +477,28 @@ class DynamicScenarioEngine:
                 )
         
         elif param in ["volatility", "vol"]:
-            if env.vol_surface and isinstance(env.vol_surface, FlatVolSurface):
-                current = env.vol_surface.volatility
+            # the effective flat vol (an adjustment field folded in), handed back through the node op (A11)
+            if env.vol_surface and is_flat_vol_surface(env.vol_surface):
+                flat = env.vol_surface.flattened()
+                current = flat.node_values[0]
                 new_value = change.apply(current)
                 if new_value <= 0:
                     raise ValidationError(f"Volatility cannot be <= 0, got {new_value}")
-                env.vol_surface = FlatVolSurface(volatility=new_value)
+                env.vol_surface = flat.with_node_values([new_value])
         
         elif param == "rate":
-            if env.rate_curve and isinstance(env.rate_curve, FlatRateCurve):
+            if env.rate_curve and is_flat_rate_curve(env.rate_curve):
                 current = env.rate_curve.get_rate(1.0)
                 new_value = change.apply(current)
-                env.rate_curve = FlatRateCurve(rate=new_value)
+                env.rate_curve = env.rate_curve.flattened(1.0).with_node_values([new_value])
         
         elif param in ["dividend_yield", "div_yield", "dividend"]:
             if env.div_yield and _plain_flat_dividend(env.div_yield):
-                current = env.div_yield.div_yield
+                current = env.div_yield.node_values[0]
                 new_value = change.apply(current)
                 if new_value < 0:
                     new_value = 0.0
-                env.div_yield = FlatDividendYield(div_yield=new_value)
+                env.div_yield = env.div_yield.with_node_values([new_value])
             elif env.div_yield is None:
                 # Create dividend yield if it doesn't exist
                 new_value = change.apply(0.0)
@@ -507,8 +508,9 @@ class DynamicScenarioEngine:
 
         elif param == "basis":
             # params redesign 0.19.0 (D15 / A8): the basis is the carry view r - q of the one carry object, so a
-            # basis change h at the tenor T* moves the dividend view by -h with the rate held; the dividend update
-            # keeps the rebuild and the max(0, .) floors of the former dividend adjustment
+            # basis change h at the tenor T* moves the dividend view by -h with the rate held: a term dividend
+            # curve's nodes (floored), a carry-input object's parallel_shifted(-h) (shape kept, no floor; T9,
+            # sanctioned move 3), else the flat rebuild max(0, q(T*) - h) of the former dividend adjustment
             if time_to_maturity is None:
                 time_to_maturity = self._infer_time_to_maturity(
                     change, portfolio, underlying, env
@@ -518,12 +520,15 @@ class DynamicScenarioEngine:
             if _q_node_curve(env.div_yield):
                 new_yields = [max(0.0, float(y) - shock) for y in env.div_yield.yields]
                 env.div_yield = env.div_yield.with_node_values(new_yields)
+            elif env.div_yield is not None and env.div_yield.input_kind is CarryInput.CARRY:
+                env.div_yield = env.div_yield.parallel_shifted(-shock)
             else:
-                current_div = float(env.get_div_yield(time_to_maturity)) if env.div_yield else 0.0
-                new_div = current_div - shock
+                div = env.div_yield if env.div_yield else FlatDividendYield(0.0)
+                flat = div.flattened(time_to_maturity, env.rate_curve)
+                new_div = flat.node_values[0] - shock
                 if new_div < 0:
                     new_div = 0.0
-                env.div_yield = FlatDividendYield(div_yield=new_div)
+                env.div_yield = flat.with_node_values([new_div])
     
     def _get_market_data(self, portfolio: Portfolio) -> Dict[str, float]:
         """Get current market data from portfolio for strategy."""
@@ -533,7 +538,7 @@ class DynamicScenarioEngine:
         
         return {
             'spot': env.spot if env.spot_quote else 0.0,
-            'volatility': env.vol_surface.volatility if isinstance(env.vol_surface, FlatVolSurface) else 0.0,
+            'volatility': env.vol_surface.flattened().volatility if is_flat_vol_surface(env.vol_surface) else 0.0,
             'rate': env.rate_curve.get_rate(1.0) if env.rate_curve else 0.0,
             'div_yield': env.div_yield.div_yield if _plain_flat_dividend(env.div_yield) else 0.0,
             'basis_yield': float(env.get_basis_yield(1.0)) if env.rate_curve else 0.0,
@@ -679,8 +684,8 @@ class DynamicScenarioEngine:
             if env.spot_quote:
                 spot[underlying] = env.spot_quote.spot
             
-            if isinstance(env.vol_surface, FlatVolSurface):
-                volatility[underlying] = env.vol_surface.volatility
+            if is_flat_vol_surface(env.vol_surface):
+                volatility[underlying] = env.vol_surface.flattened().volatility
             
             if _plain_flat_dividend(env.div_yield):
                 div_yield[underlying] = env.div_yield.div_yield
@@ -742,7 +747,7 @@ class DynamicScenarioEngine:
 
 def _plain_flat_dividend(div) -> bool:
     """A flat dividend yield whose stored constant IS its dividend view (no ``q_shift``)."""
-    return isinstance(div, FlatDividendYield) and div.q_shift == 0.0
+    return is_flat_dividend_yield(div) and div.q_shift == 0.0
 
 
 def _q_node_curve(div) -> bool:

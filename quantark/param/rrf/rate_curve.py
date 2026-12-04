@@ -138,6 +138,39 @@ class RateCurve(ABC):
 
         return RolledRateCurve(self, dt)
 
+    def flattened(self, tenor: float) -> "FlatRateCurve":
+        """The flat curve at this curve's zero rate at ``tenor``: ``FlatRateCurve(get_rate(tenor))`` (a
+        ``zero_shift`` folded into the level). What the risk stack's flat rate stresses and scenarios start from."""
+        return FlatRateCurve(self.get_rate(tenor))
+
+    def describe(self):
+        """The curve's fingerprintable VALUE identity (what execution fingerprints).
+
+        A flat curve is its rate (a float); a pillar curve (``pillars`` + ``with_pillars``) is its class,
+        ``(tenor, rate)`` pillars, scheme and clock anchor -- the rates alone would read two curves with the same
+        rates at different tenors as equal; a non-zero ``zero_shift`` wraps that as ``("zero_shift", description,
+        shift)``, so a bumped curve differs from its base and from another bump size. Anything else is the object
+        itself (a fingerprinter canonicalises a value dataclass, else reports it unfingerprintable -- never
+        "unchanged").
+        """
+        shift = getattr(self, "zero_shift", 0.0)
+        if isinstance(shift, (int, float)) and shift != 0.0:
+            return ("zero_shift", self._unadjusted_description(), float(shift))
+        return self._unadjusted_description()
+
+    def _unadjusted_description(self):
+        if isinstance(self, FlatRateCurve):
+            return float(self.rate)
+        # pillar SHAPE (``pillars`` + ``with_pillars``), the shift excluded (``describe`` wraps it)
+        if hasattr(self, "pillars") and callable(getattr(self, "with_pillars", None)):
+            anchor = getattr(self, "valuation_date", None)
+            return (type(self).__qualname__,
+                    tuple((float(t), float(r)) for t, r in self.pillars),
+                    str(getattr(getattr(self, "interpolation", None), "value", "")),
+                    str(getattr(getattr(self, "extrapolation", None), "value", "")),
+                    anchor.isoformat() if anchor is not None else None)
+        return self
+
     def knots(self) -> Tuple[float, ...]:
         """Times where this curve's law may change (pillar times for a pillar curve); ``()`` by default."""
         return ()
@@ -218,6 +251,24 @@ class FlatRateCurve(RateCurve):
     def adjusted(self, shift: float = 0.0) -> "FlatRateCurve":
         """This curve with ``shift`` added to ``zero_shift`` (shifts accumulate; ``rate`` untouched)."""
         return FlatRateCurve(self.rate, zero_shift=self.zero_shift + float(shift))
+
+    @property
+    def node_values(self) -> Tuple[float, ...]:
+        """The one stored level (before ``zero_shift``): a flat curve is a one-node curve (spec A11)."""
+        return (float(self.rate),)
+
+    def with_node_values(self, values: Sequence[float]) -> "FlatRateCurve":
+        """The same curve at a new stored rate (exactly one value); ``zero_shift`` is kept (spec A11)."""
+        vals = [float(v) for v in values]
+        if len(vals) != 1:
+            raise ValidationError(f"a flat curve has one node; with_node_values got {len(vals)} values")
+        return FlatRateCurve(vals[0], zero_shift=self.zero_shift)
+
+    def flattened(self, tenor: float) -> "FlatRateCurve":
+        """Itself without a ``zero_shift``; else the flat curve at the shifted zero rate at ``tenor``."""
+        if self.zero_shift == 0.0:
+            return self
+        return super().flattened(tenor)
 
     def with_knots(self, tenors: Sequence[float]) -> "ZeroCurve":
         """This flat curve as a pillar curve on ``tenors`` (spec D10 / A10).

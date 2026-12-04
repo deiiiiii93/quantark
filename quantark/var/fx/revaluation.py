@@ -12,13 +12,9 @@ from __future__ import annotations
 import dataclasses
 from typing import Dict
 
-from quantark.param import (
-    FlatRateCurve,
-    FlatVolSurface,
-    SpotQuote,
-    TermVolSurface,
-)
-from quantark.param.rrf.rate_curve import is_pillar_curve
+from quantark.param import SpotQuote
+from quantark.param.rrf.rate_curve import is_flat_rate_curve, is_pillar_curve
+from quantark.param.vol.vol_surface import is_flat_vol_surface, is_term_vol_surface
 from quantark.param.vol.vannavolga import VannaVolgaVolSurface, SmileQuotes
 from quantark.priceenv import FxPricingEnvironment
 from quantark.util.exceptions import ValidationError
@@ -30,8 +26,9 @@ _MIN_VOL = 1e-6
 def _shift_curve(curve, shift: float):
     if is_zero(shift):
         return curve
-    if isinstance(curve, FlatRateCurve):
-        return FlatRateCurve(rate=curve.get_rate(1.0) + shift)
+    if is_flat_rate_curve(curve):
+        # the flat curve at its 1y zero rate (a zero_shift folded in), moved by the shift (params ops, A11)
+        return curve.flattened(1.0).parallel_shifted(shift)
     if is_pillar_curve(curve):
         return curve.with_pillars([(t, r + shift) for t, r in curve.pillars])
     raise ValidationError(
@@ -43,14 +40,12 @@ def _shift_curve(curve, shift: float):
 def _shift_vol(surface, change: float):
     if is_zero(change) or surface is None:
         return surface
-    if isinstance(surface, FlatVolSurface):
-        return FlatVolSurface(volatility=max(_MIN_VOL, surface.volatility + change))
-    if isinstance(surface, TermVolSurface) and surface.iv_scale == 1.0 and surface.iv_shift == 0.0:
-        return TermVolSurface(
-            times=list(surface.times),
-            vols=[max(_MIN_VOL, float(v) + change) for v in surface.vols],
-            interpolation=surface.interpolation, extrapolation=surface.extrapolation,
-        )
+    if is_flat_vol_surface(surface):
+        # the effective flat vol (an adjustment field folded in), floored, through the node op (A11)
+        flat = surface.flattened()
+        return flat.with_node_values([max(_MIN_VOL, flat.node_values[0] + change)])
+    if is_term_vol_surface(surface) and surface.iv_scale == 1.0 and surface.iv_shift == 0.0:
+        return surface.with_node_values([max(_MIN_VOL, float(v) + change) for v in surface.node_values])
     if isinstance(surface, VannaVolgaVolSurface):
         # Additive parallel vol move. Shift the three ABSOLUTE vols (ATM, 25C,
         # 25P) and floor each at _MIN_VOL, then rebuild ATM/RR/BF. Flooring only

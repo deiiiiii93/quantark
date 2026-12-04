@@ -12,7 +12,7 @@ from copy import deepcopy
 
 from quantark.portfolio.fi.portfolio import FIPortfolio
 from quantark.priceenv import PricingEnvironment
-from quantark.param import FlatRateCurve
+from quantark.param.rrf.rate_curve import is_flat_rate_curve
 
 from quantark.backtest.strategy.base_strategy import BaseStrategy
 from quantark.backtest.transaction_costs import TransactionCostModel, ZeroCostModel
@@ -360,27 +360,27 @@ class FIDynamicScenarioEngine(BaseDynamicScenarioEngine):
         param = change.parameter.lower()
         
         if param in ['rate', 'rate_parallel']:
-            if env.rate_curve and isinstance(env.rate_curve, FlatRateCurve):
+            if env.rate_curve and is_flat_rate_curve(env.rate_curve):
                 current = env.rate_curve.get_rate(1.0)
                 new_value = change.apply(current)
-                env.rate_curve = FlatRateCurve(rate=new_value)
+                env.rate_curve = env.rate_curve.flattened(1.0).with_node_values([new_value])
                 rate_changes['rate'] += change.stress_value
         
         elif param == 'rate_short':
             # For flat curve, we track short rate changes but apply uniformly
-            if env.rate_curve and isinstance(env.rate_curve, FlatRateCurve):
+            if env.rate_curve and is_flat_rate_curve(env.rate_curve):
                 current = env.rate_curve.get_rate(1.0)
                 # Apply short rate bump (simplified for flat curve)
                 new_value = change.apply(current)
-                env.rate_curve = FlatRateCurve(rate=new_value)
+                env.rate_curve = env.rate_curve.flattened(1.0).with_node_values([new_value])
                 rate_changes['short'] += change.stress_value
         
         elif param == 'rate_long':
             # For flat curve, track long rate changes
-            if env.rate_curve and isinstance(env.rate_curve, FlatRateCurve):
+            if env.rate_curve and is_flat_rate_curve(env.rate_curve):
                 current = env.rate_curve.get_rate(1.0)
                 new_value = change.apply(current)
-                env.rate_curve = FlatRateCurve(rate=new_value)
+                env.rate_curve = env.rate_curve.flattened(1.0).with_node_values([new_value])
                 rate_changes['long'] += change.stress_value
     
     def _calculate_key_rate_dv01(

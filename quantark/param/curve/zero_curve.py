@@ -442,9 +442,13 @@ class ZeroCurve(RateCurve):
         return self.with_pillars([(t, z + s) for t, z in self._pillars])
 
     def adjusted(self, shift: float = 0.0) -> "ZeroCurve":
-        """This curve with ``shift`` added to ``zero_shift`` (the 0.18 plain parallel-shift wrapper
-        arithmetic; shifts accumulate). Pillars are untouched."""
-        return self._with_zero_shift(self._zero_shift + float(shift), anchored=False)
+        """This curve with ``shift`` added to ``zero_shift`` (shifts accumulate). Pillars are untouched.
+
+        The arithmetic of the shift already held is kept: a plain (or unshifted) curve takes the 0.18 plain
+        parallel-shift wrapper arithmetic; a curve already in the anchored form (``MONOTONE_CONVEX`` after
+        :meth:`parallel_shifted`) stays anchored and adds ``shift`` to its anchored shift, so the result is
+        ``parallel_shifted(s1 + s2)`` exactly (same field, same arithmetic, still no pillars exposed)."""
+        return self._with_zero_shift(self._zero_shift + float(shift), anchored=self._anchored_shift)
 
     def _with_zero_shift(self, zero_shift: float, anchored: bool) -> "ZeroCurve":
         if not math.isfinite(zero_shift):

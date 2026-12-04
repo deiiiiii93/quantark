@@ -191,9 +191,7 @@ def surface_tail_carry_yield(
     # option curve is pure forward carry, independent of the rate channel
     r0 = float(rate_curve.get_rate(1.0))
     times, yields = artifact.implied_q_pillars(rate=r0)
-    option = CarryCurve(
-        [(float(t), (r0 - float(q)) * float(t)) for t, q in zip(times, yields)]
-    )
+    option = CarryCurve.from_dividend_yields(times, yields, r0)
     return im.extended_with(option)
 
 
@@ -692,9 +690,7 @@ class ProductReplay:
             remaining = self._remaining_maturity_years(
                 date, market, on_calendar=self._trading_clock() is not None
             )
-            vol_surface = FlatVolSurface(
-                volatility=float(atm_term_structure.get_vol(0.0, remaining, 0.0))
-            )
+            vol_surface = atm_term_structure.flattened(remaining, strike=0.0, spot=0.0)
         else:
             raise ValidationError(f"Unknown surface_vol_mode: {mode!r}")
         div_yield = artifact.term_structure_dividend_yield(rate=market["rate"])

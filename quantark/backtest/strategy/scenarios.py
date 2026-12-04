@@ -18,7 +18,9 @@ from typing import Optional
 
 from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
-from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import SpotQuote
+from quantark.param.rrf.rate_curve import is_flat_rate_curve
+from quantark.param.vol.vol_surface import is_flat_vol_surface
 from quantark.portfolio import Portfolio
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import ValidationError
@@ -103,28 +105,26 @@ def apply_scenario(
         )
 
     if not is_zero(scenario.vol_shift):
-        if not isinstance(pricing_env.vol_surface, FlatVolSurface):
+        if not is_flat_vol_surface(pricing_env.vol_surface):
             raise ValidationError(
                 f"Scenario '{scenario.name}' shifts volatility but the "
                 "environment's vol surface is "
                 f"{type(pricing_env.vol_surface).__name__}; only "
                 "FlatVolSurface supports scenario shifts"
             )
-        updates["vol_surface"] = FlatVolSurface(
-            volatility=pricing_env.vol_surface.volatility + scenario.vol_shift
-        )
+        # the params shift: FlatVolSurface(vol + shift); an adjusted flat keeps its fields (spec A11)
+        updates["vol_surface"] = pricing_env.vol_surface.parallel_shifted(scenario.vol_shift)
 
     if not is_zero(scenario.rate_shift):
-        if not isinstance(pricing_env.rate_curve, FlatRateCurve):
+        if not is_flat_rate_curve(pricing_env.rate_curve):
             raise ValidationError(
                 f"Scenario '{scenario.name}' shifts rates but the "
                 "environment's rate curve is "
                 f"{type(pricing_env.rate_curve).__name__}; only "
                 "FlatRateCurve supports scenario shifts"
             )
-        updates["rate_curve"] = FlatRateCurve(
-            rate=pricing_env.rate_curve.rate + scenario.rate_shift
-        )
+        # the params shift: FlatRateCurve(rate + shift), a zero_shift kept (spec A11)
+        updates["rate_curve"] = pricing_env.rate_curve.parallel_shifted(scenario.rate_shift)
 
     return replace(pricing_env, **updates)
 

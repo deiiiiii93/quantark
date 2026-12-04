@@ -5,7 +5,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, FrozenSet, Optional
 
-from quantark.param.carry import FlatDividendYield
+from quantark.param.carry import Carry
 from quantark.pnlexplain.base import Factor
 from quantark.pnlexplain.equity.clock import (
     is_clock_wrapped, validate_clock_env, validate_clock_pair, wrapped_equal,
@@ -33,8 +33,8 @@ def _is_zero_yield(obj: Any) -> bool:
     """None and a flat zero dividend price alike (spec §5.3)."""
     if obj is None:
         return True
-    return (isinstance(obj, FlatDividendYield) and float(obj.div_yield) == 0.0
-            and float(obj.q_shift) == 0.0)
+    # the carry object declares it (an exact == 0.0 on the dividend view: a flat zero yield, no q_shift)
+    return isinstance(obj, Carry) and obj.is_identically_zero()
 
 
 def _yields_equal(a: Any, b: Any) -> bool:

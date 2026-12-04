@@ -295,14 +295,18 @@ def test_basis_stress_of_a_q_shifted_node_curve_acts_on_the_view(name):
     shock = 0.045   # larger than the unshifted q at 1y, smaller than the shifted one: the floor tells them apart
     env = _stress_env(_q_shifted_curves()[name])
     before = float(env.get_div_yield(1.0))
+    # sanctioned move 3 (0.19.0): futures_built q(1y) 0.0 -> -0.0015768776152166042, why: T9 -- a basis shock on a
+    # CARRY-input object (the futures-built carry, here rho-q shifted so it has no node path) is parallel_shifted(-h),
+    # shape kept and no floor, instead of T5's flat rebuild max(0, q(T*) - h); the dividend-input curve keeps the floor
+    want = before - shock if name == "futures_built" else max(0.0, before - shock)
     StressApplicator._stress_basis(env, Stress("basis", StressType.ABSOLUTE, shock, StressLevel.PORTFOLIO))
-    assert float(env.get_div_yield(1.0)) == pytest.approx(max(0.0, before - shock), abs=1e-15)
+    assert float(env.get_div_yield(1.0)) == pytest.approx(want, abs=1e-15)
 
     env = _stress_env(_q_shifted_curves()[name])
     change = ParameterChange("basis", StressType.ABSOLUTE, shock, metadata={"time_to_maturity": 1.0})
     DynamicScenarioEngine()._apply_native_parameter_change(env, change, SimpleNamespace(positions={}), "X",
                                                            time_to_maturity=1.0)
-    assert float(env.get_div_yield(1.0)) == pytest.approx(max(0.0, before - shock), abs=1e-15)
+    assert float(env.get_div_yield(1.0)) == pytest.approx(want, abs=1e-15)   # sanctioned move 3 (0.19.0), as above
 
 
 # =========================================================================== 5. futures-built q at negative times

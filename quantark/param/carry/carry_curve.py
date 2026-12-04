@@ -280,6 +280,14 @@ class CarryCurve(Carry):
         return cls([(float(T), float(np.log(float(F) / float(s0)))) for T, F in nodes])
 
     @classmethod
+    def from_dividend_yields(cls, times: Sequence[float], yields: Sequence[float], rate: float) -> "CarryCurve":
+        """Nodes ``B_i = (r - q_i) T_i`` from dividend yields ``q_i`` quoted against the flat rate level ``rate``
+        (default config). Replay's option-forward tail: its pillars come back as ``q_i = r - ln(F_i/S)/T_i`` for
+        the rate they were asked at, so the nodes are the parity carries whatever the rate."""
+        r = float(rate)
+        return cls([(float(t), (r - float(q)) * float(t)) for t, q in zip(times, yields)])
+
+    @classmethod
     def from_index_futures(cls, futures_curve, rate_curve) -> "CarryCurve":
         """``B(T_i) = (r(T_i) - q_i) T_i`` from an ``IndexFuturesCurve``'s implied yields (0.18 forward carry curve's)."""
         qs = futures_curve.implied_yields(rate_curve)

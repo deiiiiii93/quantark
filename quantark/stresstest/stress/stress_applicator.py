@@ -13,11 +13,10 @@ from quantark.param import (
     SpotQuote,
     VolatilitySurface,
     RateCurve,
-    FlatVolSurface,
-    TermVolSurface,
 )
-from quantark.param.carry import FlatDividendYield
-from quantark.param.rrf.rate_curve import FlatRateCurve, is_pillar_curve
+from quantark.param.carry import CarryInput, FlatDividendYield
+from quantark.param.rrf.rate_curve import is_flat_rate_curve, is_pillar_curve
+from quantark.param.vol.vol_surface import is_flat_vol_surface, is_term_vol_surface
 from quantark.portfolio import Portfolio, Position
 from quantark.stresstest.stress.stress_types import (
     StressType,
@@ -222,9 +221,11 @@ class StressApplicator:
                 "Cannot stress volatility: no vol surface in environment"
             )
 
-        # For flat vol surface, stress the constant volatility
-        if isinstance(env.vol_surface, FlatVolSurface):
-            current_vol = env.vol_surface.volatility
+        # For flat vol surface, stress the constant volatility: the effective level (an adjustment field is
+        # folded in by ``flattened``), handed back through the params node op (spec 0.19.0 A11)
+        if is_flat_vol_surface(env.vol_surface):
+            flat = env.vol_surface.flattened()
+            current_vol = flat.node_values[0]
             new_vol = stress.stress_type.apply(current_vol, stress.stress_value)
 
             if new_vol <= 0:
@@ -233,23 +234,20 @@ class StressApplicator:
                     f"(original: {current_vol}, stress: {stress.stress_value})"
                 )
 
-            env.vol_surface = FlatVolSurface(volatility=new_vol)
+            env.vol_surface = flat.with_node_values([new_vol])
             return
 
-        if (isinstance(env.vol_surface, TermVolSurface)
+        if (is_term_vol_surface(env.vol_surface)
                 and env.vol_surface.iv_scale == 1.0 and env.vol_surface.iv_shift == 0.0):
             new_vols = [
                 stress.stress_type.apply(float(v), stress.stress_value)
-                for v in env.vol_surface.vols
+                for v in env.vol_surface.node_values
             ]
             if any(v <= 0 for v in new_vols):
                 raise ValidationError(
                     "Stressed term-structure vol must be positive for all tenors."
                 )
-            env.vol_surface = TermVolSurface(
-                times=list(env.vol_surface.times), vols=new_vols,
-                interpolation=env.vol_surface.interpolation, extrapolation=env.vol_surface.extrapolation,
-            )
+            env.vol_surface = env.vol_surface.with_node_values(new_vols)
             return
 
         # For complex vol surfaces, would need more sophisticated handling
@@ -274,8 +272,9 @@ class StressApplicator:
 
         curve = env.rate_curve
 
-        if isinstance(curve, FlatRateCurve):
-            env.rate_curve = FlatRateCurve(rate=new_rate)
+        if is_flat_rate_curve(curve):
+            # the flat curve at its 1y zero rate (a zero_shift folded in), set to the stressed rate (spec A11)
+            env.rate_curve = curve.flattened(1.0).with_node_values([new_rate])
         elif is_pillar_curve(curve):
             delta = new_rate - current_rate
             updated = [(time, rate + delta) for time, rate in curve.pillars]
@@ -332,15 +331,12 @@ class StressApplicator:
         return time_to_maturity
 
     @staticmethod
-    def _current_dividend(env: PricingEnvironment, time_to_maturity: float) -> float:
-        """The dividend level a flat-rebuilt stress starts from: the stored constant of a plain flat yield, else
-        the dividend view at the tenor under the environment's rate (0 with no carry object)."""
-        div = env.div_yield
-        if div is None:
-            return 0.0
-        if type(div) is FlatDividendYield and div.q_shift == 0.0:
-            return div.div_yield
-        return float(env.get_div_yield(time_to_maturity))
+    def _flat_dividend(env: PricingEnvironment, time_to_maturity: float):
+        """The flat yield a flat-rebuilt carry stress starts from (spec 0.19.0 A11): the carry object's
+        ``flattened`` at the tenor under the environment's rate -- a plain flat yield is itself, anything else
+        its dividend view there (a ``q_shift`` folded in); no carry object is the zero yield (A6)."""
+        div = env.div_yield if env.div_yield is not None else FlatDividendYield(0.0)
+        return div.flattened(time_to_maturity, env.rate_curve)
 
     @staticmethod
     def _stress_dividend(env: PricingEnvironment, stress: "Stress") -> None:
@@ -355,15 +351,16 @@ class StressApplicator:
             new_yields = [max(0.0, y) for y in new_yields]
             env.div_yield = env.div_yield.with_node_values(new_yields)
         else:
-            current_yield = StressApplicator._current_dividend(env, time_to_maturity)
+            flat = StressApplicator._flat_dividend(env, time_to_maturity)
+            current_yield = flat.node_values[0]
 
             new_yield = stress.stress_type.apply(current_yield, stress.stress_value)
 
             if new_yield < 0:
                 new_yield = 0.0
 
-            # Update dividend yield
-            env.div_yield = FlatDividendYield(div_yield=new_yield)
+            # Update dividend yield (the flat rebuild, through the params node op)
+            env.div_yield = flat.with_node_values([new_yield])
 
     @staticmethod
     def _stress_basis(env: PricingEnvironment, stress: "Stress") -> None:
@@ -372,9 +369,10 @@ class StressApplicator:
 
         Params redesign 0.19.0 (D15 / A8): the basis is the carry view ``b = r - q`` of the ONE carry object, so a
         basis shock ``h`` at the stress tenor ``T*`` is a carry shock -- the dividend view moves by ``-h`` with the
-        rate held. ``h`` is read from the derived ``b(T*)`` (``basis_carry_shock``). The dividend update keeps the
-        rebuild and the ``max(0, .)`` floors of the dividend move it replaces: a term dividend curve shifts every
-        node by ``-h`` (floored); any other carry object becomes the flat yield ``max(0, q(T*) - h)``.
+        rate held. ``h`` is read from the derived ``b(T*)`` (``basis_carry_shock``). A term dividend curve shifts
+        every node by ``-h`` (floored, the dividend move's ``max(0, .)``); any other CARRY-input object is
+        ``parallel_shifted(-h)`` -- its carry rises by ``h`` at every tenor, shape kept, no floor (0.19.0 T9,
+        sanctioned move 3); any other dividend-input object (or none) becomes the flat yield ``max(0, q(T*) - h)``.
         """
         time_to_maturity = StressApplicator._stress_tenor(stress)
         current_basis = float(env.get_basis_yield(time_to_maturity))
@@ -383,16 +381,14 @@ class StressApplicator:
         if _q_node_curve(env.div_yield):
             new_yields = [max(0.0, float(y) - shock) for y in env.div_yield.yields]
             env.div_yield = env.div_yield.with_node_values(new_yields)
+        elif env.div_yield is not None and env.div_yield.input_kind is CarryInput.CARRY:
+            env.div_yield = env.div_yield.parallel_shifted(-shock)
         else:
-            current_div = (
-                float(env.get_div_yield(time_to_maturity))
-                if env.div_yield is not None
-                else 0.0
-            )
-            new_div_yield = current_div - shock
+            flat = StressApplicator._flat_dividend(env, time_to_maturity)
+            new_div_yield = flat.node_values[0] - shock
             if new_div_yield < 0:
                 new_div_yield = 0.0
-            env.div_yield = FlatDividendYield(div_yield=new_div_yield)
+            env.div_yield = flat.with_node_values([new_div_yield])
 
     @staticmethod
     def get_stress_summary(
@@ -423,11 +419,12 @@ class StressApplicator:
 
         # Volatility
         if original_env.vol_surface and stressed_env.vol_surface:
-            if isinstance(original_env.vol_surface, FlatVolSurface) and isinstance(
-                stressed_env.vol_surface, FlatVolSurface
+            if is_flat_vol_surface(original_env.vol_surface) and is_flat_vol_surface(
+                stressed_env.vol_surface
             ):
-                orig_vol = original_env.vol_surface.volatility
-                new_vol = stressed_env.vol_surface.volatility
+                # the effective vols (an adjustment field folded in; the stored float when there is none)
+                orig_vol = original_env.vol_surface.flattened().volatility
+                new_vol = stressed_env.vol_surface.flattened().volatility
                 summary["volatility"] = {
                     "original": orig_vol,
                     "stressed": new_vol,

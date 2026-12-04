@@ -142,11 +142,13 @@ def test_flat_dividend_bound_a7():
             FlatDividendYield(0.1, bound=bad)
 
 
-def test_flat_dividend_attribute_is_assignable_like_the_legacy_class():
-    # VaR / stress code assigns ``env.div_yield.div_yield`` today (migrated to operations in T9)
+def test_flat_dividend_is_frozen_since_the_t9_op_migration():
+    # 0.19.0 T9: the VaR / stress sites that assigned ``env.div_yield.div_yield`` hand their numbers back through
+    # ``with_node_values``; the yield is immutable market data (it was left assignable only for them)
     q = FlatDividendYield(0.02)
-    q.div_yield = 0.03
-    assert q.dividend_yield(1.0) == 0.03
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        q.div_yield = 0.03
+    assert q.with_node_values([0.03]).dividend_yield(1.0) == 0.03 and q.dividend_yield(1.0) == 0.02
 
 
 @pytest.mark.parametrize("q,s", [(0.02, 0.001), (0.0, -0.004), (-0.3, 0.25)])

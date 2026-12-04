@@ -2,6 +2,7 @@
 Historical VaR engine using full portfolio revaluation.
 """
 
+import dataclasses
 import time
 from datetime import datetime
 from typing import Dict, Optional, Union
@@ -9,6 +10,9 @@ from typing import Dict, Optional, Union
 import numpy as np
 import pandas as pd
 
+from quantark.param.carry.dividend import is_flat_dividend_yield
+from quantark.param.rrf.rate_curve import is_flat_rate_curve
+from quantark.param.vol.vol_surface import is_flat_vol_surface
 from quantark.portfolio.equity.portfolio import EquityPortfolio
 from quantark.portfolio.fi.portfolio import FIPortfolio
 from quantark.priceenv import PricingEnvironment
@@ -479,26 +483,28 @@ class HistoricalVaREngine:
         # Apply spot price shock
         if "spot_return" in scenario.index and not pd.isna(scenario["spot_return"]):
             spot_return = scenario["spot_return"]
-            stressed_env.spot_quote.spot = base_env.spot_quote.spot * (
-                1.0 + spot_return
+            stressed_env.spot_quote = dataclasses.replace(
+                stressed_env.spot_quote, spot=base_env.spot_quote.spot * (1.0 + spot_return)
             )
 
         # Apply volatility shock
         if "vol_change" in scenario.index and not pd.isna(scenario["vol_change"]):
             vol_change = scenario["vol_change"]
             # Convert vol surface if it exists
-            if hasattr(base_env.vol_surface, "volatility"):
-                # FlatVolSurface case
-                stressed_env.vol_surface.volatility = max(
-                    0.0001, base_env.vol_surface.volatility + vol_change
+            if is_flat_vol_surface(base_env.vol_surface):
+                # a flat vol: its effective level (an adjustment field folded in), floored, as a new object
+                # through the params node op (0.19.0 A11; nothing is mutated)
+                flat = stressed_env.vol_surface.flattened()
+                stressed_env.vol_surface = flat.with_node_values(
+                    [max(0.0001, flat.node_values[0] + vol_change)]
                 )
 
         # Apply interest rate shock
         if "rate_shift" in scenario.index and not pd.isna(scenario["rate_shift"]):
             rate_shift = scenario["rate_shift"]
-            if hasattr(base_env.rate_curve, "rate"):
-                # FlatRateCurve case
-                stressed_env.rate_curve.rate = base_env.rate_curve.rate + rate_shift
+            if is_flat_rate_curve(base_env.rate_curve):
+                # a flat curve: its rate moved by the shift (a zero_shift kept), as a new object
+                stressed_env.rate_curve = stressed_env.rate_curve.parallel_shifted(rate_shift)
 
         # Apply dividend yield shock
         if "div_yield_shift" in scenario.index and not pd.isna(
@@ -506,10 +512,11 @@ class HistoricalVaREngine:
         ):
             div_yield_shift = scenario["div_yield_shift"]
             if base_env.div_yield is not None:
-                if hasattr(base_env.div_yield, "div_yield"):
-                    # FlatDividendYield case (mutable until the T9 op migration)
-                    stressed_env.div_yield.div_yield = max(
-                        0.0, base_env.div_yield.div_yield + div_yield_shift
+                if is_flat_dividend_yield(base_env.div_yield):
+                    # a flat yield: its effective level (a q_shift folded in), floored, as a new object
+                    flat = stressed_env.div_yield.flattened(1.0)
+                    stressed_env.div_yield = flat.with_node_values(
+                        [max(0.0, flat.node_values[0] + div_yield_shift)]
                     )
 
         return stressed_env

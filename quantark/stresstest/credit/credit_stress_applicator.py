@@ -26,9 +26,8 @@ from quantark.asset.credit.conventions import (
     STANDARD_RECOVERY,
     spread_shift_to_hazard_shift,
 )
-from quantark.param import FlatRateCurve
 from quantark.param.credit import FlatHazardCurve
-from quantark.param.rrf.rate_curve import RateCurve, is_pillar_curve
+from quantark.param.rrf.rate_curve import RateCurve, is_flat_rate_curve, is_pillar_curve
 from quantark.priceenv import CreditPricingEnvironment
 from quantark.stresstest.stress.stress_types import StressLevel, StressType
 from quantark.util.exceptions import ValidationError
@@ -214,8 +213,9 @@ class CreditStressApplicator:
     def _shift_curve(curve: RateCurve, stress: "Stress") -> RateCurve:
         current = curve.get_rate(1.0)
         new_rate = stress.stress_type.apply(current, stress.stress_value)
-        if isinstance(curve, FlatRateCurve):
-            return FlatRateCurve(rate=new_rate)
+        if is_flat_rate_curve(curve):
+            # the flat curve at its 1y zero rate (a zero_shift folded in), set to the stressed rate (spec A11)
+            return curve.flattened(1.0).with_node_values([new_rate])
         if is_pillar_curve(curve):
             delta = new_rate - current
             return curve.with_pillars([(t, r + delta) for t, r in curve.pillars])

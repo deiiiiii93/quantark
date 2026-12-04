@@ -46,6 +46,24 @@ class _StickyMoneynessView:
     def _view_adjusted(self) -> bool:
         return not (self._iv_scale == 1.0 and self._iv_shift == 0.0)
 
+    # Read-only: the total adjustment between the base's MODEL vol and this view's reads, so ``_iv_identity`` /
+    # ``require_unadjusted_model_surface`` see an adjusted view as adjusted. An unadjusted view reports its
+    # base's fields (what attribute delegation answered before); an adjusted one composes base then view
+    # (``(m * s_b + h_b) * s_v + h_v``).
+    @property
+    def iv_scale(self) -> float:
+        base_scale = float(getattr(self._base, "iv_scale", 1.0))
+        if not self._view_adjusted:
+            return base_scale
+        return base_scale * self._iv_scale
+
+    @property
+    def iv_shift(self) -> float:
+        base_shift = float(getattr(self._base, "iv_shift", 0.0))
+        if not self._view_adjusted:
+            return base_shift
+        return base_shift * self._iv_scale + self._iv_shift
+
     def with_time_map(self, time_map):
         """Re-anchor the wrapped base, KEEPING the moneyness rescale.
 
@@ -101,6 +119,11 @@ class _StickyMoneynessView:
     def scaled(self, factor: float) -> "_StickyMoneynessView":
         """``adjusted(scale=factor)`` (what wrapping the view in the scale wrapper read)."""
         return self.adjusted(scale=factor)
+
+    def describe(self):
+        """The view itself: a re-anchored smile is not its base's value (``__getattr__`` would otherwise forward
+        the base's description and fingerprint the view as the unshocked base)."""
+        return self
 
     def rolled(self, dt: float):
         """The view seen ``dt`` later (a ``RolledVolSurface`` over the view)."""

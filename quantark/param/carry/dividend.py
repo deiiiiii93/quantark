@@ -46,7 +46,7 @@ from quantark.util.exceptions import ValidationError
 _FLAT_LAW = CumulativeLaw((), 1)
 
 
-@dataclass
+@dataclass(frozen=True)
 class FlatDividendYield(Carry):
     """Constant continuously compounded dividend yield (dividend input).
 
@@ -57,8 +57,8 @@ class FlatDividendYield(Carry):
             carry of a hedge contract near its expiry (replay / simulation pass ``bound=None``, A7).
         q_shift: post-interpolation shift (A1), identity by default.
 
-    The dataclass is deliberately NOT frozen in 0.19.0: VaR and stress code assign ``div_yield`` on the
-    environment's yield today (migrated to operations in T9). The bound is checked at construction only.
+    Frozen (market data is immutable): level edits go through ``with_node_values`` / ``parallel_shifted``.
+    The bound is checked at construction.
     """
 
     div_yield: float
@@ -105,6 +105,31 @@ class FlatDividendYield(Carry):
         raise ValidationError(
             "a flat dividend yield has no pillars: convert it with with_knots(tenors) first (spec D10)"
         )
+
+    @property
+    def node_values(self) -> Tuple[float, ...]:
+        """The one stored level (before ``q_shift``): a flat yield is a one-node curve (spec A11)."""
+        return (float(self.div_yield),)
+
+    def with_node_values(self, values: Sequence[float]) -> "FlatDividendYield":
+        """The same yield at a new stored level (exactly one value); ``bound`` and ``q_shift`` kept (spec A11)."""
+        vals = [float(v) for v in values]
+        if len(vals) != 1:
+            raise ValidationError(f"a flat dividend yield has one node; with_node_values got {len(vals)} values")
+        return dataclasses.replace(self, div_yield=vals[0])
+
+    def flattened(self, tenor: float, rate_curve=None) -> "FlatDividendYield":
+        """Itself without a ``q_shift``; else the same yield with the shift folded into the level (its own
+        ``bound`` kept)."""
+        if self.q_shift == 0.0:
+            return self
+        return dataclasses.replace(self, div_yield=float(self.dividend_yield(tenor, rate_curve)), q_shift=0.0)
+
+    def describe(self):
+        """The constant as a float (no ``q_shift``); else the object."""
+        if self.q_shift == 0.0:
+            return float(self.div_yield)
+        return self
 
     def with_knots(self, tenors: Sequence[float]) -> "DividendCurve":
         """A default ``DividendCurve`` with every pillar at ``q`` (bitwise flat: ``np.interp`` of a constant
@@ -234,6 +259,14 @@ class DividendCurve(Carry):
         """The pillar yields (before ``q_shift``)."""
         return tuple(float(y) for y in self.yields)
 
+    def describe(self):
+        """The default menu without ``q_shift``: ``(times, yields)`` (the 0.18 term dividend summary); else the
+        object."""
+        if (self.q_shift == 0.0 and self.interpolation is CurveInterpolation.LINEAR_ZERO
+                and self.extrapolation is CarryExtrapolation.FLAT_CARRY_YIELD):
+            return (tuple(float(t) for t in self.times), tuple(float(y) for y in self.yields))
+        return self
+
     def with_node_values(self, values: Sequence[float]) -> "DividendCurve":
         """The same pillars with new yields (menu, metadata and ``q_shift`` kept)."""
         vals = [float(v) for v in values]
@@ -307,3 +340,10 @@ class DividendCurve(Carry):
         cfg = "" if self._legacy_everywhere else f", {self.interpolation.value}, {self.extrapolation.value}"
         shift = f", q_shift={self.q_shift!r}" if self.q_shift != 0.0 else ""
         return f"DividendCurve(points={len(self.times)}{cfg}{shift})"
+
+
+def is_flat_dividend_yield(div) -> bool:
+    """True for a ``FlatDividendYield`` (with or without ``q_shift``): a one-node dividend-input object whose level
+    the risk stack's flat stresses, scenarios and solvers edit (``node_values`` / ``with_node_values`` /
+    ``flattened``). ``None`` is not one. Consumers ask this instead of testing the class (spec A15)."""
+    return isinstance(div, FlatDividendYield)

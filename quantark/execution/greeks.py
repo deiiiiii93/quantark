@@ -201,25 +201,18 @@ def greek_bump_transform(base: TradeState, parameters: dict) -> TradeState:
     return apply_greek_bump(parameters["bump_id"], base, gc)
 
 
-def _vol_summary(env):
-    """Fingerprintable VALUE identity of the vol surface (see _rate_summary)."""
-    from quantark.param.extrapolation import VolExtrapolation, VolInterpolation
-    from quantark.param.vol import FlatVolSurface, TermVolSurface
+def _describe(obj):
+    """A params market object's fingerprintable VALUE identity: its ``describe()`` (spec 0.19.0 T9 -- params
+    declares it, execution does not test classes); an object without one is returned AS IS (the fingerprinter
+    canonicalises it when it can, else reports None, which the planner reads as conservative invalidation)."""
+    probe = getattr(obj, "describe", None)
+    return probe() if callable(probe) else obj
 
-    surface = env.vol_surface
-    if isinstance(surface, FlatVolSurface):
-        if surface.iv_scale == 1.0 and surface.iv_shift == 0.0:
-            return float(surface.volatility)
-        # an adjusted surface is a different value: never the same summary as its unadjusted base
-        return ("iv_adjusted", float(surface.volatility), float(surface.iv_scale), float(surface.iv_shift))
-    if (isinstance(surface, TermVolSurface) and surface.iv_scale == 1.0 and surface.iv_shift == 0.0
-            and surface.interpolation is VolInterpolation.LINEAR_TOTAL_VARIANCE
-            and surface.extrapolation is VolExtrapolation.FLAT_TOTAL_IMPLIED_VOL):
-        # the 0.18 term-structure vol summary (bytes unchanged); any other menu / an adjusted term vol is a
-        # different value, fingerprinted as the object
-        return (tuple(float(t) for t in surface.times),
-                tuple(float(v) for v in surface.vols))
-    return surface
+
+def _vol_summary(env):
+    """Fingerprintable VALUE identity of the vol surface (see _rate_summary): a flat vol is its float, a
+    default-menu term vol its pillars, an adjusted surface never its unadjusted base's description."""
+    return _describe(env.vol_surface)
 
 
 def _rate_summary(env):
@@ -232,9 +225,10 @@ def _rate_summary(env):
     rate) pillars, scheme and clock anchor — the rates alone would read two
     curves with the same rates at different tenors as equal — and a
     zero-shifted curve is its unshifted identity plus the shift, so a bumped
-    term curve is distinguishable from its base and from another bump size.
+    term curve is distinguishable from its base and from another bump size
+    (``RateCurve.describe``).
 
-    A family this function does not understand is returned AS IS: the
+    A family that declares no description is returned AS IS: the
     fingerprinter canonicalises it when it can (a value dataclass) and
     otherwise reports None, which the planner reads as conservative
     invalidation. Returning None here would be wrong — None fingerprints
@@ -244,33 +238,9 @@ def _rate_summary(env):
 
 
 def _rate_curve_summary(curve):
-    """See ``_rate_summary``. A non-zero ``zero_shift`` field (A1: Flat / Zero / Rolled curves) wraps the
-    unadjusted summary as ``("zero_shift", summary, shift)``; at zero the summary is byte-identical to the
-    pre-adjustment one."""
-    shift = getattr(curve, "zero_shift", 0.0)
-    if isinstance(shift, (int, float)) and shift != 0.0:
-        return ("zero_shift", _unadjusted_rate_curve_summary(curve), float(shift))
-    return _unadjusted_rate_curve_summary(curve)
-
-
-def _unadjusted_rate_curve_summary(curve):
-    from quantark.param.rrf.rate_curve import FlatRateCurve
-
-    if isinstance(curve, FlatRateCurve):
-        return float(curve.rate)
-    # pillar SHAPE (``pillars`` + ``with_pillars``), the shift excluded: ``is_pillar_curve`` refuses a zero-shifted
-    # curve, but here the shift is wrapped around this summary by ``_rate_curve_summary`` (a rate-bumped legacy
-    # configuration carries its bump as ``zero_shift`` since 0.19.0, where the removed wrapper had its own branch)
-    if hasattr(curve, "pillars") and callable(getattr(curve, "with_pillars", None)):
-        # ZeroCurve and other configurable pillar curves: pillars + scheme + clock anchor (the 0.18 legacy
-        # rate classes are ZeroCurve configurations since 0.19.0, so their summary is this one: move 4)
-        anchor = getattr(curve, "valuation_date", None)
-        return (type(curve).__qualname__,
-                tuple((float(t), float(r)) for t, r in curve.pillars),
-                str(getattr(getattr(curve, "interpolation", None), "value", "")),
-                str(getattr(getattr(curve, "extrapolation", None), "value", "")),
-                anchor.isoformat() if anchor is not None else None)
-    return curve
+    """See ``_rate_summary``: the curve's ``describe()`` (a non-zero ``zero_shift`` wraps the unadjusted
+    description as ``("zero_shift", description, shift)``)."""
+    return _describe(curve)
 
 
 def _div_summary(env):
@@ -278,21 +248,10 @@ def _div_summary(env):
     no dividend and a zero flat yield are the same value. A flat yield is its
     constant and a default-menu dividend curve its nodes (the values the
     pre-0.19.0 classes summarised to); anything else is the object itself."""
-    from quantark.param.carry import DividendCurve, FlatDividendYield
-    from quantark.param.curve.interpolation import CurveInterpolation
-    from quantark.param.extrapolation import CarryExtrapolation
-
     dy = env.div_yield
     if dy is None:
         return 0.0
-    if isinstance(dy, FlatDividendYield) and dy.q_shift == 0.0:
-        return float(dy.div_yield)
-    if (isinstance(dy, DividendCurve) and dy.q_shift == 0.0
-            and dy.interpolation is CurveInterpolation.LINEAR_ZERO
-            and dy.extrapolation is CarryExtrapolation.FLAT_CARRY_YIELD):
-        return (tuple(float(t) for t in dy.times),
-                tuple(float(y) for y in dy.yields))
-    return dy
+    return _describe(dy)
 
 
 _COMPONENTS = (

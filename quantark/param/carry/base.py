@@ -288,6 +288,25 @@ class Carry(ABC):
 
         return CarryInvariantCarry(self, base_rate_curve, futures_built=futures_built)
 
+    def flattened(self, tenor: float, rate_curve=None) -> "Carry":
+        """The flat dividend yield at this object's dividend view at ``tenor`` under ``rate_curve``:
+        ``FlatDividendYield(q(tenor))`` (a ``q_shift`` folded into the level; the default ``|q| <= 1`` bound).
+
+        What the risk stack's dividend stress replaces a carry object with no dividend nodes by (the 0.18 flat
+        rebuild), so the stress hands its number back through ``with_node_values`` instead of constructing a
+        market from this one's data (spec A11). A flat dividend yield overrides it (itself, or its folded level).
+        """
+        from quantark.param.carry.dividend import FlatDividendYield
+
+        return FlatDividendYield(float(self.dividend_yield(tenor, rate_curve)))
+
+    def describe(self):
+        """The carry object's fingerprintable VALUE identity (what execution fingerprints); the object itself by
+        default (a fingerprinter canonicalises a value dataclass, else reports it unfingerprintable). A flat
+        dividend yield is its constant and a default-menu dividend curve its nodes (the values the pre-0.19.0
+        classes summarised to)."""
+        return self
+
     def _with_q_shift(self, q_shift: float) -> "Carry":
         import dataclasses
 

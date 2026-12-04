@@ -15,13 +15,9 @@ from __future__ import annotations
 import dataclasses
 from typing import TYPE_CHECKING, Callable, Dict
 
-from quantark.param import (
-    FlatRateCurve,
-    FlatVolSurface,
-    SpotQuote,
-    TermVolSurface,
-)
-from quantark.param.rrf.rate_curve import RateCurve, is_pillar_curve
+from quantark.param import SpotQuote
+from quantark.param.rrf.rate_curve import RateCurve, is_flat_rate_curve, is_pillar_curve
+from quantark.param.vol.vol_surface import is_flat_vol_surface, is_term_vol_surface
 from quantark.priceenv import FxPricingEnvironment
 from quantark.stresstest.stress.stress_types import StressLevel
 from quantark.util.exceptions import ValidationError
@@ -103,25 +99,21 @@ class FXStressApplicator:
         if env.vol_surface is None:
             return env
         surface = env.vol_surface
-        if isinstance(surface, FlatVolSurface):
-            new_vol = stress.stress_type.apply(surface.volatility, stress.stress_value)
+        if is_flat_vol_surface(surface):
+            # the effective flat vol (an adjustment field folded in), handed back through the node op (A11)
+            flat = surface.flattened()
+            new_vol = stress.stress_type.apply(flat.node_values[0], stress.stress_value)
             if new_vol <= 0:
                 raise ValidationError(f"Stressed FX vol must be positive, got {new_vol}")
-            return dataclasses.replace(env, vol_surface=FlatVolSurface(volatility=new_vol))
-        if isinstance(surface, TermVolSurface) and surface.iv_scale == 1.0 and surface.iv_shift == 0.0:
+            return dataclasses.replace(env, vol_surface=flat.with_node_values([new_vol]))
+        if is_term_vol_surface(surface) and surface.iv_scale == 1.0 and surface.iv_shift == 0.0:
             new_vols = [
                 stress.stress_type.apply(float(v), stress.stress_value)
-                for v in surface.vols
+                for v in surface.node_values
             ]
             if any(v <= 0 for v in new_vols):
                 raise ValidationError("Stressed FX term-structure vol must be positive.")
-            return dataclasses.replace(
-                env,
-                vol_surface=TermVolSurface(
-                    times=list(surface.times), vols=new_vols,
-                    interpolation=surface.interpolation, extrapolation=surface.extrapolation,
-                ),
-            )
+            return dataclasses.replace(env, vol_surface=surface.with_node_values(new_vols))
         raise ValidationError(
             f"Stressing vol surface type {type(surface).__name__} not supported."
         )
@@ -146,8 +138,9 @@ class FXStressApplicator:
     def _shift_curve(curve: RateCurve, stress: "Stress") -> RateCurve:
         current = curve.get_rate(1.0)
         new_rate = stress.stress_type.apply(current, stress.stress_value)
-        if isinstance(curve, FlatRateCurve):
-            return FlatRateCurve(rate=new_rate)
+        if is_flat_rate_curve(curve):
+            # the flat curve at its 1y zero rate (a zero_shift folded in), set to the stressed rate (spec A11)
+            return curve.flattened(1.0).with_node_values([new_rate])
         if is_pillar_curve(curve):
             delta = new_rate - current
             return curve.with_pillars([(t, r + delta) for t, r in curve.pillars])

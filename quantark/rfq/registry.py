@@ -64,6 +64,8 @@ from quantark.asset.equity.product.option import (
 )
 from quantark.asset.equity.product.option.snowball_config import AirbagConfig
 from quantark.param import FlatDividendYield, FlatVolSurface
+from quantark.param.carry.dividend import is_flat_dividend_yield
+from quantark.param.vol.vol_surface import is_flat_vol_surface
 from quantark.priceenv import PricingEnvironment
 from quantark.rfq.models import RFQEngineSpec, RFQUnknownSpec
 from quantark.util.exceptions import ValidationError
@@ -305,14 +307,14 @@ def resolve_unknown_adapter(
     if adapter.field_path == "pricing_env.div_yield.div_yield":
         div_yield = pricing_env.div_yield
         if div_yield not in (None,) and not (
-            isinstance(div_yield, FlatDividendYield) and div_yield.q_shift == 0.0
+            is_flat_dividend_yield(div_yield) and div_yield.q_shift == 0.0
         ):
             raise ValidationError(
                 "RFQ q solving only supports a flat FlatDividendYield (no q_shift)"
             )
     if adapter.field_path == "pricing_env.vol_surface.volatility":
         vol_surface = pricing_env.vol_surface
-        if vol_surface is not None and not isinstance(vol_surface, FlatVolSurface):
+        if vol_surface is not None and not is_flat_vol_surface(vol_surface):
             raise ValidationError(
                 "RFQ volatility solving only supports FlatVolSurface"
             )
