@@ -172,15 +172,79 @@ def test_snowball_pre_is_continuous_across_the_ko_barrier_post_is_the_ko_payoff(
         assert np.array_equal(sol.pre[state][:, -1], sol.post[state][:, -1])
 
 
-def test_continuous_ki_pre_alive_is_the_uncoupled_value():
-    """Under continuous KI the alive pre column is before the step's coupling: below the barrier it is not the
-    knocked-in value; the post column there is."""
+def _event_steps(solver, family):
+    """The steps the solver stages a DISCRETE event at (continuous KI is part of every step, not an event)."""
+    if family == "ko_reset":
+        maps = (solver._pre_ko_observation_indices, solver._post_ko_observation_indices,
+                solver._pre_ko_groups or {}, solver._post_ko_groups or {})
+        steps = set().union(*map(set, maps))
+        if solver._v0_seed_idx is not None:
+            steps.add(solver._v0_seed_idx)
+    elif family == "phoenix":
+        steps = (set(solver._coupon_observation_indices) | set(solver._ko_observation_indices)
+                 | set(solver._phx_groups or {}))
+    else:
+        steps = set(solver._ko_observation_indices) | set(solver._ko_groups_at_step or {})
+    return steps
+
+
+CONTINUOUS_KI = {
+    "snowball": (SnowballPDESolver, lambda: snowball("continuous"), ("alive", "ki")),
+    "ko_reset": (KOResetSnowballPDESolver, lambda: make_ko_reset(KO_RESET),  ("alive", "ki")),
+    "phoenix": (PhoenixPDESolver, _phoenix, ("alive", "ki", "alive_arrears_unit", "ki_arrears_unit")),
+}
+
+
+@pytest.mark.parametrize("family", sorted(CONTINUOUS_KI))
+def test_continuous_ki_is_part_of_the_step_pre_is_post_off_the_observations(family):
+    """Continuous knock-in monitoring (the every-step copy and its FIRST_PASSAGE correction) is part of the step,
+    not an event of the node (spec A2): wherever no discrete stage sits, pre is post bit for bit."""
+    cls, make, states = CONTINUOUS_KI[family]
+    product, env = make(), env_flat()
+    solver = cls(PDEParams())
+    sol = solver.solve_value_surface(product, env, extra_times=_nodes_for(product, env))
+    events = _event_steps(solver, family)
+    assert events and solver._ki_continuous
+    quiet = [j for j in range(len(sol.t)) if j not in events]
+    assert 0 in quiet and len(quiet) > len(events)
+    for state in states:
+        assert np.array_equal(sol.pre[state][:, quiet], sol.post[state][:, quiet]), state
+
+
+@pytest.mark.parametrize("family", sorted(CONTINUOUS_KI))
+def test_continuous_ki_pre_at_an_observation_carries_the_coupling(family):
+    """At a discrete observation the pre column is the diffused column with the continuous-KI stage applied and
+    the discrete stage not: the alive pre at and below the KI barrier is the knocked-in pre there."""
+    cls, make, _ = CONTINUOUS_KI[family]
+    product, env = make(), env_flat()
+    solver = cls(PDEParams())
+    sol = solver.solve_value_surface(product, env, extra_times=_nodes_for(product, env))
+    ki_barrier = float(solver._ki_barrier)
+    below = sol.s <= ki_barrier
+    seed = getattr(solver, "_v0_seed_idx", None)
+    checked = 0
+    for j in sorted(_event_steps(solver, family)):
+        if j in (0, len(sol.t) - 1) or j == seed or (seed is not None and j > seed):
+            continue
+        for regime in (("alive", "ki"),) + ((("alive_arrears_unit", "ki_arrears_unit"),)
+                                           if "alive_arrears_unit" in sol.pre else ()):
+            alive, ki = regime
+            assert np.array_equal(sol.pre[alive][below, j], sol.pre[ki][below, j]), (j, alive)
+        checked += 1
+    assert checked > 0
+
+
+def test_continuous_ki_snowball_pre_is_continuous_across_the_ko_barrier():
     product, env = snowball("continuous"), env_flat()
-    sol = SnowballPDESolver(PDEParams()).solve_value_surface(product, env, extra_times=NODES)
-    j = sol.step_of[0.3]
-    below = sol.s <= product.barrier_config.ki_barrier
-    assert np.array_equal(sol.post["alive"][below, j], sol.post["ki"][below, j])
-    assert not np.array_equal(sol.pre["alive"][below, j], sol.post["alive"][below, j])
+    solver = SnowballPDESolver(PDEParams())
+    sol = solver.solve_value_surface(product, env, extra_times=NODES)
+    k = next(j for j in solver._ko_observation_indices if is_close(float(sol.t[j]), 0.5))
+    i_b = int(np.searchsorted(sol.s, product.barrier_config.ko_barrier))
+    pre = sol.pre["alive"][:, k]
+    jump = abs(pre[i_b] - pre[i_b - 1])
+    neighbours = max(abs(pre[i_b - 1] - pre[i_b - 2]), abs(pre[i_b + 1] - pre[i_b]))
+    assert jump <= 2.0 * neighbours
+    assert not np.array_equal(pre, sol.post["alive"][:, k])
 
 
 # --- KO-reset: the staged seed -------------------------------------------------------------

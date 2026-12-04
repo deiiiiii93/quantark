@@ -109,6 +109,26 @@ class KOResetAdapter(SnowballAdapter):
     def readout_mode(self, prepared) -> str:
         return "final column"   # no t0 capture (see _t0_readout)
 
+    def _discrete_stage_at(self, prepared, j) -> bool:
+        """The inline path's discrete stages: the staged seed, either schedule's knock-out (record or group), a
+        discretely observed knock-in while the not-knocked-in contract lives."""
+        solver, product = self.solver, prepared.product
+        if j == solver._v0_seed_idx:
+            return True
+        for stages in (solver._pre_ko_observation_indices, solver._pre_ko_groups or {},
+                       solver._post_ko_observation_indices, solver._post_ko_groups or {}):
+            if j in stages:
+                return True
+        live = solver._v0_seed_idx is None or j <= solver._v0_seed_idx
+        return bool(product.has_ki_barrier and not solver._ki_continuous and live
+                    and j in solver._ki_observation_indices)
+
+    def _continuous_stage_on_pre(self, prepared, pre, j) -> None:
+        seed = self.solver._v0_seed_idx
+        if seed is not None and j > seed:
+            return                       # the march couples the knock-in only while the first contract lives
+        super()._continuous_stage_on_pre(prepared, pre, j)
+
     def read_value_surface(self, prepared, result):
         """The snowball's slabs, with one staged column: at the pre-KI maturity index the not-knocked-in contract
         ends, so its seed (written there by ``_two_surface_events``, after the pre capture) is that contract's

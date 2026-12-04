@@ -496,7 +496,7 @@ class SnowballAdapter(FamilyAdapter):
         if branch is not None:
             branch[0][:, j] = grid_v0[:, j]
             branch[1][:, j] = grid_v1[:, j]
-        capture_value_surface_pre(captures, states, j)     # a value surface's pre column: the branch's place
+        pre_is_post = self._value_surface_pre_before_events(prepared, captures, states, j)
         if j == 0 and solver._t0_has_events(product):
             captures["t0_pre_event"] = (grid_v0[:, 0].copy(), grid_v1[:, 0].copy())
         schedule = prepared.events
@@ -514,14 +514,58 @@ class SnowballAdapter(FamilyAdapter):
                 grid_v0, grid_v1, sp.x, sp.s, j, prepared.tau - prepared.layout.time.t[j],
                 product, prepared.env,
             )
+        if pre_is_post:
+            capture_value_surface_pre(captures, states, j)     # no discrete stage at j: pre is post
 
-    # --- value surface (scenario-grid spec D2, D5) ----------------------------------------
+    # --- value surface (scenario-grid spec D2, D5, A2) --------------------------------------
+    #
+    # Events run in ``step_events``. Continuous knock-in monitoring (the every-step knock-in copy and its
+    # FIRST_PASSAGE correction) is part of the STEP, not an event of the node: a node with no discrete stage has
+    # pre == post (copied after the march's own stages); at a discrete observation the pre column is the
+    # diffused column with the continuous stage applied to a COPY and the discrete stage not. The march's
+    # surfaces and order of operations are untouched (and so is the life surface's branch capture).
 
-    #: Events run in ``step_events``; ``pre`` is captured there, where the life surface's branch is. Under
-    #: continuous KI the alive pre column is the UNCOUPLED alive value: before the step's knock-in copy and its
-    #: FIRST_PASSAGE correction (both part of ``post``, the alive claim).
     value_surface_in_step_events = True
     value_surface_states = {"alive": "alive", "ki": "ki"}
+
+    def _value_surface_pre_before_events(self, prepared, captures, states, j) -> bool:
+        """Column ``j`` of a value surface's pre slabs where the node has a discrete stage (the diffused column
+        with the continuous stage, on copies); ``True`` where it has none: the caller copies the post column after
+        the march's stages. ``False`` and nothing on a request that is not a value surface."""
+        pre = captures.get("value_surface_pre")
+        if pre is None:
+            return False
+        if not self._discrete_stage_at(prepared, j):
+            return True
+        for name, column in pre.items():
+            column[:, j] = states[name][:, j]
+        self._continuous_stage_on_pre(prepared, pre, j)
+        return False
+
+    def _discrete_stage_at(self, prepared, j) -> bool:
+        """Whether the march stages a discrete event at step ``j``: the event table's interior steps, or (the
+        valuation column, the inline path) a knock-out record or group, or a discretely observed knock-in."""
+        schedule = prepared.events
+        if schedule is not None and j > 0:
+            return j in schedule.interior_steps
+        solver, product = self.solver, prepared.product
+        if j in solver._ko_observation_indices or j in (solver._ko_groups_at_step or {}):
+            return True
+        return bool(product.has_ki_barrier and not solver._ki_continuous and j in solver._ki_observation_indices)
+
+    def _continuous_stage_on_pre(self, prepared, pre, j) -> None:
+        """The march's continuous-KI stage at step ``j`` on the pre columns (copies of the diffused ones), in place:
+        the event table's ``continuous`` stage, or on the inline path the knock-in columns."""
+        solver, product = self.solver, prepared.product
+        if not (product.has_ki_barrier and solver._ki_continuous):
+            return
+        alive, ki = pre["alive"], pre["ki"]
+        schedule = prepared.events
+        if schedule is not None and j > 0:
+            block = schedule.continuous(j, {"alive": alive[:, j].copy(), "ki": ki[:, j].copy()})
+            alive[:, j] = block["alive"]
+            return
+        solver._ki_columns(alive[:, j], ki[:, j], prepared.layout.spatial.s, j, len(prepared.layout.time.t), product)
 
     def value_surface_state_at_valuation(self, prepared) -> str:
         """``"ki"`` when the contract is knocked in at valuation (carried or decided today), else ``"alive"``."""

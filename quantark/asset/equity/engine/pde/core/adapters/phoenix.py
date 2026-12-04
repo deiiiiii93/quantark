@@ -194,7 +194,7 @@ class PhoenixAdapter(SnowballAdapter):
         # are captured BEFORE their events.
         solver, product = self.solver, prepared.product
         grid_v0_list, grid_v1_list = self._lists(states)
-        capture_value_surface_pre(captures, states, j)     # a value surface's pre columns, before the events
+        pre_is_post = self._value_surface_pre_before_events(prepared, captures, states, j)
         if j == 0 and solver._t0_has_events(product):
             solver._t0_pre_event_cols = (
                 grid_v0_list[0][:, 0].copy(),
@@ -205,6 +205,26 @@ class PhoenixAdapter(SnowballAdapter):
             grid_v0_list, grid_v1_list, sp.x, sp.s, j, prepared.tau - prepared.layout.time.t[j],
             product, prepared.env,
         )
+        if pre_is_post:
+            capture_value_surface_pre(captures, states, j)     # no discrete stage at j: pre is post
+
+    def _discrete_stage_at(self, prepared, j) -> bool:
+        """The vector march's discrete stages: an instant's group, a coupon, a knock-out, a discrete knock-in."""
+        solver, product = self.solver, prepared.product
+        if (j in (solver._phx_groups or {}) or j in solver._coupon_observation_indices
+                or j in solver._ko_observation_indices):
+            return True
+        return bool(product.has_ki_barrier and not solver._ki_continuous and j in solver._ki_observation_indices)
+
+    def _continuous_stage_on_pre(self, prepared, pre, j) -> None:
+        """The continuous knock-in on every memory state's pre columns (the march's ``_apply_ki_jump``); W is not
+        a slab."""
+        solver, product = self.solver, prepared.product
+        if not (product.has_ki_barrier and solver._ki_continuous):
+            return
+        s, n_t = prepared.layout.spatial.s, len(prepared.layout.time.t)
+        for k in range(self._max_k(product) + 1):
+            solver._ki_columns(pre[f"v0[{k}]"][:, j], pre[f"v1[{k}]"][:, j], s, j, n_t, product)
 
     # --- value surface (scenario-grid spec D5) ---------------------------------------------------
     #
@@ -223,7 +243,7 @@ class PhoenixAdapter(SnowballAdapter):
     # continuation past that observation's fan-in, indexed by the arrears into the NEXT one (its ``before`` side is
     # the ex-coupon value; ``post - pre`` is the coupon where it is paid). ``arrears_at_valuation`` is what state 0
     # carries in the valuation column (the contract's ``initial_coupon_arrears`` while its first observation is
-    # ahead). The termination surfaces W are not slabs: an EXPIRY coupon earned in the march enters v at the fan-in
+    # ahead), on the POST side: ``value_surface_arrears_at_valuation``. The termination surfaces W are not slabs: an EXPIRY coupon earned in the march enters v at the fan-in
     # as ``earned x W`` (price() reads v alone); one earned before valuation is cash outside the claim (spec A1).
 
     def value_surface_names(self, prepared) -> tuple:
@@ -269,6 +289,7 @@ class PhoenixAdapter(SnowballAdapter):
         return pre, post
 
     def value_surface_arrears_at_valuation(self, prepared) -> float:
+        """The POST-side carried arrears at column 0: the valuation claim is ``post[s] + m x post[s_arrears_unit]``."""
         return float(self._carried_arrears(prepared)[1][0])
 
     def _value_surface(self, sel):

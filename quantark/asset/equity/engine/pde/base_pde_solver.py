@@ -312,8 +312,10 @@ class ValueSurfaceSolution(NamedTuple):
     state_at_valuation: str
     layout: Optional[Layout] = None
     #: The arrears (cash, the unit ``coupon_config.initial_coupon_arrears`` is quoted in) a memory Phoenix
-    #: owes at the valuation column: its claim there is ``pre["alive"] + arrears_at_valuation x
-    #: pre["alive_arrears_unit"]`` (scenario-grid spec D5). ``0.0`` for every other family.
+    #: carries on the POST side of the valuation column (column 0): its claim there is ``post["alive"] +
+    #: arrears_at_valuation x post["alive_arrears_unit"]`` (scenario-grid spec D5). The pre side of a column at
+    #: a coupon observation is indexed by the arrears into the NEXT observation, so it does not take this
+    #: value there. ``0.0`` for every other family.
     arrears_at_valuation: float = 0.0
 
 
@@ -1468,7 +1470,10 @@ def bind_shared_surface_layout(members, *, points: Optional[int] = None) -> Tupl
     spatial layout is bound over them (``GridBinder.bind_shared``) with the resolved grid config of
     the member with the largest point count (the first on a tie; spec A6), its ``points`` replaced
     by ``points`` when given, on the member snapshot with the widest reach envelope
-    (``grid.binder.widest_market``).
+    (``grid.binder.widest_market``). Domain containment (the union reaches at least as far as each
+    member's own auto-bounds) holds under the CHOSEN member's ``num_std`` and bounds configuration;
+    a member whose own config asks for a wider ``num_std`` or explicit bounds beyond the union is not
+    covered by that guarantee.
 
     Returns one ``Layout`` per member, in member order, all on the SAME ``SpatialLayout`` object:
     the member's own grid request with its own time layout (its solver's binder, ``rebind_time``),

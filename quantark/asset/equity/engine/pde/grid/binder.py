@@ -172,6 +172,8 @@ def widest_market(
     The envelope half-width grows with tau, so under one ``config.num_std`` the union domain built
     on this snapshot reaches at least as far as every member's own auto-bounds (its own snapshot at
     its own, shorter or equal, tau; its anchors and reachable critical prices are in the union's).
+    That containment holds under THIS ``config``'s ``num_std`` and bounds settings (the chosen
+    member's): a member whose own config sets a wider ``num_std`` or explicit bounds is not covered.
     The members must share one spot and one business-day year: one spatial mesh is one underlying
     on one grid day.
 

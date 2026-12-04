@@ -53,7 +53,7 @@ def surface_interior_times(times, tau: float) -> tuple:
     out = []
     for t in times:
         t = float(t)
-        if t == 0.0 or same_instant(t, tau):
+        if same_instant(t, 0.0) or same_instant(t, tau):
             continue
         if not 0.0 < t < tau:
             raise ValidationError(f"value-surface nodes must lie in [0, {tau}], got {t}")
@@ -349,7 +349,7 @@ class FamilyAdapter:
         tau = float(t[-1])
         for node in prepared.request.extra_times:
             node = float(node)
-            if node == 0.0:
+            if same_instant(node, 0.0):
                 step_of[node] = 0
             elif same_instant(node, tau):
                 step_of[node] = len(t) - 1
