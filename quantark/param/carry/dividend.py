@@ -131,13 +131,25 @@ class FlatDividendYield(Carry):
             return float(self.div_yield)
         return self
 
-    def with_knots(self, tenors: Sequence[float]) -> "DividendCurve":
-        """A default ``DividendCurve`` with every pillar at ``q`` (bitwise flat: ``np.interp`` of a constant
-        returns it exactly at every time); needs at least two tenors and ``|q| <= 1``."""
+    def with_knots(
+        self,
+        tenors: Sequence[float],
+        interpolation: CurveInterpolation = CurveInterpolation.LINEAR_ZERO,
+        extrapolation: CarryExtrapolation = CarryExtrapolation.FLAT_CARRY_YIELD,
+    ) -> "DividendCurve":
+        """A ``DividendCurve`` with every pillar at ``q`` (spec D10 / A10), ``q_shift`` kept; needs at least two
+        tenors and ``|q| <= 1``.
+
+        The default scheme (``LINEAR_ZERO`` + ``FLAT_CARRY_YIELD``) is bitwise flat (``np.interp`` of a constant
+        returns it exactly at every time): the pillar form of bucketed rho-q. ``LOG_LINEAR_DF`` +
+        ``FLAT_FORWARD_CARRY`` is the cumulative-linear form a forward-bucket bump needs (A9; equal to ``q`` up to
+        rounding) -- the representation :meth:`forward_bucket_bumped` converts to.
+        """
         from quantark.param.carry.base import validated_tenors
 
         times = validated_tenors(tenors)
-        return DividendCurve(times, [float(self.div_yield)] * len(times), q_shift=self.q_shift)
+        return DividendCurve(times, [float(self.div_yield)] * len(times), interpolation=interpolation,
+                             extrapolation=extrapolation, q_shift=self.q_shift)
 
     def forward_bucket_bumped(self, start: float, end: float, bump: float,
                               horizon: Optional[float] = None) -> "DividendCurve":
@@ -150,9 +162,7 @@ class FlatDividendYield(Carry):
         """
         start, end, bump = check_bucket(start, end, bump)
         pillars = flat_bucket_pillars(start, end, horizon, minimum=2)
-        curve = DividendCurve(pillars, [float(self.div_yield)] * len(pillars),
-                              interpolation=CurveInterpolation.LOG_LINEAR_DF,
-                              extrapolation=CarryExtrapolation.FLAT_FORWARD_CARRY, q_shift=self.q_shift)
+        curve = self.with_knots(pillars, CurveInterpolation.LOG_LINEAR_DF, CarryExtrapolation.FLAT_FORWARD_CARRY)
         return curve.forward_bucket_bumped(start, end, bump)
 
     # ----------------------------------------------------------------- capabilities

@@ -108,8 +108,6 @@ def _vols(surface, strikes=STRIKES, spot=SPOT, times=V_TIMES):
     ("quantark.param.rrf.rate_curve", "ParallelShiftRateCurve"),
     ("quantark.param.curve", "AnchoredParallelShiftRateCurve"),
     ("quantark.param.curve.zero_curve", "AnchoredParallelShiftRateCurve"),
-    ("quantark.asset.equity.report.term_structure", "ScaledVolSurface"),
-    ("quantark.asset.equity.report.term_structure", "SkewSmileVolSurface"),
     ("quantark.sacva.sensitivities.shifts", "ScaledVolSurface"),
     ("quantark.sacva.exposure.curves", "ForwardRateCurve"),
     ("quantark.intraday.roll", "ShiftedRateCurve"),
@@ -117,6 +115,13 @@ def _vols(surface, strikes=STRIKES, spot=SPOT, times=V_TIMES):
 ])
 def test_removed_names_are_gone(module, name):
     assert not hasattr(importlib.import_module(module), name)
+
+
+def test_report_term_structure_module_is_removed():
+    """The report's market wrappers module (ScaledVolSurface, SkewSmileVolSurface: T7; the bucketed window steps:
+    T10) is gone; TenorBucket / default_tenor_buckets live in riskmeasures (C7)."""
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("quantark.asset.equity.report.term_structure")
 
 
 def test_param_all_lists_no_removed_name():
@@ -407,19 +412,6 @@ def test_report_skew_smile_is_the_params_scenario_surface():
         assert _vols(new) == _vols(old.ReportSkewSmileVolSurface(base, -0.1, 0.05))
 
 
-def test_report_bucketed_vol_surface_shifts_natively_with_the_wrapper_arithmetic():
-    from quantark.asset.equity.report.term_structure import BucketedVolSurface
-
-    base = TermVolSurface(list(TIMES), list(VOLS))
-    bucketed = BucketedVolSurface(base, 0.5, 1.0, 0.01)
-    up = bucketed.parallel_shifted(0.02)
-    assert type(up) is BucketedVolSurface and up.iv_shift == 0.02
-    assert _vols(up) == _vols(old.ParallelShiftVolSurface(bucketed, 0.02))
-    assert _vols(bucketed) == _vols(BucketedVolSurface(base, 0.5, 1.0, 0.01))
-    scaled = bucketed.adjusted(scale=1.1)
-    assert _vols(scaled) == _vols(old.ReportScaledVolSurface(bucketed, 1.1))
-
-
 # ----------------------------------------------------------------------------- sacva
 
 @pytest.mark.parametrize("surface_name", ["flat", "term", "grid"])
@@ -581,12 +573,20 @@ def test_execution_rate_summary_of_a_shifted_pillar_curve_is_fingerprintable(nam
     assert _rate_curve_summary(curve.adjusted(1e-4)) != _rate_curve_summary(curve.adjusted(2e-4))
 
 
-def test_bucketed_tenor_vega_of_an_adjusted_term_vol_takes_the_window_path_as_the_wrapper_did():
-    """Before T7 an adjusted term vol was a wrapper without ``times``, priced on the window path; the adjusted
-    TermVolSurface must not take the node path (which would rebuild the nodes and drop the adjustment)."""
-    from quantark.asset.equity.riskmeasures.bucketed_coordinates import vol_tenor_vega
+def test_bucketed_tenor_vega_of_an_adjusted_term_vol_bumps_its_pillars_keeping_the_shift():
+    """Sanctioned move 1 (0.19.0, T10): before T10 an adjusted term vol (the 0.18 shift / scale wrappers) took the
+    implied-vol window step; the window step is removed. A shifted term vol is a pillar curve: its own pillars are
+    bumped (``pillar_bumped`` keeps ``iv_shift``); a scaled one has no pillar bump (it would be scaled) and
+    refuses."""
+    from quantark.asset.equity.riskmeasures.bucketed_coordinates.bump_plans import vol_plan
+    from quantark.asset.equity.riskmeasures.bucketed_greeks import BucketedBumpShape, default_tenor_buckets
 
     base = TermVolSurface(list(TIMES), list(VOLS))
-    assert vol_tenor_vega._node_aligned(SimpleNamespace(vol_surface=base), None) is True
-    for adjusted in (base.adjusted(scale=1.1), base.adjusted(shift=0.01)):
-        assert vol_tenor_vega._node_aligned(SimpleNamespace(vol_surface=adjusted), None) is False
+    shifted = base.adjusted(shift=0.01)
+    plan = vol_plan(shifted, BucketedBumpShape.PILLAR, tuple(default_tenor_buckets(1.0)), False, 1.0, 0.01)
+    assert plan.native and plan.base is shifted
+    assert [s.up.iv_shift for s in plan.slots] == [0.01] * len(TIMES)
+    assert [s.up.vols for s in plan.slots] == [base.pillar_bumped(t, 0.01).vols for t in TIMES]
+    with pytest.raises(ValidationError, match="iv_scale"):
+        vol_plan(base.adjusted(scale=1.1), BucketedBumpShape.PILLAR, tuple(default_tenor_buckets(1.0)), False,
+                 1.0, 0.01)

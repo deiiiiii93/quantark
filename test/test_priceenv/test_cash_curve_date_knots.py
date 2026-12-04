@@ -208,8 +208,15 @@ def test_trading_year_and_calendar_days_curves_are_read_as_is():
 
 @pytest.mark.parametrize("div", [FlatDividendYield(0.02), None], ids=["declared", "declared-none"])
 def test_carry_rhoq_bucket_bump_on_the_date_knot_map(div):
-    from quantark.asset.equity.report.term_structure import BucketedDividendYield
-    from quantark.asset.equity.riskmeasures.bucketed_coordinates.carry_rhoq import _bucket_bump
+    """0.19.0 (T10): the bucketed rho-q legs (PILLAR at the bucket ends, FORWARD_BUCKET over each bucket) sit on the
+    env's date-knot map: bucket edges are mapped onto the calendar axis of the inner (an edge past the map's last
+    knot is placed past the last calendar knot by the same distance), and every leg reads exactly the hand-built
+    calendar curve at every business date."""
+    from copy import deepcopy
+
+    from quantark.asset.equity.riskmeasures.bucketed_coordinates.bump_plans import carry_plan
+    from quantark.asset.equity.riskmeasures.bucketed_greeks import BucketedBumpShape, TenorBucket
+    from quantark.param.extrapolation import CarryExtrapolation
 
     env = PricingEnvironment(
         rate_curve=FlatRateCurve(0.03), div_yield=div, valuation_date=VAL, spot_quote=SpotQuote(SPOT),
@@ -220,18 +227,29 @@ def test_carry_rhoq_bucket_bump_on_the_date_knot_map(div):
     base = div if div is not None else FlatDividendYield(0.0)
     u_max = float(m.u_knots[-1])
     start, end, past = env_time(env, MONDAY), env_time(env, POST_FESTIVAL), u_max + 0.5
-    for a, b, hand_a, hand_b in (
-        (start, end, _c(MONDAY), _c(POST_FESTIVAL)),
-        (end, past, _c(POST_FESTIVAL), float(m.c_knots[-1]) + 0.5),
-    ):
-        bumped = _bucket_bump(env, a, b, 0.001)
-        assert type(bumped) is TradingClockDividendYield and type(bumped.time_map) is DateKnotTimeMap
-        assert np.array_equal(bumped.time_map.u_knots, m.u_knots)
-        hand = TradingClockDividendYield(BucketedDividendYield(base=base, bucket_start=hand_a, bucket_end=hand_b,
-                                                               bump=0.001), m)
-        for d in (MONDAY, WEDNESDAY, POST_FESTIVAL, POST_QINGMING, MONDAY_YEAR_OUT):
-            u = env_time(env, d)
-            assert bumped.dividend_yield(u) == hand.dividend_yield(u)
+    hand_start, hand_end, hand_past = _c(MONDAY), _c(POST_FESTIVAL), float(m.c_knots[-1]) + 0.5
+    buckets = (TenorBucket("a", start, end), TenorBucket("b", end, past))
+    pillar_form = base.with_knots([hand_end, hand_past])
+    forward_form = base.with_knots([hand_start, hand_end, hand_past], CurveInterpolation.LOG_LINEAR_DF,
+                                   CarryExtrapolation.FLAT_FORWARD_CARRY)
+    hands = {
+        BucketedBumpShape.PILLAR: [pillar_form.pillar_bumped(hand_end, 0.001),
+                                   pillar_form.pillar_bumped(hand_past, 0.001)],
+        BucketedBumpShape.FORWARD_BUCKET: [forward_form.forward_bucket_bumped(hand_start, hand_end, 0.001),
+                                           forward_form.forward_bucket_bumped(hand_end, hand_past, 0.001)],
+    }
+    for shape, hand_inners in hands.items():
+        plan = carry_plan(env, shape, buckets, True, past, 0.001)
+        for slot, hand_inner in zip(plan.slots, hand_inners):
+            leg = deepcopy(env)
+            plan.assign(leg, slot.up)
+            bumped = leg.div_yield
+            assert type(bumped) is TradingClockDividendYield and type(bumped.time_map) is DateKnotTimeMap
+            assert np.array_equal(bumped.time_map.u_knots, m.u_knots)
+            hand = TradingClockDividendYield(hand_inner, m)
+            for d in (MONDAY, WEDNESDAY, POST_FESTIVAL, POST_QINGMING, MONDAY_YEAR_OUT):
+                u = env_time(env, d)
+                assert bumped.dividend_yield(u) == hand.dividend_yield(u)
 
 
 # ---------------------------------------------------------------------------------------------------- AC5 / D3

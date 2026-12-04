@@ -140,6 +140,11 @@ class TradingClockDividendYield(Carry):
         """The same inner yield re-expressed through another map (e.g. re-anchored)."""
         return TradingClockDividendYield(self.inner, time_map)
 
+    def with_inner(self, inner: Carry) -> "TradingClockDividendYield":
+        """Another calendar-quoted inner exposed through this wrapper's map (an operation on the inner -- a pillar
+        or forward-bucket bump on the inner axis -- re-wrapped without a consumer constructing the wrapper)."""
+        return TradingClockDividendYield(inner, self.time_map)
+
     # ----------------------------------------------------------------- capabilities (C6: wrappers declare no law)
 
     def knots(self) -> Tuple[float, ...]:

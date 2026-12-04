@@ -51,7 +51,6 @@ from datetime import datetime
 from scipy import stats
 
 from quantark.asset.equity.report.autocallable_risk_report import _shifted_div
-from quantark.asset.equity.report.term_structure import BucketedDividendYield
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.riskmeasures import GreeksCalculator
@@ -76,10 +75,8 @@ def test_shifted_yield_goes_negative_without_clamp():
 
 
 def test_bucketed_yield_goes_negative_without_clamp():
-    bucketed = BucketedDividendYield(
-        base=FlatDividendYield(0.0),
-        bucket_start=0.0, bucket_end=1.0, bump=-0.01,
-    )
+    # 0.19.0 (T10): a bucketed rho-q bump is a pillar bump of the params pillar form (the window step is removed)
+    bucketed = FlatDividendYield(0.0).with_knots([0.5, 1.0]).pillar_bumped(0.5, -0.01)
     assert bucketed.dividend_yield(0.5) == pytest.approx(-0.01)
 
 
@@ -88,15 +85,10 @@ def test_wrapper_output_respects_carry_policy_bound():
     base = DividendCurve(times=[0.1, 0.5], yields=[0.9, 0.9])
     with pytest.raises(ValidationError):
         _shifted_div(base, 0.5)  # 0.9 + 0.5 = 1.4 > 1.0 (0.19.0: checked when the shift is built)
-    ok = BucketedDividendYield(
-        base=base, bucket_start=0.0, bucket_end=1.0, bump=-0.5
-    )
-    assert ok.dividend_yield(0.25) == pytest.approx(0.4)  # within policy
-    bucketed_bad = BucketedDividendYield(
-        base=base, bucket_start=0.0, bucket_end=1.0, bump=0.2
-    )
+    ok = base.pillar_bumped(0.1, -0.5)
+    assert ok.dividend_yield(0.1) == pytest.approx(0.4)  # within policy
     with pytest.raises(ValidationError):
-        bucketed_bad.dividend_yield(0.25)  # 0.9 + 0.2 = 1.1 > 1.0
+        base.pillar_bumped(0.1, 0.2)  # 0.9 + 0.2 = 1.1 > 1.0 (0.19.0: checked when the pillar bump is built)
 
 
 def test_wrappers_reject_non_finite_or_oversized_bumps():
@@ -105,10 +97,9 @@ def test_wrappers_reject_non_finite_or_oversized_bumps():
     with pytest.raises(ValidationError):
         _shifted_div(FlatDividendYield(0.0), -1.5)
     with pytest.raises(ValidationError):
-        BucketedDividendYield(
-            base=FlatDividendYield(0.0),
-            bucket_start=0.0, bucket_end=1.0, bump=2.0,
-        )
+        FlatDividendYield(0.0).with_knots([0.5, 1.0]).pillar_bumped(0.5, 2.0)
+    with pytest.raises(ValidationError):
+        FlatDividendYield(0.0).with_knots([0.5, 1.0]).pillar_bumped(0.5, math.nan)
 
 
 def test_central_dividend_rho_at_q_zero_matches_analytical():

@@ -117,6 +117,11 @@ class TradingClockVolSurface(BlackImpliedVolSurface):
         """The same inner surface re-expressed through another map (e.g. re-anchored)."""
         return TradingClockVolSurface(self.inner, time_map)
 
+    def with_inner(self, inner: BlackImpliedVolSurface) -> "TradingClockVolSurface":
+        """Another inner surface exposed through this wrapper's map (an operation on the inner -- a pillar or
+        forward-bucket bump on the inner axis -- re-wrapped without a consumer constructing the wrapper)."""
+        return TradingClockVolSurface(inner, self.time_map)
+
     def __repr__(self) -> str:
         return f"TradingClockVolSurface({self.inner!r}, {self.time_map!r})"
 
@@ -209,6 +214,11 @@ class CalendarQuotedVolSurface(BlackImpliedVolSurface):
     def with_time_map(self, time_map: DateKnotTimeMap) -> "CalendarQuotedVolSurface":
         """The same inner surface re-expressed through another map (e.g. re-anchored)."""
         return CalendarQuotedVolSurface(self.inner, time_map)
+
+    def with_inner(self, inner: BlackImpliedVolSurface) -> "CalendarQuotedVolSurface":
+        """Another inner surface exposed through this wrapper's map (an operation on the inner -- a pillar or
+        forward-bucket bump on the inner axis -- re-wrapped without a consumer constructing the wrapper)."""
+        return CalendarQuotedVolSurface(inner, self.time_map)
 
     def __repr__(self) -> str:
         return f"CalendarQuotedVolSurface({self.inner!r}, {self.time_map!r})"

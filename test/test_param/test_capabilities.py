@@ -22,7 +22,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from quantark.asset.equity.report.term_structure import BucketedDividendYield
 from test_param._legacy_rate_vol import ShiftedRateCurve, ShiftedTradingVolSurface
 from quantark.param import capabilities as cap
 from quantark.param.capabilities import CumulativeLaw
@@ -184,7 +183,6 @@ def _dividends():
         "intraday_shifted_continuous": cont.rolled(0.1),
         "intraday_shifted_term_structure": tsdy.rolled(0.2),
         "report_shifted": cont.adjusted(0.01),
-        "report_bucketed": BucketedDividendYield(cont, 0.5, 1.0, 0.001),
     }
 
 
@@ -218,14 +216,12 @@ def _legacy_dividends():
         "intraday_shifted_continuous": old.ShiftedDividendYield(cont, 0.1),
         "intraday_shifted_term_structure": old.ShiftedDividendYield(tsdy, 0.2),
         "report_shifted": old.ReportShiftedDividendYield(cont, 0.01),
-        "report_bucketed": None,  # ported in place onto Carry (A14): the answer of the old class, (False, {})
     }
 
 
 #: Old configurations with no frozen object: their pre-T5 continuous-KI / intraday answers, stated.
 LEGACY_ANSWERS = {
     "trading_clock": ((False, set()), None),
-    "report_bucketed": ((False, set()), None),
 }
 
 

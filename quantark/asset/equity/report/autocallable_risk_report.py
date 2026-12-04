@@ -869,23 +869,30 @@ def _compute_bucketed_greeks(
             },
         ),
     )
-    vega_by_bucket = {
-        point.bucket: point.derivative
-        for point in result.by_coordinate(BucketedGreekCoordinate.VOL_TENOR_VEGA)
-    }
-    rhoq_by_bucket = {
-        point.bucket: point.reported
-        for point in result.by_coordinate(BucketedGreekCoordinate.CARRY_RHOQ)
-    }
+    # one row per pillar (0.19.0 PILLAR default, spec C7): the two coordinates name their pillars alike
+    # (``node_<tenor>y``) whether a market's own nodes or a flat market's bucket ends; a pillar only one coordinate
+    # has leaves the other column NaN; the row is labelled with its bucket where one coordinate converted a bucket
+    by_pillar: dict = {}
+    for point in result.points:
+        row = by_pillar.setdefault(point.name.split(".", 1)[1], {
+            "maturity": point.maturity, "bucket": None, "bucket_vega": math.nan, "bucket_rho_q": math.nan,
+        })
+        if row["bucket"] is None and point.bucket is not None:
+            row["bucket"] = point.bucket
+        if point.status != "ok":       # a failed node (both bump directions unpriceable) stays NaN
+            continue
+        if point.coordinate is BucketedGreekCoordinate.VOL_TENOR_VEGA:
+            row["bucket_vega"] = float(point.derivative)
+        else:
+            row["bucket_rho_q"] = float(point.reported)
     rows = []
-    for bucket in vega_by_bucket:
-        rho_q = float(rhoq_by_bucket[bucket])
+    for key, row in sorted(by_pillar.items(), key=lambda kv: kv[1]["maturity"]):
         rows.append(
             {
-                "bucket": bucket,
-                "bucket_vega": float(vega_by_bucket[bucket]),
-                "bucket_rho_q": rho_q,
-                "bucket_rho_b": -rho_q,
+                "bucket": row["bucket"] if row["bucket"] is not None else key,
+                "bucket_vega": row["bucket_vega"],
+                "bucket_rho_q": row["bucket_rho_q"],
+                "bucket_rho_b": -row["bucket_rho_q"],
             }
         )
 

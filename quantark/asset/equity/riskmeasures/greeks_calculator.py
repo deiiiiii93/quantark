@@ -25,6 +25,7 @@ from quantark.asset.equity.riskmeasures.greeks import (
     theta_decomposition,
 )
 from quantark.asset.equity.riskmeasures.bucketed_greeks import (
+    BucketedBumpShape,
     BucketedGreekCoordinate,
     BucketedGreekDifferenceMode,
     BucketedGreekPoint,
@@ -261,8 +262,8 @@ class GreeksCalculator:
 
     @staticmethod
     def _bump_term_vol_node(surface, node_index: int, bump: float):
-        """Copy of a term ATM vol curve with one node's vol bumped."""
-        return vol_tenor_vega.bump_term_vol_node(surface, node_index, bump)
+        """Copy of a term ATM vol curve with one node's vol bumped: the params pillar bump at that node."""
+        return surface.pillar_bumped(surface.times[node_index], bump)
 
     def _resolve_bucketed_coordinates(
         self, request: BucketedGreeksRequest
@@ -1223,6 +1224,7 @@ class GreeksCalculator:
         *,
         mode=None,
         div_bump: Optional[float] = None,
+        bump_shape: BucketedBumpShape = BucketedBumpShape.PILLAR,
     ) -> List[Dict[str, object]]:
         """Bucketed rhoq per futures tenor; see bucketed_coordinates.carry_rhoq."""
         return carry_rhoq.calculate_futures_rhoq_buckets(
@@ -1233,6 +1235,7 @@ class GreeksCalculator:
             futures_curve,
             mode=mode,
             div_bump=div_bump,
+            bump_shape=bump_shape,
         )
 
     def estimate_theta_components(

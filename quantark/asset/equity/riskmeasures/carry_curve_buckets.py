@@ -38,7 +38,7 @@ from typing import List, Optional, Sequence, Tuple
 from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
 from quantark.asset.equity.riskmeasures.greeks.bump_envs import resolve_bump_engine
-from quantark.param.curve.carry_curve import CarryCurve
+from quantark.param.carry.carry_curve import CarryCurve, is_carry_curve
 from quantark.param.curve.interpolation import LongEndRule, long_end_rule
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import ValidationError
@@ -123,7 +123,7 @@ def calculate_carry_curve_buckets(
         ValidationError: invalid bumps, labels or multipliers, a non-CarryCurve,
             or a curve anchored on another valuation date than the env.
     """
-    if not isinstance(carry_curve, CarryCurve):
+    if not is_carry_curve(carry_curve):
         raise ValidationError(f"carry_curve must be a CarryCurve, got {type(carry_curve).__name__}")
     validate_positive(spot_bump_rel, "spot_bump_rel")
     validate_positive(forward_bump_rel, "forward_bump_rel")
@@ -160,9 +160,10 @@ def calculate_carry_curve_buckets(
         return env
 
     def curve_with(i: int, new_b: float) -> CarryCurve:
-        moved = list(nodes)
-        moved[i] = (moved[i][0], new_b)
-        return carry_curve.with_nodes(moved)
+        # one node's cumulative carry replaced (params node op, spec A11)
+        moved = list(carry_curve.node_values)
+        moved[i] = new_b
+        return carry_curve.with_node_values(moved)
 
     base_div = carry_curve
     base_env = env_for(base_div)
@@ -180,7 +181,7 @@ def calculate_carry_curve_buckets(
     # pinned-forward delta: every F_i held, B_i' = B_i − log(S'/S)
     def pinned(s_new: float):
         shift = float(safe_log(s_new / spot))
-        return carry_curve.with_nodes([(t, b - shift) for t, b in nodes])
+        return carry_curve.with_node_values([b - shift for b in carry_curve.node_values])
 
     pinned_forward_delta = (pv(pinned(s_up), s_up) - pv(pinned(s_dn), s_dn)) / (s_up - s_dn)
 
@@ -192,8 +193,9 @@ def calculate_carry_curve_buckets(
         p_up = pv(curve_with(i, b_i + up_log))
         p_dn = pv(curve_with(i, b_i + dn_log))
         delta = (p_up - p_dn) / (2.0 * forward_bump_rel * f_i)
-        q_up = pv(curve_with(i, b_i - q_bump * t_i))
-        q_dn = pv(curve_with(i, b_i + q_bump * t_i))
+        # rho-q: the dividend at node i moved, B_i -/+ eps T_i (the params pillar bump, spec A6)
+        q_up = pv(carry_curve.pillar_bumped(t_i, q_bump))
+        q_dn = pv(carry_curve.pillar_bumped(t_i, -q_bump))
         rho_q = (q_up - q_dn) / (2.0 * q_bump) * RHO_Q_REPORT_UNIT
         lots = None if lot_multipliers is None else -delta / float(lot_multipliers[i])
         buckets.append(

@@ -54,16 +54,13 @@ from quantark.asset.equity.product.option import EuropeanVanillaOption  # noqa: 
 from quantark.asset.equity.product.option.snowball_helpers import (  # noqa: E402
     create_standard_snowball,
 )
-from quantark.asset.equity.report.term_structure import (  # noqa: E402
-    BucketedVolSurface,
-    default_tenor_buckets,
-)
 from quantark.asset.equity.riskmeasures import (  # noqa: E402
     BucketedGreekCoordinate,
     BucketedGreekDifferenceMode,
     BucketedGreekPoint,
     BucketedGreeksRequest,
     GreeksCalculator,
+    default_tenor_buckets,
 )
 from quantark.param import (  # noqa: E402
     FlatDividendYield,
@@ -456,25 +453,19 @@ def _manual_implied_carry_rhoq_central(product, env, engine, curve, node_index, 
     return derivative * 0.01, derivative, up_price, down_price
 
 
-def _manual_vol_tenor_vega_central(product, env, engine, bucket, bump):
-    up_env = _env_with_vol(
-        env,
-        BucketedVolSurface(
-            base=env.vol_surface,
-            bucket_start=bucket.start,
-            bucket_end=bucket.end,
-            bump=bump,
-        ),
-    )
-    down_env = _env_with_vol(
-        env,
-        BucketedVolSurface(
-            base=env.vol_surface,
-            bucket_start=bucket.start,
-            bucket_end=bucket.end,
-            bump=-bump,
-        ),
-    )
+def _manual_vol_tenor_vega_central(product, env, engine, point):
+    """Reprice the facade's VOL_TENOR_VEGA point by hand (0.19.0 PILLAR, the default): a market with pillars (a
+    grid's maturity rows, a term curve's nodes) bumps the pillar at ``point.maturity``; a flat vol is re-expressed on
+    pillars at the default bucket ends (both legs price on that pillar form, spec D10) and the bucket's end pillar
+    is bumped."""
+    bump = point.bump_size
+    if point.bucket is None:
+        pillar = env.vol_surface
+    else:
+        ends = [b.end for b in default_tenor_buckets(product.get_maturity(env))]
+        pillar = env.vol_surface.with_knots(ends)
+    up_env = _env_with_vol(env, pillar.pillar_bumped(point.maturity, bump))
+    down_env = _env_with_vol(env, pillar.pillar_bumped(point.maturity, -bump))
     up_price = engine.price(product, up_env)
     down_price = engine.price(product, down_env)
     derivative = (up_price - down_price) / (2.0 * bump)
@@ -629,22 +620,15 @@ def stage_generic_tenor(calc, product, env, engine):
         ],
     )
     active_vega = _active_point(vega_points)
-    buckets = {
-        f"{bucket.label} ({bucket.start:.3g}-{bucket.end:.3g}y)": bucket
-        for bucket in default_tenor_buckets(product.get_maturity(env))
-    }
-    bucket = buckets[active_vega.bucket]
     manual_reported, raw_derivative, up_price, down_price = (
-        _manual_vol_tenor_vega_central(
-            product, env, engine, bucket, active_vega.bump_size
-        )
+        _manual_vol_tenor_vega_central(product, env, engine, active_vega)
     )
     _print_table(
         "Manual vol-tenor check",
         ["bucket", "API reported", "manual reported", "raw dPV/dVol", "up PV", "down PV"],
         [
             [
-                active_vega.bucket,
+                active_vega.bucket or active_vega.name,
                 active_vega.reported,
                 manual_reported,
                 raw_derivative,
@@ -823,16 +807,11 @@ def render_market_snowball_html_report(
         active_rhoq.bump_size,
     )
     active_vega = _active_point(vega_points)
-    buckets = {
-        f"{bucket.label} ({bucket.start:.3g}-{bucket.end:.3g}y)": bucket
-        for bucket in default_tenor_buckets(snowball.get_maturity(pricing_env))
-    }
     manual_vega, raw_vega, vega_up, vega_down = _manual_vol_tenor_vega_central(
         snowball,
         pricing_env,
         engine,
-        buckets[active_vega.bucket],
-        active_vega.bump_size,
+        active_vega,
     )
 
     above_ko_spot = 1.05 * s0
@@ -1583,7 +1562,7 @@ def render_market_snowball_html_report(
             ],
             [
                 "vol vega +1pt",
-                active_vega.bucket,
+                active_vega.bucket or active_vega.name,
                 _fmt_signed_money(active_vega.reported),
                 _fmt_signed_money(manual_vega),
                 _fmt_money(vega_up),
@@ -2015,7 +1994,7 @@ footer {{
     <div class="hero-metrics">
       <div class="metric"><small>Largest IM hedge</small><b>{active_delta.contract}: {_fmt_num(active_delta.hedge_hands, 2)}</b></div>
       <div class="metric"><small>Largest carry node</small><b>{active_rhoq.contract}</b></div>
-      <div class="metric"><small>Largest vol bucket</small><b>{escape(active_vega.bucket or "")}</b></div>
+      <div class="metric"><small>Largest vol bucket</small><b>{escape(active_vega.bucket or active_vega.name)}</b></div>
       <div class="metric"><small>Difference mode</small><b>central</b></div>
     </div>
   </aside>
@@ -2349,17 +2328,11 @@ def render_html_report(
     vega_points = tenor_result.by_coordinate(BucketedGreekCoordinate.VOL_TENOR_VEGA)
     carry_points = tenor_result.by_coordinate(BucketedGreekCoordinate.CARRY_RHOQ)
     active_vega = _active_point(vega_points)
-    buckets = {
-        f"{bucket.label} ({bucket.start:.3g}-{bucket.end:.3g}y)": bucket
-        for bucket in default_tenor_buckets(product.get_maturity(env))
-    }
-    vega_bucket = buckets[active_vega.bucket]
     manual_vega, raw_vega, vega_up, vega_down = _manual_vol_tenor_vega_central(
         product,
         env,
         engine,
-        vega_bucket,
-        active_vega.bump_size,
+        active_vega,
     )
 
     localvol_section = ""
@@ -2488,7 +2461,7 @@ cannot tell a hedger which maturity should be traded. This table does.</div>
             ],
             [
                 "vega +1 vol pt",
-                active_vega.bucket,
+                active_vega.bucket or active_vega.name,
                 active_vega.reported,
                 manual_vega,
                 vega_up,

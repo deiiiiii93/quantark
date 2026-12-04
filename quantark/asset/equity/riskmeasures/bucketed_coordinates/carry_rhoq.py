@@ -1,15 +1,19 @@
-"""CARRY_RHOQ bucketed points + public futures rhoq bucket table
-(moved verbatim from GreeksCalculator)."""
+"""CARRY_RHOQ bucketed points + public futures rhoq bucket table: PILLAR (default) or FORWARD_BUCKET bumps of the
+carry object (spec 0.19.0 C7 / A6; plans in ``bump_plans``)."""
 
 from copy import deepcopy
 from typing import Dict, List, Optional
 
 from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
+from quantark.asset.equity.riskmeasures.bucketed_coordinates.bump_plans import bucket_label, carry_plan
 from quantark.asset.equity.riskmeasures.bucketed_greeks import (
+    BucketedBumpShape,
     BucketedGreekCoordinate,
     BucketedGreekDifferenceMode,
     BucketedGreekPoint,
+    TenorBucket,
+    default_tenor_buckets,
 )
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import ValidationError
@@ -47,6 +51,7 @@ def _futures_one_sided_points(
         request.futures_curve,
         mode=request.futures_carry_mode,
         div_bump=div_bump,
+        bump_shape=request.bump_shape,
     )
     points: List[BucketedGreekPoint] = []
     for row in rows:
@@ -73,6 +78,27 @@ def _futures_one_sided_points(
     return points
 
 
+def _futures_buckets(futures_curve, maturity: float):
+    """One bucket per contract on ``(T_{i-1}, T_i]`` (the first from 0); a product maturing beyond the last contract
+    keeps its tail in the last contract's bucket (roll-hedge convention), so the last edge is the maturity."""
+    edges = [0.0] + [q.maturity for q in futures_curve.quotes]
+    if maturity > edges[-1]:
+        edges[-1] = maturity
+    return tuple(
+        TenorBucket(label=quote.contract, start=edges[i], end=edges[i + 1])
+        for i, quote in enumerate(futures_curve.quotes)
+    )
+
+
+def _futures_plan(pricing_env, futures_curve, resolved_mode, bump_shape, maturity, div_bump, base_div=None):
+    """The plan of a futures rho-q table that is not the implied curve's own node bump: THEORETICAL_CARRY (the
+    environment's dividend at the contract buckets, PILLAR or FORWARD_BUCKET) or IMPLIED_FUTURES_CARRY under
+    FORWARD_BUCKET (the implied curve's forward over each contract bucket; refused for its linear-in-q scheme,
+    D11)."""
+    buckets = _futures_buckets(futures_curve, maturity)
+    return carry_plan(pricing_env, bump_shape, buckets, True, maturity, div_bump, div=base_div)
+
+
 def _futures_central_points(
     calc, product, pricing_env, engine, request, div_bump
 ) -> List[BucketedGreekPoint]:
@@ -91,7 +117,6 @@ def _futures_central_points(
             "mode (it supplies no carry curve for repricing the option)"
         )
 
-    bump_engine = calc._resolve_bump_engine(product, pricing_env, engine)
     maturity = product.get_maturity(pricing_env)
     last_index = len(futures_curve.quotes) - 1
 
@@ -101,7 +126,9 @@ def _futures_central_points(
         )
 
     points: List[BucketedGreekPoint] = []
-    if resolved_mode is FuturesCarryRiskMode.IMPLIED_FUTURES_CARRY:
+    implied = resolved_mode is FuturesCarryRiskMode.IMPLIED_FUTURES_CARRY
+    if implied and request.bump_shape is BucketedBumpShape.PILLAR:
+        bump_engine = calc._resolve_bump_engine(product, pricing_env, engine)
         base_div = futures_curve.to_dividend_yield_curve(pricing_env.rate_curve)
         base_env = deepcopy(pricing_env)
         base_env.div_yield = base_div
@@ -132,15 +159,19 @@ def _futures_central_points(
             )
         return points
 
-    base_price = bump_engine.price(product, pricing_env)
-    edges = [0.0] + [q.maturity for q in futures_curve.quotes]
-    if maturity > edges[-1]:
-        edges[-1] = maturity
-    for i, quote in enumerate(futures_curve.quotes):
+    base_div = futures_curve.to_dividend_yield_curve(pricing_env.rate_curve) if implied else None
+    plan = _futures_plan(pricing_env, futures_curve, resolved_mode, request.bump_shape, maturity, div_bump,
+                         base_div=base_div)
+    base_env = deepcopy(pricing_env)
+    plan.assign(base_env, plan.base)
+    bump_engine = calc._resolve_bump_engine(product, base_env, engine)
+    base_price = bump_engine.price(product, base_env)
+    prefix = "central_futures_implied_carry_" if implied else "central_theoretical_carry_"
+    for i, (quote, slot) in enumerate(zip(futures_curve.quotes, plan.slots)):
         up_env = deepcopy(pricing_env)
-        up_env.div_yield = _bucket_bump(pricing_env, edges[i], edges[i + 1], div_bump)
+        plan.assign(up_env, slot.up)
         down_env = deepcopy(pricing_env)
-        down_env.div_yield = _bucket_bump(pricing_env, edges[i], edges[i + 1], -div_bump)
+        plan.assign(down_env, slot.down)
         up_price = bump_engine.price(product, up_env)
         down_price = bump_engine.price(product, down_env)
         derivative = (up_price - down_price) / (2.0 * div_bump)
@@ -157,7 +188,7 @@ def _futures_central_points(
                 maturity=quote.maturity,
                 future_price=quote.price,
                 extrapolated_tail=_tail_flag(i, quote),
-                source="central_theoretical_carry_bucket_bump",
+                source=prefix + plan.source,
             )
         )
     return points
@@ -166,8 +197,6 @@ def _futures_central_points(
 def _generic_points(
     calc, product, pricing_env, engine, request, mode, div_bump
 ) -> List[BucketedGreekPoint]:
-    from quantark.asset.equity.report.term_structure import default_tenor_buckets
-
     if mode not in (
         BucketedGreekDifferenceMode.ONE_SIDED_UP,
         BucketedGreekDifferenceMode.CENTRAL,
@@ -175,149 +204,81 @@ def _generic_points(
         raise ValidationError(
             f"unsupported CARRY_RHOQ difference mode: {mode.value}"
         )
-    # spec WP3.3: with no explicit buckets and a term-structure carry
-    # curve, buckets align to the curve's calibrated NODES (node bumps
-    # rebuild the curve; no window-step discontinuities)
-    if request.tenor_buckets is None and hasattr(
-        pricing_env.div_yield, "times"
-    ):
-        return _node_aligned_points(
-            calc, product, pricing_env, engine, mode, div_bump
-        )
-    bump_engine = calc._resolve_bump_engine(product, pricing_env, engine)
     maturity = product.get_maturity(pricing_env)
-    buckets = tuple(request.tenor_buckets or default_tenor_buckets(maturity))
-    base_price = bump_engine.price(product, pricing_env)
+    explicit = request.tenor_buckets is not None
+    buckets = tuple(request.tenor_buckets) if explicit else tuple(default_tenor_buckets(maturity))
+    plan = carry_plan(pricing_env, request.bump_shape, buckets, explicit, maturity, float(div_bump))
+    if plan.native:
+        # spec WP3.3: no explicit buckets and a term carry curve -- buckets align to the curve's calibrated NODES
+        # (node bumps rebuild the curve; no window-step discontinuities), central
+        return _node_aligned_points(calc, product, pricing_env, engine, div_bump, plan)
+    base_env = deepcopy(pricing_env)
+    plan.assign(base_env, plan.base)
+    bump_engine = calc._resolve_bump_engine(product, base_env, engine)
+    base_price = bump_engine.price(product, base_env)
     points: List[BucketedGreekPoint] = []
-    for bucket in buckets:
+    for slot in plan.slots:
         up_env = deepcopy(pricing_env)
-        up_env.div_yield = _bucket_bump(pricing_env, bucket.start, bucket.end, div_bump)
+        plan.assign(up_env, slot.up)
         up_price = bump_engine.price(product, up_env)
         if mode == BucketedGreekDifferenceMode.ONE_SIDED_UP:
+            down_price = None
             derivative = (up_price - base_price) / div_bump
-            points.append(
-                carry_rhoq_point(
-                    name=f"carry_rhoq.{bucket.label}",
-                    derivative=derivative,
-                    bump_size=div_bump,
-                    base_price=base_price,
-                    up_price=up_price,
-                    down_price=None,
-                    difference_mode=BucketedGreekDifferenceMode.ONE_SIDED_UP.value,
-                    bucket=bucket_label(bucket),
-                    source="generic_tenor_carry_bucket_bump",
-                )
-            )
-            continue
-
-        down_env = deepcopy(pricing_env)
-        down_env.div_yield = _bucket_bump(pricing_env, bucket.start, bucket.end, -div_bump)
-        down_price = bump_engine.price(product, down_env)
-        derivative = (up_price - down_price) / (2.0 * div_bump)
+            diff_mode = BucketedGreekDifferenceMode.ONE_SIDED_UP.value
+        else:
+            down_env = deepcopy(pricing_env)
+            plan.assign(down_env, slot.down)
+            down_price = bump_engine.price(product, down_env)
+            derivative = (up_price - down_price) / (2.0 * div_bump)
+            diff_mode = BucketedGreekDifferenceMode.CENTRAL.value
         points.append(
             carry_rhoq_point(
-                name=f"carry_rhoq.{bucket.label}",
+                name=f"carry_rhoq.{slot.label}",
                 derivative=derivative,
                 bump_size=div_bump,
                 base_price=base_price,
                 up_price=up_price,
                 down_price=down_price,
-                difference_mode=BucketedGreekDifferenceMode.CENTRAL.value,
-                bucket=bucket_label(bucket),
-                source="generic_tenor_carry_bucket_bump",
+                difference_mode=diff_mode,
+                bucket=bucket_label(slot.bucket),
+                maturity=slot.maturity,
+                source=plan.source,
             )
         )
     return points
 
 
 def _node_aligned_points(
-    calc, product, pricing_env, engine, mode, div_bump
+    calc, product, pricing_env, engine, div_bump, plan
 ) -> List[BucketedGreekPoint]:
-    """Central node bumps on a DividendCurve, one point per
-    CALIBRATED node (spec WP3.3). The term curve's own interpolation
-    rebuilds carry between nodes."""
-    from quantark.asset.equity.market.index_futures_curve import (
-        bump_term_yield_node,
-    )
-    from quantark.param.node_roles import NodeRole, resolve_node_roles
-
-    term_div = pricing_env.div_yield
-    info = resolve_node_roles(
-        list(term_div.times),
-        getattr(term_div, "node_roles", None),
-        getattr(term_div, "last_observable_tenor", None),
-    )
+    """Central node bumps on the carry object's own pillars (a dividend curve's q nodes, a carry curve's ``B_i``
+    nodes), one point per CALIBRATED node (spec WP3.3). The curve's own interpolation rebuilds carry between
+    nodes."""
     bump_engine = calc._resolve_bump_engine(product, pricing_env, engine)
     base_price = bump_engine.price(product, pricing_env)
     points: List[BucketedGreekPoint] = []
-    for i, (tenor, role) in enumerate(zip(term_div.times, info.roles)):
-        if role is not NodeRole.CALIBRATED:
-            continue
+    for slot in plan.slots:
         up_env = deepcopy(pricing_env)
-        up_env.div_yield = bump_term_yield_node(term_div, i, +div_bump)
+        plan.assign(up_env, slot.up)
         down_env = deepcopy(pricing_env)
-        down_env.div_yield = bump_term_yield_node(term_div, i, -div_bump)
+        plan.assign(down_env, slot.down)
         up_price = bump_engine.price(product, up_env)
         down_price = bump_engine.price(product, down_env)
         derivative = (up_price - down_price) / (2.0 * div_bump)
         point = carry_rhoq_point(
-            name=f"carry_rhoq.node_{tenor:g}y",
+            name=f"carry_rhoq.{slot.label}",
             derivative=derivative,
             bump_size=div_bump,
             base_price=base_price,
             up_price=up_price,
             down_price=down_price,
             difference_mode=BucketedGreekDifferenceMode.CENTRAL.value,
-            maturity=float(tenor),
-            extrapolated_tail=bool(tenor > info.last_observable_tenor),
-            source="node_aligned_term_yield_bump",
+            maturity=slot.maturity,
+            extrapolated_tail=slot.extrapolated_tail,
+            source=plan.source,
         )
         points.append(point)
     return points
-
-
-def _bucket_bump(pricing_env, start: float, end: float, bump: float):
-    """The dividend curve with ``bump`` added on the window ``(start, end]`` (environment axis), on the curve's own
-    axis (0.16.0 trading-clock run):
-
-    * a TradingClock-wrapped dividend: the window is mapped onto its calendar axis (``to_calendar``) and the bucket
-      is built on the calendar-quoted inner, re-wrapped on the same map -- a bump per calendar year, as every other
-      cash shift, whose window the wrapper reads at the same calendar times as the product;
-    * no dividend on a ``BUSINESS_DAYS`` environment declaring it ``CALENDAR_YEAR``: the same, on a created zero
-      calendar quote and the environment's map;
-    * otherwise exactly the 0.15.0 curve.
-    """
-    from quantark.asset.equity.report.term_structure import BucketedDividendYield
-    from quantark.param.carry import FlatDividendYield, TradingClockDividendYield
-    from quantark.priceenv.clock_validation import declared_time_map, is_clock_wrapped
-
-    div = pricing_env.div_yield
-    if is_clock_wrapped(div):
-        inner, time_map, wrapper = div.inner, div.time_map, type(div)
-    elif div is None and declared_time_map(pricing_env, "div_yield") is not None:
-        inner, time_map, wrapper = (FlatDividendYield(0.0), declared_time_map(pricing_env, "div_yield"),
-                                    TradingClockDividendYield)
-    else:
-        base = div if div is not None else FlatDividendYield(0.0)
-        return BucketedDividendYield(base=base, bucket_start=start, bucket_end=end, bump=bump)
-    bucket = BucketedDividendYield(base=inner, bucket_start=_edge_to_calendar(time_map, start),
-                                   bucket_end=_edge_to_calendar(time_map, end), bump=bump)
-    return wrapper(bucket, time_map)
-
-
-def _edge_to_calendar(time_map, edge: float) -> float:
-    """A window edge on the trading axis, in calendar time. The wrapper refuses every read past the map's last
-    knot, so an edge beyond it is never compared with a read: it is placed past the last calendar knot by the same
-    distance (order kept, so ``start < end`` still holds) and every reading of the bumped curve is exact."""
-    u_max = float(time_map.u_knots[-1])
-    edge = float(edge)
-    if edge <= u_max:
-        return float(time_map.to_calendar(edge))
-    return float(time_map.to_calendar(u_max)) + (edge - u_max)
-
-
-def bucket_label(bucket) -> str:
-    return f"{bucket.label} ({bucket.start:.3g}-{bucket.end:.3g}y)"
 
 
 def carry_rhoq_point(
@@ -371,6 +332,7 @@ def calculate_futures_rhoq_buckets(
     *,
     mode=None,
     div_bump: Optional[float] = None,
+    bump_shape: BucketedBumpShape = BucketedBumpShape.PILLAR,
 ) -> List[Dict[str, object]]:
     """
     Bucketed rhoq diagnostics per futures tenor (carry coordinate).
@@ -381,12 +343,12 @@ def calculate_futures_rhoq_buckets(
     ``calculate_numerical_dividend_rho`` convention; output scaled to
     per-1% yield change via ``* (0.01 / div_bump)``.
 
-    IMPLIED_FUTURES_CARRY: bumps the dividend at one futures pillar at a time on the
-    carry curve rebuilt from ``futures_curve`` (carry input, A16). THEORETICAL_CARRY: bumps
-    ``pricing_env.div_yield`` on the interval (T_{i-1}, T_i] via
-    ``BucketedDividendYield`` (the futures curve supplies metadata only).
-    MARKET_PRICE is rejected: a zero bucket table can look like a real
-    hedge result.
+    IMPLIED_FUTURES_CARRY: PILLAR bumps the dividend at one futures pillar at a time on the carry curve rebuilt
+    from ``futures_curve`` (carry input, A16); FORWARD_BUCKET raises its forward over each contract bucket (refused
+    for the linear-in-q implied curve, D11). THEORETICAL_CARRY: ``pricing_env.div_yield`` at the contract buckets
+    ``(T_{i-1}, T_i]`` (the last one extended to a later product maturity) -- PILLAR at the bucket ends (a flat
+    yield converted, both legs on the pillar form, spec D10), FORWARD_BUCKET over each bucket (A9); the futures
+    curve supplies metadata only. MARKET_PRICE is rejected: a zero bucket table can look like a real hedge result.
     """
     from quantark.asset.equity.market import bump_term_yield_node
     from quantark.util.enum import FuturesCarryRiskMode
@@ -397,10 +359,11 @@ def calculate_futures_rhoq_buckets(
             "calculate_futures_rhoq_buckets does not support MARKET_PRICE "
             "mode (it supplies no carry curve for repricing the option)"
         )
+    if not isinstance(bump_shape, BucketedBumpShape):
+        raise ValidationError("bump_shape must be a BucketedBumpShape")
     div_bump = div_bump if div_bump is not None else calc._bump_config.div_bump
     if div_bump <= 0.0:
         raise ValidationError("div_bump must be positive")
-    engine = calc._resolve_bump_engine(product, pricing_env, engine)
 
     maturity = product.get_maturity(pricing_env)
     last_index = len(futures_curve.quotes) - 1
@@ -411,7 +374,9 @@ def calculate_futures_rhoq_buckets(
         )
 
     rows: List[Dict[str, object]] = []
-    if resolved_mode is FuturesCarryRiskMode.IMPLIED_FUTURES_CARRY:
+    implied = resolved_mode is FuturesCarryRiskMode.IMPLIED_FUTURES_CARRY
+    if implied and bump_shape is BucketedBumpShape.PILLAR:
+        engine = calc._resolve_bump_engine(product, pricing_env, engine)
         base_div = futures_curve.to_dividend_yield_curve(pricing_env.rate_curve)
         base_env = deepcopy(pricing_env)
         base_env.div_yield = base_div
@@ -425,24 +390,24 @@ def calculate_futures_rhoq_buckets(
                     quote, div_bump, base_price, bumped_price, _tail_flag(i, quote)
                 )
             )
-    else:  # THEORETICAL_CARRY: pricing_env.div_yield is the carry source
-        base_price = engine.price(product, pricing_env)
-        edges = [0.0] + [q.maturity for q in futures_curve.quotes]
-        # a product maturing beyond the last futures tenor still carries
-        # dividend exposure on (T_last, T*]; attribute that tail to the
-        # last contract's bucket (roll-hedge convention, mirrored from the
-        # implied mode's flat extrapolation) instead of dropping it
-        if maturity > edges[-1]:
-            edges[-1] = maturity
-        for i, quote in enumerate(futures_curve.quotes):
-            bumped_env = deepcopy(pricing_env)
-            bumped_env.div_yield = _bucket_bump(pricing_env, edges[i], edges[i + 1], div_bump)
-            bumped_price = engine.price(product, bumped_env)
-            rows.append(
-                _rhoq_bucket_row(
-                    quote, div_bump, base_price, bumped_price, _tail_flag(i, quote)
-                )
+        return rows
+
+    base_div = futures_curve.to_dividend_yield_curve(pricing_env.rate_curve) if implied else None
+    plan = _futures_plan(pricing_env, futures_curve, resolved_mode, bump_shape, maturity, div_bump,
+                         base_div=base_div)
+    base_env = deepcopy(pricing_env)
+    plan.assign(base_env, plan.base)
+    engine = calc._resolve_bump_engine(product, base_env, engine)
+    base_price = engine.price(product, base_env)
+    for i, (quote, slot) in enumerate(zip(futures_curve.quotes, plan.slots)):
+        bumped_env = deepcopy(pricing_env)
+        plan.assign(bumped_env, slot.up)
+        bumped_price = engine.price(product, bumped_env)
+        rows.append(
+            _rhoq_bucket_row(
+                quote, div_bump, base_price, bumped_price, _tail_flag(i, quote)
             )
+        )
     return rows
 
 

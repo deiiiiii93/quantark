@@ -924,6 +924,13 @@ def is_flat_vol_surface(surface) -> bool:
     return isinstance(surface, FlatVolSurface)
 
 
+def is_grid_vol_surface(surface) -> bool:
+    """True for a ``GridVolSurface`` (with or without adjustment fields): market implied vols on a strike x maturity
+    grid whose pillars, for bucketed vega, are its maturities (one row bumped at a time, spec A6). ``None`` is not
+    one (spec A15)."""
+    return isinstance(surface, GridVolSurface)
+
+
 def is_term_vol_surface(surface) -> bool:
     """True for a ``TermVolSurface`` (any menu, with or without adjustment fields): the ATM pillar term structure
     the risk stack's node stresses edit. ``None`` is not one (spec A15)."""

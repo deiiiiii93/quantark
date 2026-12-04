@@ -128,13 +128,27 @@ class FlatCarryYield(Carry):
     def pillar_bumped(self, tenor: float, bump: float):
         raise ValidationError("a flat carry yield has no pillars: convert it with with_knots(tenors) first (spec D10)")
 
-    def with_knots(self, tenors: Sequence[float]) -> "CarryCurve":
-        """``CarryCurve.from_yields(tenors, [b] * n)`` (``LINEAR_ZERO`` + ``FLAT_CARRY_YIELD``): the carry view
-        is bitwise flat; the dividend view ``(r T - B) / T`` equals ``r - b`` up to rounding."""
+    def with_knots(
+        self,
+        tenors: Sequence[float],
+        interpolation: CurveInterpolation = CurveInterpolation.LINEAR_ZERO,
+        extrapolation: CarryExtrapolation = CarryExtrapolation.FLAT_CARRY_YIELD,
+    ) -> "CarryCurve":
+        """This flat carry as a carry curve with nodes at ``tenors`` (at least 2), ``q_shift`` kept (spec D10 / A10).
+
+        The default scheme is ``CarryCurve.from_yields(tenors, [b] * n)`` (``LINEAR_ZERO`` + ``FLAT_CARRY_YIELD``):
+        the carry view is bitwise flat; the dividend view ``(r T - B) / T`` equals ``r - b`` up to rounding. Any
+        other scheme is ``CarryCurve([(T_i, b T_i)], interpolation, extrapolation)`` -- with ``LOG_LINEAR_DF`` +
+        ``FLAT_FORWARD_CARRY`` the cumulative-linear form :meth:`forward_bucket_bumped` converts to (A9).
+        """
         times = validated_tenors(tenors)
         if len(times) < 2:
             raise ValidationError("with_knots needs at least 2 tenors (a carry-yield curve has >= 2 points)")
-        return CarryCurve.from_yields(times, [float(self._level)] * len(times))._with_q_shift(self._q_shift)
+        if (interpolation is CurveInterpolation.LINEAR_ZERO
+                and extrapolation is CarryExtrapolation.FLAT_CARRY_YIELD):
+            return CarryCurve.from_yields(times, [float(self._level)] * len(times))._with_q_shift(self._q_shift)
+        return CarryCurve([(t, float(self._level) * t) for t in times], interpolation=interpolation,
+                          extrapolation=extrapolation)._with_q_shift(self._q_shift)
 
     def forward_bucket_bumped(self, start: float, end: float, bump: float,
                               horizon: Optional[float] = None) -> "CarryCurve":
@@ -143,7 +157,7 @@ class FlatCarryYield(Carry):
         ``horizon``, then bumps (the carry falls by ``bump`` over the bucket)."""
         start, end, bump = check_bucket(start, end, bump)
         pillars = flat_bucket_pillars(start, end, horizon, minimum=2)
-        curve = CarryCurve([(t, float(self._level) * t) for t in pillars])._with_q_shift(self._q_shift)
+        curve = self.with_knots(pillars, CurveInterpolation.LOG_LINEAR_DF, CarryExtrapolation.FLAT_FORWARD_CARRY)
         return curve.forward_bucket_bumped(start, end, bump)
 
     # ----------------------------------------------------------------- capabilities
@@ -649,3 +663,16 @@ class CarryCurve(Carry):
             f"CarryCurve(nodes={len(self._nodes)}, interpolation={self.interpolation.value}, "
             f"extrapolation={self.extrapolation.value}{shift})"
         )
+
+
+def is_carry_curve(div) -> bool:
+    """True for a ``CarryCurve`` (carry input on cumulative-carry nodes ``B_i``; any subclass): its pillars are its
+    node tenors and its pillar bump moves the dividend in input space, ``B_i - h T_i`` (spec A6). ``None`` is not
+    one. Consumers ask this instead of testing the class (spec A15)."""
+    return isinstance(div, CarryCurve)
+
+
+def is_flat_carry_yield(div) -> bool:
+    """True for a ``FlatCarryYield`` (with or without ``q_shift``): a carry-input object with no pillars, converted
+    to a carry curve by ``with_knots`` for bucketed rho-q (spec D10). ``None`` is not one (spec A15)."""
+    return isinstance(div, FlatCarryYield)

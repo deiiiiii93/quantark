@@ -450,6 +450,16 @@ class CarryInvariantCarry(Carry):
         """The base's ``pillar_bumped`` (the q node under the base rate), re-wrapped on the same base rate."""
         return self._rewrapped(self._base_attr("pillar_bumped")(tenor, bump))
 
+    def with_knots(self, tenors) -> "CarryInvariantCarry":
+        """The base's ``with_knots`` (pillars inserted in the q curve under the base rate; its own refusals),
+        re-wrapped on the same base rate."""
+        return self._rewrapped(self._base_attr("with_knots")(tenors))
+
+    def forward_bucket_bumped(self, start: float, end: float, bump: float) -> "CarryInvariantCarry":
+        """The base's ``forward_bucket_bumped`` (the forward dividend under the base rate raised on the bucket; the
+        base's D11 refusal for a scheme not linear in the cumulative), re-wrapped on the same base rate."""
+        return self._rewrapped(self._base_attr("forward_bucket_bumped")(start, end, bump))
+
     # ----------------------------------------------------------------- capabilities (A3)
 
     def knots(self) -> Tuple[float, ...]:

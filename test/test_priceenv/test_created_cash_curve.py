@@ -11,13 +11,12 @@ import pytest
 
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.product.option import EuropeanVanillaOption
-from quantark.asset.equity.report.term_structure import BucketedDividendYield
 from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.asset.equity.riskmeasures.greek_conventions_report import _reprice_div
 from quantark.asset.equity.riskmeasures.greeks.bump_envs import build_div_bumped_env
 from quantark.param import SpotQuote
 from quantark.param.carry import TradingClockDividendYield
-from quantark.param.carry import FlatDividendYield
+from quantark.param.carry import DividendCurve, FlatDividendYield
 from quantark.param.rrf import TradingClockRateCurve
 from quantark.param.rrf.rate_curve import FlatRateCurve
 from quantark.param.vol import FlatVolSurface
@@ -74,7 +73,9 @@ def test_carry_rhoq_bucket_bump_of_none_is_calendar_quoted(monkeypatch):
     GreeksCalculator().calculate_bucketed_greeks(CALL, env(), ENG, request)
     bumped = [d for d in seen if d is not None]
     assert bumped and all(isinstance(d, TradingClockDividendYield) for d in bumped)
-    assert all(isinstance(d.inner, BucketedDividendYield) for d in bumped)
+    # 0.19.0 (T10, D10): every leg -- the base included -- prices on the pillar form of the created zero yield
+    assert all(isinstance(d.inner, DividendCurve) for d in bumped)
+    assert len(bumped) == len(seen)
 
 
 @pytest.mark.parametrize("div", [None, FlatDividendYield(0.0), FlatDividendYield(0.03)],
@@ -106,27 +107,36 @@ def test_carry_rhoq_buckets_sum_to_the_parallel_rho_q(div):
 
 @pytest.mark.parametrize("div", [None, FlatDividendYield(0.03)], ids=["none", "nonzero"])
 def test_carry_rhoq_custom_buckets_tile_and_survive_an_edge_past_the_horizon(div):
-    """A bucket edge past the trading-clock horizon used to raise in to_calendar (re-review finding); the bumped
-    windows tile the calendar axis: at every readable time exactly one bucket adds the bump."""
-    from quantark.asset.equity.report.term_structure import TenorBucket
-    from quantark.asset.equity.riskmeasures.bucketed_coordinates.carry_rhoq import _bucket_bump
+    """A bucket edge past the trading-clock horizon used to raise in to_calendar (re-review finding). 0.19.0 (T10):
+    the legs bump pillars at the bucket ends (PILLAR) or the forward over each bucket (FORWARD_BUCKET) on the
+    calendar axis; both tile it: at every readable time the bucket moves add up to the bump."""
+    from quantark.asset.equity.riskmeasures.bucketed_coordinates.bump_plans import carry_plan
+    from quantark.asset.equity.riskmeasures.bucketed_greeks import (
+        BucketedBumpShape,
+        BucketedGreekCoordinate,
+        BucketedGreeksRequest,
+        TenorBucket,
+    )
 
     base = env(div=div)
     edges = [0.0, 0.25, 0.5, 5.0]
-    curves = [_bucket_bump(base, a, b, SHIFT) for a, b in zip(edges[:-1], edges[1:])]
-    q0 = base.div_yield.inner.dividend_yield if base.div_yield is not None else (lambda t: 0.0)
-    for u in (0.01, 0.2, 0.25, 0.3, 0.5, 0.7, 1.2):
-        c_time = curves[0].to_inner_time(u)          # the calendar time the wrapper reads its inner at
-        moved = [c.inner.dividend_yield(c_time) - q0(c_time) for c in curves]
-        assert sum(abs(m) > 0.0 for m in moved) == 1
-        assert sum(moved) == pytest.approx(SHIFT, abs=1e-15)
-    from quantark.asset.equity.riskmeasures.bucketed_greeks import BucketedGreekCoordinate, BucketedGreeksRequest
-
-    request = BucketedGreeksRequest(coordinates=(BucketedGreekCoordinate.CARRY_RHOQ,), carry_bump=SHIFT,
-                                    tenor_buckets=tuple(TenorBucket(label=f"b{i}", start=a, end=b)
-                                                        for i, (a, b) in enumerate(zip(edges[:-1], edges[1:]))))
-    res = GreeksCalculator().calculate_bucketed_greeks(CALL, base, ENG, request)
-    assert all(p.status == "ok" for p in res.by_coordinate(BucketedGreekCoordinate.CARRY_RHOQ))
+    buckets = tuple(TenorBucket(label=f"b{i}", start=a, end=b) for i, (a, b) in enumerate(zip(edges[:-1], edges[1:])))
+    for shape in BucketedBumpShape:
+        plan = carry_plan(base, shape, buckets, True, 5.0, SHIFT)
+        legs = []
+        for market in (plan.base,) + tuple(s.up for s in plan.slots):
+            leg = deepcopy(base)
+            plan.assign(leg, market)
+            legs.append(leg.div_yield)
+        q0, curves = legs[0], legs[1:]
+        for u in (0.01, 0.2, 0.25, 0.3, 0.5, 0.7, 1.2):
+            c_time = curves[0].to_inner_time(u)          # the calendar time the wrapper reads its inner at
+            moved = [c.inner.dividend_yield(c_time) - q0.inner.dividend_yield(c_time) for c in curves]
+            assert sum(moved) == pytest.approx(SHIFT, abs=1e-15)
+        request = BucketedGreeksRequest(coordinates=(BucketedGreekCoordinate.CARRY_RHOQ,), carry_bump=SHIFT,
+                                        tenor_buckets=buckets, bump_shape=shape)
+        res = GreeksCalculator().calculate_bucketed_greeks(CALL, base, ENG, request)
+        assert all(p.status == "ok" for p in res.by_coordinate(BucketedGreekCoordinate.CARRY_RHOQ))
 
 
 @pytest.mark.parametrize("quoting, convention", [(TRD_Q, DayCountConvention.BUSINESS_DAYS),
@@ -148,9 +158,7 @@ def test_existing_dividend_bump_is_unchanged():
 
 def test_helper_refuses_a_curve_built_over_a_wrapper():
     base = env()
-    composite = BucketedDividendYield(base=TradingClockDividendYield(FlatDividendYield(0.0),
-                                                                     base.rate_curve.time_map),
-                                      bucket_start=0.0, bucket_end=1.0, bump=SHIFT)
+    composite = TradingClockDividendYield(FlatDividendYield(0.0), base.rate_curve.time_map).rolled(0.1)
     with pytest.raises(ValidationError, match="wrapper"):
         place_created_cash_curve(deepcopy(base), "div_yield", composite)
 

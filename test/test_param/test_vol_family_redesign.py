@@ -396,8 +396,23 @@ def test_scaled_with_existing_fields_composes_through_adjusted():
 
 # ----------------------------------------------------------------------------- pillar ops (A10 / A11)
 
+def _frozen_bump_term_vol_node(surface, node_index: int, bump: float):
+    """Verbatim copy of the removed 0.18 bucketed-vega node bump (``vol_tenor_vega.bump_term_vol_node``, deleted in
+    T10 for ``pillar_bumped``): the frozen reference of the bitwise proof below."""
+    vols = [float(v) for v in surface.vols]
+    vols[node_index] += float(bump)
+    return TermVolSurface(
+        times=list(surface.times),
+        vols=vols,
+        interpolation=getattr(surface, "interpolation", VolInterpolation.LINEAR_TOTAL_VARIANCE),
+        extrapolation=getattr(surface, "extrapolation", VolExtrapolation.FLAT_TOTAL_IMPLIED_VOL),
+        node_roles=getattr(surface, "node_roles", None),
+        last_observable_tenor=getattr(surface, "last_observable_tenor", None),
+    )
+
+
 def test_term_vol_pillar_bump_is_bitwise_bump_term_vol_node():
-    from quantark.asset.equity.riskmeasures.bucketed_coordinates.vol_tenor_vega import bump_term_vol_node
+    bump_term_vol_node = _frozen_bump_term_vol_node
 
     base = TermStructureVolSurface(list(TIMES), list(VOLS), last_observable_tenor=2.0)
     grid = np.array(T_GRID)

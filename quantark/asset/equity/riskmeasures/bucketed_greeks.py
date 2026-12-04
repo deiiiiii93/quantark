@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Mapping, Optional, Tuple
+from typing import Any, List, Mapping, Optional, Tuple
 
 from quantark.util.exceptions import ValidationError
 from quantark.volmodels.risk import (
@@ -15,8 +15,58 @@ from quantark.volmodels.risk import (
     SlvCalibrationSpec,
 )
 
-if TYPE_CHECKING:
-    from quantark.asset.equity.report.term_structure import TenorBucket
+
+@dataclass(frozen=True)
+class TenorBucket:
+    """A tenor window ``(start, end]`` of a bucketed vega / rho-q request (spec 0.19.0 C7: a request helper,
+    not a market class). Under ``BucketedBumpShape.PILLAR`` its ``end`` is a pillar; under ``FORWARD_BUCKET`` the
+    forward over the window is bumped."""
+
+    label: str
+    start: float
+    end: float
+
+
+def default_tenor_buckets(maturity: float) -> List[TenorBucket]:
+    """The default buckets of a product maturing at ``maturity``: 1M, 3M, 6M, 1Y (each cut at the maturity) and
+    ``1Y+`` up to the maturity beyond one year."""
+    if maturity <= 0:
+        raise ValidationError(f"maturity must be positive, got {maturity}")
+
+    edges = [
+        ("1M", 1.0 / 12.0),
+        ("3M", 0.25),
+        ("6M", 0.50),
+        ("1Y", 1.00),
+    ]
+    buckets: List[TenorBucket] = []
+    prev = 0.0
+    for label, edge in edges:
+        if maturity <= prev:
+            break
+        end = min(edge, maturity)
+        buckets.append(TenorBucket(label=label, start=prev, end=end))
+        prev = end
+
+    if maturity > prev:
+        buckets.append(TenorBucket(label="1Y+", start=prev, end=maturity))
+
+    return buckets
+
+
+class BucketedBumpShape(Enum):
+    """How ``VOL_TENOR_VEGA`` and ``CARRY_RHOQ`` bump the market (spec 0.19.0 C7 / D9).
+
+    PILLAR (default): one pillar at a time -- the hedge instrument; the pillar greeks sum to the parallel greek to
+        first order. A market with pillars bumps its own (term vol / dividend curve nodes, carry-curve nodes
+        ``B_i - h T_i``, grid maturity rows); a flat market, a ``None`` dividend or explicit ``tenor_buckets``
+        take pillars at the bucket ends, and the base and the bumped legs both price on that pillar form (D10).
+    FORWARD_BUCKET: the forward vol / forward dividend over each bucket ``(start, end]`` raised by the bump
+        (A9); exact only where the scheme is linear in the cumulative quantity, refused elsewhere (D11).
+    """
+
+    PILLAR = "pillar"
+    FORWARD_BUCKET = "forward_bucket"
 
 
 class BucketedGreekCoordinate(Enum):
@@ -62,7 +112,7 @@ class BucketedGreeksRequest:
     carry_bump: Optional[float] = None
     rate_bump: Optional[float] = None
     vol_bump: float = 0.01
-    tenor_buckets: Optional[Tuple["TenorBucket", ...]] = None
+    tenor_buckets: Optional[Tuple[TenorBucket, ...]] = None
     futures_carry_mode: Optional[object] = None
     market_vega_request: Optional[MarketVegaRequest] = None
     model_risk_request: Optional[ModelRiskRequest] = None
@@ -71,12 +121,16 @@ class BucketedGreeksRequest:
     allow_partial: bool = False
     # appended after allow_partial so positional construction keeps its slots
     rate_keyrate_convention: RateKeyrateConvention = RateKeyrateConvention.CARRY_INVARIANT
+    # appended last (0.19.0, C7): the bump shape of VOL_TENOR_VEGA and CARRY_RHOQ
+    bump_shape: BucketedBumpShape = BucketedBumpShape.PILLAR
 
     def __post_init__(self) -> None:
         if not isinstance(self.rate_keyrate_convention, RateKeyrateConvention):
             raise ValidationError(
                 "rate_keyrate_convention must be a RateKeyrateConvention"
             )
+        if not isinstance(self.bump_shape, BucketedBumpShape):
+            raise ValidationError("bump_shape must be a BucketedBumpShape")
         if self.coordinates is not None:
             coordinates = tuple(self.coordinates)
             if len(coordinates) == 0:
@@ -114,8 +168,6 @@ class BucketedGreeksRequest:
             self._validate_positive_bump("carry_bump", self.carry_bump)
 
         if self.tenor_buckets is not None:
-            from quantark.asset.equity.report.term_structure import TenorBucket
-
             tenor_buckets = tuple(self.tenor_buckets)
             if len(tenor_buckets) == 0:
                 raise ValidationError("tenor_buckets must be non-empty when provided")
