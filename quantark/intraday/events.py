@@ -10,7 +10,8 @@ Ordering is by instant (UTC) then kind priority — never by a float tolerance.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 from enum import Enum
 from typing import List, Optional, Tuple
@@ -418,12 +419,76 @@ def _barrier_events(product, cal, env, origin, fixing_time):
     return events, None
 
 
+def dcn_contract(product):
+    """The booked DCN's whole contract: a copy whose schedule is rebuilt from inception (every monthly row and daily-KI
+    date), whatever valuation date or post-close view the booking's schedule carries. The contract is its schedule
+    spec; the booking's ``knocked_in_at_valuation`` is kept (it seeds a reconstruction without a checkpoint)."""
+    if product.event_times is not None:
+        raise ValidationError("intraday mode takes the dated DCN contract, not a twin placed on explicit event times")
+    spec = product.schedule.spec
+    contract = deepcopy(product)
+    contract.schedule = replace(spec, valuation_date=spec.initial_date).build(product.schedule.calendar)
+    return contract
+
+
+def dcn_row_cash(contract) -> Tuple[Tuple[float, ...], Tuple[float, ...]]:
+    """(coupon cash, knock-out cash) per monthly row, SIGNED by ``direction_sign``: the run tracker's arithmetic
+    (``DCNLifecycleTracker._decide`` with quantity 1), so a replayed or checkpointed ledger reconciles bit for bit."""
+    from quantark.asset.equity.product.option.dcn_grid import dcn_row_accruals
+    acc_c, acc_k = dcn_row_accruals(contract)
+    sign, part, notional = float(contract.direction_sign), contract.participation, contract.notional
+    coupon = tuple(sign * (part * contract.coupon_rate * float(a) * notional) for a in acc_c)
+    ko = tuple(sign * (part * contract.ko_coupon_rate * float(a) * notional) for a in acc_k)
+    return coupon, ko
+
+
+def dcn_instant(cal: TradingSessionCalendar, d: datetime, fixing_time, what: str) -> datetime:
+    """The fixing instant of a DCN schedule date: its close (or the contract's fixing time) on the session calendar.
+
+    A DCN schedule carries dates only. A date without a session on the session calendar has no fixing instant: the
+    run tracker's gap rule (a date the RUN skips is decided at the previous run spot) is a run convention, not a
+    fixing, so it is refused rather than invented."""
+    from quantark.execution.errors import CapabilityError
+    if not cal.is_trading_day(d.date()):
+        raise CapabilityError(f"DCN {what} date {d.date()} has no session on {cal.name}: a DCN schedule carries dates "
+                              "only, so it has no fixing instant there (not in the intraday inventory)")
+    return cal.localize(d.date(), fixing_time) if fixing_time is not None else cal.close_at(d.date())
+
+
+def _dcn_events(product, cal, fixing_time):
+    """Daily knock-in at every daily-KI date; per monthly row the knock-out (KO-eligible) and the fixed coupon
+    (coupon-eligible), each paid on ``DCNOption.payment_dates()``; the terminal (loss leg) at the final row, paid on
+    the loss settlement. Same-instant order KI, KO, coupon, terminal is the DCN kernel's."""
+    contract = dcn_contract(product)
+    s, pay = contract.schedule, contract.payment_dates()
+    coupon_cash, ko_cash = dcn_row_cash(contract)
+    events = []
+    for i, d in enumerate(s.daily_ki_dates):
+        ts = dcn_instant(cal, d, fixing_time, f"ki[{i}]")
+        events.append(ContractEvent.make(EventKind.KI, i, ts, ts, contract.ki_barrier, None, True))
+    last = len(s.monthly) - 1
+    for j, m in enumerate(s.monthly):
+        ts = dcn_instant(cal, m.observation_date, fixing_time, f"row[{j}]")
+        if m.is_ko_obs:
+            pay_ts = _payment(cal, timestamp=None, dt=pay.ko_payment_dates[j], tau=None, origin=None, fallback=ts)
+            events.append(ContractEvent.make(EventKind.KO, j, ts, pay_ts, contract.ko_barrier, ko_cash[j], True))
+        if m.is_coupon_obs:
+            pay_ts = _payment(cal, timestamp=None, dt=pay.coupon_payment_dates[j], tau=None, origin=None, fallback=ts)
+            events.append(ContractEvent.make(EventKind.COUPON, j, ts, pay_ts, contract.coupon_barrier, coupon_cash[j],
+                                             True))
+        if j == last:
+            pay_ts = _payment(cal, timestamp=None, dt=pay.loss_payment_date, tau=None, origin=None, fallback=ts)
+            events.append(ContractEvent.make(EventKind.TERMINAL, 0, ts, pay_ts, None, None, True))
+    return contract, events
+
+
 def resolve_timeline(product, session_calendar: TradingSessionCalendar, template_env: PricingEnvironment, *,
                      fixing_time_of_day: Optional[time] = None,
                      schedule_origin: Optional[datetime] = None) -> ContractTimeline:
     """Resolve every contractual event of ``product`` to aware instants (the product is not mutated)."""
     from quantark.asset.equity.product.option.american_option import AmericanOption
     from quantark.asset.equity.product.option.barrier_option import BarrierOption
+    from quantark.asset.equity.product.option.dcn_option import DCNOption
     from quantark.asset.equity.product.option.digital_option import CashOrNothingDigitalOption
     from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
     from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
@@ -450,15 +515,22 @@ def resolve_timeline(product, session_calendar: TradingSessionCalendar, template
     elif type(product) in (CashOrNothingDigitalOption, EuropeanVanillaOption, AmericanOption):
         events = [_terminal_event(product, session_calendar, env, schedule_origin, fixing_time_of_day)]
         continuous = None
+    elif type(product) is DCNOption:
+        contract, events = _dcn_events(product, session_calendar, fixing_time_of_day)
+        continuous = None
     else:
         raise ValidationError(f"resolve_timeline: {type(product).__name__} is not in the intraday timeline inventory")
     initial = getattr(product, "initial_date", None)
+    if type(product) is DCNOption:
+        initial = product.schedule.spec.initial_date
     if initial is not None:
         d = initial.date()
         initial_ts = session_calendar.close_at(d) if session_calendar.is_trading_day(d) else session_calendar.payment_at(d)
     else:
         initial_ts = schedule_origin
-    if hasattr(product, "get_contract_tenor"):
+    if type(product) is DCNOption:
+        tenor = float(contract.get_maturity(None))       # inception to the final observation, ACT/365F (contract data)
+    elif hasattr(product, "get_contract_tenor"):
         tenor = float(product.get_contract_tenor(env))
     else:
         tenor = float(product.get_maturity(env))

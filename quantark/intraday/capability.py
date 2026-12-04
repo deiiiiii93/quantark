@@ -47,6 +47,7 @@ def engine_class_path(engine) -> str:
 def _rows() -> Tuple[IntradayCapability, ...]:
     from quantark.asset.equity.product.option.american_option import AmericanOption
     from quantark.asset.equity.product.option.barrier_option import BarrierOption
+    from quantark.asset.equity.product.option.dcn_option import DCNOption
     from quantark.asset.equity.product.option.digital_option import CashOrNothingDigitalOption
     from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
     from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
@@ -81,6 +82,10 @@ def _rows() -> Tuple[IntradayCapability, ...]:
             (EuropeanVanillaOption, "european_pde_solver.EuropeanPDESolver", ("terminal",)),
             (AmericanOption, "american_pde_solver.AmericanPDESolver", ("terminal",))):
         pde_rows += [IntradayCapability(product, pde + path, mode, anywhere, price_only, "supported", pde_note) for mode in modes]
+    pde_rows.append(IntradayCapability(
+        DCNOption, pde + "dcn_pde_solver.DCNPDEEngine", "discrete", anywhere, price_only, "supported",
+        pde_note + "; every schedule date fixes at its session close (or the contract's fixing time), placed on the "
+        "intraday clock by explicit event times; a schedule date without a session on the session calendar is refused"))
     mc = "quantark.asset.equity.engine.mc."
     mc_note = "paths, seed, standard error and estimator reported per price"
     mc_rows = []

@@ -34,6 +34,11 @@ def _monitoring(ctx) -> str:
     return monitoring_of(ctx.timeline)
 
 
+def _is_dcn(product) -> bool:
+    from quantark.asset.equity.product.option.dcn_option import DCNOption
+    return isinstance(product, DCNOption)
+
+
 def _cashflow_origin(cf, ctx):
     """(event_id, provenance, depends_on) of a ledger flow.
 
@@ -64,7 +69,8 @@ def _cashflow_origin(cf, ctx):
     when = to_utc(event.timestamp)
     product = ctx.request.product
     ki_moves_later_cash = (bool(getattr(getattr(product, "barrier_config", None), "disable_ko_after_ki", False))
-                           or getattr(product, "post_barrier_config", None) is not None)
+                           or getattr(product, "post_barrier_config", None) is not None
+                           or _is_dcn(product))            # a DCN's knock-in stops every later fixed coupon
     depends = []
     for assumption in ctx.reconstruction.assumptions:
         assumed = set(assumption.event_ids)
@@ -151,7 +157,9 @@ def value_intraday(engine, request: IntradayValuationRequest, *, session=None) -
 def _dispatch_and_compare(session, engine, request, ctx, outcome, price) -> str:
     """Re-dispatch the twin through the execution kernel; the value must match the route's."""
     state = ctx.numerical.lifecycle_state
-    stateful = bool(getattr(engine, "supports_lifecycle_state", False))
+    # A DCN engine takes only a DATED DCNLifecycleState (its receivables on the date axis); the intraday ledger is
+    # time-based, so the DCN twin is dispatched without it, exactly as the route prices it.
+    stateful = bool(getattr(engine, "supports_lifecycle_state", False)) and not _is_dcn(ctx.numerical.product)
     req = PricingRequest(product=ctx.numerical.product, pricing_env=ctx.pricing_env, request_id=request.request_id,
                          lifecycle_state=state if stateful else None)
     fw = session.execute(engine, req)

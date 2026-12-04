@@ -5,7 +5,8 @@ Times are on the pricing environment's axis (0.14.0, retiring the DCN's own ACT/
 ``env_time(env, date, anchor=schedule.valuation_date)`` -- the env's day-count convention, calendar,
 ``bus_days_in_year`` and ``holiday_time_adjustment``, measured from the SCHEDULE's valuation date (date-rolled theta
 and ``theta_shift`` price with an env dated elsewhere). CALENDAR_DAYS / ACT_365 envs give ``num_days / 365.0`` as
-before, bit for bit.
+before, bit for bit. A product carrying opt-in ``DCNOption.event_times`` (the intraday twin, scenario-grid D16) is
+placed by those times instead, year fractions on the env's clock from its valuation instant; nothing else changes.
 
 KI dates on one env instant share one grid column (``column_dates``); no zero-length step is ever built. On a merged
 column the kernel's same-instant order (knock-in, knock-out, coupon, final loss) equals the dates' order because the
@@ -90,7 +91,11 @@ def build_dcn_grid_context(product: DCNOption, pricing_env) -> DCNGridContext:
     n_ki, n_obs = len(s.daily_ki_dates), len(s.monthly)
     dates = (list(s.daily_ki_dates) + list(pay_dates.coupon_payment_dates)
              + list(pay_dates.ko_payment_dates) + [pay_dates.loss_payment_date])
-    all_times = env_times(pricing_env, dates, anchor=v)
+    explicit = getattr(product, "event_times", None)
+    if explicit is None:
+        all_times = env_times(pricing_env, dates, anchor=v)
+    else:   # opt-in (``DCNEventTimes``, D16): the dates' times on ``pricing_env``'s clock, given directly
+        all_times = np.asarray(explicit.aligned(), dtype=float)
     _refuse_backwards(pricing_env, [v] + dates, np.concatenate(([0.0], all_times)))
     ki_times = all_times[:n_ki]
     pay_c = all_times[n_ki:n_ki + n_obs]

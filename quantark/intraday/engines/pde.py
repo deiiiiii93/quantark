@@ -62,6 +62,9 @@ def _barrier_placement(ctx, plan, solver) -> str:
     from quantark.util.numerical import is_close
 
     twin = ctx.numerical.product
+    from quantark.asset.equity.product.option.dcn_option import DCNOption
+    if isinstance(twin, DCNOption):
+        return _dcn_level_placement(ctx, plan, solver, twin)
     barrier = getattr(twin, "barrier", None)
     if barrier is None or getattr(twin, "observation_type", None) not in (ObservationType.CONTINUOUS, ObservationType.DISCRETE):
         return ""
@@ -84,6 +87,29 @@ def _barrier_placement(ctx, plan, solver) -> str:
             f"{offset / layer if layer > 0.0 else float('inf'):.2e} layers beyond it (first order in dx)")
 
 
+def _dcn_level_placement(ctx, plan, solver, twin) -> str:
+    """A DCN's daily events enter by cell-average projection by default: each level (knock-in, coupon, knock-out)
+    enters its dual cell exactly. Under the legacy nodal masks (``event_projection="nodal"``) a level acts at the first
+    node beyond it, first order in dx, unless a node sits on it."""
+    from quantark.util.enum.engine_enums import EventProjectionMode
+    from quantark.util.numerical import is_close
+
+    if solver._base_family_projection() is not EventProjectionMode.NODAL:
+        return ""
+    s = np.exp(np.asarray(plan["space"]["x"], dtype=float))
+    layer = diffusion_layer(ctx)
+    off = []
+    for name, level in (("knock-in", twin.ki_barrier), ("coupon", twin.coupon_barrier), ("knock-out", twin.ko_barrier)):
+        i = int(np.clip(np.searchsorted(s, float(level)), 0, len(s) - 1))
+        if not is_close(float(s[i]), float(level), rel_tol=1e-12, abs_tol=0.0):
+            offset = abs(np.log(float(s[i]) / float(level)))
+            off.append(f"{name} {float(level):g} at S={float(s[i]):.10g} "
+                       f"({offset / layer if layer > 0.0 else float('inf'):.2e} layers)")
+    if not off:
+        return ""
+    return "nodal event masks place each level at the first node at or beyond it (first order in dx): " + "; ".join(off)
+
+
 def bytes_per_grid_cell(solver, twin) -> int:
     """Bytes a solve of ``solver`` keeps per points x time-node cell: its stored value surfaces plus coefficients.
 
@@ -91,11 +117,12 @@ def bytes_per_grid_cell(solver, twin) -> int:
     count; with the termination pair that is 2(1+1)+2 surfaces.
     """
     from quantark.asset.equity.engine.pde import PhoenixPDESolver, SnowballPDESolver
+    from quantark.asset.equity.engine.pde.dcn_pde_solver import DCNPDEEngine
 
     if isinstance(solver, PhoenixPDESolver):
         states = 1 if getattr(twin, "has_memory_coupon", False) else 0
         surfaces = 2 * (states + 1) + 2
-    elif isinstance(solver, SnowballPDESolver):
+    elif isinstance(solver, (SnowballPDESolver, DCNPDEEngine)):       # the DCN's alive and knocked-in surfaces
         surfaces = 2
     else:
         surfaces = 1

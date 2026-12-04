@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 from types import MappingProxyType
 from typing import Mapping, Optional, Tuple
 
@@ -293,6 +293,67 @@ def _vanilla_twin(product, timeline: ContractTimeline, remaining, ts: datetime):
     return twin
 
 
+def _dcn_twin(product, timeline: ContractTimeline, remaining, ts: datetime, state, cal):
+    """The DCN's remaining contract placed on the intraday clock (scenario-grid spec D16).
+
+    A dated DCN cannot be placed at an instant: its environment axis (``env_times``) normalises both ends to calendar
+    dates, so 10:00 and the close of one day price alike and every later close sits on whole days. The twin keeps the
+    dated contract -- the remaining daily-KI dates and monthly rows of the whole contract (``dcn_contract``), the
+    reconstructed knock-in as ``knocked_in_at_valuation``, every cash amount and accrual as booked -- and carries the
+    seconds-exact calendar fraction of every remaining fixing and payment instant through the opt-in
+    ``DCNOption.with_event_times``. Its own cash table must reproduce the timeline's, else it fails closed.
+    """
+    from quantark.asset.equity.product.option.dcn_option import DCNEventTimes
+    from quantark.intraday.events import _payment, dcn_contract, dcn_row_cash
+
+    contract = dcn_contract(product)
+    s = contract.schedule
+    last = len(s.monthly) - 1
+    kis = [e for e in remaining if e.kind is EventKind.KI]
+    row_events = {}
+    for e in remaining:
+        if e.kind in (EventKind.KO, EventKind.COUPON):
+            row_events.setdefault(e.index, {})[e.kind] = e
+        elif e.kind is EventKind.TERMINAL:
+            row_events.setdefault(last, {})[e.kind] = e
+    if last not in row_events:
+        raise ValidationError("a live DCN needs its final observation ahead of the valuation instant")
+    rows = sorted(row_events)
+    ki_dates = [s.daily_ki_dates[e.index] for e in kis]
+    for j in rows:
+        if s.monthly[j].observation_date not in ki_dates:
+            raise ValidationError(f"DCN row {j} is ahead but its daily-KI date {s.monthly[j].observation_date:%Y-%m-%d} "
+                                  "is not")
+    pay = contract.payment_dates()
+    coupon_pay, ko_pay = [], []
+    for j in rows:
+        events = row_events[j]
+        row_ts = next(iter(events.values())).timestamp
+        # a row that is not coupon (KO) eligible has no such event; its payment time is never read by the engines,
+        # and is still the contract's: the row's payment date at the session calendar's payment time
+        coupon_pay.append(events[EventKind.COUPON].payment_timestamp if EventKind.COUPON in events else _payment(
+            cal, timestamp=None, dt=pay.coupon_payment_dates[j], tau=None, origin=None, fallback=row_ts))
+        ko_pay.append(events[EventKind.KO].payment_timestamp if EventKind.KO in events else _payment(
+            cal, timestamp=None, dt=pay.ko_payment_dates[j], tau=None, origin=None, fallback=row_ts))
+    times = DCNEventTimes(ki_times=tuple(calendar_year_fraction(ts, e.timestamp) for e in kis),
+                          coupon_payment_times=tuple(calendar_year_fraction(ts, p) for p in coupon_pay),
+                          ko_payment_times=tuple(calendar_year_fraction(ts, p) for p in ko_pay),
+                          loss_payment_time=calendar_year_fraction(ts, timeline.terminal().payment_timestamp))
+    local = ts.astimezone(cal.tz)
+    contract.schedule = replace(s, monthly=tuple(s.monthly[j] for j in rows), daily_ki_dates=tuple(ki_dates),
+                                valuation_date=datetime(local.year, local.month, local.day))
+    contract.knocked_in_at_valuation = bool(state.knocked_in)
+    contract.validate()
+    twin = contract.with_event_times(times)
+    coupon_cash, ko_cash = dcn_row_cash(twin)
+    for k, j in enumerate(rows):
+        for kind, cash in ((EventKind.COUPON, coupon_cash[k]), (EventKind.KO, ko_cash[k])):
+            event = row_events[j].get(kind)
+            if event is not None and not is_close(cash, event.cash, rel_tol=_CASH_REL_TOL, abs_tol=_CASH_ABS_TOL):
+                raise ValidationError(f"twin {event.event_id} pays {cash!r}, contract pays {event.cash!r}")
+    return twin
+
+
 def _digital_twin(product, timeline: ContractTimeline, remaining, ts: datetime):
     terminal = timeline.terminal()
     if terminal not in remaining:
@@ -312,6 +373,13 @@ def event_for_cashflow(cf: RealizedCashflow, timeline: ContractTimeline, tz=None
     "maturity"); barrier tracker ids carry the determination date ("ko:<date>",
     "expiry:<date>"). A flow the intraday layer assumed itself names no event.
     """
+    dcn = re.fullmatch(r"dcn:(knock-out|coupon|loss):(\d{4}-\d{2}-\d{2})", cf.cashflow_id)
+    if dcn is not None:          # the DCN run tracker keys its flows by kind and observation date
+        kind = {"knock-out": EventKind.KO, "coupon": EventKind.COUPON, "loss": EventKind.TERMINAL}[dcn.group(1)]
+        day = date.fromisoformat(dcn.group(2))
+        same_day = [e for e in timeline.events if e.kind is kind
+                    and (e.timestamp.astimezone(tz) if tz is not None else e.timestamp).date() == day]
+        return same_day[0] if len(same_day) == 1 else None
     if cf.cashflow_id == "maturity" or cf.cashflow_id.startswith("expiry:"):
         return timeline.terminal()
     match = re.fullmatch(r"(knock-out|coupon):(\d+)", cf.cashflow_id)
@@ -438,6 +506,7 @@ def build_numerical_contract(product, timeline: ContractTimeline, reconstruction
         raise ValidationError("remaining events must be strictly future (or at valuation under BEFORE)")
     from quantark.asset.equity.product.option.american_option import AmericanOption
     from quantark.asset.equity.product.option.barrier_option import BarrierOption
+    from quantark.asset.equity.product.option.dcn_option import DCNOption
     from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
     from quantark.asset.equity.product.option.one_touch_option import OneTouchOption
     if state is None:
@@ -446,6 +515,8 @@ def build_numerical_contract(product, timeline: ContractTimeline, reconstruction
     terminated = not tstate.alive
     if terminated:
         twin = None
+    elif type(product) is DCNOption:
+        twin = _dcn_twin(product, timeline, remaining, ts, state, session_calendar)
     elif type(product) is KnockOutResetSnowballOption:
         if schedule_env is None:
             raise ValidationError("a KO-reset twin needs the contract's schedule environment")

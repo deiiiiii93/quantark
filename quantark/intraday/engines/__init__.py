@@ -43,6 +43,7 @@ PDE_SOLVER_PATHS = {
     "OneTouchPDESolver": "quantark.asset.equity.engine.pde.one_touch_pde_solver.OneTouchPDESolver",
     "EuropeanPDESolver": "quantark.asset.equity.engine.pde.european_pde_solver.EuropeanPDESolver",
     "AmericanPDESolver": "quantark.asset.equity.engine.pde.american_pde_solver.AmericanPDESolver",
+    "DCNPDEEngine": "quantark.asset.equity.engine.pde.dcn_pde_solver.DCNPDEEngine",
 }
 for _path in PDE_SOLVER_PATHS.values():
     register_route(_path, PDERoute)

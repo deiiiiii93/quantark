@@ -23,7 +23,7 @@ from quantark.asset.equity.settlement import (
 )
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
 from quantark.util.exceptions import ValidationError
-from quantark.util.numerical import validate_positive
+from quantark.util.numerical import is_valid_number, validate_positive
 
 from .dcn_schedule import DCNSchedule, _assert_calendar_coverage
 
@@ -35,6 +35,32 @@ class DCNDirection(Enum):
 
     BUYER = 1
     SELLER = -1
+
+
+@dataclass(frozen=True)
+class DCNEventTimes:
+    """Opt-in explicit model times of a DCN's dates (scenario-grid spec D16: the intraday twin).
+
+    Default off: a ``DCNOption`` carries none, and every route places its dates on the pricing environment's date
+    axis (``env_times`` from the schedule's valuation date, ``dcn_grid``), which normalises both ends to calendar
+    dates. A product given these times (``DCNOption.with_event_times``) is placed by them instead, on the clock of the
+    environment it is priced with: year fractions from that environment's valuation instant. The intraday route
+    resolves every date to its fixing or payment instant and hands the solver the seconds-exact fractions; nothing
+    else about the contract changes (cash amounts and accruals are contract data).
+
+    ``ki_times`` align with ``schedule.daily_ki_dates``; ``coupon_payment_times`` / ``ko_payment_times`` with
+    ``schedule.monthly`` (one per row, as ``DCNOption.payment_dates()``); ``loss_payment_time`` with the loss leg.
+    """
+
+    ki_times: Tuple[float, ...]
+    coupon_payment_times: Tuple[float, ...]
+    ko_payment_times: Tuple[float, ...]
+    loss_payment_time: float
+
+    def aligned(self) -> Tuple[float, ...]:
+        """Every time in ``dcn_grid``'s date order: daily-KI dates, coupon payments, KO payments, the loss payment."""
+        return (tuple(self.ki_times) + tuple(self.coupon_payment_times) + tuple(self.ko_payment_times)
+                + (self.loss_payment_time,))
 
 
 @dataclass(frozen=True)
@@ -60,6 +86,10 @@ class DCNOption(BaseEquityProduct):
     engine/pde/dcn_pde_solver.py); the BaseEquityProduct hooks below cover
     the repository-wide product contract (unified Greeks, dispatch).
     """
+
+    #: Opt-in explicit model times (``with_event_times``); a class default, so a product without them carries no
+    #: instance state for it.
+    event_times: Optional[DCNEventTimes] = None
 
     def __init__(
         self,
@@ -132,6 +162,8 @@ class DCNOption(BaseEquityProduct):
         passes its environment, so the maturity and the grid are on one clock.
         """
         s = self.schedule
+        if self.event_times is not None:      # opt-in explicit times: the final observation's own (D16)
+            return float(self.event_times.ki_times[s.daily_ki_dates.index(s.monthly[-1].observation_date)])
         if pricing_env is None:
             return (
                 s.monthly[-1].observation_date - s.valuation_date
@@ -200,6 +232,36 @@ class DCNOption(BaseEquityProduct):
             ko_payment_dates=by_observation,
             loss_payment_date=loss,
         )
+
+    def with_event_times(self, event_times: DCNEventTimes) -> "DCNOption":
+        """A copy placed on ``event_times`` instead of the environment's date axis (``DCNEventTimes``, opt-in).
+
+        Raises:
+            ValidationError: a count that does not match the schedule, a non-finite time, or a date placed before
+                the valuation instant.
+        """
+        from copy import deepcopy
+
+        if not isinstance(event_times, DCNEventTimes):
+            raise ValidationError(f"event_times must be DCNEventTimes, got {type(event_times).__name__}")
+        s = self.schedule
+        counts = (("daily-KI date", len(event_times.ki_times), len(s.daily_ki_dates)),
+                  ("monthly coupon payment", len(event_times.coupon_payment_times), len(s.monthly)),
+                  ("monthly KO payment", len(event_times.ko_payment_times), len(s.monthly)))
+        for what, got, want in counts:
+            if got != want:
+                raise ValidationError(f"event_times carries {got} {what} times for {want} in the schedule")
+        times = event_times.aligned()
+        if not all(is_valid_number(t) for t in times):
+            raise ValidationError("event_times must be finite")
+        if any(float(t) < 0.0 for t in times):
+            raise ValidationError("event_times place a DCN date before the valuation instant")
+        twin = deepcopy(self)
+        twin.event_times = DCNEventTimes(tuple(float(t) for t in event_times.ki_times),
+                                         tuple(float(t) for t in event_times.coupon_payment_times),
+                                         tuple(float(t) for t in event_times.ko_payment_times),
+                                         float(event_times.loss_payment_time))
+        return twin
 
     def validate(self) -> None:
         if (

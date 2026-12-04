@@ -27,6 +27,8 @@ from quantark.asset.equity.lifecycle import (
     AutocallableLifecycleTracker,
     BarrierLifecycleState,
     BarrierLifecycleTracker,
+    DCNLifecycleState,
+    DCNLifecycleTracker,
     LifecycleEventType,
     RealizedCashflow,
     TerminalLifecycleState,
@@ -292,7 +294,14 @@ def reconstruct_lifecycle(product, timeline: ContractTimeline, checkpoint, fixin
     from quantark.asset.equity.product.option.barrier_option import BarrierOption
     from quantark.asset.equity.product.option.one_touch_option import OneTouchOption
 
+    from quantark.asset.equity.product.option.dcn_option import DCNOption
+
     require_aware(valuation_timestamp, "valuation_timestamp")
+    if type(product) is DCNOption:
+        if checkpoint is not None and not isinstance(checkpoint, DCNLifecycleState):
+            raise ValidationError(f"a DCN takes a DCNLifecycleState checkpoint, got {type(checkpoint).__name__}")
+        plan = _ReplayPlan(timeline, checkpoint, fixings, valuation_timestamp, phase, spot, spot_timestamp, session_calendar)
+        return _reconstruct_dcn(product, timeline, checkpoint, plan)
     if type(product) in (BarrierOption, OneTouchOption):
         if checkpoint is not None and not isinstance(checkpoint, BarrierLifecycleState):
             raise ValidationError(f"barrier products take a BarrierLifecycleState checkpoint, got {type(checkpoint).__name__}")
@@ -382,6 +391,44 @@ def _check_replay_step(group, state, before, ko_disabled) -> None:
     if missing:
         raise ValidationError(f"the daily lifecycle tracker could not place instant {group[0].timestamp.isoformat()} "
                               f"on its replay clock: unobserved {missing}")
+
+
+# ---------------------------------------------------------------------------
+# DCN
+def _reconstruct_dcn(product, timeline, checkpoint, plan: _ReplayPlan) -> LifecycleReconstruction:
+    """The DCN's own run tracker (``DCNLifecycleTracker``) replayed over the intraday fixings.
+
+    The tracker decides the whole contract (``dcn_contract``: the schedule from inception, so every timeline event
+    has its row or daily-KI date) with quantity 1, so its ledger is per contract and SIGNED like the price. Each due
+    instant is one schedule date, observed at its own fixing (confirmed, or the latest spot assumed and flagged): the
+    daily knock-in (sticky), then the row's knock-out, else its fixed coupon (not knocked in, at or above the coupon
+    barrier), then on the final row the loss leg of a knocked-in survivor. The tracker's gap rule (a date a RUN skips
+    is decided at the previous run spot) never applies here: every due date is its own replay instant, and a decision
+    on another date is refused. Without a checkpoint the booking's ``knocked_in_at_valuation`` seeds the state, as for
+    the autocallables.
+    """
+    from quantark.intraday.events import dcn_contract
+
+    contract = dcn_contract(product)
+    state = (deepcopy(checkpoint) if checkpoint is not None
+             else DCNLifecycleState(knocked_in=bool(product.knocked_in_at_valuation)))
+    tracker = DCNLifecycleTracker(product=contract, quantity=1.0, lifecycle=state)
+    dates = frozenset(contract.schedule.daily_ki_dates)
+    for key in plan.replay:
+        if not state.alive:
+            break
+        group = plan.group(key)
+        value = plan.value(key, group)
+        day = datetime.combine(plan.local_day(group).date(), time(0, 0))
+        if day not in dates:
+            raise ValidationError(f"instant {group[0].timestamp.isoformat()} is not a DCN schedule date")
+        decided = tracker.observe(day, spot=value)
+        stray = [e for e in decided if e.date.to_pydatetime() != day or e.metadata.get("gap")]
+        if stray:
+            raise ValidationError(f"the DCN lifecycle tracker decided {stray[0].event_type.name} on "
+                                  f"{stray[0].date.date()} while replaying instant {group[0].timestamp.isoformat()}")
+        plan.applied.extend(e.event_id for e in group)
+    return plan.result(state, checkpoint, None)
 
 
 # ---------------------------------------------------------------------------
