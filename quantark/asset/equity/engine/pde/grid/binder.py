@@ -21,7 +21,7 @@ from quantark.asset.equity.engine.pde.grid.config import (
     resolve_config,
 )
 from quantark.asset.equity.engine.pde.grid.request import GridRequest, MarketSnapshot
-from quantark.asset.equity.engine.pde.grid.space import SpatialLayout, build_space
+from quantark.asset.equity.engine.pde.grid.space import SpatialLayout, _anchor_envelopes, build_space
 from quantark.asset.equity.engine.pde.grid.time import TimeLayout, build_time
 from quantark.util.exceptions import NumericalError, PricingError, ValidationError
 from quantark.util.numerical import is_close
@@ -140,6 +140,65 @@ def resolve_bound_layout(
     return rebound
 
 
+def union_request(requests: Sequence[GridRequest]) -> GridRequest:
+    """The union geometry ``bind_shared`` meshes: the longest tau, every bound anchor and critical
+    price of ``requests``, no hard bound and no event (the members keep their own time layouts).
+
+    The caller validates ``requests`` (``bind_shared`` refuses hard bounds and mixed day counts).
+    """
+    return GridRequest(
+        tau=max(r.tau for r in requests),
+        bound_anchors=tuple(
+            sorted({a for r in requests for a in r.bound_anchors})
+        ),
+        critical_prices=tuple(
+            sorted({p for r in requests for p in r.critical_prices})
+        ),
+        hard_lower=None,
+        hard_upper=None,
+        event_times=(),
+        day_count=requests[0].day_count,
+    )
+
+
+def widest_market(
+    requests: Sequence[GridRequest],
+    markets: Sequence[MarketSnapshot],
+    config: GridConfig,
+) -> MarketSnapshot:
+    """The snapshot, among the members' ``markets``, whose reach envelope over the union geometry
+    (``union_request(requests)``, at its tau) is widest; the first on a tie.
+
+    The envelope half-width grows with tau, so under one ``config.num_std`` the union domain built
+    on this snapshot reaches at least as far as every member's own auto-bounds (its own snapshot at
+    its own, shorter or equal, tau; its anchors and reachable critical prices are in the union's).
+    The members must share one spot and one business-day year: one spatial mesh is one underlying
+    on one grid day.
+
+    Raises:
+        ValidationError: no market, a count that differs from ``requests``, mixed spots or mixed
+            business days per year.
+    """
+    if not markets or len(markets) != len(requests):
+        raise ValidationError(
+            f"widest_market requires one market per request, got {len(markets)} for {len(requests)}")
+    spot, days = markets[0].spot, markets[0].bus_days_in_year
+    for k, m in enumerate(markets):
+        if not is_close(m.spot, spot):
+            raise ValidationError(f"widest_market: market {k} has spot {m.spot}, market 0 has {spot}")
+        if m.bus_days_in_year != days:
+            raise ValidationError(
+                f"widest_market: market {k} has {m.bus_days_in_year} business days per year, market 0 has {days}")
+    union = union_request(requests)
+    best, best_width = markets[0], None
+    for m in markets:
+        x_lo, x_hi, _, _ = _anchor_envelopes(union, m, config, union.tau)
+        width = x_hi - x_lo
+        if best_width is None or width > best_width:
+            best, best_width = m, width
+    return best
+
+
 class GridBinder:
     """Engine-owned constructor + LRU cache for grid layouts."""
 
@@ -193,20 +252,7 @@ class GridBinder:
         if len(day_counts) != 1:
             raise ValidationError(
                 f"bind_shared requires one day_count across its requests, got {day_counts}")
-        union = GridRequest(
-            tau=max(r.tau for r in requests),
-            bound_anchors=tuple(
-                sorted({a for r in requests for a in r.bound_anchors})
-            ),
-            critical_prices=tuple(
-                sorted({p for r in requests for p in r.critical_prices})
-            ),
-            hard_lower=None,
-            hard_upper=None,
-            event_times=(),
-            day_count=requests[0].day_count,
-        )
-        spatial = build_space(union, market, self.config)
+        spatial = build_space(union_request(requests), market, self.config)
         time_by_request: dict = {}
         layouts = []
         for r in requests:

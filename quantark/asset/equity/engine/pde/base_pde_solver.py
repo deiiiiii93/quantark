@@ -9,7 +9,7 @@ from abc import abstractmethod
 import functools
 import weakref
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 from typing import Callable, Dict, Mapping, Optional, Tuple, List, NamedTuple, Sequence
 import numpy as np
@@ -1441,3 +1441,114 @@ class BasePDESolver(BaseEngine):
                 if val is not None and val > 0:
                     barriers.append(val)
         return barriers
+
+
+# --- one spatial mesh for a same-underlying book (scenario-grid spec D6, A6, A9, R5) ---------------------------
+
+class SharedSurfaceMember(NamedTuple):
+    """One value surface of a same-underlying book: what its ``solve_value_surface`` will be called with.
+
+    ``lifecycle_state`` only for a solver whose ``solve_value_surface`` takes one (the DCN's).
+    """
+
+    solver: "BasePDESolver"
+    product: BaseEquityProduct
+    pricing_env: PricingEnvironment
+    extra_times: Sequence[float]
+    lifecycle_state: object = None
+
+
+def bind_shared_surface_layout(members, *, points: Optional[int] = None) -> Tuple[Layout, ...]:
+    """One spatial mesh for the value surfaces of a same-underlying book (scenario-grid spec D6).
+
+    Each member is a ``SharedSurfaceMember`` (or a ``(solver, product, pricing_env, extra_times[,
+    lifecycle_state])`` tuple). Its VALUE_SURFACE grid request and market snapshot come from the
+    preparation path its own ``solve_value_surface`` takes (``core.prepare.request_geometry``), so
+    its critical prices, anchors and domain needs are the ones its own solve would use. ONE union
+    spatial layout is bound over them (``GridBinder.bind_shared``) with the resolved grid config of
+    the member with the largest point count (the first on a tie; spec A6), its ``points`` replaced
+    by ``points`` when given, on the member snapshot with the widest reach envelope
+    (``grid.binder.widest_market``).
+
+    Returns one ``Layout`` per member, in member order, all on the SAME ``SpatialLayout`` object:
+    the member's own grid request with its own time layout (its solver's binder, ``rebind_time``),
+    coverage-validated. Pass ``layouts[i]`` as member ``i``'s ``frozen_layout``: the same nodes
+    reuse it by identity, other nodes (a vol-bumped or rolled solve) rebind the time layout around
+    the same spatial object. One layout per member rather than one for all: the time refinement a
+    member's stepper asks for (half-step damping or not) is part of its request, and a frozen
+    layout is never rebound across refinements.
+
+    Raises:
+        ValidationError: no member; a ``points`` that is not a positive int; a member with hard
+            bounds (continuous knock-out or touch: absorbing domain edges), a knock-in composite
+            (its parts always solve on their own meshes, spec A9), a spot or business-day year
+            other than member 0's, a lifecycle state its solver does not take, or nodes outside its
+            life -- each naming the member's index. A union ``build_space`` cannot resolve (spacing
+            above 2 x eps_crit, a spacing ratio above 100; spec R5) raises the mesher's own
+            ``ValidationError`` unchanged: the caller falls back to own meshes.
+        CapabilityError: a member priced without a grid (expired, hit, knocked in or out at
+            valuation, static replication), naming its index.
+    """
+    from quantark.asset.equity.engine.pde.dcn_pde_solver import DCNPDEEngine
+    from quantark.asset.equity.engine.pde.core.prepare import request_geometry
+    from quantark.asset.equity.engine.pde.grid.binder import widest_market
+    from quantark.execution.errors import CapabilityError
+
+    members = tuple(SharedSurfaceMember(*m) for m in members)
+    if not members:
+        raise ValidationError("bind_shared_surface_layout requires at least one member")
+    if points is not None and (isinstance(points, bool) or not isinstance(points, (int, np.integer))
+                               or points <= 0):
+        raise ValidationError(f"bind_shared_surface_layout: points must be a positive int, got {points!r}")
+    spot0 = float(members[0].pricing_env.spot)
+    requests, markets = [], []
+    for i, m in enumerate(members):
+        label = f"shared surface layout: member {i} ({type(m.product).__name__} on {type(m.solver).__name__})"
+        if not isinstance(m.solver, BasePDESolver):
+            raise ValidationError(f"{label}: the solver is not a 1D PDE solver")
+        if m.lifecycle_state is not None and not isinstance(m.solver, DCNPDEEngine):
+            raise ValidationError(f"{label}: a lifecycle state is given but this solver's solve_value_surface "
+                                  "takes none")
+        spot = float(m.pricing_env.spot)
+        if not is_close(spot, spot0):
+            raise ValidationError(f"{label}: spot {spot} differs from member 0's {spot0}; one mesh is one "
+                                  "underlying at one spot")
+        request = OutputRequest(Operation.VALUE_SURFACE, value_surface=True,
+                                extra_times=tuple(sorted(float(t) for t in m.extra_times)))
+        try:
+            composite = m.solver.adapter.value_surface_composite(m.product, m.pricing_env, request, None)
+            geometry = None if composite is not None else request_geometry(
+                m.solver, m.product, m.pricing_env, request, lifecycle_state=m.lifecycle_state)
+        except CapabilityError as exc:
+            raise CapabilityError(f"{label}: {exc}") from exc
+        except ValidationError as exc:
+            raise ValidationError(f"{label}: {exc}") from exc
+        if composite is not None:
+            raise ValidationError(f"{label}: a knock-in composite solves its parts on their own meshes (spec A9), "
+                                  "never on a shared one")
+        if geometry is None:
+            raise CapabilityError(f"{label}: the product is priced without a grid (static replication or an "
+                                  "outcome known at valuation)")
+        grid_request, market = geometry
+        if grid_request.hard_lower is not None or grid_request.hard_upper is not None:
+            raise ValidationError(
+                f"{label}: hard bound(s) ({grid_request.hard_lower}, {grid_request.hard_upper}) are its absorbing "
+                "domain edges (continuous knock-out or touch); it solves on its own mesh")
+        if requests and grid_request.day_count != requests[0].day_count:
+            raise ValidationError(f"{label}: day count {grid_request.day_count} (business days per year) differs "
+                                  f"from member 0's {requests[0].day_count}")
+        requests.append(grid_request)
+        markets.append(market)
+    chosen = max(range(len(members)), key=lambda k: members[k].solver.grid_binder.config.points)
+    solver = members[chosen].solver
+    config = solver.grid_binder.config
+    if points is not None:
+        config = replace(config, points=int(points))
+    binder = GridBinder(getattr(solver.params, "accuracy", "standard"), config, cache_enabled=False)
+    union = binder.bind_shared(requests, widest_market(requests, markets, binder.config))
+    layouts = []
+    for m, grid_request, market, layout in zip(members, requests, markets, union):
+        own_time = m.solver.grid_binder.rebind_time(layout, grid_request)
+        validate_external_layout(own_time, grid_request, market)
+        layouts.append(own_time)
+    return tuple(layouts)
