@@ -29,3 +29,9 @@ def test_execution_scenarios_demo_runs():
     result = _run_example("execution/execution_scenarios_demo.py")
     assert result.returncode == 0, result.stderr
     assert "5/5 scenarios" in result.stdout
+
+
+def test_scenario_grid_demo_runs():
+    result = _run_example("execution/scenario_grid_demo.py")
+    assert result.returncode == 0, result.stderr
+    assert "scenario grid demo OK" in result.stdout
