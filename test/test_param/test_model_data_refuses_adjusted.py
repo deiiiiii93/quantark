@@ -1,6 +1,6 @@
 """Engines that read a model's own data refuse an adjusted surface (0.19.0, spec A1).
 
-``parallel_shifted`` on SABR / Vanna-Volga surfaces now returns the same class carrying ``iv_shift`` (it used to be a
+``parallel_shifted`` on SABR / Vanna-Volga surfaces now returns the same class carrying ``iv_shift`` (it was a 0.18
 ``ParallelShiftVolSurface`` wrapper these engines refused by type). SABR MC reads the SABR parameters, the VV barrier
 engine the quotes, the local-vol family the grid's ``iv_grid`` -- none applies the field, so pricing would silently
 ignore the bump. They refuse it instead, as before.

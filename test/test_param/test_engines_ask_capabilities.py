@@ -187,7 +187,7 @@ def test_continuous_ki_new_carry_classes_answer_by_their_laws():
 INTRADAY_MOVES = {
     # A3 merge: ZeroCurve(LOG_LINEAR_DF, FLAT_ZERO_RATE) declares the LogLinear law; intraday never saw ZeroCurve
     ("rate", "zero_ll_fzr"),
-    # A3 / T3 DIVERGENT: the ForwardCarryCurve view's continuous-KI law; intraday refused it (refusal -> admission)
+    # A3 / T3 DIVERGENT: the 0.18 ForwardCarryCurve view's continuous-KI law; intraday refused it (refusal -> admission)
     ("dividend", "legacy_view_flat"), ("dividend", "legacy_view_flat_zfc"), ("dividend", "legacy_view_loglinear"),
     ("dividend", "legacy_view_ps_loglinear"), ("dividend", "ps_legacy_view_loglinear"),
     # T5 (sanctioned move 5): the carry curve in div_yield declares the legacy law; the report's shift is the flat

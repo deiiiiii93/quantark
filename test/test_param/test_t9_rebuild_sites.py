@@ -11,14 +11,13 @@ Behaviour pinned here:
   in, ``flattened``), where the pre-T9 rebuilds silently dropped an ``iv_shift`` / ``iv_scale``;
 * backtest market scenarios shift through ``parallel_shifted`` (the adjustment fields survive);
 * VaR builds new objects (nothing is mutated; ``FlatDividendYield`` is frozen) with the pre-T9 arithmetic;
-* a scoped guard: no concrete params class test / market constructor in the T9 modules outside a named allowlist.
+* the scoped source guard (no concrete params class test / market constructor in the T9 modules outside a named
+  allowlist) moved to ``test_params_only_guards.py`` (T11), which resolves imports and attribute access.
 """
 from __future__ import annotations
 
-import ast
 import copy
 from datetime import datetime
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -35,7 +34,6 @@ from quantark.stresstest.stress.stress_types import StressLevel, StressType
 
 D0 = datetime(2026, 1, 5)
 TENORS = (0.1, 0.5, 1.0, 1.7, 3.0)
-ROOT = Path(__file__).resolve().parents[2]
 
 
 def _env(div=None, vol=None, rate=None):
@@ -243,106 +241,3 @@ def test_volmodels_grid_bump_keeps_the_shift_field():
     out = bump_grid_vol_surface(g, SurfaceBump.parallel(0.01), 1)
     assert np.array_equal(out.iv_grid, g.iv_grid + 0.01) and out.iv_shift == 0.01
     assert np.array_equal(g.iv_grid, np.array([[0.2, 0.21], [0.22, 0.23]]))
-
-
-# =========================================================================== scoped source guard (A11 / A15)
-
-#: the T9 modules (spec plan T9) and item-3 sites
-T9_MODULES = (
-    "quantark/stresstest/stress/stress_applicator.py",
-    "quantark/stresstest/fx/fx_stress_applicator.py",
-    "quantark/stresstest/credit/credit_stress_applicator.py",
-    "quantark/dynamicscenario/engine.py",
-    "quantark/dynamicscenario/fi/engine.py",
-    "quantark/var/engines/historical.py",
-    "quantark/var/engines/monte_carlo.py",
-    "quantark/var/fx/revaluation.py",
-    "quantark/backtest/strategy/scenarios.py",
-    "quantark/asset/fx/engine/base_fx_engine.py",
-    "quantark/execution/greeks.py",
-    "quantark/rfq/registry.py",
-    "quantark/rfq/builders.py",
-    "quantark/pnlexplain/equity/factor_diff.py",
-    "quantark/pnlexplain/equity/bucketed.py",
-    "quantark/pnlexplain/equity/scenario.py",
-    "quantark/asset/equity/riskmeasures/greeks/theta_decomposition.py",
-    "quantark/volmodels/risk/scenarios.py",
-    "quantark/backtest/replay/product_replay.py",
-    "quantark/backtest/simulation/engine.py",
-)
-
-CONCRETE = {
-    "FlatRateCurve", "ZeroCurve", "RolledRateCurve", "TradingClockRateCurve",
-    "FlatVolSurface", "TermVolSurface", "GridVolSurface", "SVIVolSurface", "SABRVolSurface",
-    "VannaVolgaVolSurface", "TermStructureVannaVolgaVolSurface", "TradingClockVolSurface",
-    "CalendarQuotedVolSurface", "RolledVolSurface", "SkewSmileVolSurface", "_StickyMoneynessView",
-    "FlatDividendYield", "DividendCurve", "FlatCarryYield", "CarryCurve", "TradingClockDividendYield",
-    "CarryInvariantCarry", "RolledCarry", "DividendHeldCarry",
-}
-
-#: D12 model-data requirements: the code reads the model's own data (VV quotes, a grid's cells)
-TYPE_TEST_ALLOWLIST = {
-    ("quantark/asset/fx/engine/base_fx_engine.py", "VannaVolgaVolSurface"),
-    ("quantark/asset/fx/engine/base_fx_engine.py", "TermStructureVannaVolgaVolSurface"),
-    ("quantark/var/fx/revaluation.py", "VannaVolgaVolSurface"),
-    ("quantark/volmodels/risk/scenarios.py", "GridVolSurface"),
-}
-
-#: constructors from numbers that are not another market's data, with their count per file: user / solver inputs
-#: (rfq), the "no carry object" zero (A6), zeroed theta legs, simulated paths, replay's data rows (D16) and its
-#: business-day clock wrapper of a calendar surface (0.15.0 wrappers are built where the clock is known)
-CONSTRUCTOR_ALLOWLIST = {
-    ("quantark/rfq/builders.py", "FlatRateCurve"): 1,
-    ("quantark/rfq/builders.py", "FlatVolSurface"): 1,
-    ("quantark/rfq/builders.py", "FlatDividendYield"): 2,
-    ("quantark/rfq/registry.py", "FlatDividendYield"): 1,
-    ("quantark/rfq/registry.py", "FlatVolSurface"): 1,
-    ("quantark/stresstest/stress/stress_applicator.py", "FlatDividendYield"): 1,
-    ("quantark/dynamicscenario/engine.py", "FlatDividendYield"): 2,
-    ("quantark/asset/equity/riskmeasures/greeks/theta_decomposition.py", "FlatRateCurve"): 2,
-    ("quantark/asset/equity/riskmeasures/greeks/theta_decomposition.py", "FlatDividendYield"): 2,
-    ("quantark/backtest/simulation/engine.py", "FlatRateCurve"): 4,
-    ("quantark/backtest/simulation/engine.py", "FlatVolSurface"): 3,
-    ("quantark/backtest/replay/product_replay.py", "FlatDividendYield"): 1,
-    ("quantark/backtest/replay/product_replay.py", "FlatRateCurve"): 2,
-    ("quantark/backtest/replay/product_replay.py", "FlatVolSurface"): 2,
-    ("quantark/backtest/replay/product_replay.py", "CalendarQuotedVolSurface"): 1,
-}
-
-
-def _names(node):
-    if isinstance(node, ast.Tuple):
-        return [n for e in node.elts for n in _names(e)]
-    if isinstance(node, ast.Name):
-        return [node.id]
-    if isinstance(node, ast.Attribute):
-        return [node.attr]
-    return []
-
-
-def _violations(rel):
-    tree = ast.parse((ROOT / rel).read_text())
-    types, ctors = [], []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            if node.func.id in ("isinstance", "issubclass") and len(node.args) == 2:
-                types += [(rel, n, node.lineno) for n in _names(node.args[1]) if n in CONCRETE]
-            elif node.func.id in CONCRETE:
-                ctors.append((rel, node.func.id, node.lineno))
-        if isinstance(node, ast.Compare) and isinstance(node.left, ast.Call) \
-                and isinstance(node.left.func, ast.Name) and node.left.func.id == "type":
-            types += [(rel, n, node.lineno) for c in node.comparators for n in _names(c) if n in CONCRETE]
-    return types, ctors
-
-
-def test_t9_modules_ask_params_instead_of_testing_and_rebuilding():
-    from collections import Counter
-
-    bad_types, counts = [], Counter()
-    for rel in T9_MODULES:
-        assert (ROOT / rel).exists(), rel
-        types, ctors = _violations(rel)
-        bad_types += [v for v in types if (v[0], v[1]) not in TYPE_TEST_ALLOWLIST]
-        counts.update((v[0], v[1]) for v in ctors)
-    bad_ctors = {k: n for k, n in counts.items() if n > CONSTRUCTOR_ALLOWLIST.get(k, 0)}
-    assert bad_types == [] and bad_ctors == {}

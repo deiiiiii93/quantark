@@ -2,7 +2,7 @@
 
 Bitwise tests use exact equality on sampled grids; the removed / external classes they pin against
 (``TermStructureVolSurface``, ``ParallelShiftVolSurface``, the report / sacva ``ScaledVolSurface``, the report
-``SkewSmileVolSurface``, intraday's ``ShiftedTradingVolSurface``, ``bump_term_vol_node``) are the reference.
+``SkewSmileVolSurface``, intraday's 0.18 ``ShiftedTradingVolSurface``, ``bump_term_vol_node``) are the reference.
 Tolerances on the non-bitwise identities (knot insertion, forward-bucket bump) come from a measured run and are
 stated next to each test.
 """

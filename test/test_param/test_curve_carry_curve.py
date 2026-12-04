@@ -78,7 +78,7 @@ def test_validation():
         CarryCurve(NODES).carry(-0.1)
 
 
-# --------------------------------------------------------------------------- AC12: ForwardCarryCurve equivalence
+# --------------------------------------------------------------------------- AC12: 0.18 ForwardCarryCurve equivalence
 
 
 def test_default_carry_curve_equals_forward_carry_curve():
@@ -100,7 +100,7 @@ def test_zero_forward_carry_holds_b_flat():
         assert cc.carry(T) == pytest.approx(-0.0150, abs=1e-15)
         assert cc.carry(T) == pytest.approx(ref.carry(T), abs=1e-15)
     assert cc.forward_carry(6.0) == 0.0
-    assert cc.interval_carry(6.0, 6.0) == 0.0  # differs from ForwardCarryCurve's last-segment slope by definition
+    assert cc.interval_carry(6.0, 6.0) == 0.0  # the 0.18 ForwardCarryCurve gave its last-segment slope
     assert cc.interval_carry(6.0, 7.0) == 0.0
 
 

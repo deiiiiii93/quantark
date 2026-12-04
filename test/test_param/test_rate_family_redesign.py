@@ -1,11 +1,11 @@
 """Rate family redesign (0.19.0 T1): spec AC3 / AC4 / AC5 for rates.
 
 * AC3 (D17 / A4 / A12): ``ZeroCurve(..., FLAT_ZERO_RATE)`` with LINEAR_ZERO / LOG_LINEAR_DF / CUBIC_ZERO
-  reproduces ``LinearRateCurve`` / ``LogLinearRateCurve`` / ``CubicSplineRateCurve`` BITWISE, incl. a T = 0
+  reproduces the 0.18 ``LinearRateCurve`` / ``LogLinearRateCurve`` / ``CubicSplineRateCurve`` BITWISE, incl. a T = 0
   pillar; every other configuration still rejects T <= 0.
-* AC4 (A1 / A10 / A11 / A13): ``zero_shift`` / ``adjusted`` reproduce ``ParallelShiftRateCurve``;
+* AC4 (A1 / A10 / A11 / A13): ``zero_shift`` / ``adjusted`` reproduce the 0.18 ``ParallelShiftRateCurve``;
   ``parallel_shifted`` keeps today's per-class result; ``pillar_bumped`` == ``key_rate_bumped_zero_curve``;
-  ``with_knots`` (the spec's ``with_pillars(tenors)``), node ops; ``rolled`` == intraday ``ShiftedRateCurve``.
+  ``with_knots`` (the spec's ``with_pillars(tenors)``), node ops; ``rolled`` == the 0.18 intraday ``ShiftedRateCurve``.
 * AC5 (A3): ``knots()`` and ``log_discount_law()`` pinned per class, equal to today's exactness sets.
 
 Bitwise checks use exact equality (``==`` / ``np.array_equal``).
@@ -495,7 +495,7 @@ def test_laws_agree_with_intraday_rate_law_for_old_classes():
     ]
     for new, old in pairs:
         assert as_law(_rate_law(new)) == new.log_discount_law() == as_law(legacy.rate_law(old)), new
-        # the roll: intraday's frozen ShiftedRateCurve law == the params composite's law
+        # the roll: intraday's frozen 0.18 ShiftedRateCurve law == the params composite's law
         rolled = new.rolled(0.5)
         assert as_law(_rate_law(rolled)) == rolled.log_discount_law() == as_law(
             legacy.rate_law(ShiftedRateCurve(old, 0.5))), new

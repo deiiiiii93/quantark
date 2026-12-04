@@ -289,7 +289,7 @@ DIVERGENT = {
     ("continuous_ki", "dividend", "intraday_shifted_term_structure"): "roll: translated knots (intraday)",
     ("continuous_ki", "vol", "intraday_shifted_flat"): "roll: translated law (intraday)",
     ("continuous_ki", "vol", "intraday_shifted_term_structure"): "roll: translated knots (intraday)",
-    # A3: ZeroCurve(LOG_LINEAR_DF, FLAT_ZERO_RATE) is the merged LogLinearRateCurve and declares its law (T1)
+    # A3: ZeroCurve(LOG_LINEAR_DF, FLAT_ZERO_RATE) is the merged 0.18 LogLinearRateCurve and declares its law (T1)
     ("continuous_ki", "rate", "zero_ll_fzr"): "A3 merge: LogLinear law declared on ZeroCurve (T1)",
     ("intraday", "rate", "zero_ll_fzr"): "A3 merge: LogLinear law declared on ZeroCurve (T1)",
     # T5 (A3 / A18, sanctioned move 5): the carry curve itself goes into div_yield, so its node times are knots
@@ -298,10 +298,10 @@ DIVERGENT = {
     ("continuous_ki", "dividend", "carry_curve_view_default"): "T5: CarryCurve legacy config declares its law",
     ("intraday", "dividend", "carry_curve_view_default"): "T5: CarryCurve legacy config declares its law",
     # T5 (A1, sanctioned move 5): the report's shift is the q_shift field of the flat yield, which keeps the flat
-    # law; the report's ShiftedDividendYield subclass escaped the exact-class rule (inexact, no knots)
+    # law; the report's 0.18 ShiftedDividendYield subclass escaped the exact-class rule (inexact, no knots)
     ("continuous_ki", "dividend", "report_shifted"): "T5: report shift is q_shift on a flat (flat law)",
     ("intraday", "dividend", "report_shifted"): "T5: report shift is q_shift on a flat (flat law)",
-    # A3: the ForwardCarryCurve view is exact for continuous-KI; intraday never admitted it
+    # A3: the 0.18 ForwardCarryCurve view is exact for continuous-KI; intraday never admitted it
     ("intraday", "dividend", "legacy_view_flat"): "A3: legacy carry view law (continuous-KI)",
     ("intraday", "dividend", "legacy_view_flat_zfc"): "A3: legacy carry view law (continuous-KI)",
     ("intraday", "dividend", "legacy_view_loglinear"): "A3: legacy carry view law (continuous-KI)",
@@ -409,7 +409,7 @@ def test_functions_answer_for_new_classes_by_delegation():
     assert cap.dividend_knots(CarryCurve(NODES), LL) == tuple(
         sorted({t for t, _ in NODES} | {t for t, _ in P}))
     assert cap.dividend_knots(DividendCurve(QT, QY), LL) == tuple(QT)
-    # the merged CarryCurve legacy config answers what the ForwardCarryCurve view answered under the same rate
+    # the merged CarryCurve legacy config answers what the 0.18 ForwardCarryCurve view answered under the same rate
     # (A3 / A4): the frozen pre-T5 continuous-KI consumer on the old view bound to that rate
     for name in [n for n in DIV_RATE if n.startswith("legacy_view")]:
         (exact, _), _ = legacy_dividend_answers(name)

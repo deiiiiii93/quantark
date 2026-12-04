@@ -131,7 +131,7 @@ def test_flat_dividend_bound_a7():
             FlatDividendYield(q)
         with pytest.raises(ValidationError):
             FlatDividendYield(q, bound=None)
-    # bound=None: finiteness only (the replay SignedDividendYield / ClockSignedDividendYield rule)
+    # bound=None: finiteness only (the removed replay SignedDividendYield / ClockSignedDividendYield rule)
     for q in (1.5, -7.0, 30.0):
         assert FlatDividendYield(q, bound=None).dividend_yield(0.4) == q
     with pytest.raises(ValidationError):
@@ -354,7 +354,7 @@ def test_carry_curve_legacy_dividend_view_reproduces_forward_carry_view_bitwise(
 @pytest.mark.parametrize("scheme", SCHEMES)
 def test_carry_curve_other_configs_dividend_view_is_todays_view_bitwise(scheme, tail):
     if _legacy_config(scheme, tail):
-        pytest.skip("legacy config: pinned against ForwardCarryCurve")
+        pytest.skip("legacy config: pinned against the 0.18 ForwardCarryCurve")
     cc = CarryCurve(NODES, interpolation=scheme, extrapolation=tail)
     for r in _rates():
         old = CarryImpliedDividendYield(cc, r)
@@ -470,7 +470,7 @@ def test_carry_curve_home_moved_and_the_curve_is_its_own_dividend_view():
 
 
 def _dividend_cases():
-    """(new carry object, rate curve, old DividendYield with the same dividend view)."""
+    """(new carry object, rate curve, old 0.18 DividendYield with the same dividend view)."""
     r = ZeroCurve(RATE_PILLARS)
     cases = [
         (FlatDividendYield(0.021), r, ContinuousDividendYield(0.021)),
@@ -518,7 +518,7 @@ def test_carry_curve_parallel_shifted_per_config(scheme, tail):
     assert type(sh) is CarryCurve and sh.valuation_date == cc.valuation_date
     for r in _rates():
         if _legacy_config(scheme, tail):
-            # the ForwardCarryCurve view inherited the ParallelShiftDividendYield wrapper (A4: it wins)
+            # the 0.18 ForwardCarryCurve view inherited the ParallelShiftDividendYield wrapper (A4: it wins)
             assert sh.q_shift == s and sh.nodes == cc.nodes
             ref = ParallelShiftDividendYield(_CarryImpliedDividendYield(_fcc(NODES, tail), r), s)
         else:
