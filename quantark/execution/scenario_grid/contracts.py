@@ -1,0 +1,323 @@
+"""Scenario-grid contracts: the build spec and the precomputed (S, t) exposure containers.
+
+This module imports numpy only, so a saved grid can be loaded and queried
+without importing any engine (the build-side names are resolved lazily).
+
+Units (per contract inside ``PositionGrid``; times the signed ``quantity`` in
+totals and in ``GridExposure.per_position``):
+
+* ``pv``     contingent claim value AT the column instant (not discounted to the
+             build instant). An ``after`` column includes cash fixed at that same
+             instant; cash fixed earlier, and the build instant's pending
+             receivables and paid cash, are in no column.
+* ``delta``  per unit spot; ``gamma`` per unit spot squared.
+* ``theta``  raw value change at the same spot to the next later instant on the
+             frozen market (currency per ``theta_gap_seconds``); NaN at a
+             position's own event instants, on its last live column and on the
+             last instant of the axis.
+* ``vega``   central, per +1 vol point: ``(V(+b) - V(-b)) / (2 b) x 0.01``.
+             NOT the desk one-sided raw vega.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import Enum
+from typing import Any, Mapping, Optional, Tuple
+
+import numpy as np
+
+from quantark.util.exceptions import ValidationError
+
+__all__ = [
+    "MEASURES", "SCHEMA_VERSION", "STATES", "ColumnSide", "GateRecord", "GateSample", "GridColumn", "GridExposure",
+    "GridGate", "GridPnl", "PositionGrid", "ScenarioGridBook", "ScenarioGridSpec", "UncoveredPosition",
+    "UnderlyingScenarioGrid",
+]
+
+#: Measure order of every ``(n_measure, n_col, n_spot)`` array.
+MEASURES: Tuple[str, ...] = ("pv", "delta", "gamma", "theta", "vega")
+#: Path states a position can be read in.
+STATES: Tuple[str, ...] = ("alive", "ki")
+SCHEMA_VERSION = "scenario-grid/v1"
+
+
+class ColumnSide(str, Enum):
+    """Which side of an instant's fixings a column shows; ``AT`` where the axis stores one column."""
+
+    AT = "at"
+    BEFORE = "before"
+    AFTER = "after"
+
+
+@dataclass(frozen=True)
+class GridGate:
+    """Tolerances of the gate against the intraday PDE route (spec D8).
+
+    Pass: ``|dPV| <= pv_bp`` basis points of unit notional and
+    ``|dDelta| <= max(delta_rel x |delta_ref|, delta_abs_floor x contract_multiplier)``.
+    """
+
+    pv_bp: float = 1.0
+    delta_rel: float = 0.01
+    delta_abs_floor: float = 1e-3
+
+    def __post_init__(self):
+        for name in ("pv_bp", "delta_rel", "delta_abs_floor"):
+            value = getattr(self, name)
+            if not np.isfinite(value) or value <= 0.0:
+                raise ValidationError(f"GridGate.{name} must be positive and finite, got {value!r}")
+
+
+@dataclass(frozen=True)
+class ScenarioGridSpec:
+    """What to build: the clock, the axes, the vega bump and the gate.
+
+    ``session_calendar`` and ``variance_profile`` are required desk inputs (no
+    default is guessed). ``fixings`` maps a position id to its confirmed
+    ``Fixing`` objects. ``pde_params`` is used for a position whose own engine is
+    not the 1D BSM PDE solver of its product type. ``min_num_std`` (opt-in)
+    widens every surface mesh to at least that many standard deviations.
+    """
+
+    session_calendar: Any
+    variance_profile: Any
+    intraday_step_minutes: int = 30
+    horizon_trading_days: int = 21
+    spot_range: Tuple[float, float] = (0.90, 1.10)
+    spot_step: float = 0.0025
+    vol_bump: float = 0.01
+    gate: GridGate = field(default_factory=GridGate)
+    pde_params: Any = None
+    event_phase: Any = "before"
+    fixings: Optional[Mapping[str, tuple]] = None
+    shared_mesh: bool = True
+    min_num_std: Optional[float] = None
+
+    def __post_init__(self):
+        from quantark.intraday.events import EventPhase
+
+        if self.session_calendar is None:
+            raise ValidationError("ScenarioGridSpec needs a session_calendar")
+        if self.variance_profile is None:
+            raise ValidationError("ScenarioGridSpec needs a variance_profile (no default is guessed)")
+        if int(self.intraday_step_minutes) != self.intraday_step_minutes or self.intraday_step_minutes <= 0:
+            raise ValidationError("intraday_step_minutes must be a positive whole number of minutes")
+        if int(self.horizon_trading_days) != self.horizon_trading_days or self.horizon_trading_days < 0:
+            raise ValidationError("horizon_trading_days must be a non-negative integer")
+        if not np.isfinite(self.vol_bump) or self.vol_bump <= 0.0:
+            raise ValidationError("vol_bump must be positive")
+        if not np.isfinite(self.spot_step) or self.spot_step <= 0.0:
+            raise ValidationError("spot_step must be positive")
+        if self.min_num_std is not None and (not np.isfinite(self.min_num_std) or self.min_num_std <= 0.0):
+            raise ValidationError("min_num_std must be positive when given")
+        if not isinstance(self.gate, GridGate):
+            raise ValidationError("gate must be a GridGate")
+        object.__setattr__(self, "spot_range", (float(self.spot_range[0]), float(self.spot_range[1])))
+        object.__setattr__(self, "event_phase", EventPhase.parse(self.event_phase))
+        object.__setattr__(self, "fixings", dict(self.fixings or {}))
+
+
+@dataclass(frozen=True)
+class GridColumn:
+    """One time column: an instant, the side of its fixings, and its calendar year fraction from the build."""
+
+    timestamp: datetime
+    side: ColumnSide
+    tau: float
+
+
+@dataclass(frozen=True)
+class GateSample:
+    """One gate comparison of the grid against the intraday PDE route."""
+
+    spot: float
+    timestamp: datetime
+    pv_grid: float
+    pv_ref: float
+    delta_grid: float
+    delta_ref: float
+    pv_gap_bp: float
+    delta_gap: float
+    delta_tol: float
+    passed: bool
+
+
+@dataclass(frozen=True)
+class GateRecord:
+    """The gate's verdict for one position on the mesh it ended on.
+
+    ``shared_mesh_failed`` is True when the position was first tried on the
+    shared mesh and moved to its own. ``skipped`` counts samples that could not
+    be compared (a crossed fixing at the sample spot ends or changes the
+    contract's branch).
+    """
+
+    passed: bool
+    samples: Tuple[GateSample, ...] = ()
+    skipped: int = 0
+    shared_mesh_failed: bool = False
+
+    @property
+    def max_pv_gap_bp(self) -> float:
+        return max((s.pv_gap_bp for s in self.samples), default=0.0)
+
+    @property
+    def max_delta_gap(self) -> float:
+        return max((s.delta_gap for s in self.samples), default=0.0)
+
+
+@dataclass(frozen=True, eq=False)
+class PositionGrid:
+    """One covered position on its underlying's reporting axes, per contract.
+
+    ``values[state]`` has shape ``(len(MEASURES), n_col, n_spot)`` and is the
+    claim at the build instant's arrears. ``arrears_unit[state]`` (memory
+    Phoenix only) is the same-shaped value of one more unit of arrears CASH, so
+    the claim with ``m`` missed periods is
+    ``values[state] + (m x arrears_period_cash - arrears0) x arrears_unit[state]``.
+    """
+
+    position_id: str
+    product_type: str
+    quantity: float
+    unit_notional: float
+    contract_multiplier: float
+    mesh: str                                  # "shared" | "own"
+    gate: GateRecord
+    states: Tuple[str, ...]
+    default_state: str
+    values: Mapping[str, np.ndarray]
+    live: np.ndarray                           # (n_col,) bool
+    event_levels: Mapping[int, Tuple[float, ...]]   # column index -> spot levels of the position's events there
+    legs_excluded: bool = False
+    pending_receivable_pv0: float = 0.0
+    paid_cash0: float = 0.0
+    arrears_unit: Optional[Mapping[str, np.ndarray]] = None
+    arrears0: float = 0.0
+    arrears_count0: int = 0
+    arrears_period_cash: float = 0.0
+    resolution: str = ""
+    solve_seconds: float = 0.0
+
+
+@dataclass(frozen=True)
+class UncoveredPosition:
+    """A position the grid does not carry, with the reason (it contributes nothing to any total)."""
+
+    position_id: str
+    product_type: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class GridExposure:
+    """An underlying's exposure at one (spot, instant).
+
+    Totals and ``per_position`` values are signed position contributions
+    (``quantity x per-contract value``); each total is the position-order sum of
+    ``per_position``. ``complete`` is False when the total is partial: a position
+    is uncovered, has cash legs the grid excludes, or failed the gate.
+    """
+
+    spot: float
+    timestamp: datetime
+    side: ColumnSide
+    pv: float
+    delta: float
+    gamma: float
+    theta: float
+    vega: float
+    delta_cash: float
+    gamma_cash_1pct: float
+    theta_gap_seconds: float
+    near_event_level: bool
+    per_position: Mapping[str, Mapping[str, float]]
+    gate_failed_positions: Tuple[str, ...]
+    uncovered_positions: Tuple[str, ...]
+    legs_excluded_positions: Tuple[str, ...]
+    complete: bool
+
+
+@dataclass(frozen=True)
+class GridPnl:
+    """Claim-value change against (spot0, now) at the default states.
+
+    ``cash_events_between`` is True when a live covered position has an event
+    instant between the build and the query (or at the query on the ``after``
+    side): cash fixed there is not credited in ``value``.
+    """
+
+    value: float
+    cash_events_between: bool
+
+
+@dataclass(frozen=True, eq=False)
+class UnderlyingScenarioGrid:
+    """The precomputed map of one underlying. Query it with ``total`` / ``query`` / ``pnl``."""
+
+    underlying: str
+    built_at: datetime
+    spot0: float
+    spots: np.ndarray                           # (n_spot,)
+    columns: Tuple[GridColumn, ...]
+    theta_gap_seconds: np.ndarray               # (n_col,), NaN where theta has no next instant
+    positions: Tuple[PositionGrid, ...]
+    uncovered: Tuple[UncoveredPosition, ...]
+    provenance: Mapping[str, Any]
+    build_seconds: float = 0.0
+    measures: Tuple[str, ...] = MEASURES
+
+    def total(self, states: Optional[Mapping[str, str]] = None,
+              arrears: Optional[Mapping[str, int]] = None) -> np.ndarray:
+        """``(n_measure, n_col, n_spot)`` position-order sum of ``quantity x value`` (spec D10)."""
+        from quantark.execution.scenario_grid.aggregate import total
+
+        return total(self, states=states, arrears=arrears)
+
+    def query(self, spot: float, timestamp: datetime, *, side: Optional[Any] = None,
+              states: Optional[Mapping[str, str]] = None,
+              arrears: Optional[Mapping[str, int]] = None) -> GridExposure:
+        """The underlying's exposure at ``(spot, timestamp)`` by lookup (spec D12)."""
+        from quantark.execution.scenario_grid.query import query
+
+        return query(self, spot, timestamp, side=side, states=states, arrears=arrears)
+
+    def pnl(self, spot: float, timestamp: datetime, *, side: Optional[Any] = None,
+            states: Optional[Mapping[str, str]] = None,
+            arrears: Optional[Mapping[str, int]] = None) -> GridPnl:
+        """Claim-value change against (spot0, now) at the default states (spec A3)."""
+        from quantark.execution.scenario_grid.query import pnl
+
+        return pnl(self, spot, timestamp, side=side, states=states, arrears=arrears)
+
+
+@dataclass(frozen=True, eq=False)
+class ScenarioGridBook:
+    """The grids of a portfolio, one per underlying."""
+
+    grids: Mapping[str, UnderlyingScenarioGrid]
+    provenance: Mapping[str, Any] = field(default_factory=dict)
+
+    def __getitem__(self, underlying: str) -> UnderlyingScenarioGrid:
+        try:
+            return self.grids[underlying]
+        except KeyError:
+            raise ValidationError(f"no scenario grid for underlying {underlying!r}; "
+                                  f"available: {sorted(self.grids)}") from None
+
+    def __iter__(self):
+        return iter(self.grids)
+
+    def __len__(self) -> int:
+        return len(self.grids)
+
+    @property
+    def underlyings(self) -> Tuple[str, ...]:
+        return tuple(self.grids)
+
+    def save(self, path) -> Any:
+        """Write the book to one ``.npz`` artifact (spec D13)."""
+        from quantark.execution.scenario_grid.artifact import save_scenario_grid
+
+        return save_scenario_grid(self, path)
