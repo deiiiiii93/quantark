@@ -42,6 +42,12 @@ def test_scenario_grid_page_draws_the_three_layouts_and_iframes_its_panels():
     assert "textContent" in js
 
 
+def test_the_bar_names_a_replayed_feed_and_a_simulated_clock():
+    js = next(p for p in STATIC if p.name == "frame.js").read_text(encoding="utf-8")
+    for text in ("FEED LIVE", "FEED MANUAL", "FEED REPLAY", "SIM CLOCK", "simulated_clock"):
+        assert text in js, text
+
+
 def test_rendered_page_has_every_script_once(tmp_path):
     from workstation.synthetic import make_book
 

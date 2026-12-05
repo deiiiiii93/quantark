@@ -41,6 +41,7 @@ body{font:12.5px/1.4 var(--mono);font-variant-numeric:tabular-nums;overflow-x:hi
 /* green and red are kept for signed changes only: status uses ink, and inverted amber when it needs attention */
 .feed.ok{color:var(--bar-ink)}.feed.bad{color:#000;background:var(--bar-amber);font-weight:700;padding:0 5px}
 .feed.warn{color:var(--bar-amber)}
+.feed.sim{color:#000;background:var(--bar-amber);font-weight:700;padding:0 5px}
 .alert-chip{border:1px solid var(--bar-rule);color:var(--bar-amber);padding:0 7px;cursor:pointer;max-width:42ch;
   overflow:hidden;text-overflow:ellipsis}
 .alert-chip.error{border-color:var(--bar-amber);background:var(--bar-amber);color:#000;font-weight:700}

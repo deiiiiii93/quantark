@@ -33,14 +33,40 @@ def test_bad_port_is_an_argument_error(artifact):
     assert exc.value.code != 0
 
 
-def test_serve_artifact_delivers_a_snapshot(artifact):
+def test_serve_artifact_delivers_a_snapshot_labelled_as_a_simulation(artifact):
     handle = serve_artifact(artifact, poll_interval=0.05)
     try:
         assert handle.url.startswith("http://127.0.0.1:")
         message = wait_for_snapshot(handle, timeout=30.0)
         assert message["data"] is not None
+        assert message["feed"]["source"] == "replay" and message["feed"]["simulated_clock"] is True
     finally:
         handle.close()
+
+
+def test_manual_mode_takes_typed_prices_on_the_wall_clock(artifact):
+    from datetime import datetime, timezone
+
+    handle = serve_artifact(artifact, manual=True, poll_interval=0.05)
+    try:
+        message = wait_for_snapshot(handle, timeout=30.0)
+        assert message["feed"]["source"] == "manual" and message["feed"]["simulated_clock"] is False
+        shown = datetime.fromisoformat(message["now"])
+        assert abs((shown - datetime.now(timezone.utc)).total_seconds()) < 60
+        assert all(u["price"]["state"] == "no_price" for u in message["data"]["underlyings"])
+    finally:
+        handle.close()
+
+
+def test_the_command_warns_that_the_default_feed_is_simulated(artifact, capsys, monkeypatch):
+    import quantark.workstation.__main__ as entry
+
+    monkeypatch.setattr(entry, "run_until_interrupt", lambda handle: handle.close())
+    assert main([str(artifact)]) == 0
+    out = capsys.readouterr().out
+    assert "SIMULATED" in out and "--manual" in out
+    assert main([str(artifact), "--manual"]) == 0
+    assert "SIMULATED" not in capsys.readouterr().out
 
 
 def test_walk_stays_inside_each_spot_axis(artifact):

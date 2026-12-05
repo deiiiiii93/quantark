@@ -67,6 +67,23 @@ def test_replay_feed_validates_inputs():
         ReplayFeed(["A"])
 
 
+def test_every_feed_says_where_its_prices_come_from():
+    from quantark.workstation.feed import feed_source
+
+    assert feed_source(ManualFeed()) == "manual"
+    assert feed_source(ReplayFeed({"X": [1.0]})) == "replay"
+    assert feed_source(as_feed(lambda: {"X": 1.0})) == "live"
+
+    class Odd:
+        source = "made-up"
+
+        def poll(self):
+            return {}
+
+    with pytest.raises(ValidationError):
+        feed_source(Odd())
+
+
 def test_as_feed():
     manual = ManualFeed({"A": 1.0})
     assert as_feed(manual) is manual

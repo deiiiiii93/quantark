@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, Optional, Sequence
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from quantark.util.exceptions import ValidationError
-from quantark.workstation.feed import ManualFeed, as_feed
+from quantark.workstation.feed import ManualFeed, as_feed, feed_source
 from quantark.workstation.hub import Hub, encode_message
 from quantark.workstation.page import render_page
 from quantark.workstation.prices import PriceBoard
@@ -47,7 +47,7 @@ class _Workstation:
     """Everything one running server owns."""
 
     def __init__(self, screens: Sequence[Screen], feed: Any, host: str, port: int, clock: Callable[[], datetime],
-                 poll_interval: float, stale_after: float) -> None:
+                 poll_interval: float, stale_after: float, simulated_clock: bool = False) -> None:
         if not screens:
             raise ValidationError("a workstation needs at least one screen")
         for screen in screens:
@@ -58,7 +58,8 @@ class _Workstation:
         self.clock = clock
         self.poll_interval = float(poll_interval)
         self.board = PriceBoard(stale_after=stale_after)
-        self.hub = Hub(screens, self.board, clock, feed_extra={"manual": self.manual})
+        self.hub = Hub(screens, self.board, clock, feed_extra={"manual": self.manual, "source": feed_source(self.feed),
+                                                               "simulated_clock": bool(simulated_clock)})
         self.token = secrets.token_urlsafe(24)
         self.stopping = threading.Event()
         self._serving = False
@@ -360,7 +361,7 @@ class WorkstationHandle:
 
 def serve(screens: Sequence[Screen], feed: Any, *, host: str = "127.0.0.1", port: int = 0,
           clock: Optional[Callable[[], datetime]] = None, open_browser: bool = False, poll_interval: float = 1.0,
-          stale_after: float = 15.0) -> WorkstationHandle:
+          stale_after: float = 15.0, simulated_clock: Optional[bool] = None) -> WorkstationHandle:
     """Start a workstation serving ``screens`` with prices from ``feed``; returns a running handle.
 
     Args:
@@ -373,11 +374,18 @@ def serve(screens: Sequence[Screen], feed: Any, *, host: str = "127.0.0.1", port
         open_browser: open the page in the default browser.
         poll_interval: seconds between feed polls.
         stale_after: seconds after which an unrefreshed price is shown stale.
+        simulated_clock: the page's bar says SIM CLOCK when True. Default: True whenever ``clock`` is given (a demo
+            or test clock); pass False for a custom clock that tells the real time.
+
+    The bar also names the feed's source (``feed.source``: live, manual or replay), so replayed or typed prices
+    never read as a live feed.
 
     Raises:
-        ValidationError: no screens, a bad screen name, or a feed that is neither an object with ``poll`` nor callable.
+        ValidationError: no screens, a bad screen name, a feed that is neither an object with ``poll`` nor callable,
+            or a feed ``source`` that is not live, manual or replay.
     """
-    ws = _Workstation(screens, feed, host, port, clock or _system_clock, poll_interval, stale_after)
+    simulated = clock is not None if simulated_clock is None else bool(simulated_clock)
+    ws = _Workstation(screens, feed, host, port, clock or _system_clock, poll_interval, stale_after, simulated)
     ws.start()
     handle = WorkstationHandle(ws)
     if open_browser:

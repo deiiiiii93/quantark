@@ -138,6 +138,7 @@ def test_stream_delivers_after_a_price_change_and_a_view_change(manual):
     stream = Stream(handle, "tab1")
     first = stream.next()
     assert first["screen"] == "stub" and first["data"]["price"] == 100.0 and first["feed"]["manual"] is True
+    assert first["feed"]["source"] == "manual" and first["feed"]["simulated_clock"] is False
     response, _ = _request(handle, "POST", "/price", {"name": "X", "price": 101.5})
     assert response.status == 204
     assert stream.next(lambda m: m["data"]["price"] == 101.5)

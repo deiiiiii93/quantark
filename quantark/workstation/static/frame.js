@@ -93,11 +93,19 @@
     var m = /T(\d\d:\d\d:\d\d)/.exec(iso);
     return m ? m[1] : iso;
   }
+  /* The bar says where prices and time come from: only a live feed on the real clock reads "FEED LIVE" in ink;
+     typed prices, a replayed or simulated series, and a demo clock are each named and shown for attention. */
+  var SOURCES = { live: "FEED LIVE", manual: "FEED MANUAL", replay: "FEED REPLAY \u00B7 NOT LIVE PRICES" };
   function paintFeed(msg) {
     var f = msg.feed || {}, node = $("feed");
-    node.className = "feed hide-narrow " + (f.ok ? "ok" : "bad");
-    node.textContent = f.ok ? ("\u25CF FEED LIVE " + hhmmss(msg.now)) : ("\u25CF FEED ERROR: " + (f.error || "unknown"));
-    node.title = f.last_ok ? ("last good poll " + f.last_ok) : "no good poll yet";
+    var label = SOURCES[f.source] || SOURCES.live;
+    var flagged = (f.source && f.source !== "live") || f.simulated_clock;
+    node.className = "feed " + (!f.ok ? "bad" : flagged ? "sim" : "hide-narrow ok");   /* warnings show at any width */
+    node.textContent = f.ok
+      ? ("\u25CF " + label + (f.simulated_clock ? " \u00B7 SIM CLOCK " : " ") + hhmmss(msg.now))
+      : ("\u25CF FEED ERROR: " + (f.error || "unknown"));
+    node.title = (f.last_ok ? ("last good poll " + f.last_ok) : "no good poll yet") +
+      (f.simulated_clock ? " \u00B7 the clock is a demo clock, not the real time" : "");
     $("pricebox").hidden = !f.manual;
   }
 

@@ -1,6 +1,8 @@
 """Price feeds for the workstation shell.
 
-A feed is anything with ``poll() -> Mapping[str, float]``. This module has no
+A feed is anything with ``poll() -> Mapping[str, float]``. It may also say where its prices come from with a
+``source`` attribute: ``"live"`` (the default: a market feed), ``"manual"`` (typed by hand) or ``"replay"`` (a recorded
+or simulated series). The page's bar shows it, so replayed prices never read as live. This module has no
 dependency on ``quantark.execution``.
 """
 
@@ -38,8 +40,25 @@ def _check_name(name: object) -> str:
     return name
 
 
+FEED_SOURCES = ("live", "manual", "replay")
+
+
+def feed_source(feed: object) -> str:
+    """Where ``feed``'s prices come from: its ``source`` attribute, ``"live"`` when it has none.
+
+    Raises:
+        ValidationError: a ``source`` outside ``FEED_SOURCES``.
+    """
+    source = getattr(feed, "source", "live")
+    if source not in FEED_SOURCES:
+        raise ValidationError(f"feed source must be one of {list(FEED_SOURCES)}, got {source!r}")
+    return source
+
+
 class ManualFeed:
     """Feed whose prices are set by hand (thread-safe)."""
+
+    source = "manual"
 
     def __init__(self, prices: Mapping[str, float] | None = None) -> None:
         self._lock = threading.Lock()
@@ -61,7 +80,9 @@ class ManualFeed:
 
 
 class ReplayFeed:
-    """Feed replaying a fixed series per name, one value per poll."""
+    """Feed replaying a fixed series per name, one value per poll. Its prices are never live."""
+
+    source = "replay"
 
     def __init__(self, series: Mapping[str, Sequence[float]], *, loop: bool = True) -> None:
         if not isinstance(series, Mapping):
