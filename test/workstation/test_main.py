@@ -53,3 +53,11 @@ def test_walk_stays_inside_each_spot_axis(artifact):
         assert len(values) == 500
         assert np.all((np.asarray(values) >= lo) & (np.asarray(values) <= hi))
         assert values[0] == book.grids[name].spot0
+
+
+def test_walk_loops_without_a_jump(artifact):
+    from quantark.workstation.__main__ import random_walk_series
+    book = load_scenario_grid(artifact)
+    for values in random_walk_series(book, length=500, seed=1).values():
+        steps = np.abs(np.diff(np.asarray(values)))
+        assert abs(values[0] - values[-1]) <= steps.max()          # the replay wraps to its start smoothly

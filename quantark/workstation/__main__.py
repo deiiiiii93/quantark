@@ -29,14 +29,18 @@ WALK_LENGTH = 4096
 
 
 def random_walk_series(book, *, length: int = WALK_LENGTH, seed: int = 0) -> Dict[str, List[float]]:
-    """Seeded random walk per underlying: starts at ``spot0``, reflected to stay inside the grid's spot axis."""
+    """Seeded random walk per underlying: starts at ``spot0``, reflected to stay inside the grid's spot axis.
+
+    The first half walks out and the second half retraces it, so a looping replay wraps without a jump.
+    """
     rng = np.random.default_rng(seed)
     out: Dict[str, List[float]] = {}
+    forward = length // 2 + 1
     for name, grid in book.grids.items():
         lo, hi = float(grid.spots[0]), float(grid.spots[-1])
         spot = float(grid.spot0)
         values = [spot]
-        for step in rng.normal(0.0, WALK_STEP * spot, size=length - 1):
+        for step in rng.normal(0.0, WALK_STEP * spot, size=forward - 1):
             spot += float(step)
             if spot > hi:
                 spot = 2.0 * hi - spot
@@ -44,7 +48,7 @@ def random_walk_series(book, *, length: int = WALK_LENGTH, seed: int = 0) -> Dic
                 spot = 2.0 * lo - spot
             spot = min(max(spot, lo), hi)
             values.append(spot)
-        out[name] = values
+        out[name] = (values + values[-2:0:-1])[:length]
     return out
 
 
