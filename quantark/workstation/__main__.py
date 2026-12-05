@@ -1,0 +1,141 @@
+"""``python -m quantark.workstation <artifact>``: serve a saved scenario-grid artifact in the browser.
+
+The screen shows the artifact at a simulated price: a seeded random walk around each grid's ``spot0``, kept inside
+the grid's spot axis. The clock starts at the latest build instant and advances in real time, so the grid stays
+inside its own horizon. For live prices, call ``quantark.workstation.serve`` with your own feed instead.
+
+``quantark.execution`` is imported inside the functions only: the workstation package itself does not depend on it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import http.client
+import json
+import sys
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence
+
+import numpy as np
+
+from quantark.util.exceptions import ValidationError
+from quantark.workstation.feed import ReplayFeed
+from quantark.workstation.server import WorkstationHandle, serve
+
+WALK_STEP = 0.001  # one-poll move: 0.1 % of spot0 (standard deviation)
+WALK_LENGTH = 4096
+
+
+def random_walk_series(book, *, length: int = WALK_LENGTH, seed: int = 0) -> Dict[str, List[float]]:
+    """Seeded random walk per underlying: starts at ``spot0``, reflected to stay inside the grid's spot axis."""
+    rng = np.random.default_rng(seed)
+    out: Dict[str, List[float]] = {}
+    for name, grid in book.grids.items():
+        lo, hi = float(grid.spots[0]), float(grid.spots[-1])
+        spot = float(grid.spot0)
+        values = [spot]
+        for step in rng.normal(0.0, WALK_STEP * spot, size=length - 1):
+            spot += float(step)
+            if spot > hi:
+                spot = 2.0 * hi - spot
+            if spot < lo:
+                spot = 2.0 * lo - spot
+            spot = min(max(spot, lo), hi)
+            values.append(spot)
+        out[name] = values
+    return out
+
+
+def serve_artifact(artifact, *, port: int = 0, open_browser: bool = False, poll_interval: float = 1.0,
+                   seed: int = 0) -> WorkstationHandle:
+    """Serve the scenario-grid screen of ``artifact`` with a random-walk feed; returns the running handle.
+
+    Raises:
+        ValidationError: the artifact is missing or is not a scenario-grid artifact.
+    """
+    from quantark.execution.scenario_grid.artifact import load_scenario_grid
+    from quantark.workstation.screens.scenario_grid import ScenarioGridScreen
+
+    path = Path(artifact)
+    if not path.is_file():
+        raise ValidationError(f"artifact not found: {path}")
+    try:
+        book = load_scenario_grid(path)
+    except ValidationError:
+        raise
+    except Exception as exc:  # numpy/zip errors on a file that is not an artifact
+        raise ValidationError(f"cannot read {path} as a scenario-grid artifact: {exc}") from exc
+
+    start = max(grid.built_at for grid in book.grids.values())
+    began = time.monotonic()
+
+    def clock() -> datetime:
+        return start + timedelta(seconds=time.monotonic() - began)
+
+    feed = ReplayFeed(random_walk_series(book, seed=seed))
+    return serve([ScenarioGridScreen(path)], feed, port=port, clock=clock, open_browser=open_browser,
+                 poll_interval=poll_interval)
+
+
+def wait_for_snapshot(handle: WorkstationHandle, *, timeout: float = 60.0, tab: str = "check") -> dict:
+    """Read the stream of ``handle`` until a message with non-null data arrives; returns that message.
+
+    Raises:
+        ValidationError: no snapshot within ``timeout`` seconds.
+    """
+    deadline = time.monotonic() + timeout
+    conn = http.client.HTTPConnection(handle.host, handle.port, timeout=timeout)
+    try:
+        conn.request("GET", f"/stream?tab={tab}", headers={"Host": f"{handle.host}:{handle.port}"})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValidationError(f"stream answered HTTP {response.status}")
+        while time.monotonic() < deadline:
+            line = response.readline()
+            if not line:
+                break
+            text = line.decode("utf-8").strip()
+            if text.startswith("data:"):
+                message = json.loads(text[5:])
+                if message.get("data") is not None:
+                    return message
+    except (OSError, http.client.HTTPException) as exc:
+        raise ValidationError(f"stream failed: {exc}") from exc
+    finally:
+        conn.close()
+    raise ValidationError(f"no snapshot within {timeout:g} s")
+
+
+def run_until_interrupt(handle: WorkstationHandle) -> None:
+    """Print the URL and serve until Ctrl-C; closes the handle on the way out."""
+    print(f"workstation at {handle.url}  (Ctrl-C to stop)", flush=True)
+    try:
+        while True:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        print("stopping", flush=True)
+    finally:
+        handle.close()
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Command-line entry point; returns the exit code."""
+    parser = argparse.ArgumentParser(prog="python -m quantark.workstation",
+                                     description="Serve a saved scenario-grid artifact in the browser.")
+    parser.add_argument("artifact", help="path to a scenario-grid .npz artifact")
+    parser.add_argument("--port", type=int, default=0, help="port to bind on 127.0.0.1 (default: a free port)")
+    parser.add_argument("--open", action="store_true", help="open the page in the default browser")
+    args = parser.parse_args(argv)
+    try:
+        handle = serve_artifact(args.artifact, port=args.port, open_browser=args.open)
+    except ValidationError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    run_until_interrupt(handle)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

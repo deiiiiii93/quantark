@@ -158,3 +158,5 @@ needs numpy only and imports no pricing engine. Arrays come back bit for bit and
 a table per measure, the gate table, the uncovered list, the provenance panel and an in-page
 lookup that applies the rules above to the totals at default states. The Python `query` is
 the authority; the page is for reading.
+
+To read a saved artifact live in the browser, with prices and a horizon slider, see the [workstation guide](../workstation/README.md).
