@@ -8,6 +8,7 @@ from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
 from quantark.asset.equity.product.deltaone import BaseDeltaOneProduct, SpotInstrument, Futures
 from quantark.asset.equity.param import EngineParams
+from quantark.param import CarryInput
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import FuturesCarryRiskMode
 from quantark.util.enum.deltaone_enums import DeltaOneType
@@ -33,7 +34,9 @@ class DeltaOneEngine(BaseEngine):
     Greeks (per-contract, standard EquityGreek units):
         - Futures (THEORETICAL_CARRY): delta = M*exp((r-q)*T), gamma = 0, vega = 0,
           rho = +0.01*M*S*T*exp((r-q)*T), dividend_rho = -0.01*M*S*T*exp((r-q)*T),
-          daily theta = convexity_theta + r_theta + q_theta
+          daily theta = convexity_theta + r_theta + q_theta (dividend-input market; on a
+          carry-input market a rate bump holds the forward: rho = 0, r_theta = 0,
+          convexity_theta = theta - q_theta, the other Greeks unchanged)
         - Futures (MTM IMPLIED_FUTURES_CARRY): delta = M, dividend_rho = -0.01*M*T*F_mkt, rest 0
         - Futures (MTM MARKET_PRICE): delta = M, rest 0
 
@@ -376,6 +379,17 @@ class DeltaOneEngine(BaseEngine):
         q_theta = M * q * S * E / 365.0
         convexity_theta = M * b * lam * math.exp(-lam * T) / 365.0
         theta = convexity_theta + r_theta + q_theta
+        rho = 0.01 * M * S * T * E
+
+        if self._rate_bump_holds_forward(pricing_env):
+            # Carry-input market (0.19.0 move 2 / owner ruling 10): a rate bump
+            # holds the stored carry B(T) = (r - q) T, so neither S*exp(B(T))
+            # nor the basis term moves with r -> rho = 0. Theta keeps its total;
+            # its split follows GreeksCalculator.estimate_theta_components with
+            # that rho (r_theta = 0, convexity_theta = theta - r_theta - q_theta).
+            rho = 0.0
+            r_theta = 0.0
+            convexity_theta = theta - r_theta - q_theta
 
         return {
             "delta": M * E,
@@ -385,9 +399,17 @@ class DeltaOneEngine(BaseEngine):
             "convexity_theta": convexity_theta,
             "r_theta": r_theta,
             "q_theta": q_theta,
-            "rho": 0.01 * M * S * T * E,
+            "rho": rho,
             "dividend_rho": -0.01 * M * S * T * E,
         }
+
+    @staticmethod
+    def _rate_bump_holds_forward(pricing_env: PricingEnvironment) -> bool:
+        """True when the environment's carry object stores the carry (input kind
+        ``CARRY``): the environment derives ``q = r - b`` from its own rate, so a
+        rate bump holds the forward. ``div_yield=None`` is a zero dividend (held)."""
+        div = pricing_env.div_yield
+        return div is not None and div.input_kind is CarryInput.CARRY
     
     def get_forward_price(
         self,

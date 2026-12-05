@@ -753,3 +753,135 @@ def test_ac5_trading_clock_and_forward_carry_at_positive_and_zero_maturity():
     assert eng_theo.calculate_greeks(fut_fc0, env_fc)["delta"] == pytest.approx(200.0)
     assert calc.calculate(fut_fc0, env_fc, eng_theo)["delta"] == pytest.approx(200.0)
 
+
+# ---------------------------------------------------------------------------
+# T8 (0.19.0 move 2 / owner ruling 10): on a carry-input market a rate bump
+# holds the forward, so the theoretical Futures closed forms must hold it too.
+# ---------------------------------------------------------------------------
+
+
+def _carry_input_carries():
+    """(rate curve, carry-input Carry, flat carry?) per market; ``input_kind is CARRY`` on all."""
+    from quantark.asset.equity.market import IndexFuturesCurve, IndexFuturesQuote
+    from quantark.param import CarryCurve, FlatCarryYield
+
+    rc = FlatRateCurve(rate=0.03)
+    curve = IndexFuturesCurve(
+        underlying="IC",
+        spot=5000.0,
+        quotes=[
+            IndexFuturesQuote("IC01", maturity=0.25, price=5020.0, multiplier=200.0),
+            IndexFuturesQuote("IC02", maturity=0.50, price=5040.0, multiplier=200.0),
+        ],
+    )
+    return {
+        # B(T) = 0.02 T on every node: a constant carry, so total theta also agrees
+        "flat_carry_curve": (rc, CarryCurve([(0.25, 0.005), (0.5, 0.01), (1.0, 0.02)]), True),
+        "flat_carry_yield": (rc, FlatCarryYield(0.02), True),
+        # the M = 200, T = 0.4 futures-built markets of the T8 measurement
+        "futures_built_carry_curve": (rc, CarryCurve.from_index_futures(curve, rc), False),
+        "futures_built_q_curve": (rc, curve.to_dividend_yield_curve(rc), False),
+    }
+
+
+@pytest.mark.parametrize(
+    "market",
+    ["flat_carry_curve", "flat_carry_yield", "futures_built_carry_curve", "futures_built_q_curve"],
+)
+def test_t8_carry_input_market_rate_bump_holds_forward_parity(market):
+    """Engine closed forms == the bump route (calculator BUMP/AUTO/ENGINE, portfolio
+    product and trade-value, execution bump cells) on a carry-input market: rho is 0
+    (the forward is held), r_theta is 0 and convexity_theta = theta - r_theta - q_theta
+    (the calculator's split); delta, dividend_rho, q_theta and total theta keep their
+    closed forms. On a term carry curve the closed-form theta reads the zero carry b(T)
+    while the time bump reads the forward carry, so total theta is compared on the
+    flat-carry markets only."""
+    from quantark.execution.greeks import (
+        TradeState,
+        assemble_product_greeks,
+        greek_bump_cells,
+        greek_bump_transform,
+        run_greek_bump,
+    )
+    from quantark.param import CarryInput
+
+    rc, carry, flat_carry = _carry_input_carries()[market]
+    assert carry.input_kind is CarryInput.CARRY
+    S, M, T, basis, lam = 5000.0, 200.0, 0.4, 8.0, 1.5
+    env = PricingEnvironment(
+        rate_curve=rc,
+        valuation_date=VAL_DATE,
+        spot_quote=SpotQuote(spot=S, asset_name="IC"),
+        vol_surface=FlatVolSurface(volatility=0.20),
+        div_yield=carry,
+    )
+    fut = Futures(underlying="IC", multiplier=M, maturity=T, basis=basis, basis_decay_rate=lam)
+    eng = DeltaOneEngine()
+    g_eng = eng.calculate_greeks(fut, env)
+
+    r = env.get_rate(T)
+    q = env.get_div_yield(T)
+    E = math.exp((r - q) * T)
+    # the forward term S e^{(r-q)T} = S e^{B(T)} and the basis term carry no rate: rho = 0
+    assert g_eng["rho"] == 0.0
+    assert g_eng["r_theta"] == 0.0
+    # unchanged closed forms
+    assert g_eng["price"] == pytest.approx(M * (S * E + basis * math.exp(-lam * T)), rel=1e-14)
+    assert g_eng["delta"] == pytest.approx(M * E, rel=1e-14)
+    assert g_eng["dividend_rho"] == pytest.approx(-0.01 * M * S * T * E, rel=1e-14)
+    theta_closed = (M * basis * lam * math.exp(-lam * T) - M * r * S * E + M * q * S * E) / 365.0
+    assert g_eng["theta"] == pytest.approx(theta_closed, rel=1e-14)
+    assert g_eng["q_theta"] == pytest.approx(M * q * S * E / 365.0, rel=1e-14)
+    assert g_eng["convexity_theta"] == g_eng["theta"] - g_eng["r_theta"] - g_eng["q_theta"]
+    assert g_eng["gamma"] == 0.0 and g_eng["vega"] == 0.0
+
+    for mode in (
+        GreeksCalculationMode.BUMP,
+        GreeksCalculationMode.AUTO,
+        GreeksCalculationMode.ENGINE,
+    ):
+        g_calc = GreeksCalculator(greeks_mode=mode).calculate(fut, env, eng)
+        assert g_calc["price"] == g_eng["price"]
+        assert g_calc["rho"] == g_eng["rho"]
+        assert g_calc["r_theta"] == g_eng["r_theta"]
+        assert g_calc["delta"] == pytest.approx(g_eng["delta"], rel=1e-10)
+        assert g_calc["dividend_rho"] == pytest.approx(g_eng["dividend_rho"], rel=1e-3)
+        assert g_calc["q_theta"] == pytest.approx(g_eng["q_theta"], rel=1e-3)
+        if flat_carry:
+            assert g_calc["theta"] == pytest.approx(g_eng["theta"], rel=1e-3)
+            assert g_calc["convexity_theta"] == pytest.approx(g_eng["convexity_theta"], rel=1e-3)
+
+    calc = GreeksCalculator()
+    for trade_value in (False, True):
+        port = Portfolio(
+            portfolio_name=f"carry_{market}_{trade_value}",
+            pricing_environments={"IC": env},
+            trade_value=trade_value,
+        )
+        port.add_position(
+            product=fut, quantity=3.0, entry_price=g_eng["price"], underlying="IC", engine=eng
+        )
+        net = port.get_portfolio_greeks(greeks_calculator=calc)
+        assert net["rho"] == 3.0 * g_eng["rho"]
+        assert net["delta"] == pytest.approx(3.0 * g_eng["delta"], rel=1e-10)
+        if trade_value:  # product mode aggregates the historical keys (no dividend_rho)
+            assert net["dividend_rho"] == pytest.approx(3.0 * g_eng["dividend_rho"], rel=1e-3)
+
+    greeks = ["delta", "gamma", "vega", "theta", "rho", "dividend_rho"]
+    raw = float(eng.price(fut, env))
+    expected = calc.calculate_numerical_greeks(fut, env, eng, base_price=raw, greeks=["price"] + greeks)
+    state = TradeState(
+        product=fut, pricing_env=env, cash_legs=(), engine=eng,
+        streams=None, quantity=1.0, greeks_params=calc.params,
+    )
+    values = {}
+    for cell in greek_bump_cells(greeks):
+        bumped = greek_bump_transform(state, {"bump_id": cell.bump_id})
+        values[cell.bump_id] = run_greek_bump(cell.bump_id, state, bumped, calc)
+    got = assemble_product_greeks(
+        base_price=raw, bump_values=values, spot=env.spot,
+        bump_config=calc._bump_config, requested=set(["price"] + greeks),
+    )
+    assert got == expected
+    assert got["rho"] == g_eng["rho"]
+

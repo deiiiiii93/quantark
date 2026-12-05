@@ -29,9 +29,10 @@ All Greeks are reported in standard `EquityGreek` units and agree across `DeltaO
 - **Futures — Theoretical (`FuturesCarryRiskMode.THEORETICAL_CARRY`, `use_market_price=False`)**:
   - `delta = M * exp((r - q) * T)`
   - `gamma = 0.0`, `vega = 0.0`
-  - `rho = +0.01 * M * S * T * exp((r - q) * T)` (per +1% rate)
+  - `rho = +0.01 * M * S * T * exp((r - q) * T)` (per +1% rate) on a dividend-input market (`div_yield.input_kind is CarryInput.DIVIDEND`, or `div_yield=None`): a rate bump holds `q`
+  - `rho = 0.0` on a carry-input market (`div_yield.input_kind is CarryInput.CARRY`: `CarryCurve`, `FlatCarryYield`, futures-built carry): a rate bump holds the forward `S * exp((r - q) * T)` (0.19.0 move 2 / owner ruling 10), and the basis term has no rate
   - `dividend_rho = -0.01 * M * S * T * exp((r - q) * T)` (per +1% dividend yield)
-  - `theta = convexity_theta + r_theta + q_theta` (daily decay as valuation date advances; includes basis decay)
+  - `theta = convexity_theta + r_theta + q_theta` (daily decay as valuation date advances; includes basis decay). The split is `GreeksCalculator`'s: `r_theta = -M * r * S * exp((r - q) * T) / 365`, `q_theta = +M * q * S * exp((r - q) * T) / 365`, `convexity_theta` the basis decay; on a carry-input market `r_theta = 0.0` and `convexity_theta = theta - q_theta` (same total theta)
   - Higher-order carry/time Greeks (`delta_q`, `dividend_volga`, `charm`) supported via `GreeksCalculator`
 - **Futures — Mark-to-Market (`use_market_price=True` with `market_price` set)**:
   - `FuturesCarryRiskMode.IMPLIED_FUTURES_CARRY` (default): `delta = M`, `dividend_rho = -0.01 * M * T * market_price` (`0.0` at expiry), all other Greeks `0.0`
