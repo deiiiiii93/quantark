@@ -63,7 +63,12 @@ class HedgeContract:
             raise ValidationError("a HEDGE strategy must round to whole contracts (round_contracts=True)")
         params = {**self.strategy.get_parameters(), "hedge_ratio": 1.0, "target_delta": 0.0,
                   "round_contracts": False}
-        object.__setattr__(self, "_twin", type(self.strategy)(**params))
+        try:
+            twin = type(self.strategy)(**params)
+        except TypeError as exc:
+            raise ValidationError(f"{type(self.strategy).__name__} cannot be rebuilt from its get_parameters() "
+                                  f"(HEDGE needs an unrounded twin): {exc}") from exc
+        object.__setattr__(self, "_twin", twin)
 
     def book_lots(self, delta: float, spot: float, future: Optional[float]) -> Optional[float]:
         """The book's delta in futures lots (negative for a short-delta book): unrounded, before the hedge ratio

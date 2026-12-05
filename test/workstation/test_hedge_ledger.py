@@ -117,3 +117,26 @@ def test_a_failed_write_keeps_the_booking_in_memory_and_says_so(tmp_path):
         assert book.quantity("IM2612") == 16 and book.write_error is not None
     finally:
         tmp_path.chmod(0o700)
+
+
+def test_fractional_opening_lots_are_refused(tmp_path):
+    with pytest.raises(ValidationError):
+        HedgeLedger(tmp_path / "h.json", opened_at=OPENED, multipliers=MULT, opening={"IM2612": (15.5, 7000.0)})
+
+
+@pytest.mark.parametrize("fill", [{"id": "b1"}, {"id": "b1", "contract": "IM2612", "lots": "2", "price": 1.0,
+                                                 "held_before": 0.0}, "junk"])
+def test_a_file_with_malformed_fills_is_refused(tmp_path, fill):
+    ledger(tmp_path)
+    record = json.loads((tmp_path / "hedge.json").read_text())
+    record["fills"] = [fill]
+    (tmp_path / "hedge.json").write_text(json.dumps(record))
+    with pytest.raises(ValidationError):
+        ledger(tmp_path)
+
+
+def test_find_returns_a_booked_fill(tmp_path):
+    book = ledger(tmp_path)
+    assert book.find("b1") is None
+    book.book("b1", "IM2612", 2, 7010.0, T, expected_held=15.0)
+    assert book.find("b1")["held_after"] == 17

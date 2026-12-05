@@ -86,26 +86,31 @@ def hedge_row(grid: Any, contract: HedgeContract, *, spot: Optional[float], futu
     return row
 
 
-def markers(grid: Any, now: datetime) -> List[Dict[str, Any]]:
+def markers(grid: Any, now: datetime, spot: Optional[float] = None) -> List[Dict[str, Any]]:
     """Barrier levels the grid records: every continuously monitored level, and the event levels of the next event
-    column at or after ``now`` (with that column's instant). Read from the grid, never from the products."""
-    out: List[Dict[str, Any]] = []
+    column at or after ``now`` with that column's instant (``at``). Read from the grid, never from the products.
+    ``distance`` is ``level / spot - 1`` when a spot is given."""
+    found: List[Tuple[float, str, Optional[datetime]]] = []
     continuous = sorted({float(level) for p in grid.positions for level in p.continuous_levels}, reverse=True)
-    out += [{"level": level, "kind": "continuous", "at": None} for level in continuous]
+    found += [(level, "continuous", None) for level in continuous]
     for k, column in enumerate(grid.columns):
         if column.timestamp < now:
             continue
         levels = sorted({float(level) for p in grid.positions for level in p.event_levels.get(k, ())}, reverse=True)
         if levels:
-            out += [{"level": level, "kind": "event", "at": column.timestamp} for level in levels]
+            found += [(level, "event", column.timestamp) for level in levels]
             break
-    return out
+    return [{"level": level, "kind": kind, "at": stamp,
+             "distance": None if spot is None else level / float(spot) - 1.0} for level, kind, stamp in found]
 
 
 def ladder(grid: Any, contract: HedgeContract, *, spot: Optional[float], future: Optional[float], held: float,
            now: datetime, moves: Sequence[float] = LADDER_MOVES) -> List[Dict[str, Any]]:
     """Lots the book needs if spot moves: one row per move at the grid node nearest ``S (1 + m)`` plus LAST,
-    highest spot first. A row past the grid is null and marked "outside grid"; empty when LAST is unreadable."""
+    highest spot first. A row past the grid is null with ``outside`` set; empty when LAST is unreadable.
+
+    A row carries the grid's barrier markers that lie within half a step of its node (the step to its nearest
+    neighbouring row); a level farther from every row is on no row (``markers`` lists it with its distance)."""
     if spot is None or _query(grid, spot, now)[0] is None:
         return []
     points = sorted([(float(m), f"{m * 100:+.0f}%") for m in moves] + [(0.0, "LAST")], reverse=True)
@@ -113,15 +118,10 @@ def ladder(grid: Any, contract: HedgeContract, *, spot: Optional[float], future:
     for move, label in points:
         node = float(spot) if label == "LAST" else _node(grid, float(spot) * (1.0 + move))
         row: Dict[str, Any] = {"label": label, "node": node, "move": None, "book_lots": None, "target": None,
-                               "trade": None, "markers": []}
-        if node is None:
-            row["markers"].append("outside grid")
-            rows.append(row)
-            continue
-        exposure, _ = _query(grid, node, now)
+                               "trade": None, "outside": False, "markers": []}
+        exposure = None if node is None else _query(grid, node, now)[0]
         if exposure is None:
-            row.update(node=None)
-            row["markers"].append("outside grid")
+            row.update(node=None, outside=True)
             rows.append(row)
             continue
         f = future if label == "LAST" else _future_at(future, node, spot)
@@ -129,13 +129,16 @@ def ladder(grid: Any, contract: HedgeContract, *, spot: Optional[float], future:
         row.update(move=node / float(spot) - 1.0, book_lots=contract.book_lots(exposure.delta, node, f),
                    target=target, trade=None if target is None else int(round(target - float(held))))
         rows.append(row)
-    placed = [r for r in rows if r["node"] is not None]
-    spots = np.asarray(grid.spots, dtype=float)
-    for marker in markers(grid, now):
+    placed = sorted((r for r in rows if r["node"] is not None), key=lambda r: r["node"])
+    if not placed:
+        return rows
+    for marker in markers(grid, now, spot):
         level = marker["level"]
-        if placed and spots[0] <= level <= spots[-1]:
-            nearest = min(placed, key=lambda r: abs(r["node"] - level))
-            nearest["markers"].append(f"{marker['kind']} {level:g}")
+        k = min(range(len(placed)), key=lambda i: abs(placed[i]["node"] - level))
+        gaps = [abs(placed[j]["node"] - placed[k]["node"]) for j in (k - 1, k + 1) if 0 <= j < len(placed)]
+        gaps = [g for g in gaps if g > 0.0]
+        if gaps and abs(level - placed[k]["node"]) <= 0.5 * min(gaps):
+            placed[k]["markers"].append(marker)
     return rows
 
 

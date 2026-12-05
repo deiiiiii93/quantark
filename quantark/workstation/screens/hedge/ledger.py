@@ -25,12 +25,23 @@ __all__ = ["HedgeLedger"]
 _VERSION = 1
 
 
-def _whole_lots(lots: Any) -> int:
+def _whole_lots(lots: Any, *, zero: bool = False) -> int:
     if isinstance(lots, bool) or not isinstance(lots, (int, float)):
         raise ValidationError(f"lots must be a whole number, got {lots!r}")
-    if not math.isfinite(float(lots)) or float(lots) != int(lots) or int(lots) == 0:
-        raise ValidationError(f"lots must be a non-zero whole number, got {lots!r}")
+    if not math.isfinite(float(lots)) or float(lots) != int(lots) or (int(lots) == 0 and not zero):
+        raise ValidationError(f"lots must be a {'' if zero else 'non-zero '}whole number, got {lots!r}")
     return int(lots)
+
+
+_FILL_KEYS = {"id": str, "contract": str, "lots": int, "price": (int, float), "held_before": (int, float)}
+
+
+def _check_fill(fill: Any) -> None:
+    if not isinstance(fill, dict):
+        raise TypeError(f"a fill is an object, got {fill!r}")
+    for key, kind in _FILL_KEYS.items():
+        if not isinstance(fill.get(key), kind) or isinstance(fill.get(key), bool):
+            raise TypeError(f"fill {fill.get('id')!r}: {key} missing or of the wrong type")
 
 
 class HedgeLedger:
@@ -60,7 +71,8 @@ class HedgeLedger:
             record = self._read()
         else:
             record = {"version": _VERSION, "opened_at": opened_at.isoformat(),
-                      "opening": {c: {"lots": float(l), "price": float(p)} for c, (l, p) in opening.items()},
+                      "opening": {c: {"lots": _whole_lots(l, zero=True), "price": float(p)}
+                                  for c, (l, p) in opening.items()},
                       "fills": []}
         self._opening: Dict[str, Dict[str, float]] = record["opening"]
         self._fills: List[Dict[str, Any]] = list(record["fills"])
@@ -81,7 +93,12 @@ class HedgeLedger:
             opening, fills = record["opening"], record["fills"]
             if not isinstance(opening, dict) or not isinstance(fills, list):
                 raise TypeError("opening must be an object and fills a list")
-        except Exception as exc:                       # JSON, key or type errors: the file is not a ledger
+            for leg in opening.values():
+                _whole_lots(leg["lots"], zero=True)
+                float(leg["price"])
+            for fill in fills:
+                _check_fill(fill)
+        except Exception as exc:                       # JSON, key, type or lot errors: not a ledger
             raise ValidationError(f"cannot read the hedge ledger {self.path}: {exc}") from exc
         if opened != self.opened_at:
             raise ValidationError(f"the hedge ledger {self.path} is for the session opened at {opened.isoformat()}, "
@@ -101,6 +118,14 @@ class HedgeLedger:
     def multiplier(self, contract: str) -> Optional[float]:
         """The multiplier the ledger values ``contract`` with, or None for a contract it does not know."""
         return self._multipliers.get(contract)
+
+    def find(self, booking_id: Any) -> Optional[Dict[str, Any]]:
+        """The fill booked under ``booking_id`` (a copy), or None."""
+        with self._lock:
+            for fill in self._fills:
+                if fill["id"] == booking_id:
+                    return dict(fill)
+        return None
 
     def quantity(self, contract: str) -> float:
         """Lots held in ``contract`` (0 if none)."""

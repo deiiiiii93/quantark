@@ -33,6 +33,18 @@ def legacy(threshold=1.0):
 
 # --- the contract -------------------------------------------------------------------------------------------------
 
+class Narrow(ProportionalFuturesDeltaHedgeStrategy):
+    """A subclass whose constructor does not take its own get_parameters() keys."""
+
+    def __init__(self, delta_threshold=1.0):
+        super().__init__(delta_threshold=delta_threshold)
+
+
+def test_a_strategy_that_cannot_be_rebuilt_is_refused():
+    with pytest.raises(ValidationError, match="get_parameters"):
+        HedgeContract("LIN", "LINF", M, Narrow())
+
+
 def test_contract_refuses_what_it_cannot_size():
     with pytest.raises(ValidationError):
         HedgeContract("LIN", "LINF", 0.0, ProportionalFuturesDeltaHedgeStrategy())
@@ -130,22 +142,35 @@ def test_ladder_row_past_the_grid_is_null_and_marked():
     rows = ladder(linear_grid(), prop(), spot=92.0, future=91.6, held=90.0, now=NOW,
                   moves=(0.02, -0.04))
     low = [r for r in rows if r["label"] == "-4%"][0]           # 92 x 0.96 = 88.3 < 90, the grid's floor
-    assert low["node"] is None and low["book_lots"] is None and low["trade"] is None
-    assert "outside grid" in low["markers"]
+    assert low["node"] is None and low["book_lots"] is None and low["trade"] is None and low["outside"] is True
 
 
 def test_markers_are_continuous_levels_and_the_next_event_columns_levels():
-    got = markers(linear_grid(), NOW)
+    got = markers(linear_grid(), NOW, 100.0)
     assert {(m["level"], m["kind"]) for m in got} == {(85.0, "continuous"), (103.0, "event"), (80.0, "event")}
     assert [m["at"] for m in got if m["kind"] == "event"] == [at(0, 15)] * 2
-    assert markers(linear_grid(), at(1, 10)) == [{"level": 85.0, "kind": "continuous", "at": None}]   # past it
+    assert {m["level"]: m["distance"] for m in got} == approx_map({85.0: -0.15, 103.0: 0.03, 80.0: -0.20})
+    assert markers(linear_grid(), at(1, 10)) == [{"level": 85.0, "kind": "continuous", "at": None,
+                                                  "distance": None}]                  # the event column is past
+
+
+def approx_map(d):
+    return {k: pytest.approx(v, abs=1e-12) for k, v in d.items()}
+
+
+def test_a_barrier_far_from_every_ladder_row_is_on_no_row():
+    # spot 100: rows at 102, 101, 100, 99, 98, 96. KI 85 and 80 are 11+ points below the -4% row (half-step 1):
+    # pinning them there would read as "a barrier near -4%". 103 is 1 above the +2% row (half-step 0.5): not on it.
+    rows = ladder(linear_grid(), prop(), spot=100.0, future=99.5, held=98.0, now=NOW)
+    assert all(r["markers"] == [] for r in rows)
 
 
 def test_ladder_rows_carry_the_markers_nearest_their_node():
     rows = ladder(linear_grid(), prop(), spot=101.0, future=100.5, held=98.0, now=NOW,
                   moves=(0.02, 0.01, -0.01))
     by = {r["label"]: r for r in rows}
-    assert "event 103" in by["+2%"]["markers"]                  # 101 x 1.02 = 103.02 -> the 103 node
+    assert [(m["level"], m["kind"], m["at"]) for m in by["+2%"]["markers"]] == [(103.0, "event", at(0, 15))]
+    assert all(r["markers"] == [] for r in rows if r["label"] != "+2%")        # 101 x 1.02 = 103.02 -> the 103 node
 
 
 # --- options P&L --------------------------------------------------------------------------------------------------

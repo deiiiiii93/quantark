@@ -16,7 +16,7 @@ from quantark.util.numerical import is_close
 from quantark.workstation.screen import Alert, Screen, ScreenContext
 from quantark.workstation.screens.hedge.contract import HedgeContract
 from quantark.workstation.screens.hedge.ledger import HedgeLedger
-from quantark.workstation.screens.hedge.view import LADDER_MOVES, hedge_row, ladder, options_pnl
+from quantark.workstation.screens.hedge.view import LADDER_MOVES, hedge_row, ladder, markers, options_pnl
 from quantark.workstation.screens.scenario_grid.source import ArtifactWatcher, BookSource
 
 __all__ = ["HedgeScreen"]
@@ -153,6 +153,7 @@ class HedgeScreen(Screen):
         net = None if options["value"] is None or futures is None else options["value"] + futures
         return {
             "selected": selected, "rows": rows, "ladder": steps,
+            "markers": [] if grid is None else markers(grid, now, row["spot"]),
             "log": [f for f in self.ledger.fills() if f["contract"] == contract.contract],
             "pnl": {"options": options["value"], "futures": futures, "net": net,
                     "cash_events_between": options["cash_events_between"], "reason": options["reason"]},
@@ -209,6 +210,10 @@ class HedgeScreen(Screen):
         if isinstance(expected, bool) or not isinstance(expected, (int, float)):
             raise ValidationError(f"expected_held must be the holding the ticket was shown for, got {expected!r}")
         contract = self.contracts[underlying]
+        prior = self.ledger.find(payload.get("id"))
+        if prior is not None:                 # a retry: the ledger returns the fill or refuses a reused id
+            return self.ledger.book(payload.get("id"), contract.contract, payload["lots"], prior["price"], now,
+                                    expected_held=float(expected))
         future, state = _fresh(prices, contract.contract, now)
         if future is None:
             raise ValidationError(f"no fresh futures price for {contract.contract} ({state}); not booked")

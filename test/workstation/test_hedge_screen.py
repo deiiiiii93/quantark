@@ -12,7 +12,7 @@ import pytest
 from workstation.synthetic import LIN_QTY, at, linear_grid, make_book
 
 from quantark.execution.scenario_grid.artifact import save_scenario_grid
-from quantark.hedging import ProportionalFuturesDeltaHedgeStrategy
+from quantark.hedging import AutocallableDeltaHedgeStrategy, ProportionalFuturesDeltaHedgeStrategy
 from quantark.util.exceptions import ValidationError
 from quantark.workstation import ManualFeed, PriceBoard, ScreenContext, serve
 from quantark.workstation.screens.hedge import HedgeContract, HedgeLedger
@@ -77,6 +77,33 @@ def test_snapshot_row_detail_and_strategy(tmp_path):
                                 "parameters": {"delta_threshold": 1.0, "hedge_ratio": 1.0, "target_delta": 0.0,
                                                "round_contracts": True}}
     assert data["ledger"]["opened_at"] == BUILT.isoformat() and data["ledger"]["error"] is None
+
+
+def test_snapshot_lists_the_grid_markers_with_their_distance_and_instant(tmp_path):
+    s = screen(tmp_path)
+    data = s.snapshot(board({"LIN": 100.0, "LINF": 99.5}), {"underlying": "LIN"}, NOW)
+    got = {(m["level"], m["kind"]): m for m in data["markers"]}
+    assert set(got) == {(85.0, "continuous"), (103.0, "event"), (80.0, "event")}
+    assert got[(103.0, "event")]["at"] == at(0, 15)
+    assert got[(85.0, "continuous")]["distance"] == pytest.approx(-0.15)
+
+
+def test_legacy_sizing_target_equals_the_strategys_own(tmp_path):
+    legacy = HedgeContract("LIN", "LINF", 200.0, AutocallableDeltaHedgeStrategy(delta_threshold=1.0))
+    s = HedgeScreen(Static(make_book(LIN=linear_grid())), [legacy], ledger(tmp_path))
+    row = s.snapshot(board({"LIN": 100.0, "LINF": 99.5}), {"underlying": "LIN"}, NOW)["rows"][0]
+    own = legacy.strategy.target_contracts(product_delta=LIN_QTY * 0.5, product_quantity=1.0,
+                                           futures_multiplier=200.0)
+    assert row["target"] == own == 100 and row["ticket"] == 2
+
+
+def test_a_retry_of_a_booked_id_returns_the_fill_even_when_the_price_went_stale(tmp_path):
+    s = screen(tmp_path)
+    payload = {"id": "b1", "underlying": "LIN", "lots": 3, "expected_held": 98}
+    first = s.act("book", payload, board({"LIN": 100.0, "LINF": 99.5}), NOW)
+    later = NOW + timedelta(minutes=1)
+    stale = board({"LIN": 100.0, "LINF": 99.5}, NOW)                           # 60 s old at `later`
+    assert s.act("book", payload, stale, later) == first and s.ledger.quantity("LINF") == 101
 
 
 def test_views_name_a_hedged_underlying(tmp_path):
