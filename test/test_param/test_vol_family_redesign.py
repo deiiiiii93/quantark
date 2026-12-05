@@ -666,14 +666,15 @@ def _capability_table():
     return [
         ("flat", _flat(), True, (), CumulativeLaw((), 1)),
         ("flat shifted", _flat().adjusted(shift=0.01), True, (), CumulativeLaw((), 1)),
-        ("flat scaled", _flat().adjusted(scale=1.1), False, (), None),
+        # 0.19.1 (follow-ups T9): a scale keeps the model's determinism, and a constant vol its constant-vol law
+        ("flat scaled", _flat().adjusted(scale=1.1), True, (), CumulativeLaw((), 1)),
         ("term", _term(), True, tuple(TIMES), CumulativeLaw(tuple(TIMES), 1)),
         ("term linear vol", TermVolSurface(list(TIMES), list(VOLS), interpolation=VolInterpolation.LINEAR_VOL),
          True, tuple(TIMES), None),
         ("term flat fwd", TermVolSurface(list(TIMES), list(VOLS), extrapolation=VolExtrapolation.FLAT_FORWARD_VOL),
          True, tuple(TIMES), None),
         ("term shifted", _term().adjusted(shift=0.01), True, tuple(TIMES), None),
-        ("term scaled", _term().adjusted(scale=1.1), False, (), None),
+        ("term scaled", _term().adjusted(scale=1.1), True, (), None),
         ("term_structure", ts, True, tuple(TIMES), CumulativeLaw(tuple(TIMES), 1)),
         ("ps(flat)", ParallelShiftVolSurface(_flat(), 0.01), True, (), CumulativeLaw((), 1)),
         ("ps(ts)", ParallelShiftVolSurface(ts, 0.01), True, tuple(TIMES), None),

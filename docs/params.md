@@ -141,7 +141,9 @@ print(div_q.with_knots([0.75]).node_values)   # (0.012, 0.011, 0.010499999999999
 `quantark.param.capabilities` answers what a market is; engines ask it (QUAD V2 admission, continuous knock-in
 refinement, intraday coefficients, the digital engine) instead of testing class names.
 
-- `deterministic_variance(surface)`: strike-independent and deterministic in time.
+- `deterministic_variance(surface)`: strike-independent and deterministic in time. The adjustment fields keep the
+  model's answer (`model·iv_scale + iv_shift` is deterministic exactly when the model is), so QUAD V2 prices an
+  `adjusted(scale=…)` flat or term vol; a scaled term vol still declares no knots and no law (0.19.1).
 - `total_variance_law(surface)`, `log_discount_law(curve)`, `dividend_law(carry, rate_curve)`: a `CumulativeLaw`
   (`knots`, `degree`) when the cumulative quantity is declared a polynomial of `degree` between consecutive knots,
   else `None`. `None` means "no declared law", not "not polynomial": laws are declared for the configurations whose
@@ -160,7 +162,7 @@ print(cap.log_discount_law(rate), cap.log_discount_law(rate_lin))
 # None CumulativeLaw(knots=(0.25, 1.0), degree=2)
 print(cap.dividend_law(div_q, rate))
 # CumulativeLaw(knots=(0.25, 0.5, 1.0, 2.0), degree=2)
-print(cap.total_variance_law(vol.adjusted(scale=1.1)))   # None: a scaled surface declares no law
+print(cap.total_variance_law(vol.adjusted(scale=1.1)))   # None: a scaled term vol declares no law
 ```
 
 A few engines read a model's own data and still require its class (local vol, SLV and Heston-SLV need a

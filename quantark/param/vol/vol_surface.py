@@ -155,8 +155,11 @@ class VolFamilyOperations:
     Capability rule for the adjustment fields (today's exactness sets, A3): a shift-only adjustment is the
     removed 0.18 parallel-shift wrapper (deterministic iff the model is; knots kept, as
     ``continuous_ki_support`` unwrapped it; a law only when the model's is the constant-vol law, as intraday
-    read it); a scale is the removed report / sacva scale wrapper (not deterministic, no knots, no law — QUAD
-    V2, continuous-KI and intraday recognised no scale wrapper).
+    read it); a scale is the removed report / sacva scale wrapper: no knots (continuous-KI recognised no scale
+    wrapper, so the V1 / PDE / MC refinement grids stay bitwise). Since 0.19.1 (follow-ups T9) any adjustment keeps
+    the model's DETERMINISM (``model * scale + shift`` is strike-independent and deterministic in time exactly when
+    the model is), and a constant-vol model keeps the constant-vol law under any adjustment
+    (``(sigma * scale + shift)^2 T`` is linear in T): QUAD V2 prices the report's scaled vol grids exactly.
     """
 
     #: True on classes carrying the ``iv_scale`` / ``iv_shift`` fields (A1).
@@ -250,9 +253,7 @@ class VolFamilyOperations:
 
     def deterministic_variance(self) -> bool:
         """Strike-independent and deterministic in time (replaces QUAD V2's type list and
-        ``quad_v2_deterministic_variance``). A non-identity ``iv_scale`` answers False (see class doc)."""
-        if getattr(self, "iv_scale", 1.0) != 1.0:
-            return False
+        ``quad_v2_deterministic_variance``). The adjustment fields keep the model's answer (see class doc)."""
         return bool(self._model_deterministic_variance())
 
     def knots(self) -> Tuple[float, ...]:
@@ -266,8 +267,8 @@ class VolFamilyOperations:
         law = self._model_total_variance_law()
         if law is None or _iv_identity(self):
             return law
-        if getattr(self, "iv_scale", 1.0) == 1.0 and law == _FLAT_LAW:
-            return _FLAT_LAW                    # (sigma + s)^2 T stays linear only where sigma is constant
+        if law == _FLAT_LAW:
+            return _FLAT_LAW                    # (sigma * k + s)^2 T stays linear only where sigma is constant
         return None
 
     # hooks: the model's answers, before the adjustment fields
