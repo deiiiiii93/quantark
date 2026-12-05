@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from quantark.backtest.strategy import AutocallableDeltaHedgeStrategy
-from quantark.backtest.strategy.base_strategy import (
+from quantark.hedging.strategy import AutocallableDeltaHedgeStrategy
+from quantark.hedging.strategy.base_strategy import (
     AssetClass,
     BaseStrategy,
     HedgingTarget,
@@ -100,7 +100,7 @@ class TestProportionalControl:
     """
 
     def test_it_is_spot_neutral_where_the_legacy_sizing_is_not(self):
-        from quantark.backtest.strategy import (
+        from quantark.hedging.strategy import (
             ProportionalFuturesDeltaHedgeStrategy,
         )
 
@@ -151,7 +151,7 @@ class TestProportionalControl:
         ) == 0.0
 
     def test_the_inherited_scalar_adapter_requires_both_prices(self):
-        from quantark.backtest.strategy import (
+        from quantark.hedging.strategy import (
             ProportionalFuturesDeltaHedgeStrategy,
         )
 
@@ -178,7 +178,7 @@ class TestProportionalControl:
         ) == pytest.approx(round(-1_000.0 * 100.0 / (200.0 * 96.0)))
 
     def test_it_keeps_the_bands_ratio_and_rounding_of_the_original(self):
-        from quantark.backtest.strategy import (
+        from quantark.hedging.strategy import (
             ProportionalFuturesDeltaHedgeStrategy,
         )
 

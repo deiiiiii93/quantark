@@ -52,7 +52,7 @@ def test_a_multi_leg_bucket_hedge_is_rejected_before_the_scalar_sizing_path():
     and its risk coordinates come from an actual futures chain the simulated
     path does not carry.  Refusing it here beats reaching the sizing call.
     """
-    from quantark.backtest.strategy import FuturesBucketHedgeStrategy
+    from quantark.hedging.strategy import FuturesBucketHedgeStrategy
 
     with pytest.raises(ValidationError, match="multi-leg bucket hedge"):
         ensemble_config(strategy=FuturesBucketHedgeStrategy())
@@ -61,7 +61,7 @@ def test_a_multi_leg_bucket_hedge_is_rejected_before_the_scalar_sizing_path():
 
 
 def test_the_proportional_single_contract_control_is_still_accepted():
-    from quantark.backtest.strategy import ProportionalFuturesDeltaHedgeStrategy
+    from quantark.hedging.strategy import ProportionalFuturesDeltaHedgeStrategy
 
     config = ensemble_config(strategy=ProportionalFuturesDeltaHedgeStrategy())
     assert isinstance(config.strategy, ProportionalFuturesDeltaHedgeStrategy)

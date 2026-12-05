@@ -36,7 +36,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
-from quantark.backtest.futures_risk import FuturesBookRisk, held_book_risk
+from quantark.hedging.futures_risk import FuturesBookRisk, held_book_risk
 from quantark.util.exceptions import ValidationError
 
 from .base_strategy import AssetClass, BaseStrategy, HedgingTarget

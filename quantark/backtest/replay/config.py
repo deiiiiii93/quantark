@@ -20,8 +20,8 @@ from .market import AutocallableMarketDataSet
 from .strategy_state import AutocallableDeltaHedgeStrategy
 
 
-# Canonical home: quantark.backtest.futures_ledger (re-exported here).
-from quantark.backtest.futures_ledger import FuturesRollPolicy  # noqa: F401,E402
+# Canonical home: quantark.hedging.futures_ledger (re-exported here).
+from quantark.hedging.futures_ledger import FuturesRollPolicy  # noqa: F401,E402
 
 
 # VolModelCalibrationConfig lives in quantark.volcalibration.config: the
@@ -451,7 +451,7 @@ def _gross_contractual_notional(entries) -> Optional[float]:
     rather than guessed from a signed PV, the current spot or the remaining
     alive notional.
     """
-    from quantark.backtest.futures_risk import gross_contractual_notional
+    from quantark.hedging.futures_risk import gross_contractual_notional
 
     rows = []
     for quantity, product in entries:
@@ -487,8 +487,8 @@ def _validate_carry_hedge(
     instrument from the future the hedge trades, so neither can inherit these
     formulas without a separate quote Jacobian and basis reporting.
     """
-    from quantark.backtest.futures_risk import CarryRiskSettings
-    from quantark.backtest.strategy.futures_bucket_strategy import (
+    from quantark.hedging.futures_risk import CarryRiskSettings
+    from quantark.hedging.strategy.futures_bucket_strategy import (
         FuturesBucketHedgeStrategy,
     )
 

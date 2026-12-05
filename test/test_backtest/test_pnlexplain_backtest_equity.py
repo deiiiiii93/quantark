@@ -15,8 +15,8 @@ from test_backtest.test_multi_greek_backtest import make_config as make_multi_co
 
 from quantark.asset.equity.settlement import SettlementConvention, SettlementLagUnit  # noqa: E402
 from quantark.backtest import BacktestConfig, BacktestEngine, ZeroCostModel  # noqa: E402
-from quantark.backtest.strategy import DeltaNeutralStrategy  # noqa: E402
-from quantark.backtest.strategy.multi_greek_strategy import DeltaGammaNeutralStrategy  # noqa: E402
+from quantark.hedging.strategy import DeltaNeutralStrategy  # noqa: E402
+from quantark.hedging.strategy.multi_greek_strategy import DeltaGammaNeutralStrategy  # noqa: E402
 from quantark.pnlexplain import ExplainMethod, PnLExplainConfig, FRAME_COLUMNS  # noqa: E402
 from quantark.pnlexplain.equity.recorder import RECON_COLUMNS, _trade_from_record  # noqa: E402
 from quantark.util.calendar import BusinessDayConvention  # noqa: E402

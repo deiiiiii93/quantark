@@ -195,7 +195,7 @@ def test_no_removed_name_is_read_in_the_library():
     pde_names, dcn_names = _removed_maps()
     names = (set(pde_names) | set(dcn_names)) - {"method", "time_steps"}
     ctors = {"PDEParams", "DCNPDEEngine", "LocalVolDCNPDEEngine", "PDEEngine"}
-    roots = ["quantark/asset/equity", "quantark/intraday", "quantark/backtest",
+    roots = ["quantark/asset/equity", "quantark/intraday", "quantark/backtest", "quantark/hedging",
              "quantark/sacva", "quantark/modelvalidation", "quantark/execution"]
     hits = []
     for root in roots:

@@ -8,7 +8,7 @@ from quantark.backtest.replay import ReplayProduct
 from quantark.backtest.simulation.conformance import OracleReport, run_oracle
 from quantark.backtest.simulation.paths.gbm import ConstantVol, GBMPaths
 from quantark.backtest.simulation.paths.market_path import DEFAULT_TENOR_GRID, StartState, trading_calendar
-from quantark.backtest.strategy.futures_delta_strategy import AutocallableDeltaHedgeStrategy
+from quantark.hedging.strategy.futures_delta_strategy import AutocallableDeltaHedgeStrategy
 
 from .conftest import (RATE, SPOT, VOL, ensemble_config, flat_carry, ladder_pricing, pde_engine_config,
                        short_snowball, surface_pricing)

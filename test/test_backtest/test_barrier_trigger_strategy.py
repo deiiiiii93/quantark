@@ -6,7 +6,7 @@ from datetime import datetime
 
 import pytest
 
-from quantark.backtest.strategy.barrier_trigger_strategy import (
+from quantark.hedging.strategy.barrier_trigger_strategy import (
     ZONE_FAR,
     ZONE_KNOCKED_IN,
     ZONE_NEAR,

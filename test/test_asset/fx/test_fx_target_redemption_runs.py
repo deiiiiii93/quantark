@@ -22,7 +22,7 @@ from quantark.asset.fx.product.option.target_redemption_state import (
     booked_cash,
 )
 from quantark.backtest import FXBacktestConfig, FXBacktestEngine
-from quantark.backtest.strategy import FXDeltaNeutralStrategy
+from quantark.hedging.strategy import FXDeltaNeutralStrategy
 from quantark.backtest.transaction_costs import ZeroCostModel
 from quantark.dynamicscenario import FXDynamicScenarioConfig, FXDynamicScenarioEngine
 from quantark.dynamicscenario.path.day_path import DayPath, DayStep, ParameterChange

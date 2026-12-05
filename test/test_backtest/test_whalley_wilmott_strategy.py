@@ -7,7 +7,7 @@ from datetime import datetime
 
 import pytest
 
-from quantark.backtest.strategy.whalley_wilmott_strategy import WhalleyWilmottStrategy
+from quantark.hedging.strategy.whalley_wilmott_strategy import WhalleyWilmottStrategy
 from quantark.util.exceptions import ValidationError
 
 T0 = datetime(2026, 1, 5)

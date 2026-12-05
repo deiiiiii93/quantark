@@ -32,7 +32,7 @@ from quantark.asset.fx.product.option import (
     FxVanillaOption,
 )
 from quantark.backtest import FXBacktestConfig, FXBacktestEngine
-from quantark.backtest.strategy import FXDeltaNeutralStrategy
+from quantark.hedging.strategy import FXDeltaNeutralStrategy
 from quantark.backtest.transaction_costs import ProportionalCostModel
 from quantark.dynamicscenario import FXDynamicScenarioConfig, FXPathLibrary, get_engine_for_portfolio
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote

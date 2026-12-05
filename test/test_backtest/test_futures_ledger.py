@@ -4,7 +4,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from quantark.backtest.futures_ledger import FuturesHedgePosition, FuturesRollPolicy
+from quantark.hedging.futures_ledger import FuturesHedgePosition, FuturesRollPolicy
 from quantark.util.exceptions import ValidationError
 
 

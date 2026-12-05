@@ -21,7 +21,7 @@ from quantark.backtest import (
     get_backtest_engine,
 )
 from quantark.backtest.replay.results import AutocallableBacktestResults
-from quantark.backtest.strategy import DeltaNeutralStrategy
+from quantark.hedging.strategy import DeltaNeutralStrategy
 from quantark.util.marketdata.adapter.mock_adapter import MockMarketDataAdapter
 
 UNDERLYING = "EQUITY_INDEX"

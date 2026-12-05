@@ -19,7 +19,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1]))
 from golden.replay_golden import fixtures  # noqa: E402
 
-from quantark.backtest.futures_risk import CarryRiskSettings  # noqa: E402
+from quantark.hedging.futures_risk import CarryRiskSettings  # noqa: E402
 from quantark.backtest.replay import (  # noqa: E402
     AutocallableBacktestConfig,
     AutocallableEngineConfig,
@@ -29,7 +29,7 @@ from quantark.backtest.replay import (  # noqa: E402
     ReplayBacktestConfig,
     ReplayProduct,
 )
-from quantark.backtest.futures_ledger import FuturesRollPolicy  # noqa: E402
+from quantark.hedging.futures_ledger import FuturesRollPolicy  # noqa: E402
 from quantark.util.exceptions import ValidationError  # noqa: E402
 
 

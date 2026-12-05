@@ -19,7 +19,7 @@ from quantark.backtest.fi import (
     FIBacktestEngine,
     FIBacktestConfig,
 )
-from quantark.backtest.strategy import DV01NeutralStrategy
+from quantark.hedging.strategy import DV01NeutralStrategy
 from quantark.backtest.transaction_costs import ZeroCostModel, ProportionalCostModel
 from quantark.backtest.visualizer import StaticVisualizer
 from quantark.portfolio.fi import FIPosition

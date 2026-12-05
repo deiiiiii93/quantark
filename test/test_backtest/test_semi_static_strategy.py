@@ -6,8 +6,8 @@ from datetime import datetime
 
 import pytest
 
-from quantark.backtest.strategy.hedge_optimizer import HedgeTarget
-from quantark.backtest.strategy.semi_static_strategy import SemiStaticHedgeStrategy
+from quantark.hedging.strategy.hedge_optimizer import HedgeTarget
+from quantark.hedging.strategy.semi_static_strategy import SemiStaticHedgeStrategy
 from quantark.util.exceptions import ValidationError
 
 TRADE_DATE = datetime(2026, 1, 5)

@@ -23,7 +23,7 @@ from quantark.backtest import (
     InteractiveDashboard,
     ReportGenerator,
 )
-from quantark.backtest.strategy import DeltaNeutralStrategy
+from quantark.hedging.strategy import DeltaNeutralStrategy
 from quantark.portfolio import Position
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.engine.analytical import BlackScholesEngine

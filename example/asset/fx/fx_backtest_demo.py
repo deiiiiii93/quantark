@@ -15,7 +15,7 @@ from quantark.asset.fx.engine.analytical import GarmanKohlhagenEngine
 from quantark.asset.fx.product import CurrencyPair
 from quantark.asset.fx.product.option import FxVanillaOption
 from quantark.backtest import FXBacktestConfig, FXBacktestEngine
-from quantark.backtest.strategy import FXDeltaNeutralStrategy
+from quantark.hedging.strategy import FXDeltaNeutralStrategy
 from quantark.backtest.transaction_costs import ProportionalCostModel, ZeroCostModel
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.portfolio.fx import FXPortfolio

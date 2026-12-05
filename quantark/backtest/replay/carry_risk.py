@@ -28,7 +28,7 @@ the same coordinates -- contract order, prices, multipliers, tenors, spot,
 valuation date and convention.  A matching node COUNT is not evidence.
 
 The second half of the module is the INDEPENDENT AUDIT.  Everything in
-:mod:`quantark.backtest.futures_risk` is algebra over sampled Greeks:
+:mod:`quantark.hedging.futures_risk` is algebra over sampled Greeks:
 ``delta_f_derived`` cancels against the identity that produced it, and
 ``held_book_risk`` predicts a residual from the same buckets it was handed.
 Neither can detect a wrong bucket.  ``audit_held_book`` measures the same
@@ -57,7 +57,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, Mapping, Optional, Sequence, Tuple
 
-from quantark.backtest.futures_risk import (
+from quantark.hedging.futures_risk import (
     CarryRiskSettings,
     FuturesBookRisk,
     FuturesBucket,

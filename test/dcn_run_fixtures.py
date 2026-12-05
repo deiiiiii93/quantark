@@ -108,7 +108,7 @@ class PathAdapter:
 
 def backtest_run(engine, product=None, days=None, quantity=1.0, handle=True, pnl_explain=None):
     from quantark.backtest import BacktestConfig, BacktestEngine, ZeroCostModel
-    from quantark.backtest.strategy import DeltaNeutralStrategy
+    from quantark.hedging.strategy import DeltaNeutralStrategy
     from quantark.portfolio import Position
 
     days = sse_days() if days is None else days

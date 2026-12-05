@@ -17,19 +17,19 @@ Standard OTC desk configurations are provided as convenience subclasses:
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from quantark.backtest.strategy.base_strategy import (
+from quantark.hedging.strategy.base_strategy import (
     VALID_REBALANCE_FREQUENCIES,
     AssetClass,
     BaseStrategy,
     HedgingTarget,
     passes_frequency_gate,
 )
-from quantark.backtest.strategy.hedge_instruments import (
+from quantark.hedging.strategy.hedge_instruments import (
     BaseHedgeInstrument,
     OptionHedgeInstrument,
     SpotHedgeInstrument,
 )
-from quantark.backtest.strategy.hedge_optimizer import HedgeOptimizer, HedgeTarget
+from quantark.hedging.strategy.hedge_optimizer import HedgeOptimizer, HedgeTarget
 from quantark.util.exceptions import ValidationError
 
 

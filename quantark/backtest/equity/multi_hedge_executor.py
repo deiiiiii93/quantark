@@ -15,7 +15,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
 from quantark.asset.equity.riskmeasures import GreeksCalculator
-from quantark.backtest.strategy.hedge_instruments import BaseHedgeInstrument
+from quantark.hedging.strategy.hedge_instruments import BaseHedgeInstrument
 from quantark.backtest.transaction_costs import TransactionCostModel
 from quantark.portfolio import Portfolio
 from quantark.priceenv import PricingEnvironment

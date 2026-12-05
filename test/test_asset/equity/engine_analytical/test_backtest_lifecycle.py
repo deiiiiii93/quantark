@@ -23,7 +23,7 @@ from quantark.asset.equity.settlement import (
     SettlementLagUnit,
 )
 from quantark.backtest import BacktestConfig, BacktestEngine, ZeroCostModel
-from quantark.backtest.strategy import DeltaNeutralStrategy
+from quantark.hedging.strategy import DeltaNeutralStrategy
 from quantark.portfolio import Position
 from quantark.util.enum import OptionType
 from quantark.util.enum.option_enums import BarrierType

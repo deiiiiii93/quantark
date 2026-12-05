@@ -18,7 +18,7 @@ import pandas as pd
 from quantark.asset.credit.engine.analytical import CDSReducedFormEngine
 from quantark.asset.credit.product import CDS, ProtectionSide
 from quantark.backtest import CreditBacktestConfig, CreditBacktestEngine
-from quantark.backtest.strategy import CreditSpreadNeutralStrategy
+from quantark.hedging.strategy import CreditSpreadNeutralStrategy
 from quantark.dynamicscenario import CreditDynamicScenarioEngine, CreditPathLibrary
 from quantark.param import FlatRateCurve
 from quantark.param.credit import FlatHazardCurve

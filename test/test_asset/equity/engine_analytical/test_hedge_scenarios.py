@@ -8,7 +8,7 @@ import pytest
 
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.product.option import EuropeanVanillaOption
-from quantark.backtest.strategy.scenarios import (
+from quantark.hedging.strategy.scenarios import (
     MarketScenario,
     apply_scenario,
     instrument_scenario_pnl,

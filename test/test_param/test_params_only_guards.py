@@ -651,7 +651,7 @@ REBUILD_MODULES = (
     "quantark/var/engines/historical.py",
     "quantark/var/engines/monte_carlo.py",
     "quantark/var/fx/revaluation.py",
-    "quantark/backtest/strategy/scenarios.py",
+    "quantark/hedging/strategy/scenarios.py",
     "quantark/asset/fx/engine/base_fx_engine.py",
     "quantark/execution/greeks.py",
     "quantark/rfq/registry.py",

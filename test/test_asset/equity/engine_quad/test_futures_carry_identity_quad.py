@@ -17,7 +17,7 @@ from quantark.asset.equity.lifecycle import AutocallableLifecycleTracker
 from quantark.asset.equity.market import IndexFuturesQuote
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.option.snowball_helpers import create_standard_snowball
-from quantark.backtest.futures_risk import CarryRiskSettings, FuturesBookRisk
+from quantark.hedging.futures_risk import CarryRiskSettings, FuturesBookRisk
 from quantark.backtest.replay.carry_context import CarryCurveContext
 from quantark.backtest.replay.carry_risk import (
     audit_held_book, buckets_of, direct_frozen_curve_book_delta, sample_buckets,

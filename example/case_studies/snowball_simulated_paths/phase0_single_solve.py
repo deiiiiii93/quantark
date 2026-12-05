@@ -63,7 +63,7 @@ S02 = _stage("02_ensemble_fleet")
 
 import quantark.backtest.simulation.pricing.repricing as repricing  # noqa: E402
 from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver  # noqa: E402
-from quantark.backtest.futures_ledger import FuturesRollPolicy  # noqa: E402
+from quantark.hedging.futures_ledger import FuturesRollPolicy  # noqa: E402
 from quantark.backtest.replay.engine_factory import create_pricing_engine  # noqa: E402
 from quantark.param import FlatDividendYield  # noqa: E402
 from quantark.backtest.simulation import CacheConfig, day_chain, dividend_yield_for_day, run_ensemble  # noqa: E402

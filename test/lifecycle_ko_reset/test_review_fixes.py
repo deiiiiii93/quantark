@@ -173,7 +173,7 @@ def test_the_manager_hands_each_tracked_position_its_initial_copy():
 
 def test_an_equity_backtest_values_a_carried_knocked_in_rebased_position_from_day_zero():
     from quantark.backtest import BacktestConfig, BacktestEngine, ZeroCostModel
-    from quantark.backtest.strategy import DeltaNeutralStrategy
+    from quantark.hedging.strategy import DeltaNeutralStrategy
     from quantark.portfolio import Position
     from test_asset.equity.engine_analytical.test_backtest_lifecycle import UNDERLYING, RampAdapter
 

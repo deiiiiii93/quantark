@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from quantark.backtest.futures_ledger import FuturesRollPolicy
+from quantark.hedging.futures_ledger import FuturesRollPolicy
 from quantark.backtest.replay import AutocallableMarketDataSet
 from quantark.backtest.simulation.carry import day_chain
 from quantark.backtest.simulation.dataset import to_market_dataset

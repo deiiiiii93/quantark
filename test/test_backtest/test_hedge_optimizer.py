@@ -4,7 +4,7 @@ Unit tests for the multi-target, multi-instrument hedge optimizer.
 
 import pytest
 
-from quantark.backtest.strategy.hedge_optimizer import HedgeOptimizer, HedgeTarget
+from quantark.hedging.strategy.hedge_optimizer import HedgeOptimizer, HedgeTarget
 from quantark.util.exceptions import NumericalError, ValidationError
 
 

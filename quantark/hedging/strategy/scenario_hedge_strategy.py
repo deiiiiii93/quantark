@@ -25,14 +25,14 @@ instruments as scenarios the hedge is exact.
 from datetime import timedelta
 from typing import Dict, List, Optional
 
-from quantark.backtest.strategy.hedge_instruments import (
+from quantark.hedging.strategy.hedge_instruments import (
     BaseHedgeInstrument,
     OptionHedgeInstrument,
     SpotHedgeInstrument,
 )
-from quantark.backtest.strategy.hedge_optimizer import HedgeTarget
-from quantark.backtest.strategy.multi_greek_strategy import MultiGreekHedgeStrategy
-from quantark.backtest.strategy.scenarios import (
+from quantark.hedging.strategy.hedge_optimizer import HedgeTarget
+from quantark.hedging.strategy.multi_greek_strategy import MultiGreekHedgeStrategy
+from quantark.hedging.strategy.scenarios import (
     MarketScenario,
     instrument_scenario_pnl,
     portfolio_scenario_pnl,

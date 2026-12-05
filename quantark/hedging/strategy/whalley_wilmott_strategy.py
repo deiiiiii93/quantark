@@ -23,7 +23,7 @@ import math
 from datetime import datetime, timedelta
 from typing import Any, Dict, Optional
 
-from quantark.backtest.strategy.base_strategy import (
+from quantark.hedging.strategy.base_strategy import (
     AssetClass,
     BaseStrategy,
     HedgingTarget,

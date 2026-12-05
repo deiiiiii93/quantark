@@ -33,7 +33,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
-from quantark.backtest.futures_risk import (
+from quantark.hedging.futures_risk import (
     CarryRiskSettings,
     FuturesBookRisk,
     gross_of,

@@ -25,7 +25,7 @@ def _hand_rows(kind, spot_of=F.spot_on):
 # ================================================================ equity backtest
 def _backtest(product, kind, adapter, tmp_path, frequency="D"):
     from quantark.backtest import BacktestConfig, BacktestEngine, ZeroCostModel
-    from quantark.backtest.strategy import DeltaNeutralStrategy
+    from quantark.hedging.strategy import DeltaNeutralStrategy
     from quantark.portfolio import Position
 
     cfg = BacktestConfig(
@@ -218,7 +218,7 @@ FX_KINDS = ["domestic", "foreign", "quanto"]
 
 def _fx_backtest(products, index=None, env=None, spot_of=F.fx_spot):
     from quantark.backtest import FXBacktestConfig, FXBacktestEngine
-    from quantark.backtest.strategy import FXDeltaNeutralStrategy
+    from quantark.hedging.strategy import FXDeltaNeutralStrategy
     from quantark.backtest.transaction_costs import ZeroCostModel
 
     index = index if index is not None else pd.date_range(F.START, periods=F.DAYS, freq="D")
@@ -471,7 +471,7 @@ def _refill_and_chain(explain_df, recon_df, values):
 def test_x3i_equity_backtest_explain(kind, form, tmp_path):
     """Plan drift 7 / spec E5: a fixing passing mid-run no longer reads as a contract replacement."""
     from quantark.backtest import BacktestConfig, BacktestEngine, ZeroCostModel
-    from quantark.backtest.strategy import DeltaNeutralStrategy
+    from quantark.hedging.strategy import DeltaNeutralStrategy
     from quantark.pnlexplain import ExplainMethod, PnLExplainConfig
     from quantark.portfolio import Position
 
@@ -505,7 +505,7 @@ def _backtest_explained(product, kind, n, tmp_path):
     from quantark.pnlexplain import ExplainMethod, PnLExplainConfig
 
     from quantark.backtest import BacktestConfig, BacktestEngine, ZeroCostModel
-    from quantark.backtest.strategy import DeltaNeutralStrategy
+    from quantark.hedging.strategy import DeltaNeutralStrategy
     from quantark.portfolio import Position
 
     adapter = F.DailyAdapter(n)

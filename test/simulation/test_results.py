@@ -109,7 +109,7 @@ def test_distribution_fails_closed_on_bad_arguments(results):
         results.distribution("terminal_pnl_bp", es_level=0.05, tail="middle")
 
 
-from quantark.backtest.strategy.futures_delta_strategy import AutocallableDeltaHedgeStrategy  # noqa: E402
+from quantark.hedging.strategy.futures_delta_strategy import AutocallableDeltaHedgeStrategy  # noqa: E402
 from quantark.backtest.simulation.results import PairedComparison  # noqa: E402
 
 

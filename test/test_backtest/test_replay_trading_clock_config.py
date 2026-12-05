@@ -160,14 +160,14 @@ def test_the_single_engine_forwards_the_trading_clock_to_its_book_config():
 
 
 def test_ensemble_config_refuses_an_engine_config_on_a_trading_clock():
-    from quantark.backtest.futures_ledger import FuturesRollPolicy
+    from quantark.hedging.futures_ledger import FuturesRollPolicy
     from quantark.backtest.simulation.config import (
         CacheConfig,
         EnsembleConfig,
         GateConfig,
         PricingProviderConfig,
     )
-    from quantark.backtest.strategy.futures_delta_strategy import AutocallableDeltaHedgeStrategy
+    from quantark.hedging.strategy.futures_delta_strategy import AutocallableDeltaHedgeStrategy
 
     with pytest.raises(ValidationError, match="trading_clock"):
         EnsembleConfig(

@@ -17,7 +17,7 @@ from bucket_hedge_fixtures import (
     linear_book_risk,
 )
 from quantark.asset.equity.market import IndexFuturesQuote
-from quantark.backtest.futures_risk import (
+from quantark.hedging.futures_risk import (
     CarryRiskSettings,
     FuturesBookRisk,
     FuturesBucket,
@@ -25,13 +25,13 @@ from quantark.backtest.futures_risk import (
 )
 from quantark.backtest.replay.carry_context import CarryCurveContext
 from quantark.backtest.replay.carry_risk import audit_held_book
-from quantark.backtest.strategy import (
+from quantark.hedging.strategy import (
     HEDGE_OBJECTIVES,
     FuturesBucketHedgeStrategy,
     FuturesHedgeTargets,
     ideal_targets,
 )
-from quantark.backtest.strategy.base_strategy import (
+from quantark.hedging.strategy.base_strategy import (
     AssetClass,
     BaseStrategy,
     HedgingTarget,

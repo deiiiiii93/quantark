@@ -245,7 +245,7 @@ def _carry_settings(risk: Dict[str, Any]):
         "carry_audit_mode", "none"
     ) == "none":
         return None
-    from quantark.backtest.futures_risk import CarryRiskSettings
+    from quantark.hedging.futures_risk import CarryRiskSettings
 
     return CarryRiskSettings(
         reference_notional=float(risk.get("reference_notional", C.NOTIONAL)),
@@ -519,7 +519,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     risk.add_argument("--hedge-ratio", type=float, default=1.0)
     risk.add_argument("--futures-bump-points", type=float, default=1.0)
     risk.add_argument("--audit-spot-bump-rel", type=float, default=None)
-    from quantark.backtest.futures_risk import CarryRiskSettings
+    from quantark.hedging.futures_risk import CarryRiskSettings
     risk.add_argument(
         "--identity-spot-bumps-rel", type=float, nargs="+",
         default=CarryRiskSettings().identity_spot_bumps_rel,
@@ -622,13 +622,13 @@ def source_digest() -> str:
     import hashlib as _hashlib
     from pathlib import Path as _Path
 
-    import quantark.backtest.futures_risk as _risk
+    import quantark.hedging.futures_risk as _risk
     import quantark.backtest.replay.carry_context as _ctx
     import quantark.backtest.replay.carry_recorder as _rec
     import quantark.backtest.replay.carry_risk as _cr
     import quantark.backtest.replay.carry_stress as _cs
     import quantark.backtest.replay.engine as _engine
-    import quantark.backtest.strategy.futures_bucket_strategy as _bucket
+    import quantark.hedging.strategy.futures_bucket_strategy as _bucket
 
     roots = [_Path(C.__file__), _Path(__file__)]
     roots += [

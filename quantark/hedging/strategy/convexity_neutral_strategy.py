@@ -5,8 +5,8 @@ Extends DV01-neutral to also manage convexity exposure.
 """
 from typing import Dict, Any, Optional
 from datetime import datetime, timedelta
-from quantark.backtest.strategy.dv01_neutral_strategy import DV01NeutralStrategy
-from quantark.backtest.strategy.base_strategy import HedgingTarget
+from quantark.hedging.strategy.dv01_neutral_strategy import DV01NeutralStrategy
+from quantark.hedging.strategy.base_strategy import HedgingTarget
 from quantark.util.exceptions import ValidationError
 
 

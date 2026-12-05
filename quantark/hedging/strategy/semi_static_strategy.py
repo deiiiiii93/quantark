@@ -24,13 +24,13 @@ just a different target/instrument list.
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-from quantark.backtest.strategy.base_strategy import passes_frequency_gate
-from quantark.backtest.strategy.hedge_instruments import (
+from quantark.hedging.strategy.base_strategy import passes_frequency_gate
+from quantark.hedging.strategy.hedge_instruments import (
     BaseHedgeInstrument,
     SpotHedgeInstrument,
 )
-from quantark.backtest.strategy.hedge_optimizer import HedgeTarget
-from quantark.backtest.strategy.multi_greek_strategy import MultiGreekHedgeStrategy
+from quantark.hedging.strategy.hedge_optimizer import HedgeTarget
+from quantark.hedging.strategy.multi_greek_strategy import MultiGreekHedgeStrategy
 from quantark.util.exceptions import ValidationError
 
 

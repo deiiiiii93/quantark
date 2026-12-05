@@ -45,13 +45,13 @@ from .strategy_state import (
     AutocallableLifecycleState,
     FuturesHedgePosition,
 )
-from quantark.backtest.futures_ledger import FuturesHedgeBook, FuturesRollPolicy
-from quantark.backtest.futures_risk import CarryRiskSettings
-from quantark.backtest.strategy.futures_bucket_strategy import (
+from quantark.hedging.futures_ledger import FuturesHedgeBook, FuturesRollPolicy
+from quantark.hedging.futures_risk import CarryRiskSettings
+from quantark.hedging.strategy.futures_bucket_strategy import (
     FuturesBucketHedgeStrategy,
     FuturesHedgeTargets,
 )
-from quantark.backtest.strategy.futures_delta_strategy import (
+from quantark.hedging.strategy.futures_delta_strategy import (
     ProportionalFuturesDeltaHedgeStrategy,
 )
 from .carry_context import CarryCurveContext

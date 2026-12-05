@@ -58,7 +58,7 @@ def test_replay_book_explain_off_identical_and_on_reconciles():
 
 
 def test_replay_roll_produces_close_and_open_legs():
-    from quantark.backtest.futures_ledger import FuturesRollPolicy
+    from quantark.hedging.futures_ledger import FuturesRollPolicy
     # The default policy (roll 5 days before expiry) picks IF2402 from day one, so nothing ever
     # rolls in the 5-day golden window. Rolling 3 days before the 2024-01-07 expiry holds IF2401
     # for two days and rolls into IF2402 on 2024-01-04, the day the book knocks out: the new leg

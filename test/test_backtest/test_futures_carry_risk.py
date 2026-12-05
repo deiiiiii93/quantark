@@ -25,7 +25,7 @@ from bucket_hedge_fixtures import (
     pinned_forward_elasticity,
 )
 from quantark.asset.equity.market import IndexFuturesQuote
-from quantark.backtest.futures_risk import held_book_risk
+from quantark.hedging.futures_risk import held_book_risk
 from quantark.backtest.replay.carry_context import CarryCurveContext
 from quantark.backtest.replay.carry_risk import (
     aggregate_book_risk,
@@ -300,7 +300,7 @@ def test_early_digital_buckets_and_the_29_30_residual(extrapolation):
         expected = dv_df * forward * elasticity / quote.price
         assert bucket.bucket_currency == pytest.approx(expected, rel=2e-6, abs=1e-6)
 
-    from quantark.backtest.futures_risk import FuturesBookRisk
+    from quantark.hedging.futures_risk import FuturesBookRisk
 
     book = FuturesBookRisk(
         spot=case.spot, delta_q=risk.delta_q, buckets=risk.buckets

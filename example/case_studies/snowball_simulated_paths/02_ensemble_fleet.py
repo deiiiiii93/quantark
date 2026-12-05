@@ -45,7 +45,7 @@ def _stage(name: str):
 
 S01 = _stage("01_build_paths")
 
-from quantark.backtest.futures_ledger import FuturesRollPolicy  # noqa: E402
+from quantark.hedging.futures_ledger import FuturesRollPolicy  # noqa: E402
 from quantark.backtest.replay import HedgeSpec, ReplayProduct  # noqa: E402
 from quantark.backtest.replay.engine_factory import create_pricing_engine  # noqa: E402
 from quantark.backtest.simulation import (  # noqa: E402
@@ -55,7 +55,7 @@ from quantark.backtest.simulation import (  # noqa: E402
 from quantark.backtest.simulation.hedge import day_active_contract  # noqa: E402
 from quantark.backtest.simulation.pricing.base import GateFailure  # noqa: E402
 from quantark.backtest.simulation.results import EnsembleResults  # noqa: E402
-from quantark.backtest.strategy.futures_delta_strategy import AutocallableDeltaHedgeStrategy  # noqa: E402
+from quantark.hedging.strategy.futures_delta_strategy import AutocallableDeltaHedgeStrategy  # noqa: E402
 from quantark.backtest.transaction_costs import ProportionalCostModel, ZeroCostModel  # noqa: E402
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote  # noqa: E402
 from quantark.priceenv import PricingEnvironment  # noqa: E402

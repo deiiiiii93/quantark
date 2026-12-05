@@ -10,8 +10,8 @@ from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.backtest.equity.multi_hedge_executor import MultiInstrumentHedgeExecutor
-from quantark.backtest.strategy.scenario_hedge_strategy import ScenarioHedgeStrategy
-from quantark.backtest.strategy.scenarios import (
+from quantark.hedging.strategy.scenario_hedge_strategy import ScenarioHedgeStrategy
+from quantark.hedging.strategy.scenarios import (
     MarketScenario,
     instrument_scenario_pnl,
     portfolio_scenario_pnl,
@@ -146,7 +146,7 @@ class TestEndToEndSolve:
             entry_timestamp=T0,
         )
 
-        from quantark.backtest.strategy.hedge_instruments import (
+        from quantark.hedging.strategy.hedge_instruments import (
             OptionHedgeInstrument,
             SpotHedgeInstrument,
         )

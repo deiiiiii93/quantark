@@ -6,7 +6,7 @@ from datetime import datetime
 
 import pytest
 
-from quantark.backtest.strategy.min_variance_delta_strategy import (
+from quantark.hedging.strategy.min_variance_delta_strategy import (
     MinimumVarianceDeltaStrategy,
 )
 from quantark.util.exceptions import ValidationError

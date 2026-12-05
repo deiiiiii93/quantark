@@ -9,7 +9,7 @@ import pytest
 from quantark.asset.equity.product.deltaone import Futures, SpotInstrument
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.asset.equity.riskmeasures import GreeksCalculator
-from quantark.backtest.strategy.hedge_instruments import (
+from quantark.hedging.strategy.hedge_instruments import (
     FuturesHedgeInstrument,
     OptionHedgeInstrument,
     SpotHedgeInstrument,

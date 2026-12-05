@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from quantark.backtest.equity.multi_hedge_executor import MultiInstrumentHedgeExecutor
-from quantark.backtest.strategy.hedge_instruments import (
+from quantark.hedging.strategy.hedge_instruments import (
     OptionHedgeInstrument,
     SpotHedgeInstrument,
 )

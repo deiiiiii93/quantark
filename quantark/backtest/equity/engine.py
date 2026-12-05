@@ -12,7 +12,7 @@ from .state import BacktestState, StateTracker, TradeRecord
 from .hedge_executor import HedgeExecutor
 from .multi_hedge_executor import MultiInstrumentHedgeExecutor
 from quantark.backtest.logger import BacktestLogger
-from quantark.backtest.strategy.multi_greek_strategy import MultiGreekHedgeStrategy
+from quantark.hedging.strategy.multi_greek_strategy import MultiGreekHedgeStrategy
 from quantark.portfolio import Portfolio
 from quantark.portfolio.equity.swap_position import EquitySwapPosition
 from quantark.priceenv import PricingEnvironment

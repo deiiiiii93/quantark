@@ -33,12 +33,12 @@ def _load(name: str, filename: str):
 C = _load("_common", "_common.py")
 FLEET = _load("fleet_stage", "02_backtest_fleet.py")
 
-from quantark.backtest.strategy import (  # noqa: E402
+from quantark.hedging.strategy import (  # noqa: E402
     AutocallableDeltaHedgeStrategy,
     FuturesBucketHedgeStrategy,
     ProportionalFuturesDeltaHedgeStrategy,
 )
-from quantark.backtest.futures_ledger import FuturesRollPolicy  # noqa: E402
+from quantark.hedging.futures_ledger import FuturesRollPolicy  # noqa: E402
 from quantark.param import FlatRateCurve  # noqa: E402
 
 
@@ -254,8 +254,8 @@ def test_a_single_eligible_quote_still_builds_a_diagnostic_context():
     )
     assert context.contracts == ("IM2401",)
     # ... and the primary policy still refuses to size against one node.
-    from quantark.backtest.futures_risk import FuturesBookRisk, FuturesBucket
-    from quantark.backtest.strategy import ideal_targets
+    from quantark.hedging.futures_risk import FuturesBookRisk, FuturesBucket
+    from quantark.hedging.strategy import ideal_targets
     from quantark.util.exceptions import ValidationError
 
     risk = FuturesBookRisk(

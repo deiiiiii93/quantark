@@ -223,7 +223,7 @@ class EnsembleConfig:
                 "engine_config.trading_clock is not supported on a simulated path: the simulated-path engine prices "
                 "on the calendar clock; the business-day clock is a historical-replay feature"
             )
-        from quantark.backtest.strategy.futures_bucket_strategy import (
+        from quantark.hedging.strategy.futures_bucket_strategy import (
             FuturesBucketHedgeStrategy,
         )
 

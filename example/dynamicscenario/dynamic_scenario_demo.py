@@ -34,7 +34,7 @@ from quantark.dynamicscenario.report.visualizer import DynamicScenarioVisualizer
 from quantark.stresstest.stress.stress_types import StressType
 
 # Hedging strategy from backtest module
-from quantark.backtest.strategy.delta_neutral_strategy import DeltaNeutralStrategy
+from quantark.hedging.strategy.delta_neutral_strategy import DeltaNeutralStrategy
 from quantark.backtest.transaction_costs import ProportionalCostModel
 
 

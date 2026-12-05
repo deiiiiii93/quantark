@@ -19,7 +19,7 @@ from quantark.asset.equity.product.option.barrier_option import BarrierOption
 from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.backtest import BacktestConfig, BacktestEngine, ZeroCostModel
-from quantark.backtest.strategy import DeltaNeutralStrategy
+from quantark.hedging.strategy import DeltaNeutralStrategy
 from quantark.cashleg import (
     AccrualLeg,
     BaseAmount,

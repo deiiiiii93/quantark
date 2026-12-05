@@ -20,7 +20,7 @@ from datetime import datetime
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.backtest import BacktestConfig, BacktestEngine, ProportionalCostModel
-from quantark.backtest.strategy import (
+from quantark.hedging.strategy import (
     BarrierTriggerHedgeStrategy,
     DeltaGammaNeutralStrategy,
     DeltaGammaVegaNeutralStrategy,

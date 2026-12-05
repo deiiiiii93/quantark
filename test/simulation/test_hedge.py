@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from quantark.backtest.futures_ledger import FuturesHedgePosition
+from quantark.hedging.futures_ledger import FuturesHedgePosition
 from quantark.backtest.simulation.hedge import VectorHedgeLedger
 from quantark.util.exceptions import ValidationError
 
@@ -85,14 +85,14 @@ from datetime import date  # noqa: E402
 
 import pandas as pd  # noqa: E402
 
-from quantark.backtest.futures_ledger import FuturesRollPolicy  # noqa: E402
+from quantark.hedging.futures_ledger import FuturesRollPolicy  # noqa: E402
 from quantark.backtest.simulation.carry import day_chain  # noqa: E402
 from quantark.backtest.simulation.hedge import (  # noqa: E402
     day_active_contract,
     should_rebalance_vector,
     target_contracts_vector,
 )
-from quantark.backtest.strategy.futures_delta_strategy import AutocallableDeltaHedgeStrategy  # noqa: E402
+from quantark.hedging.strategy.futures_delta_strategy import AutocallableDeltaHedgeStrategy  # noqa: E402
 
 from .conftest import make_market_path  # noqa: E402
 

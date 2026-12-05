@@ -40,7 +40,7 @@ if str(STUDY_DIR) not in sys.path:
 
 import _common as C  # noqa: E402
 from quantark.asset.equity.market import IndexFuturesQuote  # noqa: E402
-from quantark.backtest.futures_risk import (  # noqa: E402
+from quantark.hedging.futures_risk import (  # noqa: E402
     CarryRiskSettings,
     FuturesBookRisk,
     held_book_risk,
@@ -57,7 +57,7 @@ from quantark.backtest.replay.carry_stress import (  # noqa: E402
     shape_scenario,
     tail_scenario,
 )
-from quantark.backtest.strategy import ideal_targets  # noqa: E402
+from quantark.hedging.strategy import ideal_targets  # noqa: E402
 from quantark.param import FlatRateCurve  # noqa: E402
 
 
@@ -894,11 +894,11 @@ def write_outputs(
 def source_digest() -> str:
     import hashlib
 
-    import quantark.backtest.futures_risk as risk
+    import quantark.hedging.futures_risk as risk
     import quantark.backtest.replay.carry_context as ctx
     import quantark.backtest.replay.carry_risk as cr
     import quantark.backtest.replay.carry_stress as cs
-    import quantark.backtest.strategy.futures_bucket_strategy as bucket
+    import quantark.hedging.strategy.futures_bucket_strategy as bucket
 
     digest = hashlib.sha256()
     for module in (risk, ctx, cr, cs, bucket, O):

@@ -14,7 +14,7 @@ from quantark.portfolio.fi.portfolio import FIPortfolio
 from quantark.priceenv import PricingEnvironment
 from quantark.param.rrf.rate_curve import is_flat_rate_curve
 
-from quantark.backtest.strategy.base_strategy import BaseStrategy
+from quantark.hedging.strategy.base_strategy import BaseStrategy
 from quantark.backtest.transaction_costs import TransactionCostModel, ZeroCostModel
 
 from quantark.dynamicscenario.base import BaseDynamicScenarioEngine

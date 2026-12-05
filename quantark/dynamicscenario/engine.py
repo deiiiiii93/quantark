@@ -25,7 +25,7 @@ from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.asset.equity.product.deltaone import SpotInstrument, Futures
 from quantark.asset.equity.engine.analytical import DeltaOneEngine
 
-from quantark.backtest.strategy.base_strategy import BaseStrategy
+from quantark.hedging.strategy.base_strategy import BaseStrategy
 from quantark.backtest.transaction_costs import TransactionCostModel, ZeroCostModel
 
 from quantark.dynamicscenario.config import DynamicScenarioConfig

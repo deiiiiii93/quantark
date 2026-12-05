@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 import pandas as pd
 
 from quantark.asset.credit.conventions import STANDARD_RECOVERY
-from quantark.backtest.strategy.base_strategy import BaseStrategy
+from quantark.hedging.strategy.base_strategy import BaseStrategy
 from quantark.backtest.transaction_costs import TransactionCostModel, ZeroCostModel
 from quantark.portfolio.credit import CreditPortfolio
 from quantark.util.exceptions import ValidationError

@@ -17,7 +17,7 @@ from bucket_hedge_fixtures import (
     AnalyticQuote,
     linear_book_risk,
 )
-from quantark.backtest.futures_risk import (
+from quantark.hedging.futures_risk import (
     CarryRiskSettings,
     FuturesBookRisk,
     FuturesBucket,

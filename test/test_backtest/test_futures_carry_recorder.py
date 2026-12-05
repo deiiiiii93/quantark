@@ -17,7 +17,7 @@ import pandas as pd
 import pytest
 
 import bucket_hedge_fixtures as fixtures
-from quantark.backtest.futures_risk import CarryRiskSettings
+from quantark.hedging.futures_risk import CarryRiskSettings
 from quantark.backtest.replay import (
     AutocallableDeltaHedgeStrategy,
     FuturesBucketHedgeStrategy,
@@ -380,7 +380,7 @@ def test_the_frozen_q_gamma_stays_a_diagnostic_and_is_never_subtracted():
 def test_a_perturbed_bucket_fails_the_audit_even_though_the_replay_finishes():
     from dataclasses import replace as dc_replace
 
-    from quantark.backtest.futures_risk import FuturesBookRisk
+    from quantark.hedging.futures_risk import FuturesBookRisk
 
     engine = ReplayBacktestEngine(
         ReplayBacktestConfig(

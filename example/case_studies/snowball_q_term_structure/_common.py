@@ -44,13 +44,13 @@ from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.option.snowball_helpers import (
     create_standard_snowball,
 )
-from quantark.backtest.futures_ledger import FuturesRollPolicy
+from quantark.hedging.futures_ledger import FuturesRollPolicy
 from quantark.backtest.replay import (
     AutocallableEngineConfig,
     AutocallableMarketDataSet,
 )
 from quantark.param import FlatDividendYield
-from quantark.backtest.strategy import AutocallableDeltaHedgeStrategy
+from quantark.hedging.strategy import AutocallableDeltaHedgeStrategy
 from quantark.backtest.replay.dividend_source import term_dividend_yield
 from quantark.backtest.replay.market import (
     derive_implied_dividend_yield,
@@ -506,7 +506,7 @@ def hedge_strategy_for(
     hedge_ratio: float = 1.0,
 ):
     """The sizing strategy for one study hedge policy."""
-    from quantark.backtest.strategy import (
+    from quantark.hedging.strategy import (
         FuturesBucketHedgeStrategy,
         ProportionalFuturesDeltaHedgeStrategy,
     )

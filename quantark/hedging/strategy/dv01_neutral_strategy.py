@@ -3,7 +3,7 @@ DV01-neutral hedging strategy for Fixed Income portfolios.
 """
 from typing import Dict, Any, Optional
 from datetime import datetime, timedelta
-from quantark.backtest.strategy.base_strategy import BaseStrategy, AssetClass, HedgingTarget
+from quantark.hedging.strategy.base_strategy import BaseStrategy, AssetClass, HedgingTarget
 from quantark.util.exceptions import ValidationError
 
 

@@ -19,7 +19,7 @@ from bucket_hedge_fixtures import (
     linear_book_risk,
 )
 from quantark.asset.equity.market import IndexFuturesQuote
-from quantark.backtest.futures_risk import (
+from quantark.hedging.futures_risk import (
     CarryRiskSettings,
     FuturesBookRisk,
     held_book_risk,

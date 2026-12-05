@@ -190,7 +190,7 @@ def test_fx_vol_stress_and_var_shift_act_on_the_effective_vol():
 
 
 def test_market_scenario_shift_keeps_the_adjustment_fields():
-    from quantark.backtest.strategy.scenarios import MarketScenario, apply_scenario
+    from quantark.hedging.strategy.scenarios import MarketScenario, apply_scenario
 
     env = _env(vol=FlatVolSurface(0.2).adjusted(shift=0.01), rate=FlatRateCurve(0.03).adjusted(0.001))
     out = apply_scenario(env, MarketScenario("up", vol_shift=0.05, rate_shift=0.01))

@@ -7,7 +7,7 @@ from datetime import datetime
 from quantark.asset.equity.engine.analytical import BlackScholesEngine
 from quantark.asset.equity.product.option import EuropeanVanillaOption
 from quantark.backtest import BacktestConfig, BacktestEngine, ZeroCostModel
-from quantark.backtest.strategy.multi_greek_strategy import (
+from quantark.hedging.strategy.multi_greek_strategy import (
     DeltaGammaNeutralStrategy,
     DeltaGammaVegaNeutralStrategy,
 )
@@ -45,7 +45,7 @@ def make_config(strategy):
 
 class TestDeltaGammaVegaBacktest:
     def test_backtest_neutralizes_all_greeks(self):
-        from quantark.backtest.strategy.hedge_instruments import OptionHedgeInstrument
+        from quantark.hedging.strategy.hedge_instruments import OptionHedgeInstrument
 
         # The book's maturity=1.0 call is rolled daily (patch spec 2026-09-03 §4), so
         # the default 1Y ATM vega option created on day one would replicate it exactly
@@ -106,7 +106,7 @@ class TestDeltaGammaBacktest:
 
 class TestSemiStaticBacktest:
     def test_hedges_only_at_events(self):
-        from quantark.backtest.strategy import SemiStaticHedgeStrategy
+        from quantark.hedging.strategy import SemiStaticHedgeStrategy
 
         obs_dates = [datetime(2024, 1, 15), datetime(2024, 2, 15)]
         strategy = SemiStaticHedgeStrategy(rebalance_dates=obs_dates)
@@ -130,8 +130,8 @@ class TestSemiStaticBacktest:
 
 class TestScenarioBacktest:
     def test_scenario_strategy_reduces_scenario_loss(self):
-        from quantark.backtest.strategy import MarketScenario, ScenarioHedgeStrategy
-        from quantark.backtest.strategy.scenarios import portfolio_scenario_pnl
+        from quantark.hedging.strategy import MarketScenario, ScenarioHedgeStrategy
+        from quantark.hedging.strategy.scenarios import portfolio_scenario_pnl
 
         scenarios = [
             MarketScenario("spot_down_10", spot_shift=-0.10),
@@ -155,7 +155,7 @@ class TestScenarioBacktest:
 
 class TestTriggeredHedgeBacktest:
     def test_impossible_trigger_never_hedges(self):
-        from quantark.backtest.strategy import HedgeTrigger, TriggeredHedgeStrategy
+        from quantark.hedging.strategy import HedgeTrigger, TriggeredHedgeStrategy
 
         strategy = TriggeredHedgeStrategy(
             triggers=[HedgeTrigger("deep_crash", spot_drawdown=0.90)],
@@ -167,7 +167,7 @@ class TestTriggeredHedgeBacktest:
         assert engine._num_hedges_executed == 0
 
     def test_fired_trigger_enables_delta_hedging(self):
-        from quantark.backtest.strategy import HedgeTrigger, TriggeredHedgeStrategy
+        from quantark.hedging.strategy import HedgeTrigger, TriggeredHedgeStrategy
 
         # Any movement away from the start fires one of these
         strategy = TriggeredHedgeStrategy(
@@ -188,7 +188,7 @@ class TestTriggeredHedgeBacktest:
 
 class TestBarrierTriggerBacktest:
     def test_barrier_trigger_runs_on_existing_engine(self):
-        from quantark.backtest.strategy import BarrierTriggerHedgeStrategy
+        from quantark.hedging.strategy import BarrierTriggerHedgeStrategy
 
         strategy = BarrierTriggerHedgeStrategy(
             barrier_level=80.0,
@@ -203,7 +203,7 @@ class TestBarrierTriggerBacktest:
 
 class TestSingleInstrumentStrategiesStillWork:
     def test_whalley_wilmott_runs_on_existing_engine(self):
-        from quantark.backtest.strategy.whalley_wilmott_strategy import (
+        from quantark.hedging.strategy.whalley_wilmott_strategy import (
             WhalleyWilmottStrategy,
         )
 
@@ -213,7 +213,7 @@ class TestSingleInstrumentStrategiesStillWork:
         assert results is not None
 
     def test_min_variance_delta_runs_on_existing_engine(self):
-        from quantark.backtest.strategy.min_variance_delta_strategy import (
+        from quantark.hedging.strategy.min_variance_delta_strategy import (
             MinimumVarianceDeltaStrategy,
         )
 

@@ -21,7 +21,7 @@ so internally the adjustment uses vega * 100 * slope.
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, Optional, Union
 
-from quantark.backtest.strategy.base_strategy import (
+from quantark.hedging.strategy.base_strategy import (
     VALID_REBALANCE_FREQUENCIES,
     AssetClass,
     BaseStrategy,

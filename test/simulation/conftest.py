@@ -50,9 +50,9 @@ def make_market_path(n_paths: int = 3, n_days: int = 30, start: date = date(2024
 
 from quantark.asset.equity.param import PDEParams  # noqa: E402
 from quantark.asset.equity.product.option import create_standard_snowball  # noqa: E402
-from quantark.backtest.futures_ledger import FuturesRollPolicy  # noqa: E402
+from quantark.hedging.futures_ledger import FuturesRollPolicy  # noqa: E402
 from quantark.backtest.replay import AutocallableEngineConfig, HedgeSpec, ReplayProduct  # noqa: E402
-from quantark.backtest.strategy.futures_delta_strategy import AutocallableDeltaHedgeStrategy  # noqa: E402
+from quantark.hedging.strategy.futures_delta_strategy import AutocallableDeltaHedgeStrategy  # noqa: E402
 from quantark.backtest.transaction_costs import ZeroCostModel  # noqa: E402
 from quantark.util.enum import ObservationType  # noqa: E402
 from quantark.util.enum.engine_enums import EngineType  # noqa: E402

@@ -23,7 +23,7 @@ from quantark.asset.equity.product.swap import (
     OneAssetTotalReturnSwap,
 )
 from quantark.backtest import BacktestConfig, BacktestEngine, ZeroCostModel
-from quantark.backtest.strategy import DeltaNeutralStrategy
+from quantark.hedging.strategy import DeltaNeutralStrategy
 from quantark.portfolio import EquitySwapPosition
 from quantark.util.marketdata.models import MarketDataSet, TimeSeriesData
 

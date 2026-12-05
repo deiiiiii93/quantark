@@ -220,7 +220,7 @@ def test_equity_backtest_fills_once_at_the_first_valuation():
     from test_asset.equity.engine_analytical.test_backtest_lifecycle import START, RampAdapter
 
     from quantark.backtest import BacktestConfig, BacktestEngine, ZeroCostModel
-    from quantark.backtest.strategy import DeltaNeutralStrategy
+    from quantark.hedging.strategy import DeltaNeutralStrategy
     from quantark.portfolio import Position
 
     def run(explicit):
@@ -423,7 +423,7 @@ def test_fx_dynamic_scenario_fills_once_at_the_first_valuation():
 
 def test_fx_backtest_fills_once_at_the_first_valuation():
     from quantark.backtest import FXBacktestConfig, FXBacktestEngine
-    from quantark.backtest.strategy import FXDeltaNeutralStrategy
+    from quantark.hedging.strategy import FXDeltaNeutralStrategy
     from quantark.backtest.transaction_costs import ZeroCostModel
 
     start = FX_VAL

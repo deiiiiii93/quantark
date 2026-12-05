@@ -24,11 +24,11 @@ from quantark.asset.equity.product.option.dcn_option import DCNOption
 from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
 
 from .strategy_state import AutocallableDeltaHedgeStrategy, AutocallableLifecycleState, FuturesHedgePosition
-from quantark.backtest.futures_ledger import FuturesHedgeBook
-from quantark.backtest.strategy.futures_bucket_strategy import (
+from quantark.hedging.futures_ledger import FuturesHedgeBook
+from quantark.hedging.strategy.futures_bucket_strategy import (
     FuturesBucketHedgeStrategy,
 )
-from quantark.backtest.strategy.futures_delta_strategy import (
+from quantark.hedging.strategy.futures_delta_strategy import (
     ProportionalFuturesDeltaHedgeStrategy,
 )
 from quantark.backtest.transaction_costs import TransactionCostModel, ZeroCostModel

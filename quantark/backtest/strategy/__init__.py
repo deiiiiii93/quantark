@@ -1,109 +1,30 @@
+"""Deprecated alias of :mod:`quantark.hedging.strategy`.
+
+The strategy package moved to ``quantark.hedging.strategy``. This module
+registers the new package and every one of its submodules under the old
+dotted names in ``sys.modules`` so both spellings yield the *same* module
+objects (no duplicate classes, no ``isinstance`` split). It deliberately
+contains no submodule files: a real ``quantark/backtest/strategy/x.py`` would
+be found by ``PathFinder`` and executed a second time.
 """
-Strategy framework for backtesting.
 
-Includes abstract base strategy and concrete implementations for:
-- Equity: delta-neutral, Whalley-Wilmott band, minimum-variance delta,
-  and multi-Greek (delta+gamma, delta+vega, delta+gamma+vega) hedging
-- Fixed Income: DV01-neutral and convexity-neutral hedging
-"""
+import importlib
+import pkgutil
+import sys
+import warnings
 
-from quantark.backtest.strategy.base_strategy import (
-    BaseStrategy,
-    AssetClass,
-    HedgingTarget,
-    passes_frequency_gate,
-)
-from quantark.backtest.strategy.futures_delta_strategy import (
-    AutocallableDeltaHedgeStrategy,
-    ProportionalFuturesDeltaHedgeStrategy,
-)
-from quantark.backtest.strategy.futures_bucket_strategy import (
-    HEDGE_OBJECTIVES,
-    FuturesBucketHedgeStrategy,
-    FuturesHedgeTargets,
-    ideal_targets,
-)
-from quantark.backtest.strategy.delta_neutral_strategy import DeltaNeutralStrategy
-from quantark.backtest.strategy.dv01_neutral_strategy import DV01NeutralStrategy
-from quantark.backtest.strategy.convexity_neutral_strategy import ConvexityNeutralStrategy
-from quantark.backtest.strategy.fx_delta_neutral_strategy import FXDeltaNeutralStrategy
-from quantark.backtest.strategy.credit_spread_neutral_strategy import CreditSpreadNeutralStrategy
-from quantark.backtest.strategy.hedge_optimizer import HedgeOptimizer, HedgeTarget
-from quantark.backtest.strategy.hedge_instruments import (
-    BaseHedgeInstrument,
-    SpotHedgeInstrument,
-    FuturesHedgeInstrument,
-    OptionHedgeInstrument,
-)
-from quantark.backtest.strategy.multi_greek_strategy import (
-    MultiGreekHedgeStrategy,
-    DeltaGammaNeutralStrategy,
-    DeltaVegaNeutralStrategy,
-    DeltaGammaVegaNeutralStrategy,
-)
-from quantark.backtest.strategy.whalley_wilmott_strategy import WhalleyWilmottStrategy
-from quantark.backtest.strategy.min_variance_delta_strategy import (
-    MinimumVarianceDeltaStrategy,
-)
-from quantark.backtest.strategy.scenarios import (
-    MarketScenario,
-    apply_scenario,
-    instrument_scenario_pnl,
-    portfolio_scenario_pnl,
-)
-from quantark.backtest.strategy.scenario_hedge_strategy import ScenarioHedgeStrategy
-from quantark.backtest.strategy.semi_static_strategy import SemiStaticHedgeStrategy
-from quantark.backtest.strategy.barrier_trigger_strategy import (
-    BarrierTriggerHedgeStrategy,
-)
-from quantark.backtest.strategy.triggered_hedge_strategy import (
-    HedgeTrigger,
-    TriggeredHedgeStrategy,
+import quantark.hedging.strategy as _new
+
+warnings.warn(
+    "quantark.backtest.strategy moved to quantark.hedging.strategy; "
+    "import from quantark.hedging instead",
+    DeprecationWarning,
+    stacklevel=2,
 )
 
-__all__ = [
-    'AutocallableDeltaHedgeStrategy',
-    'ProportionalFuturesDeltaHedgeStrategy',
-    # Multi-leg futures carry hedging
-    'FuturesBucketHedgeStrategy',
-    'FuturesHedgeTargets',
-    'HEDGE_OBJECTIVES',
-    'ideal_targets',
-    # Base
-    'BaseStrategy',
-    'AssetClass',
-    'HedgingTarget',
-    'passes_frequency_gate',
-    # Equity strategies
-    'DeltaNeutralStrategy',
-    'WhalleyWilmottStrategy',
-    'MinimumVarianceDeltaStrategy',
-    # Multi-Greek hedging
-    'HedgeOptimizer',
-    'HedgeTarget',
-    'BaseHedgeInstrument',
-    'SpotHedgeInstrument',
-    'FuturesHedgeInstrument',
-    'OptionHedgeInstrument',
-    'MultiGreekHedgeStrategy',
-    'DeltaGammaNeutralStrategy',
-    'DeltaVegaNeutralStrategy',
-    'DeltaGammaVegaNeutralStrategy',
-    # Event/scenario/barrier hedging
-    'MarketScenario',
-    'apply_scenario',
-    'instrument_scenario_pnl',
-    'portfolio_scenario_pnl',
-    'ScenarioHedgeStrategy',
-    'SemiStaticHedgeStrategy',
-    'BarrierTriggerHedgeStrategy',
-    'HedgeTrigger',
-    'TriggeredHedgeStrategy',
-    # Fixed Income strategies
-    'DV01NeutralStrategy',
-    'ConvexityNeutralStrategy',
-    # FX strategies
-    'FXDeltaNeutralStrategy',
-    # Credit strategies
-    'CreditSpreadNeutralStrategy',
-]
+for _info in pkgutil.iter_modules(_new.__path__):
+    _mod = importlib.import_module(f"{_new.__name__}.{_info.name}")
+    sys.modules[f"quantark.backtest.strategy.{_info.name}"] = _mod
+
+# Swap the package itself; the import machinery returns sys.modules[name].
+sys.modules["quantark.backtest.strategy"] = _new

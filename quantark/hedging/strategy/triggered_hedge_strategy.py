@@ -23,12 +23,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-from quantark.backtest.strategy.hedge_instruments import (
+from quantark.hedging.strategy.hedge_instruments import (
     BaseHedgeInstrument,
     SpotHedgeInstrument,
 )
-from quantark.backtest.strategy.hedge_optimizer import HedgeTarget
-from quantark.backtest.strategy.multi_greek_strategy import MultiGreekHedgeStrategy
+from quantark.hedging.strategy.hedge_optimizer import HedgeTarget
+from quantark.hedging.strategy.multi_greek_strategy import MultiGreekHedgeStrategy
 from quantark.util.exceptions import ValidationError
 
 

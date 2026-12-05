@@ -48,7 +48,7 @@ def _path(days=40, seed=3, sigma=0.01):
 
 def test_delta_neutral_strategy_keeps_post_hedge_delta_small():
     from quantark.backtest import FXBacktestConfig, FXBacktestEngine
-    from quantark.backtest.strategy import FXDeltaNeutralStrategy
+    from quantark.hedging.strategy import FXDeltaNeutralStrategy
 
     strat = FXDeltaNeutralStrategy(delta_threshold=10_000.0,
                                    rebalance_frequency="on_threshold")
@@ -64,7 +64,7 @@ def test_delta_neutral_strategy_keeps_post_hedge_delta_small():
 
 def test_hedging_reduces_pnl_volatility():
     from quantark.backtest import FXBacktestConfig, FXBacktestEngine
-    from quantark.backtest.strategy import FXDeltaNeutralStrategy
+    from quantark.hedging.strategy import FXDeltaNeutralStrategy
 
     path = _path()
     unhedged = FXBacktestEngine(FXBacktestConfig(
@@ -85,7 +85,7 @@ def test_hedging_reduces_pnl_volatility():
 
 def test_transaction_costs_accumulate_when_hedging():
     from quantark.backtest import FXBacktestConfig, FXBacktestEngine
-    from quantark.backtest.strategy import FXDeltaNeutralStrategy
+    from quantark.hedging.strategy import FXDeltaNeutralStrategy
 
     config = FXBacktestConfig(
         portfolio=_portfolio(), market_path=_path(),
@@ -99,7 +99,7 @@ def test_transaction_costs_accumulate_when_hedging():
 
 def test_results_dataframe_shape_and_columns():
     from quantark.backtest import FXBacktestConfig, FXBacktestEngine
-    from quantark.backtest.strategy import FXDeltaNeutralStrategy
+    from quantark.hedging.strategy import FXDeltaNeutralStrategy
 
     results = FXBacktestEngine(FXBacktestConfig(
         portfolio=_portfolio(), market_path=_path(days=25),

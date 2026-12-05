@@ -6,8 +6,8 @@ from datetime import datetime
 
 import pytest
 
-from quantark.backtest.strategy.hedge_optimizer import HedgeTarget
-from quantark.backtest.strategy.triggered_hedge_strategy import (
+from quantark.hedging.strategy.hedge_optimizer import HedgeTarget
+from quantark.hedging.strategy.triggered_hedge_strategy import (
     HedgeTrigger,
     TriggeredHedgeStrategy,
 )

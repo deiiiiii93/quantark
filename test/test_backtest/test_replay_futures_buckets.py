@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 import bucket_hedge_fixtures as fixtures
-from quantark.backtest.futures_risk import held_book_risk
+from quantark.hedging.futures_risk import held_book_risk
 from quantark.backtest.replay import (
     FuturesBucketHedgeStrategy,
     ReplayBacktestConfig,
