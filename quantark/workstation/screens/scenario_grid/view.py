@@ -48,10 +48,12 @@ def _default_set(h: Horizon) -> str:
 
 
 def _reset_stop(set_name: str, h: Horizon) -> str:
-    """Where a stop that is gone, past or not in its set goes: NOW on 1D, the first close on CLOSES."""
-    if set_name == "closes" and h.closes:
-        return h.closes[0].id
-    return "now"
+    """Where a stop that is gone or past goes: NOW whenever NOW is readable (it heads both sets), else the first
+    stop of the set, else the first stop anywhere."""
+    if h.now_available:
+        return "now"
+    first = (h.closes if set_name == "closes" else h.one_day) or h.one_day or h.closes
+    return first[0].id if first else "now"
 
 
 def _states(book, raw: Any, strict: bool) -> Dict[str, Dict[str, str]]:
@@ -140,7 +142,7 @@ def normalise_view(book, view: Any, now: datetime, *, strict: bool = True,
     names = sorted(book.grids)
     out: Dict[str, Any] = {"layout": _choice(view, "layout", LAYOUTS, "split", strict)}
     selected = view.get("selected", names[0])
-    if selected not in book.grids:
+    if not isinstance(selected, str) or selected not in book.grids:
         if strict:
             raise ValidationError(f"no underlying {selected!r} in the grid")
         selected = names[0]
@@ -152,9 +154,10 @@ def normalise_view(book, view: Any, now: datetime, *, strict: bool = True,
         opened = []
     kept: List[str] = []
     for name in opened:
-        if name in book.grids and name not in kept:
+        known = isinstance(name, str) and name in book.grids
+        if known and name not in kept:
             kept.append(name)
-        elif strict and name not in book.grids:
+        elif strict and not known:
             raise ValidationError(f"open: no underlying {name!r} in the grid")
     out["open"] = kept
     out["step"] = _choice(view, "step", STEPS, 0.5, strict)
@@ -172,9 +175,12 @@ def normalise_view(book, view: Any, now: datetime, *, strict: bool = True,
         if found is None:
             stop = _reset_stop(set_name, h)
         else:
+            stop = found.id
             set_name = "1d" if found in h.one_day else "closes"
-    elif set_name == "closes":
+    elif not h.now_available:
         stop = _reset_stop(set_name, h)
+    if stop != "now":
+        set_name = "1d" if h.stop(stop) in h.one_day else "closes"
     out["set"], out["stop"] = set_name, stop
     out["states"] = _states(book, view.get("states"), strict)
     out["arrears"] = _arrears(book, view.get("arrears"), strict)

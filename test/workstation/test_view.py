@@ -148,7 +148,7 @@ def test_ladder_rows_are_grid_nodes_at_round_moves_with_last_inserted(book):
     fixed = [r for r in ladder["rows"] if not r["last"]]
     nodes = [60, 58, 56, 54, 52, 50, 48, 46, 44, 42, 40, 38, 36, 34, 32, 30, 28, 26, 24, 22, 20]   # 105% ... 95%
     assert [r["spot"] for r in fixed] == [grid.spots[j] for j in nodes]
-    assert [r["move"] for r in fixed] == [0.05 - 0.005 * i for i in range(21)] or len(fixed) == 21
+    assert [r["move"] for r in fixed] == [k * 0.5 / 100.0 for k in range(10, -11, -1)]
     table = total(grid)
     col = _col(grid, at(1, 15), ColumnSide.BEFORE)
     for r, j in zip(fixed, nodes):
@@ -232,8 +232,7 @@ def test_out_of_range_price_shows_the_range_and_never_substitutes(book):
     s = snap(book, {"selected": "IDX"}, prices=board({"IDX": 120.0, "SMILE": 99.7}))
     r = row(s, "IDX")
     assert r["price"]["state"] == "out_of_range" and r["price"]["price"] == 120.0 and r["exposure"] is None
-    assert r["spot_range"] == [90.0, 110.00000000000001] or r["spot_range"] == [float(book.grids["IDX"].spots[0]),
-                                                                                float(book.grids["IDX"].spots[-1])]
+    assert r["spot_range"] == [100 * (0.90 + 0.0025 * 0), 100 * (0.90 + 0.0025 * 80)]
     assert not any(x["last"] for x in s["selected"]["ladder"]["rows"])
 
 
@@ -264,8 +263,50 @@ def test_a_pinned_stop_the_clock_has_passed_resets_to_now(book):
 def test_an_unknown_stop_resets_and_a_previous_session_moves_to_closes(book):
     assert snap(book, {"stop": "2026-09-15T10:31:00+08:00"})["view"]["stop"] == "now"
     s = snap(book, {"set": "1d"}, now=at(1, 10))
-    assert s["view"]["set"] == "closes" and s["view"]["stop"] == "2026-09-16T15:00:00+08:00"
+    assert s["view"]["set"] == "closes" and s["view"]["stop"] == "now"          # NOW heads CLOSES too
     assert s["horizon"]["previous_session"] is True and "PREVIOUS SESSION" in s["horizon"]["one_day_reason"]
+    assert_exposure(row(s, "IDX")["exposure"], query(book.grids["IDX"], 101.3, at(1, 10)))
+
+
+def test_after_the_last_stop_today_now_stays_reachable(book):
+    later = at(0, 15, 5)
+    for view in ({}, {"stop": "now"}, {"set": "closes", "stop": "now"}):
+        s = snap(book, view, prices=board(when=later), now=later)
+        assert s["view"]["stop"] == "now" and s["view"]["set"] == "closes", view
+    assert_exposure(row(s, "IDX")["exposure"], query(book.grids["IDX"], 101.3, later))
+
+
+def test_now_unreadable_resets_now_to_the_first_stop_of_the_set(book):
+    early = at(0, 9, 0)                                         # before either grid's first instant
+    s = snap(book, {"stop": "now"}, prices=board(when=early), now=early)
+    assert s["horizon"]["now_available"] is False
+    assert s["view"]["stop"] != "now" and s["horizon"]["at"] == s["view"]["stop"]
+
+
+def test_a_stop_written_with_another_offset_is_the_same_stop(book):
+    s = snap(book, {"set": "closes", "stop": "2026-09-16T07:00:00+00:00"})
+    assert s["view"]["stop"] == "2026-09-16T15:00:00+08:00" and s["view"]["set"] == "closes"
+
+
+def test_toggles_reach_ladder_rows_and_positions_at_a_fixing_after(book):
+    grid = book.grids["IDX"]
+    states, arrears = {"sb1": "ki"}, {"ph1": 3}
+    s = snap(book, {"selected": "IDX", "set": "closes", "stop": "2026-09-16T15:00:00+08:00", "side": "after",
+                    "states": {"IDX": states}, "arrears": {"IDX": arrears}})
+    fixed = [r for r in s["selected"]["ladder"]["rows"] if not r["last"]]
+    nodes = [60, 58, 56, 54, 52, 50, 48, 46, 44, 42, 40, 38, 36, 34, 32, 30, 28, 26, 24, 22, 20]
+    for r, j in zip(fixed, nodes):
+        e = query(grid, float(grid.spots[j]), at(1, 15), side="after", states=states, arrears=arrears)
+        for f in GREEKS:
+            assert same(r[f], getattr(e, f)), (j, f)
+    e = query(grid, 101.3, at(1, 15), side="after", states=states, arrears=arrears)
+    assert_exposure(row(s, "IDX")["exposure"], e)
+    for p in s["selected"]["positions"]:
+        for f in GREEKS:
+            assert same(p["contribution"][f], e.per_position[p["position_id"]][f]), (p["position_id"], f)
+    now_pv = query(grid, 101.3, NOW, states=states, arrears=arrears).pv
+    last = next(r for r in s["selected"]["ladder"]["rows"] if r["last"])
+    assert last["pnl_vs_now"] == e.pv - now_pv
 
 
 def test_now_unavailable_dashes_every_row(book):
@@ -289,7 +330,8 @@ def test_horizon_block_lists_the_stops_with_fixing_marks(book):
 def test_strict_normalising_refuses_what_the_book_does_not_hold(book):
     for view in ({"selected": "NOPE"}, {"states": {"IDX": {"nope": "ki"}}}, {"states": {"IDX": {"sb1": "gone"}}},
                  {"arrears": {"IDX": {"sb1": 2}}}, {"arrears": {"IDX": {"ph1": -1}}}, {"step": 0.3},
-                 {"layout": "grid"}, {"side": "middle"}, {"set": "week"}, "not a dict"):
+                 {"layout": "grid"}, {"side": "middle"}, {"set": "week"}, "not a dict", {"selected": []},
+                 {"open": [{}]}, {"open": [["IDX"]]}):
         with pytest.raises(ValidationError):
             normalise_view(book, view, NOW, strict=True)
 

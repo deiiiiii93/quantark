@@ -55,9 +55,18 @@ class Horizon:
     today: date
 
     def stop(self, stop_id: str) -> Optional[Stop]:
-        """The stop with this id in either set, or None."""
+        """The stop at this instant in either set, or None. Ids are ISO instants and match by aware-datetime
+        equality, so the same instant written with another UTC offset still finds its stop."""
+        if not isinstance(stop_id, str):
+            return None
+        try:
+            when = datetime.fromisoformat(stop_id)
+        except ValueError:
+            return None
+        if when.tzinfo is None:
+            return None
         for s in self.one_day + self.closes:
-            if s.id == stop_id:
+            if s.at == when:
                 return s
         return None
 
