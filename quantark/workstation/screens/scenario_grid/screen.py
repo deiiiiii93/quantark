@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Mapping, Optional, Union
 from quantark.workstation.page import static_text
 from quantark.workstation.screen import Alert, Screen, ScreenContext
 from quantark.workstation.screens.scenario_grid.horizon import horizon_model, instants
+from quantark.workstation.screens.scenario_grid.panels import PANELS, THEMES, render_panel
 from quantark.workstation.screens.scenario_grid.source import ArtifactWatcher, BookSource
 from quantark.workstation.screens.scenario_grid.view import build_snapshot, normalise_view, price_state
 
@@ -42,6 +43,7 @@ class ScenarioGridScreen(Screen):
         self._clock = None
         self._warmed = 0
         self._warm_lock = threading.Lock()
+        self._panels: Dict[tuple, str] = {}
 
     # --- lifecycle ----------------------------------------------------------------------------------------------
 
@@ -137,8 +139,27 @@ class ScenarioGridScreen(Screen):
         return out
 
     def panel(self, path: str, query: Mapping[str, str]) -> Optional[str]:
-        """``<underlying>/<heatmap|gate|provenance>``: the report's drawing of one underlying, as a document."""
-        return None
+        """``<underlying>/<heatmap|gate|provenance>`` (``?theme=dark|light``): the report's drawing of one
+        underlying, as a standalone document; None (404) for anything else."""
+        name, _, view = path.rpartition("/")
+        theme = query.get("theme", "dark")
+        if view not in PANELS or theme not in THEMES:
+            return None
+        book = self._book()
+        version = self.source.current()[1]
+        grid = book.grids.get(name)
+        if grid is None:
+            return None
+        key = (version, name, view, theme)
+        with self._warm_lock:
+            cached = self._panels.get(key)
+        if cached is None:
+            cached = render_panel(grid, view, theme)
+            with self._warm_lock:
+                if any(k[0] != version for k in self._panels):
+                    self._panels.clear()                       # a new grid: drop the old drawings
+                self._panels[key] = cached
+        return cached
 
     def script(self) -> str:
         """The screen's page script."""
