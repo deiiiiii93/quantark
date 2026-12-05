@@ -24,11 +24,11 @@ and `SIM CLOCK` in amber. With `--manual` the prices are the ones you type into 
 and the clock is the real time, so a grid built for another session shows no exposure until it is rebuilt. A bad
 path or a file that is not an artifact prints one error line and exits with code 2.
 
-The demo builds a small synthetic 4-position book first (about half a minute) and then serves it:
+The demo builds a small synthetic 4-position book first (about half a minute) and then serves it with two screens, SGRID and HEDGE (below), on a synthetic future at a fixed 0.3% discount to the walk:
 
 ```
 python example/workstation/scenario_grid_workstation_demo.py [--artifact PATH] [--open]
-python example/workstation/scenario_grid_workstation_demo.py --check     # serve, read one snapshot, print OK, exit
+python example/workstation/scenario_grid_workstation_demo.py --check     # serve, read one snapshot of each screen, print OK, exit
 ```
 
 ## Use your own prices
@@ -103,6 +103,56 @@ failed its gate. A gate-failed position is left out of the total and flagged GAT
 
 **Reload.** The screen watches the artifact file. When it changes and has stopped changing, it loads the new grid
 and swaps it in whole. If the load fails, the old grid stays and an alert shows the error.
+
+## The HEDGE screen
+
+HEDGE shows, per underlying, the futures hedge of the book on screen and the ticket that would bring it back to
+the strategy's target. It does not send orders. BOOK records a fill you made elsewhere. Serve it next to SGRID on
+the same artifact watcher, so both screens always read the same grid:
+
+```python
+from quantark.hedging import ProportionalFuturesDeltaHedgeStrategy
+from quantark.workstation import serve
+from quantark.workstation.screens.hedge import HedgeContract, HedgeLedger, HedgeScreen
+from quantark.workstation.screens.scenario_grid import ArtifactWatcher, ScenarioGridScreen
+
+watcher = ArtifactWatcher("book.npz")
+strategy = ProportionalFuturesDeltaHedgeStrategy(delta_threshold=2.0)        # band: +-2 lots
+contracts = [HedgeContract("000852.SH", "IM2612", 200.0, strategy)]
+ledger = HedgeLedger("hedge_ledger.json", opened_at=build_time, multipliers={"IM2612": 200.0},
+                     opening={"IM2612": (12.0, 6280.0)})       # lots held and their price at the grid's build
+handle = serve([ScenarioGridScreen(watcher), HedgeScreen(watcher, contracts, ledger)], feed)
+```
+
+The feed must quote both the underlying and the futures contract. The strategy is any
+`quantark.hedging.AutocallableDeltaHedgeStrategy` with `round_contracts=True`, the same object a backtest replay
+uses, so a ticket on screen is the trade the replay would make at those prices.
+
+**Blotter.** One row per underlying: spot, future, basis, the book's delta in lots (`BOOK Δ LOTS`, the book alone,
+unrounded), lots held, net (book plus held), gamma in lots per 1% move, the strategy's target and the ticket
+(target minus held). The ticket shows only when the strategy would rebalance (outside its band) and both prices are
+fresh. Otherwise it reads IN BAND or names the missing price. On a phone the blotter keeps underlying, held, net,
+ticket and BOOK.
+
+**BOOK.** The lots box starts at the ticket and can be edited (a partial fill, or the other way). BOOK records the
+fill at the current futures price. It is compare-and-set: the request carries the holding the page showed, and if
+the ledger moved in between (another tab booked first) it is refused and the page shows the new holding. A repeat
+of the same request returns the first fill instead of booking twice. The ledger is a JSON file rewritten atomically
+after every fill. A restart reads it back.
+
+**Ladder.** For the selected underlying, the lots needed if spot moves: grid nodes near -3% to +2% of the last
+price, with the future moved by the same ratio (the basis ratio is frozen). Each row shows the book's lots, the
+target and the trade against what is held now. Barrier levels of the grid (continuous barriers, and event levels of
+the next fixing) are listed below, and marked on a row when one sits within half a step of it.
+
+**Log and P&L.** The log lists the fills booked on this screen, newest first. P&L since the grid's build point
+shows the options leg (grid PV now against PV at the build spot), the futures leg (the opening lots and every fill,
+marked to the current future) and their sum. It needs the ledger opened at the grid's build instant (`opened_at`);
+for a grid from another session the line names the mismatch instead of a number. When a fixing has passed since
+the build, a note says the cash it fixed is not in the options P&L.
+
+**Alerts.** A failed ledger write, a missing or stale spot or future, a price outside the grid, a missing P&L, and a
+ticket left open longer than `ticket_alert_minutes` (default 5).
 
 ## Security
 

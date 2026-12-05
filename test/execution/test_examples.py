@@ -41,3 +41,4 @@ def test_scenario_grid_workstation_demo_runs():
     result = _run_example("workstation/scenario_grid_workstation_demo.py", "--check")
     assert result.returncode == 0, result.stderr
     assert "OK http://127.0.0.1:" in result.stdout
+    assert "HEDGE IDX IDXF: held" in result.stdout                    # A11: --check reads HEDGE too

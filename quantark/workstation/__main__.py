@@ -86,14 +86,19 @@ def serve_artifact(artifact, *, port: int = 0, open_browser: bool = False, poll_
                  poll_interval=poll_interval, simulated_clock=True)
 
 
-def wait_for_snapshot(handle: WorkstationHandle, *, timeout: float = 60.0, tab: str = "check") -> dict:
+def wait_for_snapshot(handle: WorkstationHandle, *, timeout: float = 60.0, tab: str = "check",
+                      screen: Optional[str] = None) -> dict:
     """Read the stream of ``handle`` until a message with non-null data arrives; returns that message.
 
+    With ``screen``, the tab is first switched to that screen (``POST /view`` with its default view) and the message
+    returned is that screen's.
+
     Raises:
-        ValidationError: no snapshot within ``timeout`` seconds.
+        ValidationError: no snapshot within ``timeout`` seconds, or the switch to ``screen`` was refused.
     """
     deadline = time.monotonic() + timeout
     conn = http.client.HTTPConnection(handle.host, handle.port, timeout=timeout)
+    switched = screen is None
     try:
         conn.request("GET", f"/stream?tab={tab}", headers={"Host": f"{handle.host}:{handle.port}"})
         response = conn.getresponse()
@@ -104,15 +109,35 @@ def wait_for_snapshot(handle: WorkstationHandle, *, timeout: float = 60.0, tab: 
             if not line:
                 break
             text = line.decode("utf-8").strip()
-            if text.startswith("data:"):
-                message = json.loads(text[5:])
-                if message.get("data") is not None:
-                    return message
+            if not text.startswith("data:"):
+                continue
+            message = json.loads(text[5:])
+            if not switched:                             # the tab exists now: move it to the wanted screen
+                _post_view(handle, tab, screen)
+                switched = True
+                continue
+            if message.get("data") is not None and (screen is None or message.get("screen") == screen):
+                return message
     except (OSError, http.client.HTTPException) as exc:
         raise ValidationError(f"stream failed: {exc}") from exc
     finally:
         conn.close()
     raise ValidationError(f"no snapshot within {timeout:g} s")
+
+
+def _post_view(handle: WorkstationHandle, tab: str, screen: str) -> None:
+    conn = http.client.HTTPConnection(handle.host, handle.port, timeout=10)
+    try:
+        body = json.dumps({"tab": tab, "screen": screen, "view": None})
+        conn.request("POST", "/view", body=body, headers={
+            "Host": f"{handle.host}:{handle.port}", "X-Workstation-Token": handle.token,
+            "Content-Type": "application/json"})
+        response = conn.getresponse()
+        answer = response.read()
+        if response.status != 200:
+            raise ValidationError(f"switching tab {tab!r} to {screen!r}: HTTP {response.status} {answer[:200]!r}")
+    finally:
+        conn.close()
 
 
 def run_until_interrupt(handle: WorkstationHandle) -> None:
