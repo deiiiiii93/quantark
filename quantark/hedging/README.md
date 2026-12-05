@@ -69,7 +69,7 @@ minimum norm; more targets gives a weighted least squares. In a backtest the per
 Greeks (+ strategy extra measures) → solve → execute**; option hedge contracts are date-based, age, and roll near
 expiry via `min_time_to_expiry` / `restrike_band`.
 
-`example/multi_greek_hedging_demo.py` compares all nine equity strategies.
+`example/backtest/multi_greek_hedging_demo.py` compares all nine equity strategies.
 
 ### Custom strategy
 

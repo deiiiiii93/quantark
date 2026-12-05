@@ -109,7 +109,8 @@
         if (data && data.selected !== r.name) api.postView({ underlying: r.name }).catch(function () {});
       });
       t.body.appendChild(tr);
-      ui.rows[r.name] = { tr: tr, cells: cells, lots: lots, go: go, edited: false, ticket: null, pending: null };
+      ui.rows[r.name] = { tr: tr, cells: cells, lots: lots, go: go, edited: false, ticket: null, heldShown: null,
+                          pending: null };
     });
     ui.blotterKey = rows.map(function (r) { return r.name; }).join("|");
     return t.table;
@@ -139,7 +140,16 @@
         row.ticket = r.ticket;
         row.edited = false;
       }
-      if (!row.edited && document.activeElement !== row.lots) row.lots.value = finite(r.ticket) ? String(r.ticket) : "";
+      if (row.heldShown !== r.held) {
+        /* the holding moved (a fill from this or another tab): whatever is in the box was sized against the old
+           holding, so it is replaced even while focused, and BOOK sends the holding the box now refers to */
+        row.heldShown = r.held;
+        row.edited = false;
+        row.lots.value = finite(r.ticket) ? String(r.ticket) : "";
+      }
+      else if (!row.edited && document.activeElement !== row.lots) {
+        row.lots.value = finite(r.ticket) ? String(r.ticket) : "";
+      }
       var bookable = finite(r.future) && row.pending === null;
       row.go.disabled = !bookable;
       row.lots.disabled = !finite(r.future);
@@ -160,7 +170,7 @@
     row.lots.setCustomValidity("");
     row.pending = bookingId();
     row.go.disabled = true;
-    api.postAction("book", { id: row.pending, underlying: name, lots: lots, expected_held: r.held })
+    api.postAction("book", { id: row.pending, underlying: name, lots: lots, expected_held: row.heldShown })
       .then(function () { row.edited = false; })
       .catch(function () { /* the frame shows the refusal as an alert */ })
       .then(function () { row.pending = null; if (data) paintBlotter(); });

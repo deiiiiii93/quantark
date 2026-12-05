@@ -16,7 +16,8 @@ from quantark.workstation.screen import Alert, Screen, ScreenContext
 from quantark.workstation.screens.scenario_grid.horizon import horizon_model, instants
 from quantark.workstation.screens.scenario_grid.panels import PANELS, THEMES, render_panel
 from quantark.workstation.screens.scenario_grid.source import ArtifactWatcher, BookSource
-from quantark.workstation.screens.scenario_grid.view import build_snapshot, normalise_view, price_state
+from quantark.workstation.screens.scenario_grid.view import (build_snapshot, coverage_gaps, normalise_view,
+                                                             price_state)
 
 __all__ = ["ScenarioGridScreen"]
 
@@ -128,15 +129,7 @@ class ScenarioGridScreen(Screen):
                 out.append(Alert(f"price:{name}", "warn",
                                  f"{name}: price {price!r} outside the grid's spot range "
                                  f"{float(grid.spots[0])!r}–{float(grid.spots[-1])!r}"))
-            parts = []
-            failed = sum(1 for p in grid.positions if not p.gate.passed)
-            legs = sum(1 for p in grid.positions if p.legs_excluded)
-            if failed:
-                parts.append(f"{failed} failed the gate")
-            if grid.uncovered:
-                parts.append(f"{len(grid.uncovered)} uncovered")
-            if legs:
-                parts.append(f"{legs} with legs excluded")
+            parts = coverage_gaps(grid)
             if parts:
                 out.append(Alert(f"coverage:{name}", "warn", f"{name}: " + ", ".join(parts)))
         return out

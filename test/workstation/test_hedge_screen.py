@@ -9,7 +9,7 @@ from datetime import timedelta
 
 import pytest
 
-from workstation.synthetic import LIN_QTY, at, linear_grid, make_book
+from workstation.synthetic import LIN_QTY, at, idx_grid, linear_grid, make_book
 
 from quantark.execution.scenario_grid.artifact import save_scenario_grid
 from quantark.hedging import AutocallableDeltaHedgeStrategy, ProportionalFuturesDeltaHedgeStrategy
@@ -206,6 +206,18 @@ def test_spot_or_clock_outside_the_grid_alerts_and_shows_no_ticket(tmp_path, spo
     prices = board({"LIN": spot, "LINF": spot - 0.5}, now)
     assert "hedge-range:LIN" in keys(s.alerts(prices, now))
     assert s.snapshot(prices, {"underlying": "LIN"}, now)["rows"][0]["ticket"] is None
+
+
+def test_a_ticket_sized_on_a_partial_book_says_so(tmp_path):
+    # served without SGRID, HEDGE must not size a ticket on a grid that leaves positions out without saying so
+    idx = HedgeContract("IDX", "IDXF", 200.0, ProportionalFuturesDeltaHedgeStrategy(delta_threshold=1.0))
+    book = HedgeLedger(tmp_path / "h.json", opened_at=BUILT, multipliers={"IDXF": 200.0}, opening={"IDXF": (0.0, 99.0)})
+    partial = HedgeScreen(Static(make_book(IDX=idx_grid())), [idx], book)
+    partial.start(ScreenContext(clock=lambda: NOW, notify=lambda: None))
+    alerts = {a.key: a for a in partial.alerts(board({"IDX": 100.0, "IDXF": 99.5}), NOW)}
+    assert alerts["hedge-book:IDX"].severity == "warn"
+    assert "1 failed the gate" in alerts["hedge-book:IDX"].text and "1 uncovered" in alerts["hedge-book:IDX"].text
+    assert "hedge-book:LIN" not in keys(screen(tmp_path).alerts(board({"LIN": 100.0, "LINF": 99.5}), NOW))
 
 
 def test_a_ticket_left_outstanding_past_the_limit_alerts_until_booked(tmp_path):

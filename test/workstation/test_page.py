@@ -72,7 +72,11 @@ def test_the_hedge_page_is_scanned_and_books_with_an_id_and_the_holding_it_showe
     js_path = Path(workstation_pkg.__file__).parent / "screens" / "hedge" / "static" / "screen.js"
     assert js_path in SCRIPTS
     js = js_path.read_text(encoding="utf-8")
-    assert 'api.postAction("book", { id: row.pending, underlying: name, lots: lots, expected_held: r.held })' in js
+    # the holding sent is the one the lots box was filled against, not the newest one (else a stale box in a second
+    # tab passes compare-and-set after the first tab booked: a double fill)
+    assert ('api.postAction("book", { id: row.pending, underlying: name, lots: lots, '
+            'expected_held: row.heldShown })') in js
+    assert "if (row.heldShown !== r.held) {" in js                  # a holding change resets the box, even in focus
     assert "row.pending !== null) return" in js                     # a second click while one is in flight: nothing
     assert "document.activeElement !== row.lots" in js              # a lots box being edited is not overwritten
 

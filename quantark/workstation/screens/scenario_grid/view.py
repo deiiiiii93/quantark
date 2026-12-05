@@ -24,8 +24,8 @@ from quantark.util.numerical import is_close
 from quantark.workstation.screens.scenario_grid.horizon import (Horizon, fixing_crossed, horizon_model, in_range,
                                                                 side_for)
 
-__all__ = ["DECIMALS", "LADDER_SPAN_PCT", "LAYOUTS", "SETS", "SIDES", "STEPS", "build_snapshot", "normalise_view",
-           "price_state"]
+__all__ = ["DECIMALS", "LADDER_SPAN_PCT", "LAYOUTS", "SETS", "SIDES", "STEPS", "build_snapshot", "coverage_gaps",
+           "normalise_view", "price_state"]
 
 LAYOUTS = ("split", "blotter", "ladder")
 SETS = ("1d", "closes")
@@ -197,6 +197,21 @@ def normalise_view(book, view: Any, now: datetime, *, strict: bool = True,
 
 
 # --- numbers ----------------------------------------------------------------------------------------------------------
+
+def coverage_gaps(grid) -> List[str]:
+    """What the grid's total leaves out, one phrase each (empty when the book is whole): positions that failed
+    the gate, positions no grid covers, and positions whose cash legs the grid excludes."""
+    failed = sum(1 for p in grid.positions if not p.gate.passed)
+    legs = sum(1 for p in grid.positions if p.legs_excluded)
+    parts = []
+    if failed:
+        parts.append(f"{failed} failed the gate")
+    if grid.uncovered:
+        parts.append(f"{len(grid.uncovered)} uncovered")
+    if legs:
+        parts.append(f"{legs} with legs excluded")
+    return parts
+
 
 def price_state(grid, prices, name: str, now: datetime):
     """``(state, price, at)`` of one underlying: ``live``, ``stale``, ``out_of_range`` or ``no_price``.

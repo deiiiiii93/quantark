@@ -19,6 +19,7 @@ from quantark.workstation.screens.hedge.contract import HedgeContract
 from quantark.workstation.screens.hedge.ledger import HedgeLedger
 from quantark.workstation.screens.hedge.view import LADDER_MOVES, hedge_row, ladder, markers, options_pnl
 from quantark.workstation.screens.scenario_grid.source import ArtifactWatcher, BookSource
+from quantark.workstation.screens.scenario_grid.view import coverage_gaps
 
 __all__ = ["HedgeScreen"]
 
@@ -183,6 +184,10 @@ class HedgeScreen(Screen):
                                  f"{contract.contract}: {future_state}; no {name} ticket"))
             if row["in_range"] is False:
                 out.append(Alert(f"hedge-range:{name}", "warn", f"{name}: {row['ticket_reason']}; no ticket"))
+            gaps = [] if grid is None else coverage_gaps(grid)
+            if gaps:                                         # the ticket sizes only what the grid covers
+                out.append(Alert(f"hedge-book:{name}", "warn",
+                                 f"{name}: ticket sizes a partial book: " + ", ".join(gaps)))
             if grid is not None and grid.built_at != self.ledger.opened_at:
                 out.append(Alert(f"hedge-pnl:{name}", "warn",
                                  f"{name}: grid built {grid.built_at.isoformat()}, hedge ledger opened "

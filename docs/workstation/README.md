@@ -135,12 +135,14 @@ fresh. Otherwise it reads IN BAND or names the missing price. On a phone the blo
 ticket and BOOK.
 
 **BOOK.** The lots box starts at the ticket and can be edited (a partial fill, or the other way). BOOK records the
-fill at the current futures price. It is compare-and-set: the request carries the holding the page showed, and if
-the ledger moved in between (another tab booked first) it is refused and the page shows the new holding. A repeat
+fill at the current futures price. It is compare-and-set: the request carries the holding the lots box was filled
+against, and if the ledger moved in between (another tab booked first) it is refused. When the holding changes,
+the page refills the box from the new ticket, even while it is being edited, so a box sized for the old holding
+cannot be booked against the new one. A repeat
 of the same request returns the first fill instead of booking twice. The ledger is a JSON file rewritten atomically
 after every fill. A restart reads it back.
 
-**Ladder.** For the selected underlying, the lots needed if spot moves: grid nodes near -3% to +2% of the last
+**Ladder.** For the selected underlying, the lots needed if spot moves: grid nodes near −4% to +2% of the last
 price, with the future moved by the same ratio (the basis ratio is frozen). Each row shows the book's lots, the
 target and the trade against what is held now. Barrier levels of the grid (continuous barriers, and event levels of
 the next fixing) are listed below, and marked on a row when one sits within half a step of it.
@@ -151,8 +153,9 @@ marked to the current future) and their sum. It needs the ledger opened at the g
 for a grid from another session the line names the mismatch instead of a number. When a fixing has passed since
 the build, a note says the cash it fixed is not in the options P&L.
 
-**Alerts.** A failed ledger write, a missing or stale spot or future, a price outside the grid, a missing P&L, and a
-ticket left open longer than `ticket_alert_minutes` (default 5).
+**Alerts.** A failed ledger write, a missing or stale spot or future, a price outside the grid, a grid that leaves
+positions out (the ticket then sizes a partial book), a missing P&L, and a ticket left open longer than
+`ticket_alert_minutes` (default 5).
 
 ## Security
 
