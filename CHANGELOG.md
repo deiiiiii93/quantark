@@ -30,8 +30,13 @@ are bitwise against b80519a0 in 6 cases (discrete / continuous KI × flat / term
   `create_autocallable_engine` / `create_pricing_engine` follows the one switch: pricing, surfaces, event statistics,
   dashboard snapshots and the simulation pricers. The simulation `engine_fingerprint` includes both new fields, so a V1
   and a V2 configuration never share a cache entry.
-- **Reports.** `generate_snowball_risk_report` / `build_snowball_risk_snapshot` take the same three keywords (V1
-  default `QuadParams(grid_points=301)`, V2 default `QuadV2Params()`). `SnowballRiskComparisonConfig` gains
+- **Simulation disk cache.** Because the simulation `engine_fingerprint` gains `quad_engine` / `quad_v2_params`, every
+  simulation disk-cache entry written by 0.19.0 misses once (PDE and MC configurations included) and is recomputed.
+  This is safe: a stale entry is never read.
+- **Reports.** `generate_snowball_risk_report` takes the same three keywords (V1 default
+  `QuadParams(grid_points=301)`, V2 default `QuadV2Params()`). `build_snowball_risk_snapshot` takes no switch keywords:
+  it prices on the `engine` it is given, which the replay dashboard builds through the switch
+  (`create_surface_engine`). `SnowballRiskComparisonConfig` gains
   `quad_engine` / `quad_v2_params`; its `quad_params` default becomes `None`, which under v1 means
   `QuadParams(grid_points=1001)` (its previous default). Both report CLIs gain `--quad-engine {v2,v1}`, which overrides
   the config.
@@ -46,8 +51,8 @@ are bitwise against b80519a0 in 6 cases (discrete / continuous KI × flat / term
   refusal) carry no hint. The two fail-soft loops (`record_surfaces`, dashboard snapshots) re-raise such an error
   instead of writing a NaN row or an `errors` entry. There is no silent V1 retry. `NotImplementedError` from V2 now
   surfaces as `ValidationError`.
-- **Callers.** Tracked callers that pass `quad_params` with QUADRATURE (examples, README, tests whose point is a V1
-  control) now pass `quad_engine='v1'`.
+- **Callers.** Tracked callers that pass `quad_params` with QUADRATURE (examples, tests whose point is a V1 control)
+  now pass `quad_engine='v1'`.
 
 #### Refusals that remain (fail closed with the hint)
 
@@ -120,6 +125,14 @@ are bitwise against b80519a0 in 6 cases (discrete / continuous KI × flat / term
   are untouched, and scalar products age bitwise. An aged snowball with list barriers now validates and prices; it
   used to fail with "array length (12) must match ... (8)". The pnlexplain contract-roll check accepts the trimmed
   list as a pure time step; any other list change is still a contract replacement.
+- The lifecycle tracker's post-close ageing trims too. After `time_shift` it drops a numeric record left an ulp ahead
+  of the valuation instant (a whole-day time kept as `d * (1/365)`, aged by `d / 365`); the per-observation lists now
+  lose that entry with their side, so the aged pricing copy validates. It used to fail with "KO barrier array length
+  (8) must match observation dates length (7)". Scalar-barrier products age bitwise as before.
+- The contract-roll check now requires a trimmed list to be as long as its side's surviving schedule records, and
+  accepts the scalar form only for a spent side. `[105, 104, 103, 102]` → `102` with two KO observations left (the
+  third observation's level changed) is a contract replacement. A legacy dates-only side, whose dates the contract
+  fingerprint drops, keeps the suffix rule.
 
 ### Params — an adjusted vol keeps its model's determinism
 
@@ -175,8 +188,8 @@ are bitwise against b80519a0 in 6 cases (discrete / continuous KI × flat / term
 ### Slowdown from the V2 default (measured, not gated)
 
 The timings were taken on the development Mac (arm64). Base and head were run back to back in one window, and each
-table names its trees. They were not re-measured after the rebase onto 0.19.0, because the rebase changed no QUAD
-route.
+table names the trees it was measured on. The first table was measured before the rebase onto 0.19.0 and was not
+re-measured after it.
 
 Replay and report test files: base ddb9a6b7 (0.18.1 + #18 / #16 / #17 / #14, QUAD V1) against head bc390eee (V2
 default), wall time with `pytest -n 4`.
@@ -210,6 +223,9 @@ risk-report build.
   - accept this, so callers pass `quad_engine='v1'`;
   - a flat-forward PILLAR rho-q form, which moves the 0.19.0 move-1 rho-q numbers;
   - opt-in `continuous_term_structure='piecewise_constant'`, which is an approximation.
+- The comparison report's built-in default config (V2, `generate_plots=True`, default skew/smile shocks) fails closed
+  at the skew/smile heatmap (see #4); its CLI needs `--quad-engine v1`. This is an owner call, next to the
+  continuous-KI item above.
 - Declaring the law and knots of a scaled term vol would admit it on V2 but move V1 / PDE / MC continuous-KI grids.
   This is an owner call.
 - Assigning `event_stats_fallback` on an `AutocallableEngineConfig` after construction is silently ignored, because
