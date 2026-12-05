@@ -48,6 +48,12 @@ def test_the_bar_names_a_replayed_feed_and_a_simulated_clock():
         assert text in js, text
 
 
+def test_the_slider_cannot_stay_latched_and_posts_the_stop_it_previewed():
+    js = next(p for p in STATIC if p.name == "screen.js").read_text(encoding="utf-8")
+    for text in ('"pointerup"', '"pointercancel"', '"blur"', "function endDrag", "previewed"):
+        assert text in js, text
+
+
 def test_rendered_page_has_every_script_once(tmp_path):
     from workstation.synthetic import make_book
 

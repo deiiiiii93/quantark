@@ -59,8 +59,9 @@ class ScenarioGridScreen(Screen):
         if hasattr(self.source, "stop"):
             self.source.stop()
 
-    def _book(self):
-        """The current book; a new one has its lookup caches built here, off the first tab's request."""
+    def _current(self):
+        """The current ``(book, version)``, read once so the two always belong together; a new book has its lookup
+        caches built here, off the first tab's request."""
         book, version = self.source.current()
         with self._warm_lock:
             if version != self._warmed:
@@ -69,7 +70,10 @@ class ScenarioGridScreen(Screen):
                 for grid in book.grids.values():
                     query(grid, float(grid.spot0), instants(grid)[0])
                 self._warmed = version
-        return book
+        return book, version
+
+    def _book(self):
+        return self._current()[0]
 
     def version(self) -> int:
         """The book source's version: it changes when a new grid is swapped in."""
@@ -94,8 +98,7 @@ class ScenarioGridScreen(Screen):
 
     def snapshot(self, prices: Any, view: Mapping[str, Any], now) -> Dict[str, Any]:
         """The tab's snapshot (see ``view.build_snapshot``) plus the artifact's version and load error."""
-        book = self._book()
-        version = self.source.current()[1]
+        book, version = self._current()
         data = build_snapshot(book, prices, view, now)
         path = getattr(self.source, "path", None)
         data["artifact"] = {"version": version, "error": getattr(self.source, "error", None),
@@ -145,8 +148,7 @@ class ScenarioGridScreen(Screen):
         theme = query.get("theme", "dark")
         if view not in PANELS or theme not in THEMES:
             return None
-        book = self._book()
-        version = self.source.current()[1]
+        book, version = self._current()
         grid = book.grids.get(name)
         if grid is None:
             return None

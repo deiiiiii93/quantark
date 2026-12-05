@@ -1,7 +1,7 @@
-"""QuantArk workstation shell: price feeds and the live price board.
+"""QuantArk workstation shell: price feeds, the price board, the screen contract and the local server.
 
-Imports nothing from ``quantark.execution``. Later tasks add ``serve``,
-``Screen`` and ``Alert`` here.
+Imports nothing from ``quantark.execution``. Screens live in ``quantark.workstation.screens`` (the scenario-grid
+screen: ``quantark.workstation.screens.scenario_grid.ScenarioGridScreen``). Guide: ``docs/workstation/README.md``.
 """
 
 from quantark.workstation.feed import Feed, ManualFeed, ReplayFeed, as_feed

@@ -64,21 +64,16 @@ def serve_artifact(artifact, *, port: int = 0, open_browser: bool = False, poll_
     Raises:
         ValidationError: the artifact is missing or is not a scenario-grid artifact.
     """
-    from quantark.execution.scenario_grid.artifact import load_scenario_grid
-    from quantark.workstation.screens.scenario_grid import ScenarioGridScreen
+    from quantark.workstation.screens.scenario_grid import ArtifactWatcher, ScenarioGridScreen
 
     path = Path(artifact)
     if not path.is_file():
         raise ValidationError(f"artifact not found: {path}")
-    try:
-        book = load_scenario_grid(path)
-    except ValidationError:
-        raise
-    except Exception as exc:  # numpy/zip errors on a file that is not an artifact
-        raise ValidationError(f"cannot read {path} as a scenario-grid artifact: {exc}") from exc
+    watcher = ArtifactWatcher(path)                  # the one load; the screen follows this watcher
+    book = watcher.current()[0]
 
     if manual:                                       # real prices typed into the bar, on the real clock
-        return serve([ScenarioGridScreen(path)], ManualFeed(), port=port, open_browser=open_browser,
+        return serve([ScenarioGridScreen(watcher)], ManualFeed(), port=port, open_browser=open_browser,
                      poll_interval=poll_interval)
     start = max(grid.built_at for grid in book.grids.values())
     began = time.monotonic()
@@ -87,7 +82,7 @@ def serve_artifact(artifact, *, port: int = 0, open_browser: bool = False, poll_
         return start + timedelta(seconds=time.monotonic() - began)
 
     feed = ReplayFeed(random_walk_series(book, seed=seed))
-    return serve([ScenarioGridScreen(path)], feed, port=port, clock=clock, open_browser=open_browser,
+    return serve([ScenarioGridScreen(watcher)], feed, port=port, clock=clock, open_browser=open_browser,
                  poll_interval=poll_interval, simulated_clock=True)
 
 

@@ -184,7 +184,12 @@
     source.addEventListener("snapshot", function (e) {
       var msg = JSON.parse(e.data);
       lastMessage = msg;
-      if (msg.screen === active && msg.view) views[active] = msg.view;
+      /* keep the view as the screen last applied it (data.view, re-checked against a new grid) when it gives one:
+         that is the view a reconnect re-posts, so it never refers to what a swapped-in grid dropped */
+      if (msg.screen === active) {
+        var applied = msg.data && msg.data.view && typeof msg.data.view === "object" ? msg.data.view : msg.view;
+        if (applied) views[active] = applied;
+      }
       paintFeed(msg);
       paintAlerts();
       var impl = screens[msg.screen];

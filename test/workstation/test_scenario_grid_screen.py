@@ -117,6 +117,32 @@ def test_screen_contract_basics(artifact):
         screen.stop()
 
 
+class Swapping:
+    """A book source that swaps on every read: a screen must read book and version as one pair."""
+
+    def __init__(self):
+        self.books = [make_book(IDX=idx_grid()), make_book()]
+        self.calls = 0
+
+    def current(self):
+        self.calls += 1
+        k = self.calls % 2
+        return self.books[k], k + 1
+
+
+def test_snapshot_and_panel_read_the_book_and_its_version_as_one_pair():
+    screen = ScenarioGridScreen(Swapping())
+    screen.start(ScreenContext(clock=Clock(NOW), notify=lambda: None))
+    prices = PriceBoard()
+    prices.update({"IDX": 101.3, "SMILE": 99.7}, NOW)
+    for _ in range(4):
+        data = screen.snapshot(prices, {}, NOW)
+        names = [u["name"] for u in data["underlyings"]]
+        assert names == (["IDX"] if data["artifact"]["version"] == 1 else ["IDX", "SMILE"])
+    shown = [screen.panel("SMILE/gate", {}) for _ in range(4)]      # SMILE exists only in version 2
+    assert sum(s is None for s in shown) == 2 and all("GATE" in s for s in shown if s is not None)
+
+
 def _keys(alerts):
     return {a.key: a for a in alerts}
 

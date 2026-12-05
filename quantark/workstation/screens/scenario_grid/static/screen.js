@@ -12,7 +12,7 @@
                 gamma: "Gamma", theta: "Theta", vega: "Vega" };
 
   var api = null, msg = null, data = null, ui = null;
-  var panel = "main", dragging = false, layoutRestored = false, iframeSrc = null;
+  var panel = "main", dragging = false, previewed = null, layoutRestored = false, iframeSrc = null;
 
   /* ---- formatting --------------------------------------------------------------------------------------- */
   function finite(v) { return typeof v === "number" && isFinite(v); }
@@ -32,7 +32,12 @@
     return v > 0 && Number(Math.abs(v).toFixed(d)) !== 0 ? "+" + s : s;
   }
   function pct(fraction) { return finite(fraction) ? signed(fraction * 100, 2) + "%" : DASH; }
-  function tone(v) { return !finite(v) ? "" : v > 0 ? "up" : v < 0 ? "dn" : ""; }
+  /* green/red follow the sign of the figure as SHOWN: a value that rounds to zero is not coloured */
+  function tone(v, d) {
+    if (!finite(v)) return "";
+    var shown = Number(v.toFixed(d === undefined ? 2 : d));
+    return shown > 0 ? "up" : shown < 0 ? "dn" : "";
+  }
   function dec(field) { return (data && data.decimals && data.decimals[field] !== undefined) ? data.decimals[field] : 2; }
   function hhmmss(iso) { var m = /T(\d\d:\d\d:\d\d)/.exec(iso || ""); return m ? m[1] : (iso || ""); }
   function hhmm(iso) { var m = /T(\d\d:\d\d)/.exec(iso || ""); return m ? m[1] : (iso || ""); }
@@ -123,11 +128,21 @@
     ui.slider.min = "0";
     ui.slider.step = "1";
     ui.slider.setAttribute("aria-label", "horizon stop");
-    ui.slider.addEventListener("input", function () { dragging = true; paintAt(stops()[Number(ui.slider.value)]); });
+    /* While dragging, the bar previews the stop under the thumb; on release that exact stop is posted (the list can
+       shift if the clock passes a stop mid-drag). A release at the starting point fires no "change", so every way
+       a drag can end clears it, and the bar repaints from the latest snapshot. */
+    ui.slider.addEventListener("input", function () {
+      dragging = true;
+      previewed = stops()[Number(ui.slider.value)] || null;
+      paintAt(previewed);
+    });
     ui.slider.addEventListener("change", function () {
-      dragging = false;
-      var stop = stops()[Number(ui.slider.value)];
-      if (stop) change(function (view) { view.stop = stop.id; });
+      var stop = previewed || stops()[Number(ui.slider.value)];
+      endDrag();
+      if (stop && stop.id !== data.view.stop) change(function (view) { view.stop = stop.id; });
+    });
+    ["pointerup", "pointercancel", "blur", "keyup"].forEach(function (type) {
+      ui.slider.addEventListener(type, function () { if (dragging) setTimeout(endDrag, 0); });
     });
     ui.ticks = el("div", "sg-ticks");
     track.appendChild(ui.slider);
@@ -148,6 +163,13 @@
     ui.menu = el("div", "menu sg-menu");
     api.top().appendChild(bar);
     api.top().appendChild(ui.menu);
+  }
+
+  function endDrag() {
+    if (!dragging) return;
+    dragging = false;
+    previewed = null;
+    if (data) paintBar();
   }
 
   function stops() {
@@ -251,7 +273,7 @@
       var tr = el("tr", "click" + (selected ? " sel" : "") + (u.price.state === "stale" ? " stale" : ""));
       tr.appendChild(cell("td", (blotter ? (open ? "\u25BE " : "\u25B8 ") : "") + u.name, selected ? "am" : ""));
       tr.appendChild(priceCell(u));
-      tr.appendChild(cell("td", pct(u.change_pct), tone(u.change_pct)));
+      tr.appendChild(cell("td", pct(u.change_pct), tone(u.change_pct, 4)));
       var e = u.exposure || {};
       GREEKS.forEach(function (g) {
         tr.appendChild(cell("td", g[0] === "pv" ? num(e.pv, dec("pv")) : signed(e[g[0]], dec(g[0]))));
@@ -320,7 +342,7 @@
       tr.appendChild(spot);
       tr.appendChild(cell("td", (r.last ? "LAST " : "") + pct(r.move), r.last ? "" : "dim"));
       tr.appendChild(cell("td", num(r.pv, dec("pv"))));
-      if (pinned) tr.appendChild(cell("td", signed(r.pnl_vs_now, dec("pnl_vs_now")), tone(r.pnl_vs_now)));
+      if (pinned) tr.appendChild(cell("td", signed(r.pnl_vs_now, dec("pnl_vs_now")), tone(r.pnl_vs_now, dec("pnl_vs_now"))));
       ["delta", "gamma", "theta", "vega"].forEach(function (f) { tr.appendChild(cell("td", signed(r[f], dec(f)))); });
       t.body.appendChild(tr);
     });
@@ -461,7 +483,7 @@
       var b = button(u.name === data.view.selected ? "on" : "", label, function () {
         change(function (v) { v.selected = u.name; });
       });
-      b.appendChild(el("span", tone(u.change_pct), " " + pct(u.change_pct)));
+      b.appendChild(el("span", tone(u.change_pct, 4), " " + pct(u.change_pct)));
       box.appendChild(b);
     });
     return box;

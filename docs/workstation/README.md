@@ -5,8 +5,9 @@ browser, with the standard library, numpy and quantark only. It needs no other p
 request beyond your own computer.
 
 The screen shows, per underlying, the book's exposure at the latest price: PV, delta, gamma, theta and vega. You
-can drill into positions, move along the grid's time axis, and toggle knock-in states. Every number comes from
-`ScenarioGridBook.query`. The page never computes one itself.
+can drill into positions, move along the grid's time axis, and toggle knock-in states. Every number comes from the
+scenario grid's lookup, `quantark.execution.scenario_grid.query.query` (also `grid.query`). The page never computes
+one itself.
 
 ## Start
 
