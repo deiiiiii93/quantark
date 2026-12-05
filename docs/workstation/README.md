@@ -13,12 +13,15 @@ can drill into positions, move along the grid's time axis, and toggle knock-in s
 From a saved artifact (see [scenario grid](../execution/scenario-grid.md)):
 
 ```
-python -m quantark.workstation book.npz [--port N] [--open]
+python -m quantark.workstation book.npz [--port N] [--open] [--manual]
 ```
 
-This serves the page on `127.0.0.1`, prints the URL, and runs until Ctrl-C. The price is a simulated random walk
-around each grid's build spot, and the clock starts at the latest build time. It is a way to try the screen, not a
-market feed. A bad path or a file that is not an artifact prints one error line and exits with code 2.
+This serves the page on `127.0.0.1`, prints the URL, and runs until Ctrl-C. By default the prices are SIMULATED: a
+random walk around each grid's build spot, on a clock that starts at the latest build time. It is a way to try the
+screen, not live risk. The command says so when it starts, and the page's bar shows `FEED REPLAY · NOT LIVE PRICES`
+and `SIM CLOCK` in amber. With `--manual` the prices are the ones you type into the PRICE box (none until then)
+and the clock is the real time, so a grid built for another session shows no exposure until it is rebuilt. A bad
+path or a file that is not an artifact prints one error line and exits with code 2.
 
 The demo builds a small synthetic 4-position book first (about half a minute) and then serves it:
 
@@ -52,9 +55,15 @@ leave names out. The server calls it every `poll_interval` seconds (default 1.0)
 Prices must be finite and positive. A bad price is rejected and kept out of the board. If `poll()` raises, the page
 shows the feed as down. A price not refreshed within `stale_after` seconds (default 15) is shown stale.
 
+The bar says where prices come from, from the feed's `source` attribute: `live` (the default for your own feed or
+function) reads `FEED LIVE` in plain ink; `ManualFeed` reads `FEED MANUAL` and `ReplayFeed` reads
+`FEED REPLAY · NOT LIVE PRICES`, both in amber. Set `source = "replay"` on your own feed when its prices are not
+live.
+
 `serve(..., clock=fn)` takes a zero-argument function returning an aware datetime. The default is the system
 clock. A grid is only valid inside its own horizon, so a replay of an old artifact needs a clock inside it (the
-command above does this).
+command above does this). A clock you pass is shown as `SIM CLOCK` unless you also pass `simulated_clock=False`
+(for a custom clock that tells the real time).
 
 ## The screen
 
@@ -106,4 +115,24 @@ and swaps it in whole. If the load fails, the old grid stays and an alert shows 
 
 ## Measured speed
 
-Filled in by the benchmark.
+Measured with `test/workstation/benchmark_workstation.py` on the 100-position benchmark book of
+`test/execution/benchmark_scenario_grid.py` (one underlying, 52 columns × 81 spots, 11 MB artifact, built once with
+a one-spot gate and saved outside the repo). Apple M4 Pro, 14 cores, Python 3.11.8, macOS, 2026-12-05;
+both measurements ran back to back in one process under `caffeinate`, 200 samples each.
+
+| What | Median | p95 | Max |
+|---|---|---|---|
+| Snapshot build, NOW, Split | 1.46 ms | 1.62 ms | 1.75 ms |
+| Snapshot build, Blotter with the underlying open | 1.51 ms | 1.58 ms | 6.53 ms |
+| Snapshot build, first close pinned, AFTER | 1.51 ms | 1.57 ms | 1.61 ms |
+| Price → push (POST `/price` until the stream delivers it) | 35.6 ms | 45.0 ms | 286 ms |
+
+The snapshot is a small part of the price → push time. The server pumps the hub every 50 ms, so a new price waits
+about 25 ms on average before its snapshot is built. The maximum is a price that arrived just after a push: the hub
+sends at most 4 pushes a second per tab, so it waited up to 250 ms. With a feed polled once a second, the poll
+interval (up to 1 s) dominates both.
+
+Re-run:
+
+    python test/execution/benchmark_scenario_grid.py   # or build and save any artifact
+    python test/workstation/benchmark_workstation.py <artifact.npz> --n 200
