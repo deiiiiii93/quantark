@@ -193,7 +193,8 @@ def test_localhost_name_is_accepted_for_a_loopback_bind(manual):
 
 def test_a_view_for_a_missing_or_unknown_tab_is_400_and_opens_nothing(manual):
     handle, _ = manual
-    for body in ({"screen": "stub", "view": {"n": 1}}, {"tab": "never-streamed", "screen": "stub", "view": {"n": 1}}):
+    for body in ({"screen": "stub", "view": {"n": 1}}, {"tab": "never-streamed", "screen": "stub", "view": {"n": 1}},
+                 {"tab": ["not", "hashable"], "screen": "stub", "view": {"n": 1}}):
         response, _ = _request(handle, "POST", "/view", body)
         assert response.status == 400
     with pytest.raises(ValidationError):

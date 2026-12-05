@@ -169,7 +169,7 @@ class Hub:
             return tab.screen, dict(tab.view)
 
     def _live(self, tab_id: str) -> _Tab:
-        tab = self._tabs.get(tab_id)
+        tab = self._tabs.get(tab_id) if isinstance(tab_id, str) else None
         if tab is None or tab.closed:
             raise ValidationError(f"no open tab {tab_id!r}")
         return tab

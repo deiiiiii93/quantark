@@ -279,13 +279,13 @@ def _handler_for(ws: _Workstation):
             except ValidationError as exc:
                 self._json(400, {"error": str(exc)})
                 return
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.end_headers()
             seq, idle = 0, 0.0
-            try:
+            try:                                            # from the claim on, every exit releases the tab
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
                 self.wfile.write(b"retry: 1000\n\n")
                 self.wfile.flush()
                 while not ws.stopping.is_set():
