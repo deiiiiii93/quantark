@@ -484,7 +484,9 @@ def test_near_expiry_replay_day_with_q_above_one_prices_bitwise(on_clock, pinned
                                    for d, s in zip(dates, spots)]),
     )
     product = dated_snowball(SSE, SSE_WINDOW[0])
-    config = _engine_config("quad", _clock() if on_clock else None)
+    # the pin is the 0.18.1 QUAD V1 price: QUADRATURE builds QUAD V2 by default since 0.19.1 (#4), so the V1 switch
+    # (V2 prices this day -58.23905299436208 on both clocks)
+    config = _engine_config("quad", _clock() if on_clock else None, quad_engine="v1")
     replay = _replay(_book([(product, -1.0)], market, config))
     env, _, implied_q, _ = replay.build_env(day, market.get_market_row(day), market.get_futures_slice(day).iloc[0])
     q = env.div_yield.inner if on_clock else env.div_yield
