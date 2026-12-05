@@ -1160,7 +1160,21 @@ def drop_observed_residue(config):
             kept = [t for t in dates if not (isinstance(t, (int, float)) and 0.0 < t and is_zero(t))]
             if len(kept) != len(dates):
                 changes[name] = kept
-    return replace(config, **changes) if changes else config
+    if not changes:
+        return config
+    trimmed = replace(config, **changes)
+    # the per-observation lists ``time_shift`` aligned to the record counts lose the dropped entries too (0.19.1 #18)
+    side_count, trim = type(config)._side_count, type(config)._trim_to_side
+    ko_before = side_count(config.ko_observation_schedule, config.ko_observation_dates)
+    ko_after = side_count(trimmed.ko_observation_schedule, trimmed.ko_observation_dates)
+    ki_before = side_count(config.ki_observation_schedule, config.ki_observation_dates)
+    ki_after = side_count(trimmed.ki_observation_schedule, trimmed.ki_observation_dates)
+    return replace(
+        trimmed,
+        ko_barrier=trim(config.ko_barrier, ko_before, ko_after),
+        ko_rate=trim(config.ko_rate, ko_before, ko_after),
+        ki_barrier=trim(config.ki_barrier, ki_before, ki_after),
+    )
 
 
 @dataclass(frozen=True)

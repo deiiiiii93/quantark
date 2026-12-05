@@ -92,3 +92,58 @@ def test_scalar_products_age_exactly_as_before():
 def test_a_list_misaligned_before_the_shift_is_left_to_validation():
     with pytest.raises(Exception):
         snowball(ko_barrier=KO_LEVELS[:5])          # refused at construction, as before
+
+
+# -- the tracker's post-close ageing (final review, fix 1) -----------------------------------------------------------
+
+# A whole-day time kept as its exact float ``d * (1/365)`` can sit an ulp above ``d / 365``; the tracker ages the
+# pricing copy by ``d / 365`` and then drops the record left an ulp ahead (``drop_observed_residue``). The lists that
+# ``time_shift`` aligned to the record count must lose that entry too.
+_DAY = 1 / 365
+_RESIDUE_DAY = next(d for d in range(1, 365) if d * _DAY > d / 365)     # 3
+_TRACKER_KO_DAYS = [_RESIDUE_DAY + 30 * j for j in range(8)]
+_TRACKER_KI_DAYS = [_RESIDUE_DAY + 60 * j for j in range(4)]
+
+
+def _tracker_snowball(ko_barrier, ko_rate, ki_barrier):
+    ko_times = [d * _DAY for d in _TRACKER_KO_DAYS]
+    return snowball(ko_barrier=ko_barrier, ko_rate=ko_rate, ki_barrier=ki_barrier, ko_times=ko_times,
+                    ki_times=[d * _DAY for d in _TRACKER_KI_DAYS], maturity=ko_times[-1])
+
+
+def _aged_on_the_tracker(product):
+    import pandas as pd
+
+    from quantark.asset.equity.lifecycle.autocallable import AutocallableLifecycleTracker
+
+    start = pd.Timestamp(2024, 1, 1)
+    tracker = AutocallableLifecycleTracker(product=product, quantity=1.0, start_date=start)
+    close = start + pd.Timedelta(days=_RESIDUE_DAY)
+    return tracker.product_for_pricing(close, PricingEnvironment(
+        spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(volatility=0.22),
+        rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(div_yield=0.01),
+        valuation_date=close.to_pydatetime()))
+
+
+def test_the_tracker_post_close_ageing_trims_the_lists_with_the_observed_residue():
+    ko_levels = [103.0 - 0.5 * j for j in range(8)]
+    ko_rates = [0.10 + 0.01 * j for j in range(8)]
+    ki_levels = [80.0 - 0.5 * j for j in range(4)]
+    product = _aged_on_the_tracker(_tracker_snowball(list(ko_levels), list(ko_rates), list(ki_levels)))
+    product.validate()
+    config = product.barrier_config
+    ko_survivors = _records(config.ko_observation_schedule)
+    ki_survivors = _records(config.ki_observation_schedule)
+    assert len(ko_survivors) == 7 and len(ki_survivors) == 3            # the day-3 records are gone
+    assert config.ko_barrier == ko_levels[-7:] == [r.barrier for r in ko_survivors]
+    assert config.ko_rate == ko_rates[-7:]
+    assert config.ki_barrier == ki_levels[-3:] == [r.barrier for r in ki_survivors]
+    SnowballQuadEngine(QuadParams()).price(product, env())
+
+
+def test_the_tracker_post_close_ageing_of_a_scalar_product_is_unchanged():
+    product = _aged_on_the_tracker(_tracker_snowball(103.0, 0.10, 75.0))
+    product.validate()
+    config = product.barrier_config
+    assert config.ko_barrier == 103.0 and config.ko_rate == 0.10 and config.ki_barrier == 75.0
+    assert len(_records(config.ko_observation_schedule)) == 7 and len(_records(config.ki_observation_schedule)) == 3
