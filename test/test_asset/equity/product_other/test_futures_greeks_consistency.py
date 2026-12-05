@@ -24,7 +24,7 @@ from quantark.asset.equity.riskmeasures.greeks.analytical import BASE_ORDER
 from quantark.backtest.equity.hedge_executor import HedgeExecutor
 from quantark.backtest.transaction_costs import ZeroCostModel
 from quantark.param import (
-    ContinuousDividendYield,
+    FlatDividendYield,
     FlatRateCurve,
     FlatVolSurface,
     SpotQuote,
@@ -60,7 +60,7 @@ def _env(
         valuation_date=date,
         spot_quote=SpotQuote(spot=spot, asset_name="IC"),
         vol_surface=FlatVolSurface(volatility=vol) if vol is not None else None,
-        div_yield=ContinuousDividendYield(div_yield=q),
+        div_yield=FlatDividendYield(div_yield=q),
         calendar=calendar,
         day_count_convention=day_count,
         bus_days_in_year=bus_days_in_year,
@@ -651,10 +651,10 @@ def test_ac5_trade_value_portfolio_mtm_vol_free_div_none_and_cash_legs():
 
 
 def test_ac5_trading_clock_and_forward_carry_at_positive_and_zero_maturity():
-    """TradingClock-wrapped curves and ForwardCarryDividendYield work on Futures
+    """TradingClock-wrapped curves and a carry-input CarryCurve work on Futures
     for T > 0 AND at expiry T == 0.0 without ValidationError."""
     from quantark.asset.equity.market import IndexFuturesCurve, IndexFuturesQuote
-    from quantark.param.div.forward_carry_curve import ForwardCarryCurve
+    from quantark.param import CarryCurve
     from quantark.priceenv import CurveQuotingBasis
 
     cal = create_calendar(CalendarType.CHINA_SSE)
@@ -664,7 +664,7 @@ def test_ac5_trading_clock_and_forward_carry_at_positive_and_zero_maturity():
         valuation_date=VAL_DATE,
         spot_quote=SpotQuote(spot=5000.0, asset_name="IC"),
         vol_surface=None,
-        div_yield=ContinuousDividendYield(div_yield=0.01),
+        div_yield=FlatDividendYield(div_yield=0.01),
         calendar=cal,
         day_count_convention=DayCountConvention.BUSINESS_DAYS,
         bus_days_in_year=244,
@@ -730,7 +730,7 @@ def test_ac5_trading_clock_and_forward_carry_at_positive_and_zero_maturity():
     assert g_mtm0_eng["delta"] == pytest.approx(200.0)
     assert g_mtm0_eng["dividend_rho"] == 0.0
 
-    # ForwardCarryCurve carry-implied dividend yield at T == 0.0
+    # CarryCurve (carry input, in div_yield) dividend view at T == 0.0
     curve = IndexFuturesCurve(
         underlying="IC",
         spot=5000.0,
@@ -740,13 +740,13 @@ def test_ac5_trading_clock_and_forward_carry_at_positive_and_zero_maturity():
         ],
     )
     rate_curve = FlatRateCurve(rate=0.03)
-    fc = ForwardCarryCurve.from_index_futures(curve, rate_curve)
+    fc = CarryCurve.from_index_futures(curve, rate_curve)
     env_fc = PricingEnvironment(
         rate_curve=rate_curve,
         valuation_date=VAL_DATE,
         spot_quote=SpotQuote(spot=5000.0, asset_name="IC"),
         vol_surface=None,
-        div_yield=fc.to_dividend_yield(rate_curve),
+        div_yield=fc,
     )
     fut_fc0 = Futures(underlying="IC", multiplier=200.0, maturity=0.0)
     assert eng_theo.price(fut_fc0, env_fc) == pytest.approx(200.0 * 5000.0)
