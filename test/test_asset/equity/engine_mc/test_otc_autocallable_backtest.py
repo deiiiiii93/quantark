@@ -201,7 +201,7 @@ def test_engine_factory_selects_snowball_and_phoenix_engines():
     assert isinstance(create_pricing_engine(snowball, quad_config), SnowballQuadEngine)
     assert isinstance(create_pricing_engine(phoenix, quad_config), PhoenixQuadEngine)
     assert isinstance(create_surface_engine(snowball, mc_config), SnowballQuadEngine)
-    # QUAD V2 by default (0.18.2)
+    # QUAD V2 by default (0.19.1)
     assert type(create_pricing_engine(snowball, quad_default)) is SnowballQuadEngineV2
     assert type(create_pricing_engine(phoenix, quad_default)) is PhoenixQuadEngineV2
     assert type(create_surface_engine(snowball, mc_default)) is SnowballQuadEngineV2

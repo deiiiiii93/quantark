@@ -1,4 +1,4 @@
-"""The autocallable risk reports build QUAD V2 by default and QUAD V1 by the ``quad_engine`` switch (0.18.2, #4 B).
+"""The autocallable risk reports build QUAD V2 by default and QUAD V1 by the ``quad_engine`` switch (0.19.1, #4 B).
 
 Spec 2026-11-30 follow-ups D2 (same keywords and mismatch rule as the replay, checked BEFORE the preference loop so it
 is never swallowed into PDE), D3 (V2 route per product type; V1 keeps today's ``SnowballQuadEngine`` for every type),

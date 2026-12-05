@@ -192,7 +192,7 @@ def _select_snowball_pricing_engine(
 ) -> Tuple[BaseEngine, str]:
     """The first engine of ``preference`` ("quad", "pde", "mc") that builds.
 
-    "quad" is QUAD V2 by default (0.18.2, spec D2/D3): ``product``'s own V2 engine (Snowball / Phoenix / KO-reset;
+    "quad" is QUAD V2 by default (0.19.1, spec D2/D3): ``product``'s own V2 engine (Snowball / Phoenix / KO-reset;
     a plain Snowball when no product is given) from ``quad_v2_params`` (default ``QuadV2Params()``). Under
     ``quad_engine="v1"`` it is today's ``SnowballQuadEngine`` for every type, from ``quad_params`` (default
     ``QuadParams(grid_points=301)``). A control of the family the switch does not build raises naming the switch,

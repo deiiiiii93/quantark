@@ -304,7 +304,7 @@ def _rolled_equal(a: Any, b: Any) -> bool:
         if set(fa) != set(fb):
             return False
         # per-observation lists lose the prefix their side lost; a spent side keeps its last value as a scalar
-        # (BarrierConfig.time_shift, 0.18.2)
+        # (BarrierConfig.time_shift, 0.19.1)
         for name in _PER_OBSERVATION_BARRIER_FIELDS:
             if not _rolled_per_observation(fa.pop(name, None), fb.pop(name, None)):
                 return False

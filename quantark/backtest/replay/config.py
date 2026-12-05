@@ -198,7 +198,7 @@ class AutocallableEngineConfig:
     with the flat-q surface grid (``calculate_surfaces``); both are rejected
     at config time rather than silently swapping the model.
 
-    ``quad_engine`` (0.18.2) picks the autocallable QUAD family wherever a
+    ``quad_engine`` (0.19.1) picks the autocallable QUAD family wherever a
     QUADRATURE engine is built (pricing, surfaces -- including the QUADRATURE
     surface engine of an MC run --, event stats, the dashboard snapshots and
     the simulation pricers): ``"v2"`` (default) builds QUAD V2 per product
@@ -229,7 +229,7 @@ class AutocallableEngineConfig:
     vol_model_solver: Literal["pde", "mc"] = "pde"
     vol_model_calibration: Optional[VolModelCalibrationConfig] = None
     vol_model_engine_options: dict[str, Any] = field(default_factory=dict)
-    # Removed in 0.18.2: passing it raises (see ``__post_init__``). The sentinel default tells "not passed" from any value.
+    # Removed in 0.19.1: passing it raises (see ``__post_init__``). The sentinel default tells "not passed" from any value.
     event_stats_fallback: InitVar[Any] = _REMOVED_UNSET
     dividend_source: Optional[
         Literal["active_contract", "futures_curve", "surface_forwards"]
@@ -240,7 +240,7 @@ class AutocallableEngineConfig:
     futures_curve_min_tenor_days: int = 7
     # Run 7 (replay on a business-day clock, D1): None keeps today's calendar-day envs, byte-identical.
     trading_clock: Optional[TradingClockConfig] = None
-    # 0.18.2 (#4 option B): the autocallable QUAD family; appended so positional construction is unchanged.
+    # 0.19.1 (#4 option B): the autocallable QUAD family; appended so positional construction is unchanged.
     quad_engine: QuadEngineChoice = "v2"
     quad_v2_params: Optional[QuadV2Params] = None
 
@@ -252,7 +252,7 @@ class AutocallableEngineConfig:
     def __post_init__(self, event_stats_fallback: Any = _REMOVED_UNSET) -> None:
         if event_stats_fallback is not _REMOVED_UNSET:
             raise ValidationError(
-                "AutocallableEngineConfig(event_stats_fallback=...) was removed in 0.18.2: event statistics an "
+                "AutocallableEngineConfig(event_stats_fallback=...) was removed in 0.19.1: event statistics an "
                 "engine cannot produce are now reported as unsupported (event_stats_engine='unsupported', NaN "
                 "probabilities, one warning per product, listed in get_summary()['event_stats_unsupported']) "
                 "and the replay continues; there is no MC fallback"

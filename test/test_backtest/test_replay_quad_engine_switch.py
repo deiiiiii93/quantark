@@ -1,4 +1,4 @@
-"""Replay QUADRATURE builds QUAD V2 by default; QUAD V1 by the explicit ``quad_engine`` switch (0.18.2, #4 option B).
+"""Replay QUADRATURE builds QUAD V2 by default; QUAD V1 by the explicit ``quad_engine`` switch (0.19.1, #4 option B).
 
 Spec 2026-11-30 follow-ups D2 (config shape, mismatch checked where the engine is built), D3 (route per product),
 D4 (a V2 refusal fails closed naming the switch; never a silent engine swap), AC1 / AC3.
@@ -311,7 +311,7 @@ def test_ac3_the_quadrature_surface_grid_fails_closed():
 @pytest.mark.parametrize("surfaces", [False, True])
 def test_ac3_the_same_pair_replays_on_v1(surfaces):
     # event statistics stay off: QUAD V1's KO-reset statistics refuse a pair on one DATE ("ObservationTable.times has
-    # duplicate rows", unchanged by 0.18.2); its price and Greeks are what the replay needs
+    # duplicate rows", unchanged by 0.19.1); its price and Greeks are what the replay needs
     results = _replay(_ko_pair(), _quad(quad_engine="v1"), calculate_surfaces=surfaces).run()
     states = results.states_df() if callable(results.states_df) else results.states_df
     assert np.isfinite(states["product_mtm"]).all()

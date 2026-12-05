@@ -132,7 +132,7 @@ def test_setter_writes_the_alias(family):
 
 @pytest.mark.parametrize("family", list(BUILDERS))
 def test_not_a_dataclass_field_but_seen_by_equality_and_cache_key(family):
-    """0.18.2 (#16): two contracts differing only in the knock-in flag are different contracts. ``asdict`` still
+    """0.19.1 (#16): two contracts differing only in the knock-in flag are different contracts. ``asdict`` still
     ignores it (it is not a dataclass field); Phoenix has no ``cache_key``."""
     a = BUILDERS[family](knocked_in_at_valuation=True)
     plain = BUILDERS[family]()

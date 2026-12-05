@@ -1,4 +1,4 @@
-"""A 2D solver's statistics refusal is reported as unsupported and the replay continues (0.18.2; it used to stop, spec 3B decision 8)."""
+"""A 2D solver's statistics refusal is reported as unsupported and the replay continues (0.19.1; it used to stop, spec 3B decision 8)."""
 from __future__ import annotations
 
 import sys

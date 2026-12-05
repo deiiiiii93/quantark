@@ -177,7 +177,7 @@ class KnockOutResetSnowballOption(SnowballOption):
         self._validate_first_schedule_settlement_range()
 
     def __eq__(self, other):
-        """The dataclass fields, the knock-in flag ``knocked_in_at_valuation`` (0.18.2), and
+        """The dataclass fields, the knock-in flag ``knocked_in_at_valuation`` (0.19.1), and
         ``first_schedule_settlement_time`` when either side sets it (it is not a field, so contracts without it compare
         exactly as before; CP9 M3)."""
         if other.__class__ is not self.__class__:

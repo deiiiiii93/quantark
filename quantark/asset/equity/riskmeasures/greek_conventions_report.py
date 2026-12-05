@@ -3,7 +3,7 @@
 All FD legs (base, bumps, date-rolled theta) reuse ONE engine: the engine's
 bump context (``resolve_bump_engine``, as the Greeks facade uses; e.g. a PDE
 engine's frozen base layout), else the engine itself (fixed seed -> common
-random numbers; 0.18.2). Conventions are pinned by spec: rho/rhoq are derivative-based
+random numbers; 0.19.1). Conventions are pinned by spec: rho/rhoq are derivative-based
 (central ±1bp, scaled ×100 to +1% absolute); theta_1d rolls the valuation
 date one SSE trading day with contractual dates fixed (no schedule
 time_shift); vega is a central ±1 vol pt bump reported per +1 vol pt.

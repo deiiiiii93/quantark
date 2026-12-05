@@ -90,7 +90,7 @@ class SnowballRiskComparisonConfig:
     mc_use_parallel: bool = True
     mc_num_batches: int = 8
     engine_preference: Sequence[str] = ("quad",)
-    # 0.18.2 (spec D2): QUAD V2 by default; quad_params (QUAD V1) applies only under quad_engine="v1", where None
+    # 0.19.1 (spec D2): QUAD V2 by default; quad_params (QUAD V1) applies only under quad_engine="v1", where None
     # means the report's V1 grid, QuadParams(grid_points=1001)
     quad_params: Optional[QuadParams] = None
     pde_params: Optional[PDEParams] = field(default_factory=PDEParams)
@@ -881,7 +881,7 @@ def _run_deterministic_cases(
     return cases
 
 
-#: the comparison report's QUAD V1 grid under quad_engine="v1" with no quad_params (its default before 0.18.2)
+#: the comparison report's QUAD V1 grid under quad_engine="v1" with no quad_params (its default before 0.19.1)
 _V1_QUAD_PARAMS = QuadParams(grid_points=1001)
 
 

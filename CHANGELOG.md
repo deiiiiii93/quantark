@@ -7,6 +7,160 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-05
+
+Follow-ups on 0.19.0: the replay's QUADRATURE route, both autocallable risk reports and the replay dashboard build
+QUAD V2 by default (#4); the replay's MC event-statistics fallback is removed (#14); the knock-in flag takes part in
+product equality and cache keys (#16); the cash greeks report prices on the engine's bump context (#17);
+`BarrierConfig.time_shift` trims per-observation lists (#18); an adjusted vol keeps its model's determinism; and the
+futures / `DeltaOneEngine` fixes below. QUAD V1, selected with `quad_engine='v1'`, reproduces 0.19.0 bitwise: a replay
+golden capture is byte-identical to one of 0.19.0 (7c5231b5) in 28 of 28 files, and the risk report and risk snapshot
+are bitwise against b80519a0 in 6 cases (discrete / continuous KI × flat / term vol + `DividendCurve` / term vol +
+`CarryCurve`; 1,311 snapshot numbers and 13 plot arrays per case). Every moved value is signed below.
+
+### Replay and risk reports — QUAD V2 by default (#4)
+
+#### Changed
+
+- **The switch.** `AutocallableEngineConfig` (replay, dashboard, simulation pricers) gains
+  `quad_engine: Literal["v2", "v1"] = "v2"` and `quad_v2_params: Optional[QuadV2Params] = None`. `quad_params`
+  (`QuadParams`) configures QUAD V1 only, and European QUAD under either switch. QUADRATURE builds
+  `SnowballQuadEngineV2`, `PhoenixQuadEngineV2` or `KOResetSnowballQuadEngineV2` by exact product type; European stays
+  `EuropeanQuadEngine` (V1; there is no V2 European engine). Every route that builds through
+  `create_autocallable_engine` / `create_pricing_engine` follows the one switch: pricing, surfaces, event statistics,
+  dashboard snapshots and the simulation pricers. The simulation `engine_fingerprint` includes both new fields, so a V1
+  and a V2 configuration never share a cache entry.
+- **Reports.** `generate_snowball_risk_report` / `build_snowball_risk_snapshot` take the same three keywords (V1
+  default `QuadParams(grid_points=301)`, V2 default `QuadV2Params()`). `SnowballRiskComparisonConfig` gains
+  `quad_engine` / `quad_v2_params`; its `quad_params` default becomes `None`, which under v1 means
+  `QuadParams(grid_points=1001)` (its previous default). Both report CLIs gain `--quad-engine {v2,v1}`, which overrides
+  the config.
+- **Mismatch (D2).** Building an autocallable QUAD engine with `quad_engine='v2'` while `quad_params` is set, or with
+  `quad_engine='v1'` while `quad_v2_params` is set, raises `ValidationError` naming the switch. The check runs where
+  the engine is built (so a config mutated after construction is checked too) and, in the reports, before the engine
+  preference loop, so the error is never swallowed into a PDE fallback.
+- **Refusal hint (D4 / D4a).** A `ValidationError` or `NotImplementedError` raised inside a QUAD V2 engine call is
+  re-raised as `ValidationError("<message> [QUAD V2 raised this; if the contract is outside V2's coverage, set
+  quad_engine='v1' to price it with QUAD V1]")`, with the original chained. The `try` encloses only the V2 call (price,
+  greeks, event stats, surfaces, trade value, carry, report cells), so the caller's own checks (e.g. a clock
+  refusal) carry no hint. The two fail-soft loops (`record_surfaces`, dashboard snapshots) re-raise such an error
+  instead of writing a NaN row or an `errors` entry. There is no silent V1 retry. `NotImplementedError` from V2 now
+  surfaces as `ValidationError`.
+- **Callers.** Tracked callers that pass `quad_params` with QUADRATURE (examples, README, tests whose point is a V1
+  control) now pass `quad_engine='v1'`.
+
+#### Refusals that remain (fail closed with the hint)
+
+- **Continuous-KI snowballs where the dividend forward is piecewise linear.** V2's default
+  `continuous_term_structure='exact'` refuses a declared dividend law of degree 2. Two cases hit this: the
+  `LINEAR_ZERO` `DividendCurve` (the default), and the PILLAR rho-q conversion of a flat q (`div.with_knots(ends)`),
+  which the risk report and the dashboard full snapshots build for any continuous-KI contract longer than one default
+  tenor bucket. This is V2's exact-coverage limit, not a capability gap. The report's own example input (continuous
+  KI + `DividendCurve` + skew/smile) therefore needs `--quad-engine v1`. Discrete-KI snowballs complete on V2 on flat,
+  term vol + `DividendCurve` and term vol + `CarryCurve` markets.
+- **A scaled term vol with continuous KI** (`TermVolSurface.adjusted(scale=s)`, the report's vol-grid cells). It still
+  declares no knots and no law: declaring them would add the vol pillars to the V1 / PDE / MC continuous-KI grids of
+  every scaled term vol, and V1 numbers would move.
+- **The comparison report's skew/smile heatmap.** It is a true smile, which V2 does not price.
+
+#### Re-pinned
+
+- **Book replay golden** (`test/golden/replay_golden`, QUADRATURE book, 5 files; scalar_bsm and localvol are
+  byte-identical). Before → after:
+  - greeks.delta 01-02: −85.60833888 → −85.58635147 (+0.021987);
+  - greeks.delta 01-03: −280.91482782 → −280.91589218 (−0.001064);
+  - greeks.gamma 01-02 / 01-03: 69.66838417 / 14.50983605 → 69.66981167 / 14.50538726;
+  - states.product_mtm 01-02: −29924.962133 → −29924.995339 (−0.033206);
+  - daily_event_summary.pv 01-02: 9974.987378 → 9974.998446 (+0.011069);
+  - summary.total_pnl: 2345.674462 → 2345.707668 (+0.033206).
+
+  Days 01-04..06, trades, actions and rebalances are unchanged.
+- **`test_book_backtest`** single-product anchor: −1357.5985612515506 → −1343.3176982400037 (+14.28). V1 reproduces
+  −1357.598561251063, within the pin's rel 1e-9.
+- **`test_replay_trading_clock`** near-expiry q > 1 pins: 0.19.0 pinned these with QUAD V1, and they now run with
+  `quad_engine='v1'`. V2 gives −58.23905299436208 on both clocks, against −58.23902901312858 / −58.239018159741526.
+- V2 vs V1 on the risk snapshot (information; discrete-KI 1y snowball, flat market): pv 1.71836 → 1.73456, delta
+  0.25504 → 0.254082. On the two term markets, pv moves +0.014 and delta −0.00056.
+
+### Replay — event statistics (#14)
+
+- **`event_stats_fallback` is removed.** `AutocallableEngineConfig(event_stats_fallback=...)` raises `ValidationError`
+  ("... was removed in 0.19.1: event statistics an engine cannot produce are now reported as unsupported ...").
+  `create_mc_event_stats_engine` and the `mc_fallback` tag are deleted.
+- **Unsupported event statistics warn, and the replay continues.** "Unsupported" means the primary engine returns
+  `None`, raises `StatisticsRefused`, or has no `calculate_event_stats`. For each product, per run:
+  - one `logger.warning` and one `UserWarning` naming the engine and the signal;
+  - the daily row keeps its price fields and carries `event_stats_engine='unsupported'` with NaN probabilities;
+  - the event-probabilities table gets no rows for it;
+  - `get_summary()['event_stats_unsupported']` lists it, in book order. The key is present only when non-empty.
+
+  Any other exception still stops the replay. This reverses spec 3B decision 8 (0.9.0), under which a
+  `StatisticsRefused` stopped the replay. The three replay goldens (all `primary`) are byte-identical.
+
+### Products — the knock-in flag in equality and cache keys (#16)
+
+- `==` on `SnowballOption`, `PhoenixOption` and `KnockOutResetSnowballOption` sees `knocked_in_at_valuation`. The same
+  holds for `cache_key()` on Snowball and KO-reset; Phoenix has no `cache_key`. Two contracts that differ only in the
+  flag are different contracts. An unflagged contract's `cache_key()` is bitwise unchanged (pinned against frozen
+  hashes), and `asdict` is unchanged (it still drops the flag).
+
+### Riskmeasures — the cash greeks report on the bump context (#17)
+
+- `greek_conventions_report.build_cash_greeks_report` prices every leg on `resolve_bump_engine(product, env, engine)`,
+  built once per report: base, spot, vol, rate, dividend, and the date-rolled theta, which the Greeks facade's
+  `numerical_theta` also prices on the bump engine. Numbers move only for engines with `create_bump_context` (today
+  `DCNPDEEngine`, frozen base layout). On the closed-day (Saturday) DCN, `DCNPDEEngine(accuracy="fast")`, theta moves
+  2471.405 → 2474.300; pv is bitwise. An engine without a bump context (DCN MC) is bitwise.
+
+### Products — `BarrierConfig.time_shift` trims per-observation lists (#18)
+
+- Ageing drops observations from the front, and every per-observation list follows its own side: `ko_barrier` and
+  `ko_rate` keep the last k entries of the surviving KO records, and `ki_barrier` those of the KI records. A side whose
+  records are all spent keeps its last entry as a scalar, because `BarrierConfig` refuses an empty list. Scalars
+  are untouched, and scalar products age bitwise. An aged snowball with list barriers now validates and prices; it
+  used to fail with "array length (12) must match ... (8)". The pnlexplain contract-roll check accepts the trimmed
+  list as a pure time step; any other list change is still a contract replacement.
+
+### Params — an adjusted vol keeps its model's determinism
+
+- `deterministic_variance()` of `model·iv_scale + iv_shift` now gives the model's answer. 0.19.0 A3 answered False
+  for any `iv_scale ≠ 1`. A constant-vol model keeps the constant-vol law `CumulativeLaw((), 1)` under any adjustment,
+  since `(σ·k + s)²T` is linear in T. A scaled term vol still declares no knots and no law.
+- `RolledVolSurface` follows the same rule. A flat, term or rolled inner answers through its own
+  `deterministic_variance()`, so `FlatVolSurface(0.2).adjusted(scale=1.1).rolled(0.01)` is deterministic. In 0.19.0
+  it answered False while declaring the flat law. The knots and law of a rolled surface are unchanged.
+- Re-pinned capability rows: "flat scaled" (False, (), None) → (True, (), `CumulativeLaw((), 1)`), and "term scaled"
+  (False, (), None) → (True, (), None). A roll of an adjusted flat or term vol is now deterministic: the frozen
+  0.18 intraday table answered False for the roll of the 0.18 parallel-shift wrapper, which was a QUAD V2 refusal and
+  priced no number.
+- **What this admits.**
+  - QUAD V2 prices an adjusted flat or term vol: the report's vol-grid cells, scenario ladder and barrier zoom.
+    `FlatVolSurface(0.21).adjusted(scale=1.05)` prices bitwise as `FlatVolSurface(0.21 * 1.05)`, for discrete and for
+    continuous KI.
+  - In `continuous_ki_support`, a scaled flat counts as exact.
+  - Intraday admits a clock-wrapped scaled flat, where 0.19.0 found it inadmissible.
+
+  With default settings nothing that priced moves: `continuous_steps_per_year=0` adds only knots, and a scaled flat
+  has none. With non-default settings the scaled flat stops being subdivided, and the result equals its unscaled
+  twin's.
+
+  Measured on a 1y snowball (spot 100, monthly KO 103, coupon 15 %, continuous KI 75, `include_principal=False`),
+  `FlatRateCurve(0.02)`, `FlatDividendYield(0.03)`, vol `FlatVolSurface(0.2).adjusted(scale=1.1)`. Base is b80519a0
+  (0.19.0 with later intraday commits that touch no shared files); QUAD V1 is `QuadParams(grid_points=301)`; PDE uses
+  default `PDEParams`; MC is 20,000 paths, seed 7:
+
+  | settings | engine | 0.19.0 | 0.19.1 |
+  |---|---|---|---|
+  | default (`piecewise_constant`, 0 steps) | V1 / PDE | 0.10927552991860881 / 0.1142103444176659 | bitwise (12 grid nodes in both) |
+  | `continuous_steps_per_year=48` | V1 | 0.11270068405547976 (53 nodes) | 0.10927552991860881 (12 nodes), −0.003425154136870945 |
+  | `continuous_steps_per_year=48` | PDE | 0.11421034441768034 | 0.1142103444176659, −1.44e-14 |
+  | default and `continuous_steps_per_year=48` | MC | — | bitwise in both |
+  | `continuous_term_structure='exact'` (0 or 48 steps) | V1 / PDE | `NotImplementedError` | 0.10927552991860881 / 0.1142103444176659 |
+  | `QuadV2Params()` (default) | V2 | `NotImplementedError` | 0.1152097169306181 |
+
+  Every 0.19.1 number equals the `FlatVolSurface(0.2 * 1.1)` twin's bitwise, and that twin prices the same on both
+  trees.
+
 ### Equity — Futures & DeltaOneEngine
 
 #### Fixed & Changed
@@ -17,6 +171,51 @@ During 0.x the public API may still change between minor versions.
 - **Carry-input markets: `DeltaOneEngine` rho holds the forward (0.19.0 move 2 / owner ruling 10).** When `div_yield.input_kind is CarryInput.CARRY` (`CarryCurve`, `FlatCarryYield`, futures-built carry), a rate bump holds the stored carry, so theoretical `Futures` report `rho = 0.0`, `r_theta = 0.0` and `convexity_theta = theta - q_theta` (`GreeksCalculator`'s split; total `theta`, `delta`, `dividend_rho`, `q_theta` unchanged), equal to the bump route of `GreeksCalculator`, `EquityPortfolio` and `quantark.execution.greeks`. Dividend-input markets, `div_yield=None` and the MTM modes are bitwise. Measured, `Futures(multiplier=200, maturity=0.4, basis=8, basis_decay_rate=1.5)` on `CarryCurve.from_index_futures` (r 3 %): engine rho 4025.5923647857007 → 0.0 (the calculator already gave 0.0), `r_theta` −82.71765133121303 → 0.0, `convexity_theta` 3.6086244565086667 → −79.10902687470437. On a term carry curve the closed-form theta reads the zero carry `b(T)` while the calculator's time bump reads the forward carry, so total theta differs there (−40.353810 engine vs −40.236016 calculator on that market).
 - **Maturity validation & expiry on `BaseDeltaOneProduct`.** `validate()` now rejects negative `maturity` and simultaneous `maturity=0.0` + `maturity_date`; `get_maturity()` returns `0.0` when `valuation_date == maturity_date` and raises only when `valuation_date > maturity_date`.
 - **`HedgeExecutor` futures pricing.** `HedgeExecutor.execute_hedge()` and `close_hedge_position()` now price via `self._engine.price(...)` instead of raw `pricing_env.spot` (`"spot"` remains bitwise unchanged; `"futures"` books at `F * multiplier` with zero entry PnL).
+
+### Slowdown from the V2 default (measured, not gated)
+
+The timings were taken on the development Mac (arm64). Base and head were run back to back in one window, and each
+table names its trees. They were not re-measured after the rebase onto 0.19.0, because the rebase changed no QUAD
+route.
+
+Replay and report test files: base ddb9a6b7 (0.18.1 + #18 / #16 / #17 / #14, QUAD V1) against head bc390eee (V2
+default), wall time with `pytest -n 4`.
+
+| what | V1 (base) | V2 (head) |
+|---|---|---|
+| `test_book_backtest` | 17.4 s | 7.3 s (+1 test) |
+| `test_replay_trade_value` | 9.5 s | 3.8 s |
+| replay goldens, `test_replay_trade_hedge`, `test_replay_trading_clock`, dashboard, simulation and 6 other replay files | | within ±0.2 s each |
+| `test/test_asset/equity/report` | 9.5 s (57 tests) | 17.1 s (98 tests; the 41 extra are new) |
+| MC replay whose surfaces now run on V2 | 12.88 s | 4.40 s |
+| continuous-KI QUAD replay | 3.64 s | 0.88 s |
+| comparison report build (light, daily KI, plots off), twice each | 2.80 / 2.78 s | 6.58 / 6.53 s (2.35×) |
+
+Default risk report build: branch a5740d12 (on 0.19.0), V2 default against `quad_engine='v1'`
+(`QuadParams(grid_points=301)`), alternated in one quiet window, two runs each. Setup: discrete-KI 1y snowball,
+default `GridSpec()` (31 × 21 × 11), default stresses, plotting stubbed out (it does not depend on the engine).
+
+| market | V2 | V1 | V2 / V1 |
+|---|---|---|---|
+| flat | 20.76 / 20.79 s | 5.41 / 5.42 s | 3.84× |
+| term vol + `DividendCurve` | 23.82 / 23.82 s | 5.79 / 5.78 s | 4.12× |
+
+V2 is faster on the replay test files, where continuous-KI V1 is slow, and about 4× slower on a full default
+risk-report build.
+
+### Open items
+
+- Continuous-KI snowballs in the default report and dashboard fail closed on V2 (see #4). The options are for the
+  owner:
+  - accept this, so callers pass `quad_engine='v1'`;
+  - a flat-forward PILLAR rho-q form, which moves the 0.19.0 move-1 rho-q numbers;
+  - opt-in `continuous_term_structure='piecewise_constant'`, which is an approximation.
+- Declaring the law and knots of a scaled term vol would admit it on V2 but move V1 / PDE / MC continuous-KI grids.
+  This is an owner call.
+- Assigning `event_stats_fallback` on an `AutocallableEngineConfig` after construction is silently ignored, because
+  the removal check runs in `__post_init__`.
+- 0.19.0 Black-Scholes analytic rho on carry-input markets still holds q, unlike the bump route and `DeltaOneEngine`.
+  This is an owner item.
 
 ## [0.19.0] - 2026-12-04
 

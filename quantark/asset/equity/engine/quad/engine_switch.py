@@ -1,4 +1,4 @@
-"""The QUAD V2 / V1 switch of the replay and the autocallable risk reports (0.18.2, follow-up #4 option B).
+"""The QUAD V2 / V1 switch of the replay and the autocallable risk reports (0.19.1, follow-up #4 option B).
 
 Consumers that build an autocallable QUAD engine for the caller (the backtest replay factory, the autocallable risk
 report and the snowball risk comparison report) build QUAD V2 by default and QUAD V1 only under an explicit

@@ -20,7 +20,7 @@ pattern `price()` already uses.
 
 **Which goldens moved and why.** `fixtures.make_scalar_bsm_config()` and
 `fixtures.make_localvol_config()` both set `pricing_engine_type=EngineType.PDE`
-with `event_stats_fallback="mc"` (the option was removed in 0.18.2 and the fixtures no longer pass it; every golden row is `primary`). Before the fix, the primary engine
+with `event_stats_fallback="mc"` (the option was removed in 0.19.1 and the fixtures no longer pass it; every golden row is `primary`). Before the fix, the primary engine
 (`PDEEngine`) returned `None`, so every event-stats row in these two goldens
 was actually produced by the **MC fallback** — the `event_stats_engine`
 column read `mc_fallback` throughout. After the fix, the primary PDE path
@@ -294,7 +294,7 @@ every `book_*` price/greek/state frame are byte-identical to before.
 | `book_daily_event_summary.csv` | `ki_probability_to_maturity` 2024-01-02 0.0648687190 -> 0.0652884675 (direct knocked-in settlement probability, no longer `1 - sum(KO) - P(maturity)`); 2024-01-03 (knocked in) 1.0 -> 0.9988857156 (= 1 - P(KO): a knocked-in note that knocks out does not settle knocked in); `expected_discounted_maturity_cashflow` round-off (1.8e-12) | D21 `ki_settlement.probability`; D9 (d) |
 | `book_event_probabilities.csv` | 12 -> 14 rows: the single invented KI row at maturity (2024-01-08, P(KI) under the old definition, no survival) is replaced by the per-date KI table, P(KI before any KO) 0.0041066 (2024-01-03) and 0.0611966 (2024-01-05) with survival; KO rows unchanged | D9 (e) KI on its own axis; DESIGN 4.5 |
 
-## 2026-11-30 regeneration: replay QUADRATURE builds QUAD V2 by default (0.18.2, #4 option B)
+## 2026-11-30 regeneration: replay QUADRATURE builds QUAD V2 by default (0.19.1, #4 option B)
 
 `AutocallableEngineConfig.quad_engine` defaults to `"v2"`: the QUADRATURE `book` case (two discrete-KI snowballs)
 now prices on `SnowballQuadEngineV2` (`QuadV2Params()`). Five `book` files moved; `scalar_bsm` and `localvol`

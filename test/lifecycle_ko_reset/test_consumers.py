@@ -86,7 +86,7 @@ def test_the_manager_refuses_an_unknocked_rebased_contract_off_mc():
 
 def test_replay_quad_prices_a_ko_reset_on_its_own_engine():
     """SnowballQuadEngine ignored schedule 2: a knocked-in contract priced 4.195 where its own engine prices -1.744.
-    QUAD V2 by default (0.18.2), the KO-reset QUAD V1 under quad_engine='v1'."""
+    QUAD V2 by default (0.19.1), the KO-reset QUAD V1 under quad_engine='v1'."""
     engine = create_autocallable_engine(product=kr(), engine_type=EngineType.QUADRATURE,
                                         config=AutocallableEngineConfig(pricing_engine_type=EngineType.QUADRATURE))
     assert type(engine) is KOResetSnowballQuadEngineV2

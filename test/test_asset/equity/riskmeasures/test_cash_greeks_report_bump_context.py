@@ -1,4 +1,4 @@
-"""``build_cash_greeks_report`` reprices on the engine's bump context, as the Greeks facade does (0.18.2, #17).
+"""``build_cash_greeks_report`` reprices on the engine's bump context, as the Greeks facade does (0.19.1, #17).
 
 ``DCNPDEEngine`` freezes its base-market grid layout in ``create_bump_context``; every finite-difference leg of the
 report (base, spot, vol, rate, dividend and the date-rolled theta, which the facade's ``numerical_theta`` also prices on

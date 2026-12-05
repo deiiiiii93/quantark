@@ -111,7 +111,7 @@ def test_closed_day_is_not_a_knock_in_test():
 def test_cash_greeks_theta_rolls_from_a_closed_day():
     p, env = make_dcn(DCN_A, valuation_date=SAT), env_on(SAT)
     report = build_cash_greeks_report(p, env, DCNPDEEngine(PDEParams(accuracy="fast")), calendar=SSE)
-    # 0.18.2 (#17): every leg, theta included, prices on the engine's bump context (the frozen base layout), as the
+    # 0.19.1 (#17): every leg, theta included, prices on the engine's bump context (the frozen base layout), as the
     # Greeks facade's numerical_theta does (2471.405 on a fresh layout before, 2474.300 now)
     context = resolve_bump_engine(p, env, DCNPDEEngine(PDEParams(accuracy="fast")))
     rolled = context.price(make_dcn(DCN_A, valuation_date=TUE), env)

@@ -1,4 +1,4 @@
-"""Unsupported event statistics continue the replay (0.18.2, follow-up #14); the MC fallback is gone."""
+"""Unsupported event statistics continue the replay (0.19.1, follow-up #14); the MC fallback is gone."""
 from __future__ import annotations
 
 import logging
@@ -124,7 +124,7 @@ def test_primary_provenance_recorded():
 
 
 def test_event_stats_fallback_is_removed_with_a_clear_error():
-    with pytest.raises(ValidationError, match=r"event_stats_fallback=\.\.\.\) was removed in 0\.18\.2"):
+    with pytest.raises(ValidationError, match=r"event_stats_fallback=\.\.\.\) was removed in 0\.19\.1"):
         AutocallableEngineConfig(event_stats_fallback="mc")
     with pytest.raises(ValidationError, match="reported as unsupported"):
         AutocallableEngineConfig(event_stats_fallback="none")

@@ -107,7 +107,7 @@ def test_single_product_summary_is_stable(single_summary):
     # Re-pinned 2026-11-24 (owner-signed QUAD sub-resolution run): QUAD V1 prices the first step from each daily
     # valuation exactly at the spot when it spans fewer than 13 cells; the daily PVs near observations move, trades
     # and days do not: -1414.52 -> -1357.60. With the exact first step off the old anchor reproduces.
-    # Re-pinned 2026-11-30 (0.18.2, #4 option B): replay QUADRATURE prices on QUAD V2 by default; this continuous-KI
+    # Re-pinned 2026-11-30 (0.19.1, #4 option B): replay QUADRATURE prices on QUAD V2 by default; this continuous-KI
     # snowball's daily PVs and hedge deltas move to the QUAD V2 values, days and trades do not:
     # -1357.60 -> -1343.32 (+14.28). quad_engine='v1' reproduces the old anchor (next test).
     assert single_summary["total_pnl"] == pytest.approx(-1343.3176982400037, rel=1e-9)

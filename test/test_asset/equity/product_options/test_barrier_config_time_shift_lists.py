@@ -1,4 +1,4 @@
-"""``BarrierConfig.time_shift`` keeps per-observation lists in step with their side (0.18.2, follow-up #18).
+"""``BarrierConfig.time_shift`` keeps per-observation lists in step with their side (0.19.1, follow-up #18).
 
 Ageing drops the observations that are now behind the valuation date from the front of each schedule. A list-valued
 ``ko_barrier`` / ``ko_rate`` (KO side) or ``ki_barrier`` (KI side) used to keep its full length, so the aged product

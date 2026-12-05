@@ -1,4 +1,4 @@
-"""The contract-roll check accepts per-observation BarrierConfig lists trimmed by ageing (0.18.2, #18).
+"""The contract-roll check accepts per-observation BarrierConfig lists trimmed by ageing (0.19.1, #18).
 
 ``BarrierConfig.time_shift`` now cuts ``ko_barrier`` / ``ko_rate`` / ``ki_barrier`` lists to their side's surviving
 observations (a spent side keeps its last value as a scalar). A rolled contract is still the same contract; any other

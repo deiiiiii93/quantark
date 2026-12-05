@@ -165,7 +165,7 @@ class PhoenixOption(BaseEquityOption):
     knocked_in_at_valuation = knocked_in_at_valuation_property
 
     def __eq__(self, other):
-        """The dataclass fields and the knock-in flag ``knocked_in_at_valuation`` (not a field; 0.18.2)."""
+        """The dataclass fields and the knock-in flag ``knocked_in_at_valuation`` (not a field; 0.19.1)."""
         if other.__class__ is not self.__class__:
             return NotImplemented
         return fields_and_knock_in_flag_equal(self, other)

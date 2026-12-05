@@ -1040,7 +1040,7 @@ class ProductReplay:
 
         Unsupported is the engine's own declaration that it cannot produce them: it has no
         ``calculate_event_stats``, returns ``None``, or raises ``StatisticsRefused``. The replay continues
-        (0.18.2; there is no MC fallback) after one ``logger.warning`` and one ``UserWarning`` per product
+        (0.19.1; there is no MC fallback) after one ``logger.warning`` and one ``UserWarning`` per product
         per run. Every other exception propagates, a clock ``ValidationError`` included.
         """
         engine = self.event_stats_engine

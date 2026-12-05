@@ -376,7 +376,7 @@ knocked_in_at_valuation_property = property(
     doc="""Whether the contract is already knocked in at the valuation date (the lifecycle flag
     ``_otc_lifecycle_knocked_in``; both spellings read and write one attribute). Every engine prices a flagged contract
     as knocked in; a knock-in decided by the market at valuation still applies to an unflagged one. Not a dataclass
-    field, so ``asdict`` ignores it; ``==`` and ``cache_key()`` see it (0.18.2): a flagged contract differs from the same
+    field, so ``asdict`` ignores it; ``==`` and ``cache_key()`` see it (0.19.1): a flagged contract differs from the same
     contract unflagged, and an unflagged contract's ``cache_key()`` is unchanged. A KO-reset whose schedule 2
     is REBASED also needs its knock-in date, which only the private ``_otc_lifecycle_knock_in_date`` /
     ``_otc_lifecycle_knock_in_anchor`` carry (the lifecycle tracker sets them); without it MC and the tracker refuse.""",
@@ -385,7 +385,7 @@ knocked_in_at_valuation_property = property(
 
 def fields_and_knock_in_flag_equal(a, b) -> bool:
     """The autocallables' ``==``: every compared dataclass field (the dataclass rule) and the knock-in flag
-    ``knocked_in_at_valuation`` (not a field; 0.18.2). Callers check the classes match first."""
+    ``knocked_in_at_valuation`` (not a field; 0.19.1). Callers check the classes match first."""
     from dataclasses import fields as _fields
 
     names = [f.name for f in _fields(a) if f.compare]

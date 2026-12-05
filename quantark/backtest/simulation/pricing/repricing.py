@@ -42,7 +42,7 @@ _ENGINE_FIELDS = (
     "quad_params", "vol_source", "surface_vol_mode", "vol_model", "vol_model_solver",
     "vol_model_engine_options", "dividend_source", "futures_curve_extrapolation",
     "futures_curve_min_tenor_days",
-    # 0.18.2: the QUAD family switch and its V2 controls (a V1 and a V2 config price differently)
+    # 0.19.1: the QUAD family switch and its V2 controls (a V1 and a V2 config price differently)
     "quad_engine", "quad_v2_params",
 )
 
