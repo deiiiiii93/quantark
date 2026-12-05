@@ -38,17 +38,21 @@ body{font:12.5px/1.4 var(--mono);font-variant-numeric:tabular-nums;overflow-x:hi
 .btn{background:none;border:1px solid var(--bar-rule);color:var(--bar-amber);font:inherit;padding:1px 8px;cursor:pointer}
 .btn:disabled{color:var(--bar-ink-3);cursor:default}
 .inp{background:#000;color:var(--bar-ink);border:1px solid var(--bar-rule);font:inherit;font-size:11px;padding:1px 4px}
-.feed.ok{color:#3ecf6e}.feed.bad{color:#ff5a4f}.feed.warn{color:var(--bar-amber)}
+/* green and red are kept for signed changes only: status uses ink, and inverted amber when it needs attention */
+.feed.ok{color:var(--bar-ink)}.feed.bad{color:#000;background:var(--bar-amber);font-weight:700;padding:0 5px}
+.feed.warn{color:var(--bar-amber)}
 .alert-chip{border:1px solid var(--bar-rule);color:var(--bar-amber);padding:0 7px;cursor:pointer;max-width:42ch;
   overflow:hidden;text-overflow:ellipsis}
-.alert-chip.error{border-color:#ff5a4f;color:#ff5a4f}
+.alert-chip.error{border-color:var(--bar-amber);background:var(--bar-amber);color:#000;font-weight:700}
+.alert-chip.error i{color:#000;font-weight:400}
 .alert-chip i{font-style:normal;color:var(--bar-ink-2);margin-left:8px}
 .alerts{position:absolute;right:12px;top:30px;background:#0b0b0b;border:1px solid var(--bar-amber);padding:8px 12px;
   font-size:11.5px;color:var(--bar-ink);min-width:min(420px,90vw);max-height:60vh;overflow:auto;z-index:20}
 .alerts div{padding:3px 0;border-bottom:1px solid var(--bar-hair)}
-.alerts .sev{margin-right:8px}.alerts .error{color:#ff5a4f}.alerts .warn{color:var(--bar-amber)}
+.alerts .sev{margin-right:8px;display:inline-block;min-width:5ch}
+.alerts .error{color:#000;background:var(--bar-amber);font-weight:700;padding:0 3px}.alerts .warn{color:var(--bar-amber)}
 .alerts .info{color:var(--bar-ink-2)}
-.disconnected{color:#ff5a4f}
+.disconnected{color:#000;background:var(--bar-amber)}
 
 /* body */
 main{padding:10px 12px 40px}

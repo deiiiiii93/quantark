@@ -157,6 +157,14 @@ def test_history_bounded_by_time():
     assert all(sec(30) - at <= timedelta(seconds=10) for at, _ in hist)
 
 
+def test_history_of_a_name_that_stopped_updating_still_ages_out():
+    board = PriceBoard(history_seconds=10.0)
+    board.update({"A": 100.0, "B": 50.0}, sec(0))
+    board.update({"B": 51.0}, sec(30))          # A stops updating; time moves on through B
+    assert board.history("A") == ()
+    assert board.history("B") == ((sec(30), 51.0),)
+
+
 def test_history_bounded_by_count():
     board = PriceBoard(history_max=3)
     for i in range(10):

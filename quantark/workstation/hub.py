@@ -54,10 +54,16 @@ class _Tab:
     screen: str
     view: Dict[str, Any]
     dirty: bool = True
+    generation: int = 0            # bumped by every mark; a send clears ``dirty`` only if no mark came meanwhile
     last_sent: Optional[float] = None
     seq: int = 0
     message: Optional[Dict[str, Any]] = None
+    text: str = ""                 # the message, encoded once
     closed: bool = False
+
+    def mark(self) -> None:
+        self.dirty = True
+        self.generation += 1
 
 
 @dataclass
@@ -102,6 +108,8 @@ class Hub:
         self._tabs: Dict[str, _Tab] = {}
         self._cond = threading.Condition()
         self._seen = _Seen()
+        self._faults: Dict[str, str] = {}
+        self._faults_lock = threading.Lock()
 
     @property
     def screens(self) -> Tuple[Screen, ...]:
@@ -123,14 +131,15 @@ class Hub:
             tab_id = secrets.token_hex(12)
         if not isinstance(tab_id, str) or not _TAB_ID.match(tab_id):
             raise ValidationError("a tab id is 1-64 letters, digits, '_' or '-'")
+        first = self._screens[self._order[0]]
+        view = first.validate_view(first.default_view())       # screen code runs outside the hub's lock
         with self._cond:
             tab = self._tabs.get(tab_id)
             if tab is not None and not tab.closed:
                 return tab_id
             if len(self._tabs) >= self._max_tabs:
                 raise ValidationError(f"too many open tabs (at most {self._max_tabs})")
-            first = self._screens[self._order[0]]
-            self._tabs[tab_id] = _Tab(screen=first.name, view=first.validate_view(first.default_view()))
+            self._tabs[tab_id] = _Tab(screen=first.name, view=view)
         return tab_id
 
     def close_tab(self, tab_id: str) -> None:
@@ -142,12 +151,15 @@ class Hub:
             self._cond.notify_all()
 
     def set_view(self, tab_id: str, screen: str, view: Any) -> Dict[str, Any]:
-        """Validate and store a tab's view (opening the tab if new); returns the normalised view."""
+        """Validate and store an open tab's view; returns the normalised view.
+
+        Only a stream opens a tab, so a view can never leave behind a tab nobody reads.
+        """
         normalised = self.screen(screen).validate_view(view)
-        self.open_tab(tab_id)
         with self._cond:
-            tab = self._tabs[tab_id]
-            tab.screen, tab.view, tab.dirty = screen, normalised, True
+            tab = self._live(tab_id)
+            tab.screen, tab.view = screen, normalised
+            tab.mark()
         return normalised
 
     def view_of(self, tab_id: str) -> Tuple[str, Dict[str, Any]]:
@@ -172,7 +184,15 @@ class Hub:
         """Mark every tab dirty."""
         with self._cond:
             for tab in self._tabs.values():
-                tab.dirty = True
+                tab.mark()
+
+    def report_fault(self, key: str, text: Optional[str]) -> None:
+        """Raise (``text``) or clear (None) a shell fault, shown as an error alert: a background loop that failed."""
+        with self._faults_lock:
+            if text is None:
+                self._faults.pop(key, None)
+            else:
+                self._faults[key] = text
 
     # --- pushing ------------------------------------------------------------------------------------------------
 
@@ -185,6 +205,8 @@ class Hub:
             except Exception as exc:                          # a broken screen must not silence the others
                 raised = [Alert(f"{name}:alerts", "error", f"alerts failed: {exc}")]
             out.extend((alert, name) for alert in raised)
+        with self._faults_lock:
+            out.extend((Alert(f"shell:{key}", "error", text), "shell") for key, text in sorted(self._faults.items()))
         out.sort(key=lambda pair: pair[0])
         return [{"key": a.key, "severity": a.severity, "text": a.text, "screen": name} for a, name in out]
 
@@ -197,7 +219,14 @@ class Hub:
         """Deliver a message to every tab that is due; returns how many were delivered."""
         now = self.clock()
         mono = self._mono()
-        versions = {name: self._screens[name].version() for name in self._order}
+        versions = {}
+        for name in self._order:
+            try:
+                versions[name] = self._screens[name].version()
+                self.report_fault(f"{name}:version", None)
+            except Exception as exc:                          # shown as an alert; the pump keeps running
+                versions[name] = -1
+                self.report_fault(f"{name}:version", f"screen {name}: version failed: {exc}")
         alerts = self.alerts(now)
         feed = self._feed(now)
         signature = (alerts, feed)
@@ -206,29 +235,29 @@ class Hub:
             self._seen.versions, self._seen.signature = versions, signature
             due = []
             for tab_id, tab in self._tabs.items():
-                if changed:
-                    tab.dirty = True
                 elapsed = None if tab.last_sent is None else mono - tab.last_sent
-                if elapsed is not None and elapsed >= self._refresh:
-                    tab.dirty = True
+                if changed or (elapsed is not None and elapsed >= self._refresh):
+                    tab.mark()
                 if tab.dirty and (elapsed is None or elapsed >= self._min):
-                    due.append((tab_id, tab.screen, dict(tab.view)))
+                    due.append((tab_id, tab.screen, dict(tab.view), tab.generation))
         sent = 0
-        for tab_id, screen_name, view in due:
-            message = self._message(screen_name, view, now, versions[screen_name], alerts, feed)
+        for tab_id, screen_name, view, generation in due:
+            message, text = self._message(screen_name, view, now, versions[screen_name], alerts, feed)
             with self._cond:
                 tab = self._tabs.get(tab_id)
                 if tab is None or tab.closed:
                     continue
                 if tab.view != view or tab.screen != screen_name:
                     continue                                  # changed meanwhile: stays dirty, next pump sends
-                tab.message, tab.seq, tab.last_sent, tab.dirty = message, tab.seq + 1, mono, False
+                tab.message, tab.text, tab.seq, tab.last_sent = message, text, tab.seq + 1, mono
+                tab.dirty = tab.generation != generation      # a mark during the build is not lost
                 sent += 1
                 self._cond.notify_all()
         return sent
 
     def _message(self, screen_name: str, view: Dict[str, Any], now: datetime, version: int,
-                 alerts: List[Dict[str, str]], feed: Dict[str, Any]) -> Dict[str, Any]:
+                 alerts: List[Dict[str, str]], feed: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
+        """The message and its encoded text; a snapshot that fails, or cannot be encoded, becomes an error field."""
         screen = self._screens[screen_name]
         message: Dict[str, Any] = {
             "screen": screen_name, "view": view, "data": None, "alerts": alerts, "feed": feed,
@@ -237,9 +266,11 @@ class Hub:
         }
         try:
             message["data"] = jsonable(screen.snapshot(self.board, view, now))
+            return message, encode_message(message)
         except Exception as exc:                              # shown on the page; the stream keeps going
+            message["data"] = None
             message["error"] = f"{type(exc).__name__}: {exc}"
-        return message
+            return message, encode_message(message)
 
     def next_message(self, tab_id: str, after_seq: int, timeout: Optional[float]) -> Optional[Tuple[int, Dict]]:
         """Wait up to ``timeout`` seconds for a message newer than ``after_seq``: ``(seq, message)`` or None.
@@ -247,12 +278,21 @@ class Hub:
         Only the newest message is kept per tab, so a slow reader skips intermediate states, never the last one.
         Raises ``ValidationError`` if the tab is not (or no longer) open.
         """
+        got = self._wait(tab_id, after_seq, timeout)
+        return None if got is None else (got[0], got[1])
+
+    def next_frame(self, tab_id: str, after_seq: int, timeout: Optional[float]) -> Optional[Tuple[int, str]]:
+        """As ``next_message``, but the message's encoded JSON text (encoded once, when it was built)."""
+        got = self._wait(tab_id, after_seq, timeout)
+        return None if got is None else (got[0], got[2])
+
+    def _wait(self, tab_id: str, after_seq: int, timeout: Optional[float]) -> Optional[Tuple[int, Dict, str]]:
         deadline = None if timeout is None else time.monotonic() + timeout
         with self._cond:
             while True:
                 tab = self._live(tab_id)
                 if tab.seq > after_seq and tab.message is not None:
-                    return tab.seq, tab.message
+                    return tab.seq, tab.message, tab.text
                 remaining = None if deadline is None else deadline - time.monotonic()
                 if remaining is not None and remaining <= 0:
                     return None

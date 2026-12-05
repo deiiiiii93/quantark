@@ -61,6 +61,7 @@ class _Workstation:
         self.hub = Hub(screens, self.board, clock, feed_extra={"manual": self.manual})
         self.token = secrets.token_urlsafe(24)
         self.stopping = threading.Event()
+        self._serving = False
         self._poll_lock = threading.Lock()
         self._last_prices: Optional[Dict[str, float]] = None
         self._streams: Dict[str, int] = {}
@@ -83,12 +84,18 @@ class _Workstation:
     # --- background work ----------------------------------------------------------------------------------------
 
     def start(self) -> None:
-        context = ScreenContext(clock=self.clock, notify=self.hub.mark_all_dirty)
-        for screen in self.hub.screens:
-            screen.start(context)
-        self.poll_once()
-        for thread in self.threads:
-            thread.start()
+        """Start the screens, take a first poll and start the threads; on any failure, release everything."""
+        try:
+            context = ScreenContext(clock=self.clock, notify=self.hub.mark_all_dirty)
+            for screen in self.hub.screens:
+                screen.start(context)
+            self._guarded("feed", self.poll_once)
+            for thread in self.threads:
+                thread.start()
+            self._serving = True
+        except BaseException:
+            self.close()
+            raise
 
     def poll_once(self) -> None:
         """Poll the feed once: prices to the board, a failure as the feed's error."""
@@ -104,32 +111,49 @@ class _Workstation:
                 self._last_prices = prices
                 self.hub.prices_changed()
 
+    def _guarded(self, key: str, step: Callable[[], Any]) -> None:
+        """One iteration of a background loop: a failure becomes a shell alert, and the loop keeps running."""
+        try:
+            step()
+            self.hub.report_fault(key, None)
+        except Exception as exc:
+            self.hub.report_fault(key, f"{key} loop failed: {type(exc).__name__}: {exc}")
+
     def _poll_loop(self) -> None:
         while not self.stopping.wait(self.poll_interval):
-            self.poll_once()
+            self._guarded("feed", self.poll_once)
 
     def _pump_loop(self) -> None:
         while not self.stopping.wait(_TICK):
-            self.hub.pump()
+            self._guarded("pump", self.hub.pump)
 
     def close(self) -> None:
         if self.stopping.is_set():
             return
         self.stopping.set()
-        self.httpd.shutdown()
+        if self._serving:
+            self.httpd.shutdown()
         self.httpd.server_close()
-        for tab in list(self._streams):
+        with self._streams_lock:
+            tabs = list(self._streams)
+        for tab in tabs:
             self.hub.close_tab(tab)                        # wakes every stream writer
         for thread in self.threads:
             if thread.is_alive():
                 thread.join(timeout=5)
         for screen in self.hub.screens:
-            screen.stop()
+            try:
+                screen.stop()
+            except Exception:                              # one screen's stop must not keep the others running
+                pass
 
     # --- streams ------------------------------------------------------------------------------------------------
+    # Lock order: ``_streams_lock`` first, then the hub's own lock (inside ``open_tab`` / ``close_tab``).
 
     def claim_stream(self, tab: str) -> int:
+        """Open ``tab`` and make this stream its owner, atomically with respect to a release."""
         with self._streams_lock:
+            self.hub.open_tab(tab)
             ident = next(self._stream_ids)
             self._streams[tab] = ident
             return ident
@@ -140,7 +164,7 @@ class _Workstation:
             if self._streams.get(tab) != ident:
                 return
             del self._streams[tab]
-        self.hub.close_tab(tab)
+            self.hub.close_tab(tab)
 
 
 def _handler_for(ws: _Workstation):
@@ -176,8 +200,10 @@ def _handler_for(ws: _Workstation):
             return False
 
         def _body(self) -> Optional[Dict[str, Any]]:
-            if self.headers.get("X-Workstation-Token") is None or not secrets.compare_digest(
-                    self.headers.get("X-Workstation-Token", ""), ws.token):
+            given = self.headers.get("X-Workstation-Token")
+            # headers arrive decoded as latin-1; compare bytes so any byte fails closed with a 403
+            if given is None or not secrets.compare_digest(given.encode("latin-1", "replace"),
+                                                           ws.token.encode("ascii")):
                 self._json(403, {"error": "missing or wrong token"})
                 return None
             try:
@@ -249,11 +275,10 @@ def _handler_for(ws: _Workstation):
 
         def _stream(self, tab: str) -> None:
             try:
-                ws.hub.open_tab(tab)
+                ident = ws.claim_stream(tab)
             except ValidationError as exc:
                 self._json(400, {"error": str(exc)})
                 return
-            ident = ws.claim_stream(tab)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -264,7 +289,7 @@ def _handler_for(ws: _Workstation):
                 self.wfile.write(b"retry: 1000\n\n")
                 self.wfile.flush()
                 while not ws.stopping.is_set():
-                    got = ws.hub.next_message(tab, seq, timeout=0.5)
+                    got = ws.hub.next_frame(tab, seq, timeout=0.5)
                     if got is None:
                         idle += 0.5
                         if idle >= _KEEPALIVE:
@@ -272,9 +297,9 @@ def _handler_for(ws: _Workstation):
                             self.wfile.flush()
                             idle = 0.0
                         continue
-                    seq, message = got
+                    seq, text = got
                     idle = 0.0
-                    frame = f"event: snapshot\nid: {seq}\ndata: {encode_message(message)}\n\n"
+                    frame = f"event: snapshot\nid: {seq}\ndata: {text}\n\n"
                     self.wfile.write(frame.encode("utf-8"))
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, ValidationError, OSError):

@@ -191,6 +191,29 @@ def test_localhost_name_is_accepted_for_a_loopback_bind(manual):
     assert response.status == 200
 
 
+def test_a_view_for_a_missing_or_unknown_tab_is_400_and_opens_nothing(manual):
+    handle, _ = manual
+    for body in ({"screen": "stub", "view": {"n": 1}}, {"tab": "never-streamed", "screen": "stub", "view": {"n": 1}}):
+        response, _ = _request(handle, "POST", "/view", body)
+        assert response.status == 400
+    with pytest.raises(ValidationError):
+        handle.hub.view_of("never-streamed")
+
+
+def test_a_non_ascii_token_is_403_not_a_reset(manual):
+    handle, _ = manual
+    conn = _conn(handle)
+    conn.putrequest("POST", "/view", skip_host=True)
+    conn.putheader("Host", f"127.0.0.1:{handle.port}")
+    conn.putheader("X-Workstation-Token", b"\xff\xfe")
+    conn.putheader("Content-Type", "application/json")
+    body = b'{"tab": "a", "screen": "stub", "view": {"n": 1}}'
+    conn.putheader("Content-Length", str(len(body)))
+    conn.endheaders(body)
+    assert conn.getresponse().status == 403
+    conn.close()
+
+
 def test_bad_view_and_bad_price_are_400(manual):
     handle, _ = manual
     response, body = _request(handle, "POST", "/view", {"tab": "a", "screen": "stub", "view": {"n": "x"}})

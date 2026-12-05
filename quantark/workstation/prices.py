@@ -119,6 +119,13 @@ class PriceBoard:
             }
 
     def history(self, name: str) -> Tuple[Tuple[datetime, float], ...]:
-        """Rolling history of ``name`` as ``(at, price)`` pairs, oldest first."""
+        """Rolling history of ``name`` as ``(at, price)`` pairs, oldest first, within ``history_seconds`` of the
+        newest update of ANY name (so a name that stopped updating still ages out)."""
         with self._lock:
-            return tuple(self._hist.get(name, ()))
+            hist = self._hist.get(name)
+            if not hist:
+                return ()
+            latest = max(at for _, at in self._last.values())
+            while hist and latest - hist[0][0] > self._history_span:
+                hist.popleft()
+            return tuple(hist)

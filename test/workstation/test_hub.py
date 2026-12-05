@@ -121,8 +121,58 @@ def test_bad_view_unknown_screen_and_unknown_tab(setup):
         hub.set_view("a", "stub", {"n": "x"})
     with pytest.raises(ValidationError):
         hub.set_view("a", "nope", {"n": 1})
-    # a view may arrive before the stream opens: it opens the tab
-    assert hub.set_view("fresh", "stub", {"n": 3}) == {"n": 3}
+    # only a stream opens a tab: a view for an unknown or missing tab is refused and leaves nothing behind
+    for tab in ("fresh", None):
+        with pytest.raises(ValidationError):
+            hub.set_view(tab, "stub", {"n": 3})
+    with pytest.raises(ValidationError):
+        hub.next_message("fresh", 0, timeout=0)
+
+
+def test_a_mark_during_a_build_is_not_lost(setup):
+    ticks, board, stub, hub = setup
+    hub.open_tab("a")
+    original = stub.snapshot
+
+    def snapshot_that_sees_a_price_change(prices, view, now):
+        hub.prices_changed()                       # a change lands while this message is being built
+        return original(prices, view, now)
+
+    stub.snapshot = snapshot_that_sees_a_price_change
+    hub.pump()
+    seq, _ = _drain(hub, "a", 0)
+    stub.snapshot = original
+    ticks.advance(0.25)
+    hub.pump()
+    assert _drain(hub, "a", seq) is not None       # sent on the next window, not after the 1 s refresh
+
+
+def test_a_failing_version_becomes_an_alert_and_the_pump_goes_on(setup):
+    ticks, board, stub, hub = setup
+    hub.open_tab("a")
+
+    def broken():
+        raise RuntimeError("swap in progress")
+
+    stub.version = broken
+    hub.pump()
+    _, msg = _drain(hub, "a", 0)
+    assert msg["alerts"][0]["key"] == "shell:stub:version" and "swap in progress" in msg["alerts"][0]["text"]
+    del stub.version
+    ticks.advance(0.3)
+    hub.pump()
+    _, msg = _drain(hub, "a", 1)
+    assert msg["alerts"] == []
+
+
+def test_an_unencodable_snapshot_becomes_an_error_field(setup):
+    ticks, board, stub, hub = setup
+    stub.snapshot = lambda prices, view, now: {"bad": {1, 2}}
+    hub.open_tab("a")
+    hub.pump()
+    seq, text = hub.next_frame("a", 0, timeout=0)
+    message = json.loads(text)
+    assert message["data"] is None and "TypeError" in message["error"]
 
 
 def test_price_change_pushes_and_two_changes_in_one_window_both_arrive(setup):
