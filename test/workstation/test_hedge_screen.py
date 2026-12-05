@@ -109,6 +109,7 @@ def test_a_retry_of_a_booked_id_returns_the_fill_even_when_the_price_went_stale(
 def test_views_name_a_hedged_underlying(tmp_path):
     s = screen(tmp_path)
     assert s.validate_view({}) == {"underlying": "LIN"}
+    assert s.validate_view(None) == {"underlying": "LIN"}           # the page's first switch to HEDGE posts null
     assert s.validate_view({"underlying": "LIN"}) == {"underlying": "LIN"}
     for bad in ({"underlying": "NOPE"}, {"underlying": 3}, {"other": 1}, [1]):
         with pytest.raises(ValidationError):

@@ -11,6 +11,7 @@ import quantark.workstation as workstation_pkg
 
 STATIC = sorted(Path(workstation_pkg.__file__).parent.rglob("static/*"))
 SCRIPTS = [p for p in STATIC if p.suffix in (".js", ".html")]
+SGRID_JS = Path(workstation_pkg.__file__).parent / "screens" / "scenario_grid" / "static" / "screen.js"
 BANNED_JS = ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function",
              "setAttribute(\"on", "srcdoc", "javascript:")
 
@@ -35,7 +36,7 @@ def test_nothing_is_loaded_from_outside(path):
 
 
 def test_scenario_grid_page_draws_the_three_layouts_and_iframes_its_panels():
-    js = next(p for p in STATIC if p.name == "screen.js").read_text(encoding="utf-8")
+    js = SGRID_JS.read_text(encoding="utf-8")
     for layout in ("split", "blotter", "ladder"):
         assert f'"{layout}"' in js
     assert "/panel/scenario-grid/" in js and "encodeURIComponent" in js
@@ -49,7 +50,7 @@ def test_the_bar_names_a_replayed_feed_and_a_simulated_clock():
 
 
 def test_the_slider_cannot_stay_latched_and_posts_the_stop_it_previewed():
-    js = next(p for p in STATIC if p.name == "screen.js").read_text(encoding="utf-8")
+    js = SGRID_JS.read_text(encoding="utf-8")
     for text in ('"pointerup"', '"pointercancel"', '"blur"', "function endDrag", "previewed"):
         assert text in js, text
 
@@ -65,3 +66,18 @@ def test_rendered_page_has_every_script_once(tmp_path):
     page = render_page([screen], token="tok", manual=True)
     assert page.count('QA.register("scenario-grid"') == 1
     assert "/*@" not in page and "@BOOT@" not in page
+
+
+def test_the_hedge_page_is_scanned_and_books_with_an_id_and_the_holding_it_showed():
+    js_path = Path(workstation_pkg.__file__).parent / "screens" / "hedge" / "static" / "screen.js"
+    assert js_path in SCRIPTS
+    js = js_path.read_text(encoding="utf-8")
+    assert 'api.postAction("book", { id: row.pending, underlying: name, lots: lots, expected_held: r.held })' in js
+    assert "row.pending !== null) return" in js                     # a second click while one is in flight: nothing
+    assert "document.activeElement !== row.lots" in js              # a lots box being edited is not overwritten
+
+
+def test_the_hedge_screen_serves_its_script_and_styles():
+    from quantark.workstation.screens.hedge.screen import HedgeScreen
+
+    assert 'QA.register("hedge"' in HedgeScreen.script(None) and ".hg-book" in HedgeScreen.styles(None)

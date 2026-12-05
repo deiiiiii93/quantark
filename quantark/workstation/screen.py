@@ -62,7 +62,9 @@ class Screen(ABC):
 
     @abstractmethod
     def validate_view(self, view: Any) -> Dict[str, Any]:
-        """The normalised view; raises ``ValidationError`` for a view this screen cannot show."""
+        """The normalised view; raises ``ValidationError`` for a view this screen cannot show.
+
+        ``None`` means every field at its default: the page posts it when a tab first switches to the screen."""
 
     @abstractmethod
     def snapshot(self, prices: Any, view: Mapping[str, Any], now: datetime) -> Dict[str, Any]:

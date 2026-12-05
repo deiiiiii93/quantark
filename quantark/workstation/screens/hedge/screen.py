@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import is_close
+from quantark.workstation.page import static_text
 from quantark.workstation.screen import Alert, Screen, ScreenContext
 from quantark.workstation.screens.hedge.contract import HedgeContract
 from quantark.workstation.screens.hedge.ledger import HedgeLedger
@@ -22,6 +23,7 @@ from quantark.workstation.screens.scenario_grid.source import ArtifactWatcher, B
 __all__ = ["HedgeScreen"]
 
 _VIEW_KEYS = {"underlying"}
+_PACKAGE = "quantark.workstation.screens.hedge"
 
 
 def _fresh(prices: Any, name: str, now: datetime) -> Tuple[Optional[float], str]:
@@ -105,7 +107,9 @@ class HedgeScreen(Screen):
         return {}
 
     def validate_view(self, view: Any) -> Dict[str, Any]:
-        """``{"underlying": <a hedged underlying>}``; the first one by default."""
+        """``{"underlying": <a hedged underlying>}``; the first one by default (``None`` means every default)."""
+        if view is None:                      # the page posts null when a tab first switches to this screen
+            view = {}
         if not isinstance(view, Mapping):
             raise ValidationError("a HEDGE view is a JSON object")
         unknown = set(view) - _VIEW_KEYS
@@ -222,3 +226,13 @@ class HedgeScreen(Screen):
                                 expected_held=float(expected),
                                 extra={"underlying": underlying, "spot": row["spot"], "target": row["target"],
                                        "ticket": row["ticket"], "net_before": row["net_lots"]})
+
+    # --- page ---------------------------------------------------------------------------------------------------
+
+    def script(self) -> str:
+        """The screen's page script (layout A: blotter, then the selected row's ladder beside its log and P&L)."""
+        return static_text("screen.js", _PACKAGE)
+
+    def styles(self) -> str:
+        """The screen's CSS."""
+        return static_text("screen.css", _PACKAGE)
