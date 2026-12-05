@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuantArk workstation</title>
+<script>try{var t=localStorage.getItem("qa-ws-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<style>
+/*@STYLES@*/
+</style>
+</head>
+<body>
+<div class="top" id="top">
+  <div class="fbar" id="fbar">
+    <span class="brand">QUANTARK</span>
+    <span class="cmd" id="go"></span>
+    <span class="seg" id="screens" title="Screens"></span>
+    <span id="screen-fields" class="fields"></span>
+    <span class="sp"></span>
+    <span id="pricebox" class="pricebox" hidden>
+      <span class="lab">PRICE</span>
+      <input id="px-name" class="inp" size="10" placeholder="underlying" aria-label="underlying">
+      <input id="px-value" class="inp" size="8" inputmode="decimal" placeholder="price" aria-label="price">
+      <button id="px-set" class="btn" type="button">SET</button>
+    </span>
+    <span id="feed" class="feed hide-narrow">FEED —</span>
+    <span id="alert-chip" class="alert-chip" role="button" tabindex="0" hidden></span>
+    <button id="theme" class="btn" type="button"></button>
+  </div>
+  <div id="alerts" class="alerts" hidden></div>
+  <div id="screen-top"></div>
+</div>
+<main id="screen-main"></main>
+<script type="application/json" id="boot">@BOOT@</script>
+<script>
+/*@SCRIPTS@*/
+</script>
+</body>
+</html>
