@@ -83,9 +83,9 @@ def main() -> None:
                 wait_for_snapshot(handle)
                 hedge = wait_for_snapshot(handle, tab="check-hedge", screen="hedge")
                 print(f"OK {handle.url}")
-                for row in hedge["data"]["rows"]:
-                    print(f"HEDGE {row['name']} {row['contract']}: held {row['held']:g} target {row['target']} "
-                          f"ticket {row['ticket']} ({row['ticket_reason']})")
+                for row in hedge["data"]["rows"]:      # book_lots must be a number: None fails the format (A11)
+                    print(f"HEDGE {row['name']} {row['contract']}: book {row['book_lots']:+.1f} held {row['held']:g} "
+                          f"target {row['target']} ticket {row['ticket']} ({row['ticket_reason']})")
             finally:
                 handle.close()
         else:
