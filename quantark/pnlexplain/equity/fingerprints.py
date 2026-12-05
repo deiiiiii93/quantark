@@ -305,8 +305,9 @@ def _rolled_equal(a: Any, b: Any) -> bool:
             return False
         # per-observation lists lose the prefix their side lost; a spent side keeps its last value as a scalar
         # (BarrierConfig.time_shift, 0.19.1)
-        for name in _PER_OBSERVATION_BARRIER_FIELDS:
-            if not _rolled_per_observation(fa.pop(name, None), fb.pop(name, None)):
+        for name, schedule in _PER_OBSERVATION_BARRIER_FIELDS.items():
+            count = _surviving_records(fa.get(schedule), fb.get(schedule))
+            if not _rolled_per_observation(fa.pop(name, None), fb.pop(name, None), count):
                 return False
         return all(_rolled_equal(fa[k], fb[k]) for k in fa)
     if isinstance(a, tuple) and isinstance(b, tuple) and len(a) == len(b):
@@ -314,20 +315,43 @@ def _rolled_equal(a: Any, b: Any) -> bool:
     return a == b
 
 
-#: ``BarrierConfig`` fields that may hold one value per observation of their side
-_PER_OBSERVATION_BARRIER_FIELDS = ("ko_barrier", "ko_rate", "ki_barrier")
+#: ``BarrierConfig`` fields that may hold one value per observation of their side, with that side's schedule
+_PER_OBSERVATION_BARRIER_FIELDS = {
+    "ko_barrier": "ko_observation_schedule",
+    "ko_rate": "ko_observation_schedule",
+    "ki_barrier": "ki_observation_schedule",
+}
 
 
 def _barrier_config_node(node: Any) -> bool:
     return isinstance(node, tuple) and len(node) == 2 and node[0] == "BarrierConfig"
 
 
-def _rolled_per_observation(a: Any, b: Any) -> bool:
-    """A per-observation ``BarrierConfig`` value rolled forward: unchanged, a suffix of the original list, or the
-    original list's last value as a scalar once its side is spent."""
-    if a == b or _rolled_suffix(a, b):
-        return True
-    return isinstance(a, tuple) and a[:1] == ("seq",) and bool(a[1]) and b == a[1][-1]
+def _surviving_records(a_schedule: Any, b_schedule: Any) -> Optional[int]:
+    """How many records one side of the rolled config keeps: its schedule's records, ``0`` once a schedule has gone
+    (every observation passed), ``None`` when neither config carries a schedule on that side (legacy dates only,
+    which the static terms drop)."""
+    if isinstance(b_schedule, tuple) and len(b_schedule) == 2 and isinstance(b_schedule[1], tuple):
+        records = dict(b_schedule[1]).get("records")
+        if isinstance(records, tuple) and records[:1] == ("seq",):
+            return len(records[1])
+    if b_schedule is None and a_schedule is not None:
+        return 0
+    return None
+
+
+def _rolled_per_observation(a: Any, b: Any, count: Optional[int] = None) -> bool:
+    """A per-observation ``BarrierConfig`` value rolled forward: unchanged, a suffix of the original list as long as
+    its side's surviving records (``count``), or the original list's last value as a scalar once its side is spent
+    (``count == 0``). ``count`` is ``None`` when no schedule says how many records survive (a legacy dates-only
+    config, whose dates the static terms drop): then any suffix, or the last value, is accepted."""
+    is_list = isinstance(b, tuple) and b[:1] == ("seq",)
+    if a == b:
+        return not is_list or count is None or len(b[1]) == count
+    if is_list and _rolled_suffix(a, b):
+        return count is None or len(b[1]) == count
+    return (isinstance(a, tuple) and a[:1] == ("seq",) and bool(a[1]) and b == a[1][-1]
+            and count in (None, 0))
 
 
 def _clock_equal(a: Any, b: Any) -> bool:
