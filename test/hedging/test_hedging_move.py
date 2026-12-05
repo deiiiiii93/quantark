@@ -178,7 +178,7 @@ def test_ac2_no_old_path_importers_in_repo():
     tracked = subprocess.run(
         ["git", "ls-files", "quantark", "test", "example"], cwd=str(ROOT),
         capture_output=True, text=True, check=True).stdout.split("\n")
-    bad = {}
+    bad, unparsed = {}, []
     for rel in tracked:
         if not rel.endswith(".py") or rel in SHIMS:
             continue
@@ -188,7 +188,9 @@ def test_ac2_no_old_path_importers_in_repo():
         try:
             h = _hits(p, OLD_PATHS)
         except SyntaxError:
+            unparsed.append(rel)          # a file this interpreter cannot parse must not escape the check silently
             continue
         if h:
             bad[rel] = h
     assert not bad, bad
+    assert not unparsed, unparsed

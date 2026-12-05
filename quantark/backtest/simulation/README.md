@@ -159,7 +159,7 @@ in the replay engine's schema, cut at the day that path settled.
 from quantark.backtest.replay import AutocallableEngineConfig, HedgeSpec, ReplayProduct
 from quantark.backtest.simulation import (CacheConfig, EnsembleBacktestEngine, EnsembleConfig,
                                           GateConfig, PricingProviderConfig)
-from quantark.backtest.strategy.futures_delta_strategy import AutocallableDeltaHedgeStrategy
+from quantark.hedging import AutocallableDeltaHedgeStrategy
 from quantark.backtest.transaction_costs import ZeroCostModel
 
 config = EnsembleConfig(
