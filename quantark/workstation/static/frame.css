@@ -67,4 +67,4 @@ tbody tr:hover td{background:var(--row)}
 .up{color:var(--up)}.dn{color:var(--dn)}.dim{color:var(--ink-3)}.am{color:var(--amber)}
 .note{color:var(--ink-3);font-size:11px;margin:6px 0}
 @media (max-width:820px){.hide-narrow,.fields .hide-narrow{display:none}main{padding:10px 16px 40px}
-  .fbar{gap:8px;overflow-x:auto}}
+  .fbar{gap:8px;overflow-x:auto}.pricebox .lab{display:none}.pricebox .inp{width:8ch}}

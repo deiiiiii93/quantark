@@ -129,7 +129,8 @@ def normalise_view(book, view: Any, now: datetime, *, strict: bool = True,
 
     ``strict`` (a view posted by the page) raises ``ValidationError`` for anything the book does not hold;
     otherwise (a view kept across a new grid) such entries are dropped or reset. Either way a stop that is gone or
-    already past is reset (to NOW on 1D, to the first close on CLOSES): the clock moves, the page cannot know first.
+    already past is reset to NOW, which heads both sets, or to the set's first stop when NOW is outside every grid's
+    time range: the clock moves, the page cannot know first.
     States and arrears equal to a position's defaults are dropped, so an empty map means "defaults".
     """
     h = horizon or horizon_model(book, now)
