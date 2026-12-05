@@ -128,6 +128,42 @@ def smile_grid(name="SMILE", built=None):
         positions=positions, uncovered=(), provenance={"session_calendar": ["cn", "Asia/Shanghai"]})
 
 
+LIN_QTY = -40000.0                                  # a short book: 40,000 units of one claim
+
+
+def lin_delta(s):
+    """Per-unit delta of the linear grid's claim: 0.5 + 0.01 (S - 100), the same at every instant."""
+    return 0.5 + 0.01 * (s - 100.0)
+
+
+def lin_pv(s):
+    """Per-unit PV of the linear grid's claim: 5 + 0.5 (S - 100) + 0.005 (S - 100)^2, the same at every instant."""
+    return 5.0 + 0.5 * (s - 100.0) + 0.005 * (s - 100.0) ** 2
+
+
+def linear_grid(name="LIN", built=None):
+    """A grid whose numbers can be checked by hand: values depend on spot only (exact at every node and instant).
+
+    Instants: 09:30, 10:00, 10:30, 11:00 of 2026-09-15, 15:00 of 09-15 (an event column: levels 103 and 80) and
+    15:00 of 09-16. One position ``lin`` (quantity ``LIN_QTY``); continuous level 85.
+    """
+    built = built or at(0, 9, 30)
+    instants = [at(0, 9, 30), at(0, 10), at(0, 10, 30), at(0, 11), at(0, 15), at(1, 15)]
+    cols = columns(instants, set())
+    s = SPOTS
+    values = np.zeros((len(MEASURES), len(cols), len(s)))
+    values[MEASURES.index("pv")] = lin_pv(s)
+    values[MEASURES.index("delta")] = lin_delta(s)
+    values[MEASURES.index("gamma")] = 0.01
+    pos = PositionGrid(position_id="lin", product_type="Snowball", quantity=LIN_QTY, unit_notional=100.0,
+                       contract_multiplier=1.0, mesh="shared", gate=gate(True), states=("alive",),
+                       default_state="alive", values={"alive": values}, live=np.ones(len(cols), dtype=bool),
+                       event_levels={4: (103.0, 80.0)}, continuous_levels=(85.0,))
+    return UnderlyingScenarioGrid(
+        underlying=name, built_at=built, spot0=SPOT0, spots=SPOTS.copy(), columns=cols, theta_gap_seconds=gaps(cols),
+        positions=(pos,), uncovered=(), provenance={"session_calendar": ["cn", "Asia/Shanghai"]})
+
+
 def make_book(**grids):
     grids = grids or {"IDX": idx_grid(), "SMILE": smile_grid()}
     return ScenarioGridBook(grids=grids, provenance={"built_by": "test"})
