@@ -35,11 +35,7 @@ backtest/
 ├── visualizer.py               # Static visualizations (shared)
 ├── dashboard.py                # Interactive dashboard (shared)
 ├── report_generator.py         # Report generation (shared)
-├── strategy/
-│   ├── base_strategy.py        # Abstract strategy base
-│   ├── delta_neutral_strategy.py  # Equity: Delta-neutral
-│   ├── dv01_neutral_strategy.py   # FI: DV01-neutral
-│   └── convexity_neutral_strategy.py  # FI: Convexity-neutral
+├── (strategy/ moved to quantark/hedging/strategy — see quantark/hedging/README.md)
 ├── equity/                     # Equity-specific implementation
 │   ├── engine.py              # Equity backtest engine
 │   ├── config.py              # Equity configuration
@@ -357,7 +353,7 @@ results.export_to_parquet("results.parquet")
 Create your own strategy by extending `BaseStrategy`:
 
 ```python
-from backtest.strategy import BaseStrategy
+from quantark.hedging import BaseStrategy
 
 class MyCustomStrategy(BaseStrategy):
     def should_hedge(self, current_time, portfolio_greeks, market_data, **kwargs):
@@ -448,7 +444,7 @@ The `DV01NeutralStrategy` monitors portfolio DV01 and hedges using bond futures:
 
 ```python
 from backtest.fi import FIBacktestEngine, FIBacktestConfig
-from backtest.strategy import DV01NeutralStrategy
+from quantark.hedging import DV01NeutralStrategy
 from portfolio.fi import FIPosition
 
 # Configure DV01-neutral strategy
@@ -560,7 +556,7 @@ unreported cross-market basis. Both are rejected at configuration time.
 
 ### Units
 
-Every Greek in `quantark.backtest.futures_risk` is a **currency**
+Every Greek in `quantark.hedging.futures_risk` is a **currency**
 sensitivity, never a hand count. "Per 1%" always means one absolute
 percentage point of zero yield:
 

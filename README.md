@@ -703,6 +703,7 @@ quantark/
 ├── var/                # Value-at-Risk (historical / parametric / monte_carlo) + backtest/
 ├── stresstest/         # Scenario-based stress testing (all asset classes)
 ├── dynamicscenario/    # Multi-day scenario simulation
+├── hedging/            # Hedging strategies, futures hedge ledger and futures book risk (shared by backtest and the workstation)
 ├── backtest/           # Hedging-strategy backtesting (delta / DV01 / convexity-neutral)
 ├── simm/               # ISDA SIMM v2.6 initial margin (engines, crif, calibration, dashboard)
 ├── saccr/              # Basel SA-CCR counterparty EAD (RC + PFE)
