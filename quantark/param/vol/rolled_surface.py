@@ -21,7 +21,6 @@ from quantark.param.vol.vol_surface import (
     FlatVolSurface,
     TermVolSurface,
     _apply_iv,
-    _iv_identity,
     _iv_repr_suffix,
     _knots_of,
     _law_of,
@@ -104,12 +103,14 @@ class RolledVolSurface(BlackImpliedVolSurface):
     # ------------------------------------------------------------------ capabilities (C6 / A3)
 
     def _model_deterministic_variance(self) -> bool:
-        # exactly intraday's 0.18 roll wrapper's quad_v2_deterministic_variance: a bare flat / term-structure
-        # inner (TermVolSurface replaces the 0.18 term-structure class), or a nested roll
+        # intraday's 0.18 roll wrapper's quad_v2_deterministic_variance (a flat / term-structure inner, or a
+        # nested roll), widened in 0.19.1 (follow-ups T6) to T9's rule: an adjusted inner keeps its model's
+        # determinism, so the inner's own ``deterministic_variance()`` answers (a roll of a deterministic vol is
+        # strike-independent and deterministic in time).
         inner = self.inner
-        if type(inner) in (FlatVolSurface, TermVolSurface) and _iv_identity(inner):
-            return True
-        return type(inner) is RolledVolSurface and inner.deterministic_variance()
+        if type(inner) in (FlatVolSurface, TermVolSurface, RolledVolSurface):
+            return bool(inner.deterministic_variance())
+        return False
 
     def _model_knots(self) -> Tuple[float, ...]:
         return _translated(_knots_of(self.inner), self.dt)

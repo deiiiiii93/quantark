@@ -614,7 +614,12 @@ def test_rolled_capabilities_match_intraday():
         assert (law is None) == (pillars is None), new
         if law is not None:
             assert law.knots == pillars and law.degree == 1, new
-        assert rolled.deterministic_variance() == old.quad_v2_deterministic_variance, new
+        if getattr(new, "iv_shift", 0.0) != 0.0:
+            # 0.19.1 (follow-ups T6, T9's rule): a roll of an adjusted deterministic vol is deterministic; the
+            # 0.18 table answered False for a roll of the parallel-shift wrapper (a QUAD V2 refusal, no number)
+            assert old.quad_v2_deterministic_variance is False and rolled.deterministic_variance() is True, new
+        else:
+            assert rolled.deterministic_variance() == old.quad_v2_deterministic_variance, new
 
 
 # ----------------------------------------------------------------------------- with_skew_smile
@@ -688,6 +693,12 @@ def _capability_table():
         ("clock(grid)", TradingClockVolSurface(_grid(), tmap), False, (), None),
         ("calendar quoted(flat)", CalendarQuotedVolSurface(_flat(), _knot_map()), True, (), None),
         ("rolled(flat)", _flat().rolled(0.1), True, (), CumulativeLaw((), 1)),
+        # 0.19.1 (follow-ups T6): a roll of an adjusted deterministic vol keeps the inner's determinism (T9's rule)
+        ("rolled(flat scaled)", _flat().adjusted(scale=1.1).rolled(0.1), True, (), CumulativeLaw((), 1)),
+        ("rolled(flat shifted)", _flat().adjusted(shift=0.01).rolled(0.1), True, (), CumulativeLaw((), 1)),
+        ("rolled(term scaled)", _term().adjusted(scale=1.1).rolled(0.1), True, (), None),
+        ("rolled(term shifted)", _term().adjusted(shift=0.01).rolled(0.1), True,
+         tuple(t - 0.1 for t in TIMES), None),
         ("rolled(grid)", _grid().rolled(0.1), False, (), None),
         ("rolled(clock(flat))", TradingClockVolSurface(_flat(), tmap).rolled(0.1), False, (), None),
         ("skew smile", _flat().with_skew_smile(-0.1, 0.0), False, (), None),
@@ -701,6 +712,24 @@ def test_capabilities_pinned_per_class(row):
     assert s.deterministic_variance() is det
     assert s.knots() == knots
     assert s.total_variance_law() == law
+
+
+@pytest.mark.parametrize("row", _capability_table(), ids=lambda r: r[0])
+def test_a_declared_total_variance_law_implies_determinism(row):
+    """A surface declaring a cumulative total-variance law is deterministic in time and strike-independent, so
+    it must not answer ``deterministic_variance() is False`` (CP1 minor 1: a rolled scaled flat did)."""
+    _, s, _, _, _ = row
+    if s.total_variance_law() is not None:
+        assert s.deterministic_variance() is True
+
+
+def test_rolled_scaled_flat_is_deterministic():
+    """CP1 minor 1 (follow-ups T6): ``FlatVolSurface(0.2).adjusted(scale=1.1).rolled(0.01)`` is the constant
+    vol 0.22 seen later; it declares the flat law and must declare determinism with it."""
+    r = FlatVolSurface(0.2).adjusted(scale=1.1).rolled(0.01)
+    assert r.total_variance_law() == CumulativeLaw((), 1)
+    assert r.knots() == ()
+    assert r.deterministic_variance() is True
 
 
 def test_laws_are_declared_only_for_the_exact_class():

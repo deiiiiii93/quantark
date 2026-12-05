@@ -143,7 +143,8 @@ refinement, intraday coefficients, the digital engine) instead of testing class 
 
 - `deterministic_variance(surface)`: strike-independent and deterministic in time. The adjustment fields keep the
   model's answer (`model·iv_scale + iv_shift` is deterministic exactly when the model is), so QUAD V2 prices an
-  `adjusted(scale=…)` flat or term vol; a scaled term vol still declares no knots and no law (0.19.1).
+  `adjusted(scale=…)` flat or term vol; a scaled term vol still declares no knots and no law (0.19.1). A
+  `rolled(dt)` flat or term vol follows the same rule: its inner's adjustment fields keep the inner's determinism.
 - `total_variance_law(surface)`, `log_discount_law(curve)`, `dividend_law(carry, rate_curve)`: a `CumulativeLaw`
   (`knots`, `degree`) when the cumulative quantity is declared a polynomial of `degree` between consecutive knots,
   else `None`. `None` means "no declared law", not "not polynomial": laws are declared for the configurations whose
