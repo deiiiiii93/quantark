@@ -31,11 +31,12 @@ def test_a_removed_path_no_longer_imports(old):
     assert out.returncode == 0, out.stderr or f"{QUAD}.{old} still imports"
 
 
-def test_the_quad_package_holds_only_v1_v2_and_the_shared_continuous_ki_days():
+def test_the_quad_package_holds_only_v1_v2_and_the_shared_modules():
+    """Beside the v1 / v2 packages: the shared continuous-KI day set and the 0.19.1 V1/V2 engine switch."""
     import quantark.asset.equity.engine.quad as quad
 
     here = Path(quad.__file__).parent
-    assert sorted(p.stem for p in here.glob("*.py")) == ["__init__", "continuous_ki_days"]
+    assert sorted(p.stem for p in here.glob("*.py")) == ["__init__", "continuous_ki_days", "engine_switch"]
 
 
 def test_the_package_level_engines_are_the_v1_classes():
