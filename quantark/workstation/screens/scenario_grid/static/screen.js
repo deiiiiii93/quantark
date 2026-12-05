@@ -139,11 +139,12 @@
     ui.slider.addEventListener("change", function () {
       var stop = previewed || stops()[Number(ui.slider.value)];
       endDrag();
-      if (stop && stop.id !== data.view.stop) change(function (view) { view.stop = stop.id; });
+      if (stop) change(function (view) { view.stop = stop.id; });   /* always post: a second move may undo an unacked one */
     });
     ["pointerup", "pointercancel", "blur", "keyup"].forEach(function (type) {
       ui.slider.addEventListener(type, function () { if (dragging) setTimeout(endDrag, 0); });
     });
+    document.addEventListener("pointerup", function () { if (dragging) setTimeout(endDrag, 0); });   /* released off it */
     ui.ticks = el("div", "sg-ticks");
     track.appendChild(ui.slider);
     track.appendChild(ui.ticks);
