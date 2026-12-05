@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Mapping, Union
 
 import numpy as np
 
-from quantark.execution.scenario_grid.contracts import (SCHEMA_VERSION, ColumnSide, GateRecord, GateSample,
+from quantark.execution.scenario_grid.contracts import (MEASURES, SCHEMA_VERSION, ColumnSide, GateRecord, GateSample,
                                                         GridColumn, PositionGrid, ScenarioGridBook, UncoveredPosition,
                                                         UnderlyingScenarioGrid)
 from quantark.util.exceptions import ValidationError
@@ -177,6 +177,9 @@ def _underlying(raw: Mapping[str, Any], i: int, archive: Mapping[str, np.ndarray
     columns = tuple(GridColumn(timestamp=datetime.fromisoformat(c["timestamp"]), side=ColumnSide(c["side"]),
                                tau=_dec(c["tau"])) for c in raw["columns"])
     measures = tuple(raw["measures"])
+    if measures != MEASURES:
+        # The names index the value arrays and become ids in the report; a file is never trusted to define them.
+        raise ValidationError(f"scenario-grid artifact measures must be exactly {list(MEASURES)}, got {list(measures)!r}")
     if f"u{i}/spots" not in files:
         raise ValidationError(f"scenario-grid artifact is missing the array 'u{i}/spots'")
     spots = archive[f"u{i}/spots"].astype(np.float64, copy=False)

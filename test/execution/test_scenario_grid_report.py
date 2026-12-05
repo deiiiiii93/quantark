@@ -1,4 +1,5 @@
 """Scenario-grid HTML report (spec D14, A11, AC11): one self-contained page, display-only in-page lookup."""
+import dataclasses
 import json
 import math
 import os
@@ -277,3 +278,12 @@ def test_rendering_a_loaded_artifact_imports_no_engine(book, tmp_path):
                           capture_output=True, text=True, env=dict(os.environ), timeout=120)
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip().splitlines()[-1] == "BAD []", done.stdout
+
+
+def test_a_hostile_measure_name_never_reaches_the_page_as_markup(book, tmp_path):
+    hostile = 'x" onmouseover="alert(1)"><script>alert(2)</script>'
+    grid = dataclasses.replace(book.grids["IDX"], measures=("pv", "delta", "gamma", "theta", hostile))
+    _, text = _render(ScenarioGridBook(grids={"IDX": grid}, provenance={}), tmp_path)
+    assert "<script>alert(2)" not in text
+    assert 'onmouseover="alert(1)"' not in text
+    assert "&lt;script&gt;alert(2)" in text

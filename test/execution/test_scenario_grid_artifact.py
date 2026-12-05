@@ -319,3 +319,16 @@ def test_loading_and_querying_imports_no_engine(book, tmp_path):
                           env=dict(os.environ), timeout=120)
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip().splitlines()[-1] == "BAD []", done.stdout
+
+
+@pytest.mark.parametrize("measures", [
+    ["pv", "delta", "gamma", "theta", 'x"><script>alert(1)</script>'],
+    ["delta", "pv", "gamma", "theta", "vega"],
+    ["pv", "delta", "gamma", "theta"],
+])
+def test_measures_other_than_the_fixed_five_are_refused(book, tmp_path, measures):
+    path = save_scenario_grid(book, tmp_path / "g.npz")
+    manifest = _manifest_of(path)
+    manifest["underlyings"][0]["measures"] = measures
+    with pytest.raises(ValidationError, match="measures"):
+        load_scenario_grid(_rewrite(path, tmp_path / "m.npz", manifest=manifest))

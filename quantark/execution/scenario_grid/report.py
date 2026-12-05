@@ -287,7 +287,7 @@ def _measure_block(uid: str, m: int, measure: str, grid, total: np.ndarray, stam
     legend = _legend(vmin, vmax, sat, decimals, n_nan)
     table = ('<details><summary>Table of the same numbers · spots as rows, columns as columns</summary>'
              + _value_table(values, grid, decimals, stamps) + "</details>")
-    return (f'<div class="blk" id="{uid}-{measure}" data-nav data-u="{uid}">{_sub(title + " · TOTAL, DEFAULT STATES")}'
+    return (f'<div class="blk" id="{uid}-{_esc(measure)}" data-nav data-u="{uid}">{_sub(title + " · TOTAL, DEFAULT STATES")}'
             f'<p class="note">{_esc(note)}</p>{legend}<figure>{chart}</figure>{table}</div>')
 
 
@@ -715,7 +715,7 @@ def _chrome(entries: Sequence[tuple], first_built: str) -> str:
            f'<div class="menu" id="menu"><a href="#book"><b>00</b> BOOK</a>{menu}</div></div>')
     groups = ['<a class="top1" href="#book">Book</a>']
     for uid, name, parts in entries:
-        links = "".join(f'<a href="#{uid}-{key}">{_esc(text)}</a>' for key, text in parts)
+        links = "".join(f'<a href="#{uid}-{_esc(key)}">{_esc(text)}</a>' for key, text in parts)
         groups.append(f'<div class="grp" title="{_esc(name)}">{_esc(name)}</div>{links}')
     side = f'<nav class="side" id="nav" aria-label="Report navigator">{"".join(groups)}</nav>'
     return top, side
