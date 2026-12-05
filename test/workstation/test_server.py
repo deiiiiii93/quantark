@@ -288,3 +288,51 @@ def test_serve_checks_its_arguments():
     bad.name = "bad name/"
     with pytest.raises(ValidationError):
         serve([bad], ManualFeed())
+
+
+class Acting(Stub):
+    name = "acting"
+    mnemonic = "ACT"
+
+    def __init__(self):
+        super().__init__()
+        self.got = []
+
+    def act(self, action, payload, prices, now):
+        if payload.get("fail"):
+            raise ValidationError("refused <b>")
+        quote = prices.quote("X", now)
+        self.got.append(action)
+        return {"action": action, "price": None if quote is None else quote.price}
+
+
+@pytest.fixture()
+def acting():
+    screen = Acting()
+    handle = serve([Stub(), screen], ManualFeed({"X": 100.0}), poll_interval=0.05)
+    yield handle, screen
+    handle.close()
+
+
+def test_action_is_routed_to_its_screen_with_live_prices(acting):
+    handle, screen = acting
+    response, body = _request(handle, "POST", "/action", {"screen": "acting", "action": "go", "payload": {}})
+    assert response.status == 200 and json.loads(body) == {"result": {"action": "go", "price": 100.0}}
+    assert screen.got == ["go"]
+
+
+def test_action_errors_are_400_unknown_screen_404_and_bad_tokens_403(acting):
+    handle, screen = acting
+    response, body = _request(handle, "POST", "/action", {"screen": "acting", "action": "go", "payload": {"fail": 1}})
+    assert response.status == 400 and json.loads(body)["error"] == "refused <b>"
+    response, _ = _request(handle, "POST", "/action", {"screen": "stub", "action": "go", "payload": {}})
+    assert response.status == 400                                   # a screen without actions
+    response, _ = _request(handle, "POST", "/action", {"screen": "nope", "action": "go", "payload": {}})
+    assert response.status == 404
+    response, _ = _request(handle, "POST", "/action", {"screen": "acting", "action": "go", "payload": {}},
+                           token="wrong")
+    assert response.status == 403
+    response, _ = _request(handle, "POST", "/action", {"screen": "acting", "action": "go", "payload": {}},
+                           host=f"evil.example:{handle.port}")
+    assert response.status == 403
+    assert screen.got == []

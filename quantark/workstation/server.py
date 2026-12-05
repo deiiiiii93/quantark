@@ -1,7 +1,8 @@
 """The workstation server: standard-library HTTP, one Server-Sent Events stream per tab, and a local guard.
 
 Endpoints: ``GET /`` the page; ``GET /stream?tab=<id>`` snapshots as SSE; ``POST /view`` a tab's view; ``POST /price``
-a manual price (``ManualFeed`` only); ``GET /panel/<screen>/<path>`` a screen's standalone HTML panel.
+a manual price (``ManualFeed`` only); ``POST /action`` a screen action (``Screen.act``: a side effect such as booking a
+fill); ``GET /panel/<screen>/<path>`` a screen's standalone HTML panel.
 
 Local guard: it binds to 127.0.0.1 by default. Every request must carry a ``Host`` naming the bound address (so a
 rebinding DNS name cannot read the page, which carries the token), and every POST must carry the per-start token in
@@ -22,7 +23,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from quantark.util.exceptions import ValidationError
 from quantark.workstation.feed import ManualFeed, as_feed, feed_source
-from quantark.workstation.hub import Hub, encode_message
+from quantark.workstation.hub import Hub, encode_message, jsonable
 from quantark.workstation.page import render_page
 from quantark.workstation.prices import PriceBoard
 from quantark.workstation.screen import Screen, ScreenContext
@@ -245,14 +246,22 @@ def _handler_for(ws: _Workstation):
             if path == "/price" and not ws.manual:
                 self._json(404, {"error": "this feed takes no manual prices"})
                 return
-            if path not in ("/view", "/price"):
+            if path not in ("/view", "/price", "/action"):
                 self._json(404, {"error": "not found"})
                 return
             body = self._body()
             if body is None:
                 return
             try:
-                if path == "/view":
+                if path == "/action":
+                    try:
+                        ws.hub.screen(body.get("screen"))
+                    except ValidationError:
+                        self._json(404, {"error": "no such screen"})
+                        return
+                    result = ws.hub.act(body.get("screen"), body.get("action"), body.get("payload"), ws.hub.clock())
+                    self._json(200, {"result": jsonable(result)})
+                elif path == "/view":
                     view = ws.hub.set_view(body.get("tab"), body.get("screen"), body.get("view"))
                     self._json(200, {"view": view})
                 else:

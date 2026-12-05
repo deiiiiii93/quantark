@@ -70,6 +70,12 @@
       views[active] = d.view; return d.view;
     }).catch(function (e) { showLocalAlert(e.message); throw e; });
   }
+  /* a screen action (POST /action): a side effect such as booking a fill; resolves with the screen's result */
+  function postAction(action, payload) {
+    return post("/action", { screen: active, action: action, payload: payload || {} }).then(function (d) {
+      return d.result;
+    }).catch(function (e) { showLocalAlert(e.message); throw e; });
+  }
 
   /* ---- chrome ------------------------------------------------------------------------------------------ */
   function paintScreens() {
@@ -149,7 +155,7 @@
 
   /* ---- screens ----------------------------------------------------------------------------------------- */
   var api = {
-    el: el, clear: clear, postView: postView,
+    el: el, clear: clear, postView: postView, postAction: postAction,
     fields: function () { return $("screen-fields"); },
     top: function () { return $("screen-top"); },
     main: function () { return $("screen-main"); },

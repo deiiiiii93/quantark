@@ -295,3 +295,51 @@ def test_closed_tab_stops_receiving(setup):
     hub.pump()
     with pytest.raises(ValidationError):
         hub.next_message("a", 0, timeout=0)
+
+
+class Actor(Stub):
+    """A screen with one action: it records what it was given."""
+
+    name = "actor"
+    mnemonic = "ACT"
+
+    def __init__(self):
+        super().__init__()
+        self.got = []
+
+    def act(self, action, payload, prices, now):
+        if action != "bump":
+            raise ValidationError(f"unknown action {action!r}")
+        self.got.append((action, dict(payload), prices, now))
+        return {"bumped": len(self.got)}
+
+
+def test_a_screen_without_actions_refuses_one(setup):
+    ticks, board, stub, hub = setup
+    with pytest.raises(ValidationError, match="stub has no actions"):
+        hub.act("stub", "anything", {}, ticks.wall)
+
+
+def test_act_reaches_the_screen_with_the_price_board_and_pushes_only_its_tabs():
+    ticks, board, stub, actor = Ticks(), PriceBoard(), Stub(), Actor()
+    hub = Hub([stub, actor], board, clock=lambda: ticks.wall, monotonic=lambda: ticks.mono)
+    hub.open_tab("s")
+    hub.open_tab("a")
+    hub.set_view("a", "actor", {"n": 1})
+    hub.pump()
+    seq_s, _ = _drain(hub, "s", 0)
+    seq_a, _ = _drain(hub, "a", 0)
+    ticks.advance(0.3)                           # past the throttle, before the 1 s refresh
+    assert hub.act("actor", "bump", {"k": 1}, ticks.wall) == {"bumped": 1}
+    action, payload, prices, now = actor.got[0]
+    assert (action, payload, now) == ("bump", {"k": 1}, ticks.wall) and prices is board
+    hub.pump()
+    assert _drain(hub, "a", seq_a) is not None   # the acting screen's tab is pushed ...
+    assert _drain(hub, "s", seq_s) is None       # ... the other screen's is not
+
+
+def test_act_checks_its_arguments(setup):
+    ticks, _, _, hub = setup
+    for screen, action, payload in (("nope", "x", {}), ("stub", 3, {}), ("stub", "x", [1])):
+        with pytest.raises(ValidationError):
+            hub.act(screen, action, payload, ticks.wall)

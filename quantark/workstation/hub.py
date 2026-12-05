@@ -162,6 +162,25 @@ class Hub:
             tab.mark()
         return normalised
 
+    def act(self, screen: str, action: str, payload: Any, now: datetime) -> Dict[str, Any]:
+        """Run a screen action with the shared price board and push that screen's tabs; returns the result.
+
+        Raises:
+            ValidationError: unknown screen, a non-string action, a payload that is not an object, or the screen
+                refused the action.
+        """
+        target = self.screen(screen)
+        if not isinstance(action, str) or not action:
+            raise ValidationError(f"an action is a non-empty string, got {action!r}")
+        if not isinstance(payload, Mapping):
+            raise ValidationError("an action payload is a JSON object")
+        result = target.act(action, payload, self.board, now)       # screen code runs outside the hub's lock
+        with self._cond:
+            for tab in self._tabs.values():
+                if tab.screen == screen:
+                    tab.mark()
+        return result
+
     def view_of(self, tab_id: str) -> Tuple[str, Dict[str, Any]]:
         """A tab's ``(screen name, view)``."""
         with self._cond:

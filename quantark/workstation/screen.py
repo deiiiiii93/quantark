@@ -72,6 +72,15 @@ class Screen(ABC):
         """Alerts raised now; an alert absent from the list is cleared. Default: none."""
         return []
 
+    def act(self, action: str, payload: Mapping[str, Any], prices: Any, now: datetime) -> Dict[str, Any]:
+        """Carry out ``action`` (a side effect the page asked for, such as booking a fill) and return a JSON-ready
+        result. ``prices`` is the shared price board, as ``snapshot`` gets it. Default: no actions.
+
+        Raises:
+            ValidationError: the screen has no such action, or refuses this one.
+        """
+        raise ValidationError(f"{self.name} has no actions")
+
     def panel(self, path: str, query: Mapping[str, str]) -> Optional[str]:
         """A complete, escaped HTML document for ``GET /panel/<name>/<path>``, or None (404). Default: None."""
         return None
