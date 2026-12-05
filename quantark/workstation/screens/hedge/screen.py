@@ -1,0 +1,219 @@
+"""The HEDGE screen: one blotter row per hedged underlying, the selected row's ladder, fills and P&L, and BOOK.
+
+It reads the same book source as SGRID (pass one ``ArtifactWatcher`` to both: the artifact loads once and a new grid
+reaches both screens). Tickets are sized by each underlying's ``HedgeContract`` strategy; fills go to the
+``HedgeLedger``. BOOK records a fill the trader made; nothing is sent to any market.
+"""
+from __future__ import annotations
+
+import threading
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+
+from quantark.util.exceptions import ValidationError
+from quantark.util.numerical import is_close
+from quantark.workstation.screen import Alert, Screen, ScreenContext
+from quantark.workstation.screens.hedge.contract import HedgeContract
+from quantark.workstation.screens.hedge.ledger import HedgeLedger
+from quantark.workstation.screens.hedge.view import LADDER_MOVES, hedge_row, ladder, options_pnl
+from quantark.workstation.screens.scenario_grid.source import ArtifactWatcher, BookSource
+
+__all__ = ["HedgeScreen"]
+
+_VIEW_KEYS = {"underlying"}
+
+
+def _fresh(prices: Any, name: str, now: datetime) -> Tuple[Optional[float], str]:
+    """``(price, state)``: the price when fresh, else None with ``no price`` or ``stale since …``."""
+    quote = prices.quote(name, now)
+    if quote is None:
+        return None, "no price"
+    if quote.stale:
+        return None, f"price stale since {quote.at.isoformat()}"
+    return float(quote.price), "live"
+
+
+class HedgeScreen(Screen):
+    """Futures hedge tickets for a scenario-grid book.
+
+    Args:
+        source: an artifact path or a book source (share SGRID's ``ArtifactWatcher``).
+        contracts: one ``HedgeContract`` per hedged underlying (each must have a grid in the book).
+        ledger: the futures holdings and fills; it must value each contract with the contract's multiplier.
+        ladder_moves: the ladder's spot moves (fractions); each lands on the nearest grid node.
+        ticket_alert_minutes: a ticket left outstanding this long raises ``hedge-ticket:<underlying>``.
+
+    Raises:
+        ValidationError: no contracts, an underlying twice, an underlying with no grid, or a ledger that does not
+            know a contract or sizes it with another multiplier.
+    """
+
+    name = "hedge"
+    mnemonic = "HEDGE"
+
+    def __init__(self, source: Union[str, Path, BookSource], contracts: Sequence[HedgeContract],
+                 ledger: HedgeLedger, *, ladder_moves: Sequence[float] = LADDER_MOVES,
+                 ticket_alert_minutes: float = 5.0) -> None:
+        self.source = ArtifactWatcher(source) if isinstance(source, (str, Path)) else source
+        contracts = list(contracts)
+        if not contracts:
+            raise ValidationError("HEDGE needs at least one HedgeContract")
+        for c in contracts:
+            if not isinstance(c, HedgeContract):
+                raise ValidationError(f"contracts must be HedgeContract objects, got {type(c).__name__}")
+        names = [c.underlying for c in contracts]
+        if len(set(names)) != len(names):
+            raise ValidationError(f"each underlying is hedged once, got {names}")
+        book = self.source.current()[0]
+        for c in contracts:
+            if c.underlying not in book.grids:
+                raise ValidationError(f"no scenario grid for {c.underlying!r}; the book has {sorted(book.grids)}")
+            m = ledger.multiplier(c.contract)
+            if m is None or not is_close(m, c.multiplier):
+                raise ValidationError(f"the ledger values {c.contract} with multiplier {m!r}, "
+                                      f"the contract says {c.multiplier!r}")
+        minutes = float(ticket_alert_minutes)
+        if not minutes > 0.0:
+            raise ValidationError(f"ticket_alert_minutes must be positive, got {ticket_alert_minutes!r}")
+        self.contracts: Dict[str, HedgeContract] = {c.underlying: c for c in contracts}
+        self.ledger = ledger
+        self.ladder_moves = tuple(float(m) for m in ladder_moves)
+        self.ticket_alert = timedelta(minutes=minutes)
+        self._clock = None
+        self._since: Dict[str, datetime] = {}
+        self._since_lock = threading.Lock()
+
+    # --- lifecycle ----------------------------------------------------------------------------------------------
+
+    def start(self, context: ScreenContext) -> None:
+        """Follow the book source (idempotent when SGRID shares it)."""
+        self._clock = context.clock
+        if hasattr(self.source, "start"):
+            self.source.start(context.notify)
+
+    def stop(self) -> None:
+        if hasattr(self.source, "stop"):
+            self.source.stop()
+
+    def version(self) -> int:
+        return self.source.current()[1]
+
+    # --- views --------------------------------------------------------------------------------------------------
+
+    def default_view(self) -> Dict[str, Any]:
+        return {}
+
+    def validate_view(self, view: Any) -> Dict[str, Any]:
+        """``{"underlying": <a hedged underlying>}``; the first one by default."""
+        if not isinstance(view, Mapping):
+            raise ValidationError("a HEDGE view is a JSON object")
+        unknown = set(view) - _VIEW_KEYS
+        if unknown:
+            raise ValidationError(f"unknown HEDGE view fields: {sorted(unknown)}")
+        underlying = view.get("underlying", next(iter(self.contracts)))
+        if not isinstance(underlying, str) or underlying not in self.contracts:
+            raise ValidationError(f"underlying must be one of {list(self.contracts)}, got {underlying!r}")
+        return {"underlying": underlying}
+
+    # --- numbers ------------------------------------------------------------------------------------------------
+
+    def _row(self, book: Any, contract: HedgeContract, prices: Any, now: datetime):
+        """``(grid or None, row, future state)`` of one underlying at ``now``."""
+        spot, _ = _fresh(prices, contract.underlying, now)
+        future, future_state = _fresh(prices, contract.contract, now)
+        held = self.ledger.quantity(contract.contract)
+        grid = book.grids.get(contract.underlying)
+        if grid is None:
+            row = {"name": contract.underlying, "contract": contract.contract, "spot": spot, "future": future,
+                   "basis": None, "book_delta": None, "book_gamma": None, "book_lots": None, "target": None,
+                   "held": held, "net_lots": None, "gamma_lots_1pct": None, "ticket": None, "in_range": False,
+                   "ticket_reason": "outside the grid: the current book has no grid for this underlying"}
+            return None, row, future_state
+        return grid, hedge_row(grid, contract, spot=spot, future=future, held=held, now=now), future_state
+
+    def snapshot(self, prices: Any, view: Mapping[str, Any], now: datetime) -> Dict[str, Any]:
+        """Rows for every underlying; ladder, fills, P&L and strategy for the selected one."""
+        book, version = self.source.current()
+        selected = view.get("underlying", next(iter(self.contracts)))
+        rows, detail = [], None
+        for name, contract in self.contracts.items():
+            grid, row, _ = self._row(book, contract, prices, now)
+            rows.append(row)
+            if name == selected:
+                detail = (grid, contract, row)
+        grid, contract, row = detail
+        steps = [] if grid is None else ladder(grid, contract, spot=row["spot"], future=row["future"],
+                                                held=row["held"], now=now, moves=self.ladder_moves)
+        if grid is None:
+            options = {"value": None, "cash_events_between": None, "reason": row["ticket_reason"]}
+        else:
+            options = options_pnl(grid, opened_at=self.ledger.opened_at, spot=row["spot"], now=now)
+        futures = self.ledger.pnl(contract.contract, row["future"])
+        net = None if options["value"] is None or futures is None else options["value"] + futures
+        return {
+            "selected": selected, "rows": rows, "ladder": steps,
+            "log": [f for f in self.ledger.fills() if f["contract"] == contract.contract],
+            "pnl": {"options": options["value"], "futures": futures, "net": net,
+                    "cash_events_between": options["cash_events_between"], "reason": options["reason"]},
+            "strategy": {"name": contract.strategy.name, "parameters": contract.strategy.get_parameters()},
+            "ledger": {"name": self.ledger.path.name, "opened_at": self.ledger.opened_at.isoformat(),
+                       "error": self.ledger.write_error},
+            "artifact": {"version": version, "error": getattr(self.source, "error", None)},
+        }
+
+    def alerts(self, prices: Any, now: datetime) -> List[Alert]:
+        """Futures prices, range, outstanding tickets, P&L reference and ledger writes, each keyed to clear."""
+        book = self.source.current()[0]
+        out: List[Alert] = []
+        if self.ledger.write_error:
+            out.append(Alert("hedge-ledger", "error", f"{self.ledger.write_error}; fills are kept in memory only"))
+        for name, contract in self.contracts.items():
+            grid, row, future_state = self._row(book, contract, prices, now)
+            spot_state = _fresh(prices, name, now)[1]
+            if spot_state != "live":                         # HEDGE may be served without SGRID: say it here too
+                out.append(Alert(f"hedge-price:{name}", "warn", f"{name}: {spot_state}; no ticket"))
+            if future_state != "live":
+                out.append(Alert(f"hedge-price:{contract.contract}", "warn",
+                                 f"{contract.contract}: {future_state}; no {name} ticket"))
+            if row["in_range"] is False:
+                out.append(Alert(f"hedge-range:{name}", "warn", f"{name}: {row['ticket_reason']}; no ticket"))
+            if grid is not None and grid.built_at != self.ledger.opened_at:
+                out.append(Alert(f"hedge-pnl:{name}", "warn",
+                                 f"{name}: grid built {grid.built_at.isoformat()}, hedge ledger opened "
+                                 f"{self.ledger.opened_at.isoformat()}: options P&L withheld"))
+            with self._since_lock:
+                if row["ticket"] is None:
+                    self._since.pop(name, None)
+                else:
+                    since = self._since.setdefault(name, now)
+                    if now - since > self.ticket_alert:
+                        out.append(Alert(f"hedge-ticket:{name}", "warn",
+                                         f"{name}: {row['ticket']:+d} {contract.contract} outstanding since "
+                                         f"{since.isoformat()}"))
+        return out
+
+    # --- actions ------------------------------------------------------------------------------------------------
+
+    def act(self, action: str, payload: Mapping[str, Any], prices: Any, now: datetime) -> Dict[str, Any]:
+        """``book``: record a fill of ``lots`` at the current futures price if the holding is still
+        ``expected_held`` (see ``HedgeLedger.book``). Payload ``{id, underlying, lots, expected_held}``."""
+        if action != "book":
+            raise ValidationError(f"HEDGE has no action {action!r}; it has 'book'")
+        underlying = payload.get("underlying")
+        if underlying not in self.contracts:
+            raise ValidationError(f"underlying must be one of {list(self.contracts)}, got {underlying!r}")
+        if "lots" not in payload:
+            raise ValidationError("a booking names its lots")
+        expected = payload.get("expected_held")
+        if isinstance(expected, bool) or not isinstance(expected, (int, float)):
+            raise ValidationError(f"expected_held must be the holding the ticket was shown for, got {expected!r}")
+        contract = self.contracts[underlying]
+        future, state = _fresh(prices, contract.contract, now)
+        if future is None:
+            raise ValidationError(f"no fresh futures price for {contract.contract} ({state}); not booked")
+        _, row, _ = self._row(self.source.current()[0], contract, prices, now)
+        return self.ledger.book(payload.get("id"), contract.contract, payload["lots"], future, now,
+                                expected_held=float(expected),
+                                extra={"underlying": underlying, "spot": row["spot"], "target": row["target"],
+                                       "ticket": row["ticket"], "net_before": row["net_lots"]})

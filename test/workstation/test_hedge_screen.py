@@ -1,0 +1,305 @@
+"""HEDGE screen (T5: AC4 strategy parity, AC5, AC6, AC10, R5): snapshot, BOOK, alerts, a shared watcher, a socket
+round trip with SGRID and HEDGE on one artifact."""
+import http.client
+import json
+import os
+import threading
+import time
+from datetime import timedelta
+
+import pytest
+
+from workstation.synthetic import LIN_QTY, at, linear_grid, make_book
+
+from quantark.execution.scenario_grid.artifact import save_scenario_grid
+from quantark.hedging import ProportionalFuturesDeltaHedgeStrategy
+from quantark.util.exceptions import ValidationError
+from quantark.workstation import ManualFeed, PriceBoard, ScreenContext, serve
+from quantark.workstation.screens.hedge import HedgeContract, HedgeLedger
+from quantark.workstation.screens.hedge.screen import HedgeScreen
+from quantark.workstation.screens.scenario_grid.screen import ScenarioGridScreen
+from quantark.workstation.screens.scenario_grid.source import ArtifactWatcher
+
+NOW = at(0, 10, 15)
+BUILT = at(0, 9, 30)
+
+
+class Static:
+    def __init__(self, book):
+        self.book = book
+
+    def current(self):
+        return self.book, 1
+
+
+def contract(threshold=1.0):
+    return HedgeContract("LIN", "LINF", 200.0, ProportionalFuturesDeltaHedgeStrategy(delta_threshold=threshold))
+
+
+def ledger(tmp_path, opened_at=BUILT, held=98.0, entry=99.0):
+    return HedgeLedger(tmp_path / "hedge.json", opened_at=opened_at, multipliers={"LINF": 200.0},
+                       opening={"LINF": (held, entry)})
+
+
+def board(prices, when=NOW):
+    b = PriceBoard()
+    b.update(prices, when)
+    return b
+
+
+def screen(tmp_path, book=None, **kw):
+    s = HedgeScreen(Static(make_book(LIN=linear_grid())), [contract()], book or ledger(tmp_path), **kw)
+    s.start(ScreenContext(clock=lambda: NOW, notify=lambda: None))
+    return s
+
+
+def keys(alerts):
+    return sorted(a.key for a in alerts)
+
+
+# --- snapshot ------------------------------------------------------------------------------------------------------
+
+def test_snapshot_row_detail_and_strategy(tmp_path):
+    s = screen(tmp_path)
+    data = s.snapshot(board({"LIN": 100.0, "LINF": 99.5}), s.validate_view(s.default_view()), NOW)
+    (row,) = data["rows"]
+    assert data["selected"] == "LIN" and row["held"] == 98 and row["target"] == 101 and row["ticket"] == 3
+    # AC4: the target is the configured strategy's own target on the same inputs
+    own = contract().strategy.target_contracts(product_delta=LIN_QTY * 0.5, product_quantity=1.0,
+                                               futures_multiplier=200.0, spot=100.0, futures_price=99.5)
+    assert row["target"] == own == 101
+    assert [r["label"] for r in data["ladder"]] == ["+2%", "+1%", "LAST", "-1%", "-2%", "-4%"]
+    assert data["log"] == []
+    # options P&L: no spot move since the build point; futures: 98 lots x (99.5 - 99.0) x 200 = 9,800
+    assert data["pnl"] == {"options": pytest.approx(0.0, abs=1e-6), "futures": pytest.approx(9800.0),
+                           "net": pytest.approx(9800.0), "cash_events_between": False, "reason": None}
+    assert data["strategy"] == {"name": "ProportionalFuturesDeltaHedge",
+                                "parameters": {"delta_threshold": 1.0, "hedge_ratio": 1.0, "target_delta": 0.0,
+                                               "round_contracts": True}}
+    assert data["ledger"]["opened_at"] == BUILT.isoformat() and data["ledger"]["error"] is None
+
+
+def test_views_name_a_hedged_underlying(tmp_path):
+    s = screen(tmp_path)
+    assert s.validate_view({}) == {"underlying": "LIN"}
+    assert s.validate_view({"underlying": "LIN"}) == {"underlying": "LIN"}
+    for bad in ({"underlying": "NOPE"}, {"underlying": 3}, {"other": 1}, [1]):
+        with pytest.raises(ValidationError):
+            s.validate_view(bad)
+
+
+def test_the_screen_refuses_a_contract_it_cannot_serve(tmp_path):
+    src = Static(make_book(LIN=linear_grid()))
+    with pytest.raises(ValidationError):                              # no grid for the underlying
+        HedgeScreen(src, [HedgeContract("NOPE", "LINF", 200.0, ProportionalFuturesDeltaHedgeStrategy())],
+                    ledger(tmp_path))
+    with pytest.raises(ValidationError):                              # one underlying twice
+        HedgeScreen(src, [contract(), contract()], ledger(tmp_path))
+    with pytest.raises(ValidationError):                              # nothing to hedge
+        HedgeScreen(src, [], ledger(tmp_path))
+    other = HedgeLedger(tmp_path / "other.json", opened_at=BUILT, multipliers={"LINF": 300.0}, opening={})
+    with pytest.raises(ValidationError):                              # the ledger sizes the contract differently
+        HedgeScreen(src, [contract()], other)
+
+
+# --- BOOK ----------------------------------------------------------------------------------------------------------
+
+def test_book_fills_at_the_futures_price_and_clears_the_ticket(tmp_path):
+    s = screen(tmp_path)
+    prices = board({"LIN": 100.0, "LINF": 99.5})
+    fill = s.act("book", {"id": "b1", "underlying": "LIN", "lots": 3, "expected_held": 98}, prices, NOW)
+    assert fill["lots"] == 3 and fill["price"] == 99.5 and fill["held_after"] == 101
+    assert fill["underlying"] == "LIN" and fill["ticket"] == 3
+    data = s.snapshot(prices, {"underlying": "LIN"}, NOW)
+    assert data["rows"][0]["held"] == 101 and data["rows"][0]["ticket"] is None
+    assert [f["id"] for f in data["log"]] == ["b1"]
+
+
+def test_book_honours_override_lots(tmp_path):
+    s = screen(tmp_path)
+    s.act("book", {"id": "b1", "underlying": "LIN", "lots": -2, "expected_held": 98},
+          board({"LIN": 100.0, "LINF": 99.5}), NOW)
+    assert s.ledger.quantity("LINF") == 96
+
+
+def test_book_is_refused_without_a_fresh_futures_price(tmp_path):
+    s = screen(tmp_path)
+    stale = board({"LIN": 100.0, "LINF": 99.5}, NOW - timedelta(seconds=60))
+    for prices in (stale, board({"LIN": 100.0})):
+        with pytest.raises(ValidationError, match="futures price"):
+            s.act("book", {"id": "b1", "underlying": "LIN", "lots": 3, "expected_held": 98}, prices, NOW)
+    assert s.ledger.quantity("LINF") == 98 and s.ledger.fills() == []
+
+
+@pytest.mark.parametrize("payload", [
+    {"id": "b", "underlying": "NOPE", "lots": 1, "expected_held": 98},
+    {"id": "b", "underlying": "LIN", "expected_held": 98},
+    {"id": "b", "underlying": "LIN", "lots": 0, "expected_held": 98},
+    {"id": "b", "underlying": "LIN", "lots": 1},
+    {"id": "b", "underlying": "LIN", "lots": 1, "expected_held": "98"},
+    {"underlying": "LIN", "lots": 1, "expected_held": 98},
+])
+def test_book_checks_its_payload(tmp_path, payload):
+    s = screen(tmp_path)
+    with pytest.raises(ValidationError):
+        s.act("book", payload, board({"LIN": 100.0, "LINF": 99.5}), NOW)
+    assert s.ledger.fills() == []
+
+
+def test_an_unknown_action_is_refused(tmp_path):
+    with pytest.raises(ValidationError):
+        screen(tmp_path).act("sell-everything", {}, board({"LIN": 100.0, "LINF": 99.5}), NOW)
+
+
+# --- alerts --------------------------------------------------------------------------------------------------------
+
+def test_missing_or_stale_futures_price_alerts_and_shows_no_ticket(tmp_path):
+    s = screen(tmp_path)
+    missing = board({"LIN": 100.0})
+    stale = board({"LIN": 100.0, "LINF": 99.5}, NOW - timedelta(seconds=60))
+    stale.update({"LIN": 100.0}, NOW)                                 # the index fresh, the future not
+    for prices in (missing, stale):
+        assert "hedge-price:LINF" in keys(s.alerts(prices, NOW))
+        row = s.snapshot(prices, {"underlying": "LIN"}, NOW)["rows"][0]
+        assert row["ticket"] is None and row["ticket_reason"] == "no fresh futures price"
+
+
+def test_a_missing_index_price_alerts_on_hedge_itself(tmp_path):
+    s = screen(tmp_path)
+    prices = board({"LINF": 99.5})
+    assert "hedge-price:LIN" in keys(s.alerts(prices, NOW))
+    row = s.snapshot(prices, {"underlying": "LIN"}, NOW)["rows"][0]
+    assert row["ticket"] is None and row["ticket_reason"] == "no fresh index price"
+
+
+@pytest.mark.parametrize("spot,now", [(120.0, NOW), (100.0, at(5, 10))])
+def test_spot_or_clock_outside_the_grid_alerts_and_shows_no_ticket(tmp_path, spot, now):
+    s = screen(tmp_path)
+    prices = board({"LIN": spot, "LINF": spot - 0.5}, now)
+    assert "hedge-range:LIN" in keys(s.alerts(prices, now))
+    assert s.snapshot(prices, {"underlying": "LIN"}, now)["rows"][0]["ticket"] is None
+
+
+def test_a_ticket_left_outstanding_past_the_limit_alerts_until_booked(tmp_path):
+    s = screen(tmp_path, ticket_alert_minutes=5.0)
+    prices = board({"LIN": 100.0, "LINF": 99.5})
+    assert "hedge-ticket:LIN" not in keys(s.alerts(prices, NOW))
+    later = NOW + timedelta(minutes=6)
+    prices.update({"LIN": 100.0, "LINF": 99.5}, later)
+    assert "hedge-ticket:LIN" in keys(s.alerts(prices, later))
+    s.act("book", {"id": "b1", "underlying": "LIN", "lots": 3, "expected_held": 98}, prices, later)
+    assert "hedge-ticket:LIN" not in keys(s.alerts(prices, later))
+
+
+def test_options_pnl_is_withheld_for_a_grid_from_another_session(tmp_path):
+    s = screen(tmp_path, book=ledger(tmp_path, opened_at=at(-1, 15)))
+    prices = board({"LIN": 103.0, "LINF": 102.5})
+    pnl = s.snapshot(prices, {"underlying": "LIN"}, NOW)["pnl"]
+    assert pnl["options"] is None and pnl["net"] is None and pnl["futures"] == pytest.approx(98 * 3.5 * 200)
+    assert "hedge-pnl:LIN" in keys(s.alerts(prices, NOW))
+
+
+def test_a_ledger_that_cannot_be_saved_alerts(tmp_path):
+    s = screen(tmp_path)
+    s.ledger.write_error = "hedge ledger not saved: disk full"
+    assert "hedge-ledger" in keys(s.alerts(board({"LIN": 100.0, "LINF": 99.5}), NOW))
+
+
+# --- a shared watcher (R5) -----------------------------------------------------------------------------------------
+
+def test_one_watcher_serves_two_screens_and_tells_both(tmp_path):
+    path = save_scenario_grid(make_book(LIN=linear_grid()), tmp_path / "book.npz")
+    watcher = ArtifactWatcher(path, interval=3600)
+    told = []
+    watcher.start(lambda: told.append("a"))
+    watcher.start(lambda: told.append("b"))
+    try:
+        save_scenario_grid(make_book(LIN=linear_grid()), path)
+        stamp = time.time() + 5
+        os.utime(path, (stamp, stamp))
+        watcher.poll_once()                                           # first sighting: wait until it settles
+        assert watcher.poll_once() is True and sorted(told) == ["a", "b"]
+        assert watcher.current()[1] == 2
+    finally:
+        watcher.stop()
+
+
+# --- over a socket ------------------------------------------------------------------------------------------------
+
+class Stream:
+    def __init__(self, handle, tab):
+        self.conn = http.client.HTTPConnection("127.0.0.1", handle.port, timeout=10)
+        self.conn.request("GET", f"/stream?tab={tab}", headers={"Host": f"127.0.0.1:{handle.port}"})
+        self.response = self.conn.getresponse()
+
+    def next(self, predicate, timeout=10.0):
+        deadline, data = time.monotonic() + timeout, []
+        while time.monotonic() < deadline:
+            line = self.response.fp.readline().decode()
+            if not line:
+                break
+            line = line.rstrip("\n")
+            if line.startswith("data: "):
+                data.append(line[6:])
+            elif line == "" and data:
+                message, data = json.loads("\n".join(data)), []
+                if predicate(message):
+                    return message
+        raise AssertionError("no matching message")
+
+    def close(self):
+        self.conn.close()
+
+
+def _post(handle, path, body):
+    conn = http.client.HTTPConnection("127.0.0.1", handle.port, timeout=5)
+    conn.request("POST", path, body=json.dumps(body), headers={
+        "Host": f"127.0.0.1:{handle.port}", "X-Workstation-Token": handle.token, "Content-Type": "application/json"})
+    response = conn.getresponse()
+    payload = json.loads(response.read() or b"null")
+    conn.close()
+    return response.status, payload
+
+
+def _rows(message):
+    return message["data"]["rows"] if message.get("screen") == "hedge" and message.get("data") else None
+
+
+def test_sgrid_and_hedge_share_one_artifact_and_book_over_the_socket(tmp_path):
+    path = save_scenario_grid(make_book(LIN=linear_grid()), tmp_path / "book.npz")
+    watcher = ArtifactWatcher(path, interval=3600)
+    hedge = HedgeScreen(watcher, [contract()], ledger(tmp_path))
+    handle = serve([ScenarioGridScreen(watcher), hedge], ManualFeed({"LIN": 100.0, "LINF": 99.5}),
+                   clock=lambda: NOW, poll_interval=0.05)
+    try:
+        stream = Stream(handle, "t1")
+        stream.next(lambda m: m.get("screen") == "scenario-grid" and m["data"] is not None)
+        status, _ = _post(handle, "/view", {"tab": "t1", "screen": "hedge", "view": {"underlying": "LIN"}})
+        assert status == 200
+        first = stream.next(lambda m: _rows(m) and _rows(m)[0]["ticket"] == 3)
+        assert first["data"]["rows"][0]["held"] == 98
+        # the same ticket from four tabs at once: exactly one fill
+        results = []
+
+        def book(k):
+            results.append(_post(handle, "/action", {"screen": "hedge", "action": "book", "payload": {
+                "id": f"tab{k}", "underlying": "LIN", "lots": 3, "expected_held": 98}}))
+
+        threads = [threading.Thread(target=book, args=(k,)) for k in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert sorted(code for code, _ in results) == [200, 400, 400, 400]
+        (ok,) = [body for code, body in results if code == 200]
+        assert ok["result"]["held_after"] == 101
+        after = stream.next(lambda m: _rows(m) and _rows(m)[0]["held"] == 101)
+        assert after["data"]["rows"][0]["ticket"] is None and len(after["data"]["log"]) == 1
+        assert _post(handle, "/action", {"screen": "hedge", "action": "book", "payload": {
+            "id": "x", "underlying": "NOPE", "lots": 1, "expected_held": 0}})[0] == 400
+        stream.close()
+    finally:
+        handle.close()
+    # a restart reads the ledger file: the booked fill is still there
+    again = HedgeScreen(Static(make_book(LIN=linear_grid())), [contract()], ledger(tmp_path))
+    assert again.ledger.quantity("LINF") == 101 and len(again.ledger.fills()) == 1

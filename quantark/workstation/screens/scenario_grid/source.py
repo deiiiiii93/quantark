@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
-from typing import Any, Callable, Optional, Protocol, Tuple, Union
+from typing import Any, Callable, List, Optional, Protocol, Tuple, Union
 
 from quantark.util.exceptions import ValidationError
 
@@ -55,7 +55,7 @@ class ArtifactWatcher:
         self._pending: Optional[Tuple[int, int]] = None
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
-        self._on_change: Callable[[], None] = lambda: None
+        self._listeners: List[Callable[[], None]] = []
         signature = self._signature()
         if signature is None:
             raise ValidationError(f"scenario-grid artifact not found: {self.path}")
@@ -109,12 +109,18 @@ class ArtifactWatcher:
             self._book, self._version, self._error = book, self._version + 1, None
             self._loaded = signature
         self._pending = None
-        self._on_change()
+        for listener in list(self._listeners):
+            listener()
         return True
 
     def start(self, on_change: Callable[[], None]) -> None:
-        """Poll the file every ``interval`` seconds in a background thread; ``on_change`` runs after each swap."""
-        self._on_change = on_change
+        """Poll the file every ``interval`` seconds in a background thread; ``on_change`` runs after each swap.
+
+        Idempotent: several screens may share one watcher (one load of the artifact). A second ``start`` adds its
+        ``on_change`` (once) and keeps the running thread.
+        """
+        if on_change not in self._listeners:
+            self._listeners.append(on_change)
         if self._thread is not None:
             return
         self._stop.clear()

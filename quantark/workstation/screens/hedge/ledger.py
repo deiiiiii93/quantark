@@ -98,6 +98,10 @@ class HedgeLedger:
 
     # --- queries ----------------------------------------------------------------------------------------------
 
+    def multiplier(self, contract: str) -> Optional[float]:
+        """The multiplier the ledger values ``contract`` with, or None for a contract it does not know."""
+        return self._multipliers.get(contract)
+
     def quantity(self, contract: str) -> float:
         """Lots held in ``contract`` (0 if none)."""
         with self._lock:
