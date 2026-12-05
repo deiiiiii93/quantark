@@ -113,7 +113,7 @@ def idx_grid(name="IDX", built=None):
     return UnderlyingScenarioGrid(
         underlying=name, built_at=built, spot0=SPOT0, spots=SPOTS.copy(), columns=cols, theta_gap_seconds=gaps(cols),
         positions=positions, uncovered=(UncoveredPosition("asian", "Asian", "MC only"),),
-        provenance={"session_calendar": ["cn", "Asia/Shanghai"], "built_at": built})
+        provenance={"session_calendar": ["cn", "Asia/Shanghai"], "built_at": built.isoformat()})
 
 
 def smile_grid(name="SMILE", built=None):

@@ -24,7 +24,8 @@ from quantark.util.numerical import is_close
 from quantark.workstation.screens.scenario_grid.horizon import (Horizon, fixing_crossed, horizon_model, in_range,
                                                                 side_for)
 
-__all__ = ["DECIMALS", "LADDER_SPAN_PCT", "LAYOUTS", "SETS", "SIDES", "STEPS", "build_snapshot", "normalise_view"]
+__all__ = ["DECIMALS", "LADDER_SPAN_PCT", "LAYOUTS", "SETS", "SIDES", "STEPS", "build_snapshot", "normalise_view",
+           "price_state"]
 
 LAYOUTS = ("split", "blotter", "ladder")
 SETS = ("1d", "closes")
@@ -190,6 +191,19 @@ def normalise_view(book, view: Any, now: datetime, *, strict: bool = True,
 
 # --- numbers ----------------------------------------------------------------------------------------------------------
 
+def price_state(grid, prices, name: str, now: datetime):
+    """``(state, price, at)`` of one underlying: ``live``, ``stale``, ``out_of_range`` or ``no_price``.
+
+    Out of range is exactly the lookup's own rule (``spots[0] <= price <= spots[-1]``, no extrapolation).
+    """
+    quote = prices.quote(name, now)
+    if quote is None:
+        return "no_price", None, None
+    if not float(grid.spots[0]) <= quote.price <= float(grid.spots[-1]):
+        return "out_of_range", quote.price, quote.at
+    return ("stale" if quote.stale else "live"), quote.price, quote.at
+
+
 class _Read:
     """One underlying's inputs to ``query`` at the snapshot's instant, and its book-row exposure."""
 
@@ -199,17 +213,8 @@ class _Read:
         self.side = None if pinned is None else side_for(grid, pinned, view["side"])
         self.states = dict(view["states"].get(name, {}))
         self.arrears = dict(view["arrears"].get(name, {}))
-        lo, hi = float(grid.spots[0]), float(grid.spots[-1])
-        self.spot_range = [lo, hi]
-        quote = prices.quote(name, now)
-        if quote is None:
-            self.state, self.price, self.price_at = "no_price", None, None
-        else:
-            self.price, self.price_at = quote.price, quote.at
-            if not lo <= quote.price <= hi:              # exactly the lookup's own rule: no extrapolation
-                self.state = "out_of_range"
-            else:
-                self.state = "stale" if quote.stale else "live"
+        self.spot_range = [float(grid.spots[0]), float(grid.spots[-1])]
+        self.state, self.price, self.price_at = price_state(grid, prices, name, now)
         self.usable = self.state in ("live", "stale")
         self.time_ok = in_range(grid, self.at)
         self.exposure = self.query(self.price) if (self.usable and self.time_ok) else None
