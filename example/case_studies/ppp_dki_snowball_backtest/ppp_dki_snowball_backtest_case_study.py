@@ -700,7 +700,7 @@ def create_engine_config(args: argparse.Namespace) -> AutocallableEngineConfig:
         return AutocallableEngineConfig(
             pricing_engine_type=EngineType.QUADRATURE,
             quad_params=quad_params,
-            quad_engine="v1",  # the --quad-grid / --quad-std-devs flags configure QUAD V1 (0.18.2 switch)
+            quad_engine="v1",  # the --quad-grid / --quad-std-devs flags configure QUAD V1 (0.19.1 switch)
         )
     if args.engine == "pde":
         return AutocallableEngineConfig(
@@ -713,7 +713,7 @@ def create_engine_config(args: argparse.Namespace) -> AutocallableEngineConfig:
                 ),
             ),
             quad_params=quad_params,
-            quad_engine="v1",  # the --quad-grid / --quad-std-devs flags configure QUAD V1 (0.18.2 switch)
+            quad_engine="v1",  # the --quad-grid / --quad-std-devs flags configure QUAD V1 (0.19.1 switch)
             surface_engine_type=EngineType.QUADRATURE,
         )
     return AutocallableEngineConfig(

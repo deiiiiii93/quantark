@@ -1336,7 +1336,7 @@ def make_engine_config(
         event_stats_engine_type=EngineType.PDE,
         pde_params=PDEParams(),
         quad_params=QuadParams(),
-        quad_engine="v1",  # the flat_bsm_quad arm is the QUAD V1 study (0.18.2 switch)
+        quad_engine="v1",  # the flat_bsm_quad arm is the QUAD V1 study (0.19.1 switch)
         mc_params=make_mc_params(mc_paths, mc_batches, mc_seed),
         vol_model_mc_method=MonteCarloMethod.RANDOMIZED_QUASI,
         vol_source=spec.vol_source,
