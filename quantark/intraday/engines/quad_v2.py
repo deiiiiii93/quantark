@@ -31,11 +31,12 @@ class QuadV2Route:
         return EnginePriceOutcome(contingent, method, numerical,
                                   {k: float(components[k]) for k in ("ko", "coupon", "terminal") if k in components})
 
-    def point_greeks(self, ctx, engine) -> PointGreeks:
+    def point_greeks(self, ctx, engine, priced: "EnginePriceOutcome | None" = None) -> PointGreeks:
         """The kernel's analytic spot derivatives of the discretised continuation value.
 
         Differentiating the quadrature exactly does not remove its discretisation error; how close
-        this derivative is to the true one at a given ``cells_per_sd`` is measured offline.
+        this derivative is to the true one at a given ``cells_per_sd`` is measured offline. ``priced`` is unused:
+        the kernel's derivatives are their own call.
         """
         num = ctx.numerical
         if num.terminated:

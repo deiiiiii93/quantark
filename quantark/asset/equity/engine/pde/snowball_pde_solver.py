@@ -16,7 +16,7 @@ import copy
 from collections import OrderedDict
 from dataclasses import dataclass, replace
 from time import perf_counter
-from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Set, Tuple
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Sequence, Set, Tuple, TypeVar
 
 import numpy as np
 import scipy.sparse as sp
@@ -336,6 +336,26 @@ def _with_cash(row: EdgeRow, cash: float) -> EdgeRow:
     return EdgeRow(row.value + cash, row.branch, row.terms + (RowTerm("M", cash),), row.copy_from_ki)
 
 
+_Cached = TypeVar("_Cached")
+
+
+def latest_observation_time(times: Sequence[Optional[float]]) -> Optional[float]:
+    """The latest of ``times`` (``None`` and NaN entries skipped), or ``None`` when none is left.
+
+    With :func:`observation_remains` it answers "is any observation at or after ``now``" with one comparison instead
+    of a scan over every observation: ``same_instant`` is ``|a - b| < tol``, so when no time lies after ``now`` the
+    latest one is the closest, and it is within tolerance exactly when some time is. A NaN never satisfies the scan
+    (both of its comparisons are false), so dropping it changes nothing.
+    """
+    values = [float(t) for t in times if t is not None and not np.isnan(float(t))]
+    return max(values) if values else None
+
+
+def observation_remains(latest: Optional[float], now: float) -> bool:
+    """Whether an observation lies at or after ``now``, given :func:`latest_observation_time` of the schedule."""
+    return latest is not None and (latest > now or same_instant(latest, now))
+
+
 class SnowballPDESolver(BasePDESolver):
     """
     PDE solver for Snowball (autocallable) options using the Two-Surface method.
@@ -427,6 +447,8 @@ class SnowballPDESolver(BasePDESolver):
         self._structured_terminal_delay_df: float = 1.0
         # the knock-in edge's payoff-read terms, per solve (``_knock_in_edge_terms``)
         self._ki_edge_memo = None
+        # (observation_times list, its latest time): the knock-in side row's test, per resolved KI profile
+        self._ki_latest_memo = None
         self._profile_enabled = enable_profiling
         self._profile_stats: Dict[str, float] = {}
         self._ko_records_cache: "OrderedDict[Tuple, List[ResolvedObservationRecord]]" = OrderedDict()
@@ -1896,7 +1918,10 @@ class SnowballPDESolver(BasePDESolver):
             return lower, upper
         now = self._total_tau - tau
         times = self._get_cached_ki_profile(pricing_env, product)["observation_times"]
-        if not any(t is not None and (float(t) > now or same_instant(float(t), now)) for t in times):
+        memo = self._ki_latest_memo
+        if memo is None or memo[0] is not times:     # keyed on the cache's own list: a new product starts anew
+            memo = self._ki_latest_memo = (times, latest_observation_time(times))
+        if not observation_remains(memo[1], now):
             return lower, upper
         barrier = product.barrier_config.ki_barrier
         levels = [float(b) for b in barrier] if isinstance(barrier, (list, tuple)) else [float(barrier)]
@@ -2530,36 +2555,48 @@ class SnowballPDESolver(BasePDESolver):
             memo[memo_key] = (product, key)
         return key
 
+    def _cached_observation_value(self, cache: "OrderedDict", kind: str, pricing_env: PricingEnvironment,
+                                  product: BaseEquityProduct, resolve: Callable[[], _Cached]) -> _Cached:
+        """``resolve()`` through the solver's LRU ``cache``, read once per market scope.
+
+        The LRU key carries the product's frozen token (tens of thousands of nodes for a daily-KI note) and a tuple
+        re-hashes on every ``get`` / ``move_to_end``: read per time step, that hashing dominated a long note's
+        solve. Inside one market scope (a fixed environment, one call's product: the scope the key memo of
+        ``_observation_cache_key`` already relies on) the value is kept in the scope's memo under a small key, so
+        the LRU is consulted once per scope. The value is the LRU's own object, so every read returns what a
+        per-step read returns. Only an entry's recency can differ (it is refreshed at its scope's first read, not
+        its last), which decides what a full LRU evicts and resolves again, never a value: the key is the content.
+        """
+        if not self._is_cache_enabled():
+            return resolve()
+        scope = getattr(self, "_market_fp", None)
+        memo = scope[2] if scope is not None and len(scope) > 2 and scope[0] is pricing_env else None
+        memo_key = ("observation_cache_value", kind, id(product))
+        if memo is not None:
+            hit = memo.get(memo_key)
+            if hit is not None and hit[0] is product:
+                return hit[1]
+        key = self._observation_cache_key(pricing_env, product, kind)
+        value = cache.get(key)
+        if value is None:
+            value = resolve()
+            cache[key] = value
+            if len(cache) > GRID_CACHE_MAX_ENTRIES:
+                cache.popitem(last=False)
+        else:
+            cache.move_to_end(key)
+        if memo is not None:
+            memo[memo_key] = (product, value)
+        return value
+
     def _get_cached_ko_records(
         self, pricing_env: PricingEnvironment, product: SnowballOption
     ) -> List[ResolvedObservationRecord]:
-        if not self._is_cache_enabled():
-            return product.resolve_ko_observations(pricing_env)
-        key = self._observation_cache_key(pricing_env, product, "ko")
-        cached = self._ko_records_cache.get(key)
-        if cached is not None:
-            self._ko_records_cache.move_to_end(key)
-            return cached
-        records = product.resolve_ko_observations(pricing_env)
-        self._ko_records_cache[key] = records
-        self._ko_records_cache.move_to_end(key)
-        if len(self._ko_records_cache) > GRID_CACHE_MAX_ENTRIES:
-            self._ko_records_cache.popitem(last=False)
-        return records
+        return self._cached_observation_value(self._ko_records_cache, "ko", pricing_env, product,
+                                              lambda: product.resolve_ko_observations(pricing_env))
 
     def _get_cached_ki_profile(
         self, pricing_env: PricingEnvironment, product: SnowballOption
     ) -> Dict[str, List[Optional[float]]]:
-        if not self._is_cache_enabled():
-            return product.get_ki_observation_profile(pricing_env)
-        key = self._observation_cache_key(pricing_env, product, "ki")
-        cached = self._ki_profile_cache.get(key)
-        if cached is not None:
-            self._ki_profile_cache.move_to_end(key)
-            return cached
-        profile = product.get_ki_observation_profile(pricing_env)
-        self._ki_profile_cache[key] = profile
-        self._ki_profile_cache.move_to_end(key)
-        if len(self._ki_profile_cache) > GRID_CACHE_MAX_ENTRIES:
-            self._ki_profile_cache.popitem(last=False)
-        return profile
+        return self._cached_observation_value(self._ki_profile_cache, "ki", pricing_env, product,
+                                              lambda: product.get_ki_observation_profile(pricing_env))

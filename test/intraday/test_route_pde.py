@@ -142,6 +142,39 @@ def test_repricing_after_point_greeks_reproduces_the_route_price(sse_calendar, s
     assert route_for(ctx, engine).price(ctx, engine).contingent_pv == out.contingent_pv
 
 
+def _point_request(ctx):
+    import dataclasses
+
+    return dataclasses.replace(ctx.request, greeks=("delta", "gamma"), greek_convention="point")
+
+
+def test_a_point_delta_request_solves_the_route_once(sse_calendar, sse_sessions, desk, monkeypatch):
+    # point_greeks reads the stencil off the route's own priced solve: value_intraday hands it the outcome it
+    # already has instead of the route repeating its default-then-refined pair of solves
+    from quantark.intraday.engines.pde import PDERoute
+
+    ctx, _ = _snow_ctx(sse_calendar, sse_sessions, desk, lambda kos: kos[5].timestamp - timedelta(minutes=15), spot=102.5)
+    calls = []
+    original = PDERoute._price
+    monkeypatch.setattr(PDERoute, "_price", lambda self, c, e: calls.append(c) or original(self, c, e))
+    value_intraday(_pde(), _point_request(ctx))
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("with_session", [False, True])
+def test_point_greeks_on_the_handed_outcome_equal_a_fresh_route(sse_calendar, sse_sessions, desk, with_session):
+    # bitwise: the reused solver gives the stencil a fresh route gives, also after the session re-dispatched it
+    ctx, _ = _snow_ctx(sse_calendar, sse_sessions, desk, lambda kos: kos[5].timestamp - timedelta(minutes=15), spot=102.5)
+    fresh = route_for(ctx, _pde()).point_greeks(ctx, _pde())
+    if with_session:
+        with PricingSession() as session:
+            res = value_intraday(_pde(), _point_request(ctx), session=session)
+    else:
+        res = value_intraday(_pde(), _point_request(ctx))
+    assert res.greek("delta").value == fresh.delta
+    assert res.greek("gamma").value == fresh.gamma
+
+
 def test_a_fixing_inside_a_zero_variance_window_reports_deterministic(sse_calendar, sse_sessions):
     only = VarianceProfile.sessions_only(sse_sessions, 244)
     ctx, _ = _snow_ctx(sse_calendar, sse_sessions, only, lambda kos: kos[5].timestamp.replace(hour=12, minute=0),

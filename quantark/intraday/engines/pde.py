@@ -279,19 +279,24 @@ class PDERoute:
                          steps_per_day=None if grid.steps_per_day is None else float(grid.steps_per_day))
         return EnginePriceOutcome(pv, self._method(solver, twin), numerical, {}, records, engine_used=solver)
 
-    def point_greeks(self, ctx, engine) -> PointGreeks:
+    def point_greeks(self, ctx, engine, priced: "EnginePriceOutcome | None" = None) -> PointGreeks:
         """The solver's own stencil on the grid the route priced on.
 
         The mesh resolution is a diagnostic reported alongside the number: a resolved
         mesh covers the diffusion layer with enough cells and steps, which is necessary
         for a converged stencil and not sufficient; an under-resolved one says why in the
         reason. How close the stencil is to the true derivative is measured offline.
+
+        ``priced`` is this route's ``price(ctx, engine)`` outcome when the caller already
+        has it (``value_intraday``): the stencil is read on its solver instead of solving
+        the default-then-refined pair again. The route is deterministic, so it is the same
+        grid either way.
         """
         if ctx.numerical.terminated:
             return TERMINATED_POINT_GREEKS
         if decides_at_valuation(ctx.numerical.product) and decided_at_valuation(ctx):
             return decided_point_greeks(ctx)
-        outcome = self.price(ctx, engine)
+        outcome = priced if priced is not None else self.price(ctx, engine)
         greeks = outcome.engine_used.calculate_greeks(ctx.numerical.product, ctx.pricing_env)
         delta, gamma = float(greeks["delta"]), float(greeks["gamma"])
         resolution = outcome.numerical.get("resolution")

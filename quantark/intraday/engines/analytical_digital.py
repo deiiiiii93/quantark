@@ -65,8 +65,10 @@ class AnalyticalDigitalRoute:
                                   {"total_variance": W, "effective_vol": (W / T) ** 0.5, "carry": R - Q, "payment_df": df_pay},
                                   {}, exact=True)
 
-    def point_greeks(self, ctx, engine) -> PointGreeks:
-        """Closed-form delta/gamma of payout*df*N(+-d2); the zero-variance limit is flat except at the strike."""
+    def point_greeks(self, ctx, engine, priced: "EnginePriceOutcome | None" = None) -> PointGreeks:
+        """Closed-form delta/gamma of payout*df*N(+-d2); the zero-variance limit is flat except at the strike.
+
+        ``priced`` is unused: the closed form never re-prices."""
         if ctx.numerical.terminated:
             return TERMINATED_POINT_GREEKS
         twin, env = ctx.numerical.product, ctx.pricing_env

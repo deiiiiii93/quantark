@@ -71,9 +71,10 @@ class AnalyticalBarrierRoute:
                                   {"variance_time_maturity": u_T, "sigma_proxy": sigma, "total_variance": adm.total_variance},
                                   {}, exact=True)
 
-    def point_greeks(self, ctx, engine) -> PointGreeks:
+    def point_greeks(self, ctx, engine, priced: "EnginePriceOutcome | None" = None) -> PointGreeks:
         """Central difference of the exact closed form (h = 1e-6 S), smooth away from a live barrier; a stencil
-        reaching a live barrier is undefined (one side is decided, the other is not)."""
+        reaching a live barrier is undefined (one side is decided, the other is not). ``priced`` is this route's
+        ``price(ctx, engine)`` outcome when the caller has it: the stencil's centre reads it."""
         from quantark.asset.equity.product.option import EuropeanVanillaOption
         from quantark.intraday.greeks import with_pricing_env
 
@@ -91,5 +92,6 @@ class AnalyticalBarrierRoute:
             env.spot_quote.spot = s
             return self.price(with_pricing_env(ctx, env, f"point_spot:{s!r}"), engine).contingent_pv
 
-        base, up, down = self.price(ctx, engine).contingent_pv, at(spot + h), at(spot - h)
+        base = (priced if priced is not None else self.price(ctx, engine)).contingent_pv
+        up, down = at(spot + h), at(spot - h)
         return PointGreeks((up - down) / (2.0 * h), (up - 2.0 * base + down) / (h * h), "ok", "", "closed_form_fd")

@@ -66,11 +66,11 @@ class MCRoute:
         }
         return EnginePriceOutcome(pv, method, numerical, {}, engine_used=solver)
 
-    def point_greeks(self, ctx, engine) -> PointGreeks:
+    def point_greeks(self, ctx, engine, priced: "EnginePriceOutcome | None" = None) -> PointGreeks:
         """Paired RQMC: the engine's session spec at spot*(1-h), spot, spot*(1+h) on identical scramble batches.
 
         That is a central difference at the finite relative bump h, not a derivative: near a fixing a 1% move
-        spans the diffusion layer.
+        spans the diffusion layer. ``priced`` is unused: the three legs run on their own paired batches.
         """
         from quantark.intraday.greeks import bump_config_for
         from quantark.montecarlo import run_paired_rqmc_greeks

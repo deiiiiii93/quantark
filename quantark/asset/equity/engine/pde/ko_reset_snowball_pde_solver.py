@@ -12,7 +12,6 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from quantark.asset.equity.engine.pde.base_pde_solver import GRID_CACHE_MAX_ENTRIES
 from quantark.asset.equity.engine.pde.core.adapters.ko_reset import KOResetAdapter
 from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver
 from quantark.asset.equity.engine.settlement_support import (
@@ -146,44 +145,18 @@ class KOResetSnowballPDESolver(SnowballPDESolver):
     def _get_cached_pre_ko_records(
         self, pricing_env: PricingEnvironment, product: KnockOutResetSnowballOption
     ) -> List[ResolvedObservationRecord]:
-        if not self._is_cache_enabled():
-            return self._resolve_ko_records(
-                product, pricing_env, product.barrier_config
-            )
-        key = self._observation_cache_key(pricing_env, product, "pre_ko")
-        cached = self._pre_ko_records_cache.get(key)
-        if cached is not None:
-            self._pre_ko_records_cache.move_to_end(key)
-            return cached
-        records = self._resolve_ko_records(
-            product, pricing_env, product.barrier_config
+        return self._cached_observation_value(
+            self._pre_ko_records_cache, "pre_ko", pricing_env, product,
+            lambda: self._resolve_ko_records(product, pricing_env, product.barrier_config),
         )
-        self._pre_ko_records_cache[key] = records
-        self._pre_ko_records_cache.move_to_end(key)
-        if len(self._pre_ko_records_cache) > GRID_CACHE_MAX_ENTRIES:
-            self._pre_ko_records_cache.popitem(last=False)
-        return records
 
     def _get_cached_post_ko_records(
         self, pricing_env: PricingEnvironment, product: KnockOutResetSnowballOption
     ) -> List[ResolvedObservationRecord]:
-        if not self._is_cache_enabled():
-            return self._resolve_ko_records(
-                product, pricing_env, product.post_barrier_config
-            )
-        key = self._observation_cache_key(pricing_env, product, "post_ko")
-        cached = self._post_ko_records_cache.get(key)
-        if cached is not None:
-            self._post_ko_records_cache.move_to_end(key)
-            return cached
-        records = self._resolve_ko_records(
-            product, pricing_env, product.post_barrier_config
+        return self._cached_observation_value(
+            self._post_ko_records_cache, "post_ko", pricing_env, product,
+            lambda: self._resolve_ko_records(product, pricing_env, product.post_barrier_config),
         )
-        self._post_ko_records_cache[key] = records
-        self._post_ko_records_cache.move_to_end(key)
-        if len(self._post_ko_records_cache) > GRID_CACHE_MAX_ENTRIES:
-            self._post_ko_records_cache.popitem(last=False)
-        return records
 
     def _get_cached_ko_records(
         self, pricing_env: PricingEnvironment, product: KnockOutResetSnowballOption

@@ -149,8 +149,13 @@ def discontinuity_at_spot(ctx, spot: Optional[float] = None) -> str:
     return ""
 
 
-def point_greek_values(ctx, engine, greeks: Sequence[str]) -> Tuple[Tuple[GreekValue, ...], Tuple[str, ...]]:
-    """(greek values, records) under the point convention, in the requested order."""
+def point_greek_values(ctx, engine, greeks: Sequence[str], *, priced=None
+                       ) -> Tuple[Tuple[GreekValue, ...], Tuple[str, ...]]:
+    """(greek values, records) under the point convention, in the requested order.
+
+    ``priced`` is the route's ``price(ctx, engine)`` outcome when the caller already has it; a route whose stencil
+    reads its own priced solve takes it instead of pricing again.
+    """
     from quantark.intraday.engines import route_for
     from quantark.intraday.engines.base import PointGreeks
 
@@ -167,7 +172,7 @@ def point_greek_values(ctx, engine, greeks: Sequence[str]) -> Tuple[Tuple[GreekV
             finder = getattr(route, "point_greeks", None)
             if finder is None:
                 raise CapabilityError(f"{type(route).__name__} has no point greeks")
-            pg = finder(ctx, engine)
+            pg = finder(ctx, engine, priced=priced)
         records.append(f"point_evidence:{pg.evidence or 'none'}")
         records.extend(f"point_uncertainty:{k}={v!r}" for k, v in pg.uncertainty.items())
         for name in ("delta", "gamma"):

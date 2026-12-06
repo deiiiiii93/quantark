@@ -123,7 +123,7 @@ def value_intraday(engine, request: IntradayValuationRequest, *, session=None) -
     sensitivities = tuple(g for g in request.greeks if g != "theta")
     if sensitivities and request.greek_convention == "point":
         from quantark.intraday.greeks import point_greek_values
-        values, point_records = point_greek_values(ctx, engine, sensitivities)
+        values, point_records = point_greek_values(ctx, engine, sensitivities, priced=outcome)
         by_name.update((g.name, g) for g in values)
         records.extend(point_records)
     elif sensitivities:
