@@ -156,15 +156,17 @@ the build, a note says the cash it fixed is not in the options P&L.
 
 **Basis.** A ticket fixes delta, not basis. The ladder and the tickets assume the future keeps its ratio to the
 index; when the future moves apart from the index, a hedge in futures gains or loses that move on every lot. Under
-the P&L the screen names that part of the futures leg: held × multiplier × (basis now − basis at the build point),
-where the basis at the build point is the opening futures price less the grid's `spot0`. It is exact for the
-opening lots and an approximation for lots booked later at another basis. It needs the same session match as
-the P&L.
+the P&L the screen names that part of the futures leg: multiplier × the sum over every lot of (basis now − basis
+when the lot was entered). The opening lots were entered at the opening futures price less the grid's `spot0`, and a
+fill at its price less the index price recorded with it. With future = index + basis this splits the futures P&L
+exactly. It needs the same session match as the P&L, and the ledger's `opening` must name the contract, even as
+`(0, price)` for a desk that starts flat. A fill booked without a fresh index price has no entry basis, so the
+basis P&L then shows a dash.
 
 **Alerts.** A failed ledger write, a missing or stale spot or future, a price outside the grid, a grid that leaves
 positions out (the ticket then sizes a partial book), a missing P&L, a ticket left open longer than
-`ticket_alert_minutes` (default 5), and, when `basis_alert_cash` is given, a basis move worth at least that much
-on the lots held, either way (`hedge-basis:<underlying>`; off by default, because what is worth an alert depends
+`ticket_alert_minutes` (default 5), and, when `basis_alert_cash` is given, a basis part of the futures P&L worth
+at least that much, either way (`hedge-basis:<underlying>`; off by default, because what is worth an alert depends
 on the size of the hedge).
 
 ## Security

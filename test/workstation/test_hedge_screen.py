@@ -260,6 +260,32 @@ def test_a_basis_pnl_past_the_cash_limit_alerts(tmp_path):
     assert "hedge-basis:LIN" not in keys(screen(tmp_path).alerts(prices, NOW))      # off unless a limit is given
 
 
+def test_a_lot_booked_later_is_charged_from_the_basis_it_was_entered_at(tmp_path):
+    s = screen(tmp_path)
+    s.act("book", {"id": "b1", "underlying": "LIN", "lots": 3, "expected_held": 98},
+          board({"LIN": 100.0, "LINF": 99.5}), NOW)                     # 3 lots entered at basis -0.5
+    row = s.snapshot(board({"LIN": 100.0, "LINF": 99.2}), {"underlying": "LIN"}, NOW)["rows"][0]
+    assert row["held"] == 101 and row["basis_change"] == pytest.approx(0.2)
+    # 98 opening lots gain 0.2 (from -1.0 to -0.8); the 3 later lots lose 0.3 (from -0.5 to -0.8)
+    assert row["basis_pnl"] == pytest.approx(200 * (98 * 0.2 + 3 * -0.3))     # +3,740, not 101 x 0.2 x 200
+    # with the index back where it was at each entry, the whole futures P&L is basis
+    assert row["basis_pnl"] == pytest.approx(s.ledger.pnl("LINF", 99.2))
+
+
+def test_no_basis_pnl_for_a_fill_booked_without_an_index_price(tmp_path):
+    s = screen(tmp_path)
+    s.ledger.book("raw", "LINF", 2, 99.5, NOW, expected_held=98.0)            # no spot recorded with the fill
+    row = s.snapshot(board({"LIN": 100.0, "LINF": 99.2}), {"underlying": "LIN"}, NOW)["rows"][0]
+    assert row["basis_change"] == pytest.approx(0.2) and row["basis_pnl"] is None
+
+
+def test_a_basis_move_that_rounds_to_zero_prints_unsigned(tmp_path):
+    from quantark.workstation.screens.hedge.screen import _signed
+
+    assert _signed(-0.04, 1) == "0.0" and _signed(0.04, 1) == "0.0"
+    assert _signed(-1234.5, 1) == "\u22121,234.5" and _signed(9800.0, 0) == "+9,800"
+
+
 def test_no_basis_reference_without_a_grid_from_the_ledgers_session(tmp_path):
     s = screen(tmp_path, book=ledger(tmp_path, opened_at=at(-1, 15)), basis_alert_cash=1.0)
     prices = board({"LIN": 100.0, "LINF": 90.0})

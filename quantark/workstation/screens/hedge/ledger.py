@@ -124,6 +124,11 @@ class HedgeLedger:
         leg = self._opening.get(contract)
         return None if leg is None else float(leg["price"])
 
+    def opening_lots(self, contract: str) -> float:
+        """Lots of ``contract`` held at ``opened_at`` (0 for no opening)."""
+        leg = self._opening.get(contract)
+        return 0.0 if leg is None else float(leg["lots"])
+
     def find(self, booking_id: Any) -> Optional[Dict[str, Any]]:
         """The fill booked under ``booking_id`` (a copy), or None."""
         with self._lock:

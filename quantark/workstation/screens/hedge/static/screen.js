@@ -127,8 +127,9 @@
       set(c.basis, signed(r.basis, 1));
       set(c.dbasis, signed(r.basis_change, 1));       /* since the grid's build point; its P&L is under the log */
       c.dbasis.title = finite(r.basis_ref)
-        ? "basis at the build point " + signed(r.basis_ref, 1) + "; on the lots held \u2248 " + signed(r.basis_pnl, 0)
-        : "no reference: the grid is not from the ledger's session";
+        ? "basis at the build point " + signed(r.basis_ref, 1) + "; basis part of the futures P&L " +
+          signed(r.basis_pnl, 0)
+        : "no reference: needs an opening price for the contract and a grid from the ledger's session";
       set(c.book, signed(r.book_lots, 1));
       set(c.held, signed(r.held, 0));
       set(c.net, signed(r.net_lots, 1));
@@ -254,10 +255,10 @@
     var sel = data.rows.filter(function (x) { return x.name === data.selected; })[0];
     if (sel && finite(sel.basis_pnl)) {
       /* the part of FUTURES a delta hedge cannot remove: the future moved apart from the index */
-      var b = el("p", "note", "of FUTURES, basis " + signed(sel.basis_change, 1) + " pts since the build point on " +
-        signed(sel.held, 0) + " " + sel.contract + " \u2248 ");
+      var b = el("p", "note", "of FUTURES, ");
       b.appendChild(el("span", tone(sel.basis_pnl, 0), signed(sel.basis_pnl, 0)));
-      b.appendChild(document.createTextNode(" (held \u00D7 multiplier \u00D7 move; tickets fix delta, not basis)"));
+      b.appendChild(document.createTextNode(" is basis: it moved " + signed(sel.basis_change, 1) +
+        " pts since the build point (each lot from the basis it was entered at; tickets fix delta, not basis)"));
       box.appendChild(b);
     }
     if (p.cash_events_between) box.appendChild(el("p", "note", "A fixing passed since the build: cash it fixed is not in the options P&L."));

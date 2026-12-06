@@ -29,9 +29,12 @@ _PACKAGE = "quantark.workstation.screens.hedge"
 
 
 def _signed(x: float, decimals: int) -> str:
-    """``+1,234.5`` / ``\u22121,234.5``: an explicit sign and the true minus, as the page writes numbers."""
+    """``+1,234.5`` / ``\u22121,234.5`` / ``0.0``: an explicit sign and the true minus, and no sign on a figure
+    that rounds to zero, as the page writes numbers."""
     text = f"{x:+,.{decimals}f}"
-    return text.replace("-", "\u2212") if float(text.replace(",", "")) != 0.0 else text.replace("-", "+")
+    if float(text.replace(",", "")) == 0.0:
+        return text[1:]
+    return text.replace("-", "\u2212")
 
 
 def _fresh(prices: Any, name: str, now: datetime) -> Tuple[Optional[float], str]:
@@ -53,10 +56,10 @@ class HedgeScreen(Screen):
         ledger: the futures holdings and fills; it must value each contract with the contract's multiplier.
         ladder_moves: the ladder's spot moves (fractions); each lands on the nearest grid node.
         ticket_alert_minutes: a ticket left outstanding this long raises ``hedge-ticket:<underlying>``.
-        basis_alert_cash: when given, ``hedge-basis:<underlying>`` is raised once the basis P&L on the lots held
-            (held x multiplier x the basis move since the grid's build point) reaches this amount either way. Off
-            when None. The move is measured from the opening futures price less the grid's ``spot0``, so only for
-            a grid built for the ledger's session.
+        basis_alert_cash: when given, ``hedge-basis:<underlying>`` is raised once the basis part of the futures
+            P&L reaches this amount either way. Off when None. Each lot counts from the basis it was entered at:
+            the opening lots from the opening futures price less the grid's ``spot0`` (so only for a grid built
+            for the ledger's session), a fill from its price less the index price recorded with it.
 
     Raises:
         ValidationError: no contracts, an underlying twice, an underlying with no grid, or a ledger that does not
@@ -158,9 +161,12 @@ class HedgeScreen(Screen):
         return grid, row, future_state
 
     def _basis(self, grid: Any, contract: HedgeContract, row: Mapping[str, Any]) -> Dict[str, Optional[float]]:
-        """The basis at the grid's build point (opening futures price less ``spot0``), its move since, and that
-        move on the lots held now (held x multiplier x move). None where there is no reference: no grid, a grid
-        from another session than the ledger's, or no opening price for the contract."""
+        """The basis at the grid's build point (opening futures price less ``spot0``), its move since, and the
+        basis part of the futures P&L: multiplier x the sum over the opening lots and every fill of lots x (basis
+        now - basis at entry), a fill's entry basis being its price less the index price recorded with it. With
+        F = S + basis this splits the futures P&L exactly. None where there is no reference (no grid, a grid from
+        another session than the ledger's, no opening price for the contract) or, for the P&L only, a fill booked
+        without an index price."""
         out: Dict[str, Optional[float]] = {"basis_ref": None, "basis_change": None, "basis_pnl": None}
         opening = self.ledger.opening_price(contract.contract)
         if grid is None or opening is None or grid.built_at != self.ledger.opened_at:
@@ -168,7 +174,15 @@ class HedgeScreen(Screen):
         out["basis_ref"] = opening - float(grid.spot0)
         if row["basis"] is not None:
             out["basis_change"] = row["basis"] - out["basis_ref"]
-            out["basis_pnl"] = row["held"] * contract.multiplier * out["basis_change"]
+            lots_and_entry = [(self.ledger.opening_lots(contract.contract), out["basis_ref"])]
+            for fill in self.ledger.fills():
+                if fill["contract"] == contract.contract:
+                    spot = fill.get("spot")
+                    if spot is None:
+                        return out
+                    lots_and_entry.append((float(fill["lots"]), float(fill["price"]) - float(spot)))
+            out["basis_pnl"] = contract.multiplier * sum(lots * (row["basis"] - entry)
+                                                         for lots, entry in lots_and_entry)
         return out
 
     def snapshot(self, prices: Any, view: Mapping[str, Any], now: datetime) -> Dict[str, Any]:
@@ -223,8 +237,8 @@ class HedgeScreen(Screen):
                 out.append(Alert(f"hedge-basis:{name}", "warn",
                                  f"{name}: basis {_signed(row['basis'], 1)} vs {_signed(row['basis_ref'], 1)} at "
                                  f"the build point ({_signed(row['basis_change'], 1)} pts); on "
-                                 f"{_signed(row['held'], 0)} {contract.contract} that is {_signed(pnl, 0)} "
-                                 f"(held \u00d7 multiplier \u00d7 basis move)"))
+                                 f"{_signed(row['held'], 0)} {contract.contract} the basis has made {_signed(pnl, 0)} "
+                                 f"of the futures P&L (each lot from the basis it was entered at)"))
             gaps = [] if grid is None else coverage_gaps(grid)
             if gaps:                                         # the ticket sizes only what the grid covers
                 out.append(Alert(f"hedge-book:{name}", "warn",
