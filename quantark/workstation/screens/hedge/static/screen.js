@@ -127,8 +127,8 @@
       set(c.basis, signed(r.basis, 1));
       set(c.dbasis, signed(r.basis_change, 1));       /* since the grid's build point; its P&L is under the log */
       c.dbasis.title = finite(r.basis_ref)
-        ? "basis at the build point " + signed(r.basis_ref, 1) + "; basis part of the futures P&L " +
-          signed(r.basis_pnl, 0)
+        ? "basis at the build point " + signed(r.basis_ref, 1) + "; moved " + signed(r.basis_change_bp, 0) +
+          " bp of the index; basis part of the futures P&L " + signed(r.basis_pnl, 0)
         : "no reference: needs an opening price for the contract and a grid from the ledger's session";
       set(c.book, signed(r.book_lots, 1));
       set(c.held, signed(r.held, 0));

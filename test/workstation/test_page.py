@@ -81,6 +81,7 @@ def test_the_hedge_page_is_scanned_and_books_with_an_id_and_the_holding_it_showe
     assert "document.activeElement !== row.lots" in js              # a lots box being edited is not overwritten
     assert "set(c.dbasis, signed(r.basis_change, 1));" in js        # the basis move since the build point
     assert "dbasis: 1" in js                                        # ... hidden on a phone with the other figures
+    assert "signed(r.basis_change_bp, 0)" in js                     # ... and the same move in bp of the index
     assert "tickets fix delta, not basis" in js                     # its P&L is named under the futures P&L
 
 

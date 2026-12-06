@@ -37,6 +37,15 @@ def _signed(x: float, decimals: int) -> str:
     return text.replace("-", "\u2212")
 
 
+def _positive(name: str, value: Any) -> Optional[float]:
+    """None, or ``value`` as a float when it is a finite positive number (a bool is not)."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not value > 0.0:
+        raise ValidationError(f"{name} must be a positive number, got {value!r}")
+    return float(value)
+
+
 def _fresh(prices: Any, name: str, now: datetime) -> Tuple[Optional[float], str]:
     """``(price, state)``: the price when fresh, else None with ``no price`` or ``stale since …``."""
     quote = prices.quote(name, now)
@@ -56,15 +65,18 @@ class HedgeScreen(Screen):
         ledger: the futures holdings and fills; it must value each contract with the contract's multiplier.
         ladder_moves: the ladder's spot moves (fractions); each lands on the nearest grid node.
         ticket_alert_minutes: a ticket left outstanding this long raises ``hedge-ticket:<underlying>``.
-        basis_alert_cash: when given, ``hedge-basis:<underlying>`` is raised once the basis part of the futures
-            P&L reaches this amount either way. Off when None. Each lot counts from the basis it was entered at:
-            the opening lots from the opening futures price less the grid's ``spot0`` (so only for a grid built
-            for the ledger's session), a fill from its price less the index price recorded with it.
+        basis_alert_bp: a limit on the basis move since the grid's build point, in bp of the index (equal to
+            the basis P&L in bp of the hedge's delta cash: the size cancels). Set it from the basis's own
+            day-to-day moves: a limit near their median fires every other day.
+        basis_alert_cash: a limit on the basis part of the futures P&L, either way. Each lot counts from the basis
+            it was entered at: the opening lots from the opening futures price less the grid's ``spot0`` (so only
+            for a grid built for the ledger's session), a fill from its price less the index price recorded with it.
+            ``hedge-basis:<underlying>`` is raised when every limit given is met: with both, only a move that is
+            unusual (bp) and material (cash). Off when neither is given.
 
     Raises:
         ValidationError: no contracts, an underlying twice, an underlying with no grid, or a ledger that does not
-            know a contract or sizes it with another multiplier, or a ``basis_alert_cash`` that is not a positive
-            amount.
+            know a contract or sizes it with another multiplier, or a basis limit that is not a positive number.
     """
 
     name = "hedge"
@@ -72,7 +84,8 @@ class HedgeScreen(Screen):
 
     def __init__(self, source: Union[str, Path, BookSource], contracts: Sequence[HedgeContract],
                  ledger: HedgeLedger, *, ladder_moves: Sequence[float] = LADDER_MOVES,
-                 ticket_alert_minutes: float = 5.0, basis_alert_cash: Optional[float] = None) -> None:
+                 ticket_alert_minutes: float = 5.0, basis_alert_bp: Optional[float] = None,
+                 basis_alert_cash: Optional[float] = None) -> None:
         self.source = ArtifactWatcher(source) if isinstance(source, (str, Path)) else source
         contracts = list(contracts)
         if not contracts:
@@ -98,12 +111,8 @@ class HedgeScreen(Screen):
         self.ledger = ledger
         self.ladder_moves = tuple(float(m) for m in ladder_moves)
         self.ticket_alert = timedelta(minutes=minutes)
-        if basis_alert_cash is not None:
-            if (isinstance(basis_alert_cash, bool) or not isinstance(basis_alert_cash, (int, float))
-                    or not math.isfinite(basis_alert_cash) or not basis_alert_cash > 0.0):
-                raise ValidationError(f"basis_alert_cash must be a positive amount, got {basis_alert_cash!r}")
-            basis_alert_cash = float(basis_alert_cash)
-        self.basis_alert_cash = basis_alert_cash
+        self.basis_alert_bp = _positive("basis_alert_bp", basis_alert_bp)
+        self.basis_alert_cash = _positive("basis_alert_cash", basis_alert_cash)
         self._clock = None
         self._since: Dict[str, datetime] = {}
         self._since_lock = threading.Lock()
@@ -167,13 +176,15 @@ class HedgeScreen(Screen):
         F = S + basis this splits the futures P&L exactly. None where there is no reference (no grid, a grid from
         another session than the ledger's, no opening price for the contract) or, for the P&L only, a fill booked
         without an index price."""
-        out: Dict[str, Optional[float]] = {"basis_ref": None, "basis_change": None, "basis_pnl": None}
+        out: Dict[str, Optional[float]] = {"basis_ref": None, "basis_change": None, "basis_change_bp": None,
+                                           "basis_pnl": None}
         opening = self.ledger.opening_price(contract.contract)
         if grid is None or opening is None or grid.built_at != self.ledger.opened_at:
             return out
         out["basis_ref"] = opening - float(grid.spot0)
         if row["basis"] is not None:
             out["basis_change"] = row["basis"] - out["basis_ref"]
+            out["basis_change_bp"] = out["basis_change"] / row["spot"] * 1e4
             lots_and_entry = [(self.ledger.opening_lots(contract.contract), out["basis_ref"])]
             for fill in self.ledger.fills():
                 if fill["contract"] == contract.contract:
@@ -184,6 +195,17 @@ class HedgeScreen(Screen):
             out["basis_pnl"] = contract.multiplier * sum(lots * (row["basis"] - entry)
                                                          for lots, entry in lots_and_entry)
         return out
+
+    def _basis_alerts(self, row: Mapping[str, Any]) -> bool:
+        """Every basis limit given is met (none given: never). An unknown figure does not meet its limit."""
+        checks = []
+        if self.basis_alert_bp is not None:
+            move = row["basis_change_bp"]
+            checks.append(move is not None and abs(move) >= self.basis_alert_bp)
+        if self.basis_alert_cash is not None:
+            pnl = row["basis_pnl"]
+            checks.append(pnl is not None and abs(pnl) >= self.basis_alert_cash)
+        return bool(checks) and all(checks)
 
     def snapshot(self, prices: Any, view: Mapping[str, Any], now: datetime) -> Dict[str, Any]:
         """Rows for every underlying; ladder, fills, P&L and strategy for the selected one."""
@@ -232,13 +254,15 @@ class HedgeScreen(Screen):
                                  f"{contract.contract}: {future_state}; no {name} ticket"))
             if row["in_range"] is False:
                 out.append(Alert(f"hedge-range:{name}", "warn", f"{name}: {row['ticket_reason']}; no ticket"))
-            limit, pnl = self.basis_alert_cash, row["basis_pnl"]
-            if limit is not None and pnl is not None and abs(pnl) >= limit:
+            if self._basis_alerts(row):
+                pnl = row["basis_pnl"]
+                made = ("an unknown part of the futures P&L (a fill has no index price)" if pnl is None else
+                        f"{_signed(pnl, 0)} of the futures P&L (each lot from the basis it was entered at)")
                 out.append(Alert(f"hedge-basis:{name}", "warn",
                                  f"{name}: basis {_signed(row['basis'], 1)} vs {_signed(row['basis_ref'], 1)} at "
-                                 f"the build point ({_signed(row['basis_change'], 1)} pts); on "
-                                 f"{_signed(row['held'], 0)} {contract.contract} the basis has made {_signed(pnl, 0)} "
-                                 f"of the futures P&L (each lot from the basis it was entered at)"))
+                                 f"the build point ({_signed(row['basis_change'], 1)} pts, "
+                                 f"{_signed(row['basis_change_bp'], 0)} bp); on {_signed(row['held'], 0)} "
+                                 f"{contract.contract} the basis has made {made}"))
             gaps = [] if grid is None else coverage_gaps(grid)
             if gaps:                                         # the ticket sizes only what the grid covers
                 out.append(Alert(f"hedge-book:{name}", "warn",

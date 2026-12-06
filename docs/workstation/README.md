@@ -165,9 +165,13 @@ basis P&L then shows a dash.
 
 **Alerts.** A failed ledger write, a missing or stale spot or future, a price outside the grid, a grid that leaves
 positions out (the ticket then sizes a partial book), a missing P&L, a ticket left open longer than
-`ticket_alert_minutes` (default 5), and, when `basis_alert_cash` is given, a basis part of the futures P&L worth
-at least that much, either way (`hedge-basis:<underlying>`; off by default, because what is worth an alert depends
-on the size of the hedge).
+`ticket_alert_minutes` (default 5), and a basis alert (`hedge-basis:<underlying>`). The basis alert has two
+limits: `basis_alert_bp`, the basis move since the build point in bp of the index, which says the move is unusual
+(it equals the basis P&L in bp of the hedge's delta cash, since the hedge size cancels), and `basis_alert_cash`, the
+basis part of the futures P&L, which says it is material. The alert fires when every limit given is met, and it is
+off when neither is given. Set the bp limit from the basis's own day-to-day moves: a limit near the median move
+fires on every other day. A cash limit alone is a hidden bp limit that differs by index and drifts with the hedge's
+size.
 
 ## Security
 

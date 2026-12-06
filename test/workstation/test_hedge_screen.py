@@ -247,6 +247,7 @@ def test_the_row_shows_the_basis_move_since_the_build_point_and_its_pnl_on_held_
     assert row["basis_ref"] == pytest.approx(-1.0)
     assert row["basis_change"] == pytest.approx(0.2)
     assert row["basis_pnl"] == pytest.approx(98 * 200 * 0.2)          # held x multiplier x change: +3,920
+    assert row["basis_change_bp"] == pytest.approx(20.0)              # 0.2 pts of a 100 index
 
 
 def test_a_basis_pnl_past_the_cash_limit_alerts(tmp_path):
@@ -256,8 +257,35 @@ def test_a_basis_pnl_past_the_cash_limit_alerts(tmp_path):
     assert alerts["hedge-basis:LIN"].severity == "warn"
     text = alerts["hedge-basis:LIN"].text
     assert "\u22121.5" in text and "\u22121.0" in text and "\u22129,800" in text and "+98 LINF" in text
+    assert "\u221250 bp" in text
     assert "hedge-basis:LIN" not in keys(screen(tmp_path, basis_alert_cash=-loss + 1).alerts(prices, NOW))
     assert "hedge-basis:LIN" not in keys(screen(tmp_path).alerts(prices, NOW))      # off unless a limit is given
+
+
+def basis_alerted(tmp_path, prices=None, **limits):
+    prices = prices or board({"LIN": 100.0, "LINF": 98.5})             # -0.5 pts = -50 bp, -9,800 on 98 lots
+    return "hedge-basis:LIN" in keys(screen(tmp_path, **limits).alerts(prices, NOW))
+
+
+def test_a_basis_move_past_the_bp_limit_alerts_on_its_own(tmp_path):
+    assert basis_alerted(tmp_path, basis_alert_bp=40.0)
+    assert not basis_alerted(tmp_path, basis_alert_bp=60.0)
+
+
+def test_with_both_limits_the_move_must_be_unusual_and_material(tmp_path):
+    assert basis_alerted(tmp_path, basis_alert_bp=40.0, basis_alert_cash=9000.0)
+    assert not basis_alerted(tmp_path, basis_alert_bp=40.0, basis_alert_cash=10000.0)    # unusual, not material
+    assert not basis_alerted(tmp_path, basis_alert_bp=60.0, basis_alert_cash=9000.0)     # material, not unusual
+
+
+def test_a_bp_limit_still_works_when_the_basis_pnl_is_unknown(tmp_path):
+    s = screen(tmp_path, basis_alert_bp=40.0)
+    s.ledger.book("raw", "LINF", 2, 99.5, NOW, expected_held=98.0)            # no spot: no basis P&L
+    assert "hedge-basis:LIN" in keys(s.alerts(board({"LIN": 100.0, "LINF": 98.5}), NOW))
+    (tmp_path / "b").mkdir()
+    both = screen(tmp_path / "b", basis_alert_bp=40.0, basis_alert_cash=1.0)
+    both.ledger.book("raw", "LINF", 2, 99.5, NOW, expected_held=98.0)
+    assert "hedge-basis:LIN" not in keys(both.alerts(board({"LIN": 100.0, "LINF": 98.5}), NOW))
 
 
 def test_a_lot_booked_later_is_charged_from_the_basis_it_was_entered_at(tmp_path):
@@ -295,10 +323,11 @@ def test_no_basis_reference_without_a_grid_from_the_ledgers_session(tmp_path):
     assert "hedge-basis:LIN" not in keys(s.alerts(prices, NOW))
 
 
-@pytest.mark.parametrize("limit", [0.0, -5.0, float("nan"), float("inf"), "big"])
-def test_the_basis_limit_must_be_a_positive_amount(tmp_path, limit):
-    with pytest.raises(ValidationError, match="basis_alert_cash"):
-        screen(tmp_path, basis_alert_cash=limit)
+@pytest.mark.parametrize("name", ["basis_alert_cash", "basis_alert_bp"])
+@pytest.mark.parametrize("limit", [0.0, -5.0, float("nan"), float("inf"), "big", True])
+def test_the_basis_limits_must_be_positive_numbers(tmp_path, name, limit):
+    with pytest.raises(ValidationError, match=name):
+        screen(tmp_path, **{name: limit})
 
 
 def test_a_ledger_that_cannot_be_saved_alerts(tmp_path):
