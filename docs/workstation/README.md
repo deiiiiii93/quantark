@@ -167,7 +167,8 @@ basis P&L then shows a dash.
 positions out (the ticket then sizes a partial book), a missing P&L, a ticket left open longer than
 `ticket_alert_minutes` (default 5), and a basis alert (`hedge-basis:<underlying>`). The basis alert has two
 limits: `basis_alert_bp`, the basis move since the build point in bp of the index, which says the move is unusual
-(it equals the basis P&L in bp of the hedge's delta cash, since the hedge size cancels), and `basis_alert_cash`, the
+(for lots held since the build point it is the basis P&L in bp of their delta cash, since the size cancels; lots
+booked later count from their own entry basis), and `basis_alert_cash`, the
 basis part of the futures P&L, which says it is material. The alert fires when every limit given is met, and it is
 off when neither is given. Set the bp limit from the basis's own day-to-day moves: a limit near the median move
 fires on every other day. A cash limit alone is a hidden bp limit that differs by index and drifts with the hedge's

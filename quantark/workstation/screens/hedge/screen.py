@@ -65,9 +65,10 @@ class HedgeScreen(Screen):
         ledger: the futures holdings and fills; it must value each contract with the contract's multiplier.
         ladder_moves: the ladder's spot moves (fractions); each lands on the nearest grid node.
         ticket_alert_minutes: a ticket left outstanding this long raises ``hedge-ticket:<underlying>``.
-        basis_alert_bp: a limit on the basis move since the grid's build point, in bp of the index (equal to
-            the basis P&L in bp of the hedge's delta cash: the size cancels). Set it from the basis's own
-            day-to-day moves: a limit near their median fires every other day.
+        basis_alert_bp: a limit on the basis move since the grid's build point, in bp of the index. For lots
+            held since the build point it is the basis P&L in bp of their delta cash (the size cancels); lots
+            booked later count from their own entry basis, so the two limits then do not scale one to one. Set
+            it from the basis's own day-to-day moves: a limit near their median fires every other day.
         basis_alert_cash: a limit on the basis part of the futures P&L, either way. Each lot counts from the basis
             it was entered at: the opening lots from the opening futures price less the grid's ``spot0`` (so only
             for a grid built for the ledger's session), a fill from its price less the index price recorded with it.
