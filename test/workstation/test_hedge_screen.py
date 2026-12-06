@@ -239,6 +239,42 @@ def test_options_pnl_is_withheld_for_a_grid_from_another_session(tmp_path):
     assert "hedge-pnl:LIN" in keys(s.alerts(prices, NOW))
 
 
+# --- basis ---------------------------------------------------------------------------------------------------------
+
+def test_the_row_shows_the_basis_move_since_the_build_point_and_its_pnl_on_held_lots(tmp_path):
+    # reference = opening futures price 99.0 - grid spot0 100.0 = -1.0 at the build point; now 99.2 - 100.0 = -0.8
+    row = screen(tmp_path).snapshot(board({"LIN": 100.0, "LINF": 99.2}), {"underlying": "LIN"}, NOW)["rows"][0]
+    assert row["basis_ref"] == pytest.approx(-1.0)
+    assert row["basis_change"] == pytest.approx(0.2)
+    assert row["basis_pnl"] == pytest.approx(98 * 200 * 0.2)          # held x multiplier x change: +3,920
+
+
+def test_a_basis_pnl_past_the_cash_limit_alerts(tmp_path):
+    prices = board({"LIN": 100.0, "LINF": 98.5})                        # basis -1.5: -0.5 since the build point
+    loss = 98 * 200 * -0.5                                              # -9,800 on the 98 lots held
+    alerts = {a.key: a for a in screen(tmp_path, basis_alert_cash=9000.0).alerts(prices, NOW)}
+    assert alerts["hedge-basis:LIN"].severity == "warn"
+    text = alerts["hedge-basis:LIN"].text
+    assert "\u22121.5" in text and "\u22121.0" in text and "\u22129,800" in text and "+98 LINF" in text
+    assert "hedge-basis:LIN" not in keys(screen(tmp_path, basis_alert_cash=-loss + 1).alerts(prices, NOW))
+    assert "hedge-basis:LIN" not in keys(screen(tmp_path).alerts(prices, NOW))      # off unless a limit is given
+
+
+def test_no_basis_reference_without_a_grid_from_the_ledgers_session(tmp_path):
+    s = screen(tmp_path, book=ledger(tmp_path, opened_at=at(-1, 15)), basis_alert_cash=1.0)
+    prices = board({"LIN": 100.0, "LINF": 90.0})
+    row = s.snapshot(prices, {"underlying": "LIN"}, NOW)["rows"][0]
+    assert row["basis"] == pytest.approx(-10.0)
+    assert row["basis_ref"] is None and row["basis_change"] is None and row["basis_pnl"] is None
+    assert "hedge-basis:LIN" not in keys(s.alerts(prices, NOW))
+
+
+@pytest.mark.parametrize("limit", [0.0, -5.0, float("nan"), float("inf"), "big"])
+def test_the_basis_limit_must_be_a_positive_amount(tmp_path, limit):
+    with pytest.raises(ValidationError, match="basis_alert_cash"):
+        screen(tmp_path, basis_alert_cash=limit)
+
+
 def test_a_ledger_that_cannot_be_saved_alerts(tmp_path):
     s = screen(tmp_path)
     s.ledger.write_error = "hedge ledger not saved: disk full"

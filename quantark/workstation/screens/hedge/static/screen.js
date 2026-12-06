@@ -73,12 +73,12 @@
   function scroll(node) { var w = el("div", "hg-scroll"); w.appendChild(node); return w; }
 
   /* ---- the blotter: built once per set of underlyings, updated in place ---------------------------------- */
-  var COLS = ["UNDERLYING", "SPOT", "FUTURE", "BASIS", "BOOK \u0394 LOTS", "HELD", "NET", "\u0393 LOTS/1%", "TARGET",
-              "TICKET", ""];
+  var COLS = ["UNDERLYING", "SPOT", "FUTURE", "BASIS", "\u0394 BASIS", "BOOK \u0394 LOTS", "HELD", "NET",
+              "\u0393 LOTS/1%", "TARGET", "TICKET", ""];
 
-  var KEYS = ["name", "spot", "future", "basis", "book", "held", "net", "gamma", "target", "ticket"];
+  var KEYS = ["name", "spot", "future", "basis", "dbasis", "book", "held", "net", "gamma", "target", "ticket"];
   /* hidden on a phone: what is left (underlying, held, net, ticket, BOOK) is the action and fits 390 px */
-  var NARROW = { spot: 1, future: 1, basis: 1, book: 1, gamma: 1, target: 1 };
+  var NARROW = { spot: 1, future: 1, basis: 1, dbasis: 1, book: 1, gamma: 1, target: 1 };
 
   function buildBlotter(rows) {
     var t = table(COLS);
@@ -125,6 +125,10 @@
       set(c.spot, num(r.spot, 2));
       set(c.future, num(r.future, 1));
       set(c.basis, signed(r.basis, 1));
+      set(c.dbasis, signed(r.basis_change, 1));       /* since the grid's build point; its P&L is under the log */
+      c.dbasis.title = finite(r.basis_ref)
+        ? "basis at the build point " + signed(r.basis_ref, 1) + "; on the lots held \u2248 " + signed(r.basis_pnl, 0)
+        : "no reference: the grid is not from the ledger's session";
       set(c.book, signed(r.book_lots, 1));
       set(c.held, signed(r.held, 0));
       set(c.net, signed(r.net_lots, 1));
@@ -247,6 +251,15 @@
     box.appendChild(heading("P&L since the grid's build point", "both legs from the previous close"));
     box.appendChild(line);
     if (p.reason) box.appendChild(el("p", "note", "Options P&L withheld: " + p.reason));
+    var sel = data.rows.filter(function (x) { return x.name === data.selected; })[0];
+    if (sel && finite(sel.basis_pnl)) {
+      /* the part of FUTURES a delta hedge cannot remove: the future moved apart from the index */
+      var b = el("p", "note", "of FUTURES, basis " + signed(sel.basis_change, 1) + " pts since the build point on " +
+        signed(sel.held, 0) + " " + sel.contract + " \u2248 ");
+      b.appendChild(el("span", tone(sel.basis_pnl, 0), signed(sel.basis_pnl, 0)));
+      b.appendChild(document.createTextNode(" (held \u00D7 multiplier \u00D7 move; tickets fix delta, not basis)"));
+      box.appendChild(b);
+    }
     if (p.cash_events_between) box.appendChild(el("p", "note", "A fixing passed since the build: cash it fixed is not in the options P&L."));
     var s = data.strategy, params = s.parameters || {};
     box.appendChild(el("p", "note", s.name + " \u00B7 band \u00B1" + num(params.delta_threshold, 1) + " lots \u00B7 hedge ratio " +

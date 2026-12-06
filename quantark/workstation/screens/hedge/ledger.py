@@ -119,6 +119,11 @@ class HedgeLedger:
         """The multiplier the ledger values ``contract`` with, or None for a contract it does not know."""
         return self._multipliers.get(contract)
 
+    def opening_price(self, contract: str) -> Optional[float]:
+        """The price ``contract``'s opening holding is marked at (at ``opened_at``), or None for no opening."""
+        leg = self._opening.get(contract)
+        return None if leg is None else float(leg["price"])
+
     def find(self, booking_id: Any) -> Optional[Dict[str, Any]]:
         """The fill booked under ``booking_id`` (a copy), or None."""
         with self._lock:

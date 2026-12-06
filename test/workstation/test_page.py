@@ -79,6 +79,9 @@ def test_the_hedge_page_is_scanned_and_books_with_an_id_and_the_holding_it_showe
     assert "if (row.heldShown !== r.held) {" in js                  # a holding change resets the box, even in focus
     assert "row.pending !== null) return" in js                     # a second click while one is in flight: nothing
     assert "document.activeElement !== row.lots" in js              # a lots box being edited is not overwritten
+    assert "set(c.dbasis, signed(r.basis_change, 1));" in js        # the basis move since the build point
+    assert "dbasis: 1" in js                                        # ... hidden on a phone with the other figures
+    assert "tickets fix delta, not basis" in js                     # its P&L is named under the futures P&L
 
 
 def test_the_hedge_screen_serves_its_script_and_styles():

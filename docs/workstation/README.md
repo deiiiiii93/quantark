@@ -128,7 +128,8 @@ The feed must quote both the underlying and the futures contract. The strategy i
 `quantark.hedging.AutocallableDeltaHedgeStrategy` with `round_contracts=True`, the same object a backtest replay
 uses, so a ticket on screen is the trade the replay would make at those prices.
 
-**Blotter.** One row per underlying: spot, future, basis, the book's delta in lots (`BOOK Δ LOTS`, the book alone,
+**Blotter.** One row per underlying: spot, future, basis, the basis move since the grid's build point (`Δ BASIS`;
+the hover shows that move on the lots held), the book's delta in lots (`BOOK Δ LOTS`, the book alone,
 unrounded), lots held, net (book plus held), gamma in lots per 1% move, the strategy's target and the ticket
 (target minus held). The ticket shows only when the strategy would rebalance (outside its band) and both prices are
 fresh. Otherwise it reads IN BAND or names the missing price. On a phone the blotter keeps underlying, held, net,
@@ -138,8 +139,8 @@ ticket and BOOK.
 fill at the current futures price. It is compare-and-set: the request carries the holding the lots box was filled
 against, and if the ledger moved in between (another tab booked first) it is refused. When the holding changes,
 the page refills the box from the new ticket, even while it is being edited, so a box sized for the old holding
-cannot be booked against the new one. A repeat
-of the same request returns the first fill instead of booking twice. The ledger is a JSON file rewritten atomically
+cannot be booked against the new one. A repeat of the same request returns the first fill instead of booking
+twice. The ledger is a JSON file rewritten atomically
 after every fill. A restart reads it back.
 
 **Ladder.** For the selected underlying, the lots needed if spot moves: grid nodes near −4% to +2% of the last
@@ -153,9 +154,18 @@ marked to the current future) and their sum. It needs the ledger opened at the g
 for a grid from another session the line names the mismatch instead of a number. When a fixing has passed since
 the build, a note says the cash it fixed is not in the options P&L.
 
+**Basis.** A ticket fixes delta, not basis. The ladder and the tickets assume the future keeps its ratio to the
+index; when the future moves apart from the index, a hedge in futures gains or loses that move on every lot. Under
+the P&L the screen names that part of the futures leg: held × multiplier × (basis now − basis at the build point),
+where the basis at the build point is the opening futures price less the grid's `spot0`. It is exact for the
+opening lots and an approximation for lots booked later at another basis. It needs the same session match as
+the P&L.
+
 **Alerts.** A failed ledger write, a missing or stale spot or future, a price outside the grid, a grid that leaves
-positions out (the ticket then sizes a partial book), a missing P&L, and a ticket left open longer than
-`ticket_alert_minutes` (default 5).
+positions out (the ticket then sizes a partial book), a missing P&L, a ticket left open longer than
+`ticket_alert_minutes` (default 5), and, when `basis_alert_cash` is given, a basis move worth at least that much
+on the lots held, either way (`hedge-basis:<underlying>`; off by default, because what is worth an alert depends
+on the size of the hedge).
 
 ## Security
 
