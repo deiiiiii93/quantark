@@ -4,7 +4,7 @@
 the artifact sees the book before the booking, and a hedge sized on it leaves the booking out. The writer says so:
 it writes this marker before its first solve, refreshes it as each solve starts and on a heartbeat, and removes it
 once the patched grid is saved. An update that raises leaves the marker in state ``failed`` with the error, until a
-later update of the same artifact succeeds (or someone deletes the file).
+later update of the same artifact succeeds, the artifact is saved over (a rebuild), or someone deletes the file.
 
 Readers (the workstation screens) alert while a marker exists: ``pending`` (an update is being solved),
 ``failed``, or stalled (``pending`` with a heartbeat older than the reader's limit: the writer died or hangs).

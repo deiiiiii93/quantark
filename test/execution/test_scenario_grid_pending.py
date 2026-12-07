@@ -166,3 +166,16 @@ def test_the_heartbeat_moves_while_a_solve_runs(artifact, monkeypatch):
                               spots={"IDX": S1}, heartbeat=0.02)
     assert len(set(beats)) >= 3 and beats == sorted(beats)
     assert read_pending(path) is None                          # the last beat never outlives the save
+
+
+def test_saving_a_book_over_the_artifact_removes_a_stale_marker(artifact):
+    """A rebuild (any save of a book over the artifact) replaces what a failed or stalled update was about."""
+    spec, path = artifact
+    write_pending(path, _marker(state="failed", error="ValidationError: no spot"))
+    rebuilt = load_scenario_grid(path)
+    rebuilt.save(path)
+    assert read_pending(path) is None
+    other = path.with_name("other.npz")
+    write_pending(path, _marker())
+    rebuilt.save(other)                                         # a save elsewhere leaves this artifact's marker
+    assert read_pending(path) is not None and read_pending(other) is None

@@ -229,8 +229,8 @@ loads, updates and saves `path`, and before its first solve writes a pending mar
 `<path>.pending.json` (`PendingUpdate`: state, update instant, the underlyings it changes, what is being solved,
 `done` of `total`, a wall-clock heartbeat every `heartbeat` seconds, the writer's pid and host, `label`). The marker
 is removed once the save is done. An update with nothing to solve writes none. If the update raises, the marker
-stays in state `failed` with the error and the artifact is untouched, until a later update of the same file
-succeeds. `read_pending(path)` reads it, and an unreadable marker reads as `failed`. The workstation alerts on it
+stays in state `failed` with the error and the artifact is untouched. It goes when a later update of the same
+file succeeds, or when a book is saved over the file (tonight's rebuild clears a failed or stalled update). `read_pending(path)` reads it, and an unreadable marker reads as `failed`. The workstation alerts on it
 (see its guide); a pending marker whose heartbeat is older than the reader's limit reads as stalled.
 `update_scenario_grid(..., progress=callback)` sends the same steps (`UpdateProgress`) to a writer of your own.
 

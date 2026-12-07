@@ -28,7 +28,7 @@ During 0.x the public API may still change between minor versions.
   lists them and `complete` is False while any is present.
 - `update_scenario_grid_file(path, ...)` updates a saved grid in place and writes a pending marker
   (`<path>.pending.json`, `PendingUpdate`, `read_pending`) while it solves, removed after the atomic save; it is left
-  `failed` with the error if the update raises. `update_scenario_grid(..., progress=)` reports each solve as an
+  `failed` with the error if the update raises; saving a book over the artifact (a rebuild) removes it. `update_scenario_grid(..., progress=)` reports each solve as an
   `UpdateProgress`. Workstation: SGRID alerts `grid-update` and HEDGE `hedge-pending:<underlying>` while an update
   is pending, failed or stalled (no heartbeat for `ArtifactWatcher(stall_after=30)` s): the ticket sizes the book
   before that booking.

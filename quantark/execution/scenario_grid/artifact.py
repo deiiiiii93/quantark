@@ -114,7 +114,10 @@ def _position_manifest(position: PositionGrid, gate: GateRecord) -> Dict[str, An
 
 
 def save_scenario_grid(book: ScenarioGridBook, path: Union[str, Path]) -> Path:
-    """Write ``book`` to one ``.npz`` artifact and return its path (``.npz`` is appended when missing)."""
+    """Write ``book`` to one ``.npz`` artifact and return its path (``.npz`` is appended when missing).
+
+    The write is atomic. Afterwards any pending-update marker beside the artifact is removed: it described an update
+    of the file this save replaced (a rebuild clears a failed or stalled update's alert)."""
     path = Path(path)
     if path.suffix != ".npz":
         path = path.with_name(path.name + ".npz")
@@ -168,6 +171,9 @@ def save_scenario_grid(book: ScenarioGridBook, path: Union[str, Path]) -> Path:
         except FileNotFoundError:
             pass
         raise
+    from quantark.execution.scenario_grid.pending import clear_pending
+
+    clear_pending(path)
     return path
 
 
