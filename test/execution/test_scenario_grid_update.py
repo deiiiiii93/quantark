@@ -214,3 +214,211 @@ def test_spots_rules(built, monkeypatch):
     new_book, _ = update_scenario_grid(book, _portfolio({**QUANTITIES, "put": -6.0}), spec, at=AT,
                                        spots={"IDX": S1, "ELSEWHERE": 5.0})              # an extra key is ignored
     assert _by_id(new_book["IDX"])["put"].quantity == -6.0
+
+
+# --- Task 5: added, amended, provisional, new underlying ----------------------------------------------------------
+
+from quantark.asset.equity.engine.analytical import BlackScholesEngine  # noqa: E402
+from quantark.execution import load_scenario_grid  # noqa: E402
+from quantark.execution.scenario_grid import update as update_mod  # noqa: E402
+from quantark.execution.scenario_grid.builder import _axes_of  # noqa: E402
+from quantark.execution.scenario_grid.update import missing_event_columns  # noqa: E402
+from quantark.intraday import Fixing  # noqa: E402
+
+from intraday.conftest import digital  # noqa: E402
+
+STRIKE_DAY = datetime(2026, 9, 15)                     # TS's own date: struck at its close, after the build
+
+
+def _sb2(ko=104.0, ki=75.0):
+    return _position("sb2", dated_snowball(sse_calendar(), T0, months=7, ko=ko, ki=ki), -2.0,
+                     SnowballPDESolver(PDEParams()))
+
+
+def _with_fixings(spec, **fixings):
+    return dataclasses.replace(spec, fixings={**dict(spec.fixings or {}), **fixings})
+
+
+def _sb2_history(spec):
+    return _history(dated_snowball(sse_calendar(), T0, months=7, ko=104.0), spec.session_calendar)
+
+
+def _lone_solve(grid, position, env, spec):
+    cand = builder_mod._prepare(position, env, spec)
+    return builder_mod._solve_position(cand, None, False, **_axes_of(grid), spec=spec)
+
+
+def test_an_added_snowball_is_solved_alone_and_equals_a_lone_solve(built):
+    spec, book = built
+    spec2 = _with_fixings(spec, sb2=_sb2_history(spec))
+    portfolio = _portfolio(extra=(_sb2(),))
+    env = portfolio.pricing_environments["IDX"]
+    new_book, report = update_scenario_grid(book, portfolio, spec2, at=AT, spots={"IDX": S1})
+    grid, old = new_book["IDX"], book["IDX"]
+    assert report.underlyings["IDX"].added == ("sb2",) and report.underlyings["IDX"].solve_seconds > 0.0
+    assert [p.position_id for p in grid.positions] == ["call", "put", "sb", "sb2"]
+    added = _by_id(grid)["sb2"]
+    lone = _lone_solve(old, _sb2(), env, spec2)
+    assert added.states == lone.states and all(added.values[s].tobytes() == lone.values[s].tobytes()
+                                               for s in lone.states)
+    assert added.gate.samples and added.mesh == "own" and added.added_at == AT
+    assert (added.opened_at, added.opened_spot) == (AT, S1)
+    assert added.opened_value == position_claims(grid, S1, AT)["sb2"]
+    for p in old.positions:
+        assert all(p.values[s] is _by_id(grid)[p.position_id].values[s] for s in p.states)
+    assert math.isclose(grid.pnl(S1, AT).value, old.pnl(S1, AT).value, rel_tol=1e-12, abs_tol=1e-9)
+
+
+def test_an_amended_trade_is_resolved_and_its_old_pnl_kept(built):
+    spec, book = built
+    old = book["IDX"]
+    v_old = position_claims(old, S1, AT)["sb"]
+    amended = _position("sb", dated_snowball(sse_calendar(), T0, months=7, ki=74.0), -3.0,
+                        SnowballPDESolver(PDEParams()))
+    new_book, report = update_scenario_grid(book, _portfolio(extra=(amended,)), spec, at=AT, spots={"IDX": S1})
+    grid = new_book["IDX"]
+    assert report.underlyings["IDX"].amended == ("sb",) and report.underlyings["IDX"].added == ()
+    (closed,) = grid.realized
+    assert closed.position_id == "sb" and closed.amount == -3.0 * (v_old - _by_id(old)["sb"].opened_value)
+    assert [p.position_id for p in grid.positions] == ["call", "put", "sb"]
+    new_sb = _by_id(grid)["sb"]
+    assert new_sb.added_at == AT and new_sb.values["alive"].tobytes() != _by_id(old)["sb"].values["alive"].tobytes()
+    assert math.isclose(grid.pnl(S1, AT).value, old.pnl(S1, AT).value, rel_tol=1e-12, abs_tol=1e-9)
+
+
+def test_a_fixing_off_the_columns_leaves_the_trade_uncovered_and_applies_the_rest(built, monkeypatch):
+    spec, book = built
+    spec2 = _with_fixings(spec, sb2=_sb2_history(spec))
+    off = TS.replace(hour=10, minute=45) + timedelta(days=1)
+    original = update_mod._event_timestamps
+    monkeypatch.setattr(update_mod, "_event_timestamps", lambda cand: tuple(original(cand)) + (off,))
+    new_book, report = update_scenario_grid(book, _portfolio({**QUANTITIES, "put": -6.0}, extra=(_sb2(),)), spec2,
+                                            at=AT, spots={"IDX": S1})
+    update = report.underlyings["IDX"]
+    assert "not a column" in update.newly_uncovered["sb2"] and update.resized == {"put": (-4.0, -6.0)}
+    assert _by_id(new_book["IDX"])["put"].quantity == -6.0
+    assert new_book["IDX"].query(S1, AT).complete is False
+
+
+def test_missing_event_columns(built):
+    _, book = built
+    grid = book["IDX"]
+    paired = [c.timestamp for c in grid.columns if c.side is ColumnSide.AFTER]
+    assert missing_event_columns(grid, paired) == ()
+    off = TS.replace(hour=10, minute=45) + timedelta(days=1)
+    assert missing_event_columns(grid, paired + [off]) == (off,)
+    beyond = grid.columns[-1].timestamp + timedelta(days=30)
+    before = TS - timedelta(days=30)
+    assert missing_event_columns(grid, [beyond, before]) == ()
+
+
+def test_rebuilt_axes_equal_the_builders(monkeypatch, tmp_path):
+    seen = {}
+    original = builder_mod._solve_position
+
+    def capture(cand, layout, shared_failed, **kw):
+        seen.update(kw)
+        return original(cand, layout, shared_failed, **kw)
+
+    monkeypatch.setattr(builder_mod, "_solve_position", capture)
+    spec = _spec_for()
+    book = build_scenario_grid(_portfolio({"call": 7.0}), spec)
+    for grid in (book["IDX"], load_scenario_grid(book.save(tmp_path / "axes.npz"))["IDX"]):
+        axes = _axes_of(grid)
+        assert list(axes["instants"]) == list(seen["instants"])
+        assert [i.kind for i in axes["instants"]] == [i.kind for i in seen["instants"]]
+        assert tuple(axes["taus"]) == tuple(seen["taus"])                               # bitwise floats
+        assert np.array_equal(axes["col_instant"], seen["col_instant"])
+        assert np.array_equal(axes["after"], seen["after"])
+        assert axes["spots"].tobytes() == seen["spots"].tobytes()
+
+
+def test_an_add_with_a_fixing_after_the_build_is_prepared_on_build_time_inputs(built):
+    spec, book = built
+    sessions = spec.session_calendar
+    observed = sessions.close_at(datetime(2026, 9, 16).date())                       # sb2's next KO observation
+    at = datetime(2026, 9, 17, 10, 0, tzinfo=TS.tzinfo)
+    history = _sb2_history(spec)
+    spec_now = _with_fixings(spec, sb2=history + (Fixing(observed, 100.0),))
+    portfolio = _portfolio(extra=(_sb2(),))
+    new_book, report = update_scenario_grid(book, portfolio, spec_now, at=at, spots={"IDX": S1})
+    assert report.underlyings["IDX"].added == ("sb2",), report.underlyings["IDX"].newly_uncovered
+    lone = _lone_solve(book["IDX"], _sb2(), portfolio.pricing_environments["IDX"], _with_fixings(spec, sb2=history))
+    assert _by_id(new_book["IDX"])["sb2"].values["alive"].tobytes() == lone.values["alive"].tobytes()
+
+
+def test_a_zero_quantity_placeholder_is_solved_once_it_has_quantity_and_a_hopeless_entry_stays_put():
+    spec = _spec_for()
+    hopeless = _position("dig", digital(EXPIRY), 1.0, BlackScholesEngine())
+    book = build_scenario_grid(_portfolio({"call": 7.0, "put": 0.0}, extra=(hopeless,)), spec)
+    entries = {u.position_id: u for u in book["IDX"].uncovered}
+    assert entries["put"].zero_quantity and set(entries) == {"put", "dig"}
+    same, report = update_scenario_grid(book, _portfolio({"call": 7.0, "put": 0.0}, extra=(hopeless,)), spec,
+                                        at=AT, spots={})
+    assert set(report.underlyings["IDX"].unchanged) == {"call", "put", "dig"}
+    assert report.underlyings["IDX"].newly_uncovered == {}
+    new_book, report = update_scenario_grid(book, _portfolio({"call": 7.0, "put": -2.0}, extra=(hopeless,)), spec,
+                                            at=AT, spots={"IDX": S1})
+    assert report.underlyings["IDX"].added == ("put",) and _by_id(new_book["IDX"])["put"].quantity == -2.0
+    assert [u.position_id for u in new_book["IDX"].uncovered] == ["dig"]
+
+
+def test_a_same_day_note_is_provisional_and_resolved_when_its_terms_move(built):
+    spec, book = built
+
+    def fresh(initial_price):
+        note = dated_snowball(sse_calendar(), STRIKE_DAY, months=2)
+        note.initial_price = initial_price
+        return _position("fresh", note, 1.0, SnowballPDESolver(PDEParams()))
+
+    first, report = update_scenario_grid(book, _portfolio(extra=(fresh(100.0),)), spec, at=AT, spots={"IDX": S1})
+    assert report.underlyings["IDX"].added == ("fresh",) and report.underlyings["IDX"].provisional == ("fresh",)
+    assert _by_id(first["IDX"])["fresh"].provisional_terms and first["IDX"].query(S1, AT).complete is False
+    later = AT + timedelta(minutes=30)
+    second, report = update_scenario_grid(first, _portfolio(extra=(fresh(101.0),)), spec, at=later,
+                                          spots={"IDX": S1})
+    assert report.underlyings["IDX"].amended == ("fresh",)
+
+
+def test_a_trade_on_a_new_underlying_builds_that_grid(built):
+    spec, book = built
+    other = _position("call2", _option(OptionType.CALL), 5.0, EuropeanPDESolver(PDEParams()), underlying="IDX2")
+    portfolio = _portfolio(extra=(other,))
+    portfolio.pricing_environments["IDX2"] = flat_env(TS, spot=50.0)
+    new_book, report = update_scenario_grid(book, portfolio, spec, at=AT, spots={"IDX": S1, "IDX2": 50.5})
+    grid = new_book["IDX2"]
+    assert report.underlyings["IDX2"].added == ("call2",) and grid.updated_at == AT
+    call2 = _by_id(grid)["call2"]
+    assert (call2.opened_at, call2.opened_spot, call2.added_at) == (AT, 50.5, AT)
+    assert call2.opened_value == position_claims(grid, 50.5, AT)["call2"]
+    assert math.isclose(grid.pnl(50.5, AT).value, 0.0, abs_tol=1e-9)
+    assert set(report.underlyings["IDX"].unchanged) == {"call", "put", "sb"}
+    portfolio.pricing_environments["IDX2"] = flat_env(TS + timedelta(minutes=1), spot=50.0)
+    with pytest.raises(ValidationError, match="build instant"):
+        update_scenario_grid(book, portfolio, spec, at=AT, spots={"IDX": S1, "IDX2": 50.5})
+
+
+def test_an_id_moving_underlying_is_an_unwind_and_an_add(built):
+    spec, book = built
+    moved = _position("call", _option(OptionType.CALL), 7.0, EuropeanPDESolver(PDEParams()), underlying="IDX2")
+    portfolio = _portfolio({"put": -4.0, "sb": -3.0}, extra=(moved,))
+    portfolio.pricing_environments["IDX2"] = flat_env(TS)
+    new_book, report = update_scenario_grid(book, portfolio, spec, at=AT, spots={"IDX": S1, "IDX2": S1})
+    assert report.underlyings["IDX"].unwound == ("call",) and report.underlyings["IDX2"].added == ("call",)
+    assert "call" not in _by_id(new_book["IDX"]) and "call" in _by_id(new_book["IDX2"])
+
+
+def test_two_updates_through_save_and_load(built, tmp_path):
+    spec, book = built
+    call3 = _position("call3", _option(OptionType.CALL, strike=102.0), 2.0, EuropeanPDESolver(PDEParams()))
+    portfolio = _portfolio({**QUANTITIES, "put": -6.0}, extra=(call3,))
+    first, _ = update_scenario_grid(book, portfolio, spec, at=AT, spots={"IDX": S1})
+    loaded = load_scenario_grid(first.save(tmp_path / "first.npz"))
+    later = AT + timedelta(minutes=30)
+    second, report = update_scenario_grid(loaded, portfolio, spec, at=later, spots={"IDX": 99.0})
+    update = report.underlyings["IDX"]
+    assert set(update.unchanged) == {"call", "put", "sb", "call3"} and not (update.added or update.amended)
+    for s, t in ((99.0, later), (102.5, first["IDX"].columns[-1].timestamp)):
+        assert math.isclose(second["IDX"].pnl(s, t).value, first["IDX"].pnl(s, t).value, rel_tol=1e-12,
+                            abs_tol=1e-9)
+    assert len(second["IDX"].provenance["updates"]) == 2

@@ -417,6 +417,40 @@ def _build_underlying(underlying: str, env, positions: Sequence, spec: ScenarioG
     return replace(_open_segments(grid, stamps), build_seconds=time.perf_counter() - started)
 
 
+def _axes_of(grid: UnderlyingScenarioGrid) -> dict:
+    """The axes ``_solve_position`` takes, rebuilt from a built (or loaded) grid exactly as the builder made them
+    (spec 2026-12-07 A5): instants from the columns, each with the kind recorded in provenance ``axis_instants``
+    (the gate samples by kind); ``taus`` the columns' own year fractions (the builder's floats, bit for bit);
+    ``col_instant``, ``after`` and ``spots`` as stored.
+
+    Raises:
+        ValidationError: the grid has no recorded axis kinds (saved before incremental updates existed), or a
+            column's instant is not among them.
+    """
+    from quantark.execution.scenario_grid.axis import AxisInstant
+    from quantark.intraday.timestamp import to_utc
+
+    kinds = {}
+    for timestamp, kind, _paired in grid.provenance.get("axis_instants") or ():
+        stamp = timestamp if isinstance(timestamp, datetime) else datetime.fromisoformat(str(timestamp))
+        kinds[to_utc(stamp)] = str(kind)
+    if not kinds:
+        raise ValidationError(f"{grid.underlying}: the grid records no axis kinds; rebuild once with this version")
+    instants, taus, col_instant = [], [], []
+    for column in grid.columns:
+        if column.side is not ColumnSide.AFTER:
+            key = to_utc(column.timestamp)
+            if key not in kinds:
+                raise ValidationError(f"{grid.underlying}: column {column.timestamp.isoformat()} is not a recorded "
+                                      "axis instant; rebuild")
+            instants.append(AxisInstant(column.timestamp, kinds[key], column.side is ColumnSide.BEFORE))
+            taus.append(float(column.tau))
+        col_instant.append(len(instants) - 1)
+    after = np.asarray([c.side is ColumnSide.AFTER for c in grid.columns], dtype=bool)
+    return dict(instants=tuple(instants), taus=tuple(taus), col_instant=np.asarray(col_instant, dtype=int),
+                after=after, spots=grid.spots)
+
+
 def build_scenario_grid(portfolio, spec: ScenarioGridSpec, *,
                         underlyings: Optional[Iterable[str]] = None) -> ScenarioGridBook:
     """Build the (S, t) exposure maps of ``portfolio``, one per underlying (in first-position order).
