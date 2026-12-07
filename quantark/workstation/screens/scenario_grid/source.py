@@ -9,16 +9,21 @@ library may still write in place, so a change is loaded only once the file's (mo
 same on two consecutive polls. The new book is loaded off to the side and swapped
 in whole; if it fails to load, the old book stays, the error is kept for an alert, and the file is tried again on
 the next poll (a failed signature is never marked as consumed).
+
+A writer that updates the artifact in place (``update_scenario_grid_file``) leaves a pending marker beside it while
+it solves; ``pending_update`` reads it on each call and ``pending_alert`` words it for a screen: the grid shown is
+the book before that update.
 """
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Protocol, Tuple, Union
 
 from quantark.util.exceptions import ValidationError
 
-__all__ = ["ArtifactWatcher", "BookSource"]
+__all__ = ["ArtifactWatcher", "BookSource", "pending_alert"]
 
 
 class BookSource(Protocol):
@@ -41,14 +46,20 @@ class ArtifactWatcher:
         path: the artifact file (``.npz``).
         interval: seconds between checks of the file once ``start`` runs.
         loader: reads a book from a path; default ``load_scenario_grid``.
+        wall_clock: epoch seconds now, to age a pending marker's heartbeat (default ``time.time``; the screens'
+            clock may be simulated, the writer's heartbeat never is).
+        stall_after: a pending marker whose heartbeat is older than this many seconds reads as stalled.
 
     Raises:
         ValidationError: the first load fails (a workstation with no grid has nothing to show).
     """
 
     def __init__(self, path: Union[str, Path], *, interval: float = 2.0,
-                 loader: Optional[Callable[[Path], Any]] = None) -> None:
+                 loader: Optional[Callable[[Path], Any]] = None, wall_clock: Callable[[], float] = time.time,
+                 stall_after: float = 30.0) -> None:
         self.path = Path(path)
+        self.wall_clock = wall_clock
+        self.stall_after = float(stall_after)
         self.interval = float(interval)
         self._loader = loader or _default_loader
         self._lock = threading.Lock()
@@ -78,6 +89,12 @@ class ArtifactWatcher:
         """The current book and its version (1 for the first load, +1 per swap)."""
         with self._lock:
             return self._book, self._version
+
+    def pending_update(self):
+        """The pending-update marker beside the artifact (``PendingUpdate``), or None. Read fresh on each call."""
+        from quantark.execution.scenario_grid.pending import read_pending
+
+        return read_pending(self.path)
 
     @property
     def error(self) -> Optional[str]:
@@ -143,3 +160,19 @@ class ArtifactWatcher:
         if self._thread is not None:
             self._thread.join(timeout=5)
             self._thread = None
+
+
+def pending_alert(marker, wall_now: float, stall_after: float) -> Tuple[str, str]:
+    """``(severity, text)`` for a pending-update marker: ``warn`` while it is being solved, ``error`` once it
+    failed or its heartbeat stopped. Each screen adds what it means for what it shows."""
+    when = "" if marker.at is None else f" for {marker.at.strftime('%H:%M:%S')}"
+    label = f" ({marker.label})" if marker.label else ""
+    if marker.state == "failed":
+        return "error", f"grid update{when}{label} FAILED: {marker.error}"
+    if marker.stalled(wall_now, after=stall_after):
+        return "error", (f"grid update{when}{label} stalled: no heartbeat for {wall_now - marker.heartbeat:.0f} s "
+                         f"(writer pid {marker.pid} on {marker.host})")
+    step = ""
+    if marker.total:
+        step = f": solving {marker.solving} ({min(marker.done + 1, marker.total)} of {marker.total})"
+    return "warn", f"grid update{when}{label} pending{step}, {max(0.0, wall_now - marker.started):.0f} s"

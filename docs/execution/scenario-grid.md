@@ -222,6 +222,18 @@ overnight rebuild replaces it. Rebooking its provisional terms re-solves it.
 (temporary file in the target's directory, then `os.replace`, keeping the file's mode), so readers
 never see a partial file. Changes not listed above, or many of them, are a reason to rebuild.
 
+**While it solves.** A new or amended trade takes tens of seconds to solve, and until the patched grid is saved
+every reader sees the book before the booking: a hedge sized then leaves the booking out. Update a saved grid with
+`update_scenario_grid_file(path, portfolio, spec, *, at, spots, underlyings=None, label=None, heartbeat=5.0)`: it
+loads, updates and saves `path`, and before its first solve writes a pending marker beside it,
+`<path>.pending.json` (`PendingUpdate`: state, update instant, the underlyings it changes, what is being solved,
+`done` of `total`, a wall-clock heartbeat every `heartbeat` seconds, the writer's pid and host, `label`). The marker
+is removed once the save is done. An update with nothing to solve writes none. If the update raises, the marker
+stays in state `failed` with the error and the artifact is untouched, until a later update of the same file
+succeeds. `read_pending(path)` reads it, and an unreadable marker reads as `failed`. The workstation alerts on it
+(see its guide); a pending marker whose heartbeat is older than the reader's limit reads as stalled.
+`update_scenario_grid(..., progress=callback)` sends the same steps (`UpdateProgress`) to a writer of your own.
+
 ## Artifact
 
 `book.save(path)` writes one `.npz` atomically: the arrays plus a JSON manifest validated by

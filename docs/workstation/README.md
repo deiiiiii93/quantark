@@ -105,6 +105,14 @@ terms: it is flagged PROV, the row's status counts it, and HEDGE alerts that the
 (`hedge-provisional:<underlying>`). Its delta is the fixed-strike delta until the strike is set; the next
 build replaces it.
 
+**Pending update.** A writer updating the artifact in place with `update_scenario_grid_file` leaves a marker beside
+it while it solves. SGRID raises `grid-update` and HEDGE raises `hedge-pending:<underlying>` for each underlying the
+update changes (every underlying when the marker does not say). Both say what is being solved, which solve of how
+many, and the seconds elapsed: the grid and the ticket are the book before that booking. The alert is a warning
+while the update runs, and an error once it failed (with the error) or stalled. Stalled means no heartbeat for
+`stall_after` seconds (an `ArtifactWatcher` argument, default 30), so the writer died or hangs. Ages are wall
+seconds, also under a simulated clock. The alerts clear when the marker goes.
+
 **Reload.** The screen watches the artifact file. When it changes and has stopped changing, it loads the new grid
 and swaps it in whole. If the load fails, the old grid stays and an alert shows the error.
 

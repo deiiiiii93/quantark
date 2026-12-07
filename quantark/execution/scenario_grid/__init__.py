@@ -24,13 +24,15 @@ from quantark.execution.scenario_grid.contracts import (
     UncoveredPosition,
     UnderlyingScenarioGrid,
 )
-from quantark.execution.scenario_grid.update import UnderlyingUpdate, UpdateReport
+from quantark.execution.scenario_grid.pending import PendingUpdate, read_pending
+from quantark.execution.scenario_grid.update import UnderlyingUpdate, UpdateProgress, UpdateReport
 
 __all__ = [
     "MEASURES", "SCHEMA_VERSION", "STATES", "ColumnSide", "GateRecord", "GateSample", "GridColumn", "GridExposure",
     "GridGate", "GridPnl", "PositionGrid", "RealizedPnl", "ScenarioGridBook", "ScenarioGridSpec", "UncoveredPosition",
-    "UnderlyingScenarioGrid", "UnderlyingUpdate", "UpdateReport", "build_scenario_grid", "load_scenario_grid",
-    "render_scenario_grid_report", "update_scenario_grid",
+    "PendingUpdate", "UnderlyingScenarioGrid", "UnderlyingUpdate", "UpdateProgress", "UpdateReport",
+    "build_scenario_grid", "load_scenario_grid", "read_pending", "render_scenario_grid_report", "update_scenario_grid",
+    "update_scenario_grid_file",
 ]
 
 
@@ -55,8 +57,17 @@ def render_scenario_grid_report(book, path):
     return _render(book, path)
 
 
-def update_scenario_grid(book, portfolio, spec, *, at, spots, underlyings=None):
+def update_scenario_grid(book, portfolio, spec, *, at, spots, underlyings=None, progress=None):
     """Patch a saved book to today's portfolio without rebuilding unchanged positions (see ``scenario_grid.update``)."""
     from quantark.execution.scenario_grid.update import update_scenario_grid as _update
 
-    return _update(book, portfolio, spec, at=at, spots=spots, underlyings=underlyings)
+    return _update(book, portfolio, spec, at=at, spots=spots, underlyings=underlyings, progress=progress)
+
+
+def update_scenario_grid_file(path, portfolio, spec, *, at, spots, underlyings=None, label=None, heartbeat=5.0):
+    """Update the grid saved at ``path`` in place, with a pending marker while it solves (see
+    ``scenario_grid.update`` and ``scenario_grid.pending``)."""
+    from quantark.execution.scenario_grid.update import update_scenario_grid_file as _update_file
+
+    return _update_file(path, portfolio, spec, at=at, spots=spots, underlyings=underlyings, label=label,
+                        heartbeat=heartbeat)

@@ -186,6 +186,51 @@ def test_a_load_failure_is_an_error_alert_until_it_clears(artifact):
         screen.stop()
 
 
+def _marker(**kw):
+    from quantark.execution.scenario_grid.pending import PendingUpdate
+
+    base = dict(state="pending", at=at(0, 10, 30), started=1000.0, heartbeat=1010.0, pid=4242, host="desk-1",
+                underlyings=("IDX",), total=2, done=1, solving="sb2", label="10:30 bookings")
+    base.update(kw)
+    return PendingUpdate(**base)
+
+
+def test_a_pending_update_is_an_alert_with_its_progress_until_the_marker_goes(artifact):
+    from quantark.execution.scenario_grid.pending import clear_pending, write_pending
+
+    watcher = ArtifactWatcher(artifact, interval=3600, wall_clock=lambda: 1018.0, stall_after=30.0)
+    screen = ScenarioGridScreen(watcher)
+    screen.start(ScreenContext(clock=Clock(NOW), notify=lambda: None))
+    try:
+        assert "grid-update" not in _keys(screen.alerts(PriceBoard(), NOW))
+        write_pending(artifact, _marker())
+        alert = _keys(screen.alerts(PriceBoard(), NOW))["grid-update"]
+        assert alert.severity == "warn"
+        for text in ("10:30:00", "10:30 bookings", "solving sb2 (2 of 2)", "18 s", "IDX", "before"):
+            assert text in alert.text, text
+        clear_pending(artifact)
+        assert "grid-update" not in _keys(screen.alerts(PriceBoard(), NOW))
+    finally:
+        screen.stop()
+
+
+@pytest.mark.parametrize("marker, word", [(dict(state="failed", error="ValidationError: no spot"), "FAILED"),
+                                          (dict(heartbeat=900.0), "stalled")])
+def test_a_failed_or_stalled_update_is_an_error(artifact, marker, word):
+    from quantark.execution.scenario_grid.pending import write_pending
+
+    watcher = ArtifactWatcher(artifact, interval=3600, wall_clock=lambda: 1018.0, stall_after=30.0)
+    screen = ScenarioGridScreen(watcher)
+    screen.start(ScreenContext(clock=Clock(NOW), notify=lambda: None))
+    try:
+        write_pending(artifact, _marker(**marker))
+        alert = _keys(screen.alerts(PriceBoard(), NOW))["grid-update"]
+        assert alert.severity == "error" and word in alert.text
+        assert ("no spot" in alert.text) if word == "FAILED" else ("118 s" in alert.text and "4242" in alert.text)
+    finally:
+        screen.stop()
+
+
 def test_hostile_names_reach_alerts_as_plain_text(tmp_path):
     name = "<img src=x onerror=alert(1)>"
     path = _save(make_book(**{name: idx_grid(name=name)}), tmp_path / "h.npz")

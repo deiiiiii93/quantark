@@ -19,7 +19,7 @@ from quantark.workstation.screen import Alert, Screen, ScreenContext
 from quantark.workstation.screens.hedge.contract import HedgeContract
 from quantark.workstation.screens.hedge.ledger import HedgeLedger
 from quantark.workstation.screens.hedge.view import LADDER_MOVES, hedge_row, ladder, markers, options_pnl
-from quantark.workstation.screens.scenario_grid.source import ArtifactWatcher, BookSource
+from quantark.workstation.screens.scenario_grid.source import ArtifactWatcher, BookSource, pending_alert
 from quantark.workstation.screens.scenario_grid.view import coverage_gaps, provisional_ids
 
 __all__ = ["HedgeScreen"]
@@ -245,8 +245,14 @@ class HedgeScreen(Screen):
         out: List[Alert] = []
         if self.ledger.write_error:
             out.append(Alert("hedge-ledger", "error", f"{self.ledger.write_error}; fills are kept in memory only"))
+        reader = getattr(self.source, "pending_update", None)
+        marker = None if reader is None else reader()
         for name, contract in self.contracts.items():
             grid, row, future_state = self._row(book, contract, prices, now)
+            if marker is not None and (not marker.underlyings or name in marker.underlyings):
+                severity, text = pending_alert(marker, self.source.wall_clock(), self.source.stall_after)
+                out.append(Alert(f"hedge-pending:{name}", severity,
+                                 f"{name}: {text}; the ticket sizes the book before it"))
             spot_state = _fresh(prices, name, now)[1]
             if spot_state != "live":                         # HEDGE may be served without SGRID: say it here too
                 out.append(Alert(f"hedge-price:{name}", "warn", f"{name}: {spot_state}; no ticket"))

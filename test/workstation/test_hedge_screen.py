@@ -461,3 +461,26 @@ def test_an_empty_grid_targets_zero_lots(tmp_path):
     data = s.snapshot(board({"LIN": 100.0, "LINF": 99.5}), s.validate_view(s.default_view()), NOW)
     (row,) = data["rows"]
     assert row["target"] == 0 and row["held"] == 0
+
+
+def test_a_ticket_sized_before_a_pending_update_says_so_on_the_underlyings_it_changes(tmp_path):
+    from quantark.execution.scenario_grid.pending import PendingUpdate, clear_pending, write_pending
+
+    path = save_scenario_grid(make_book(LIN=linear_grid()), tmp_path / "grid.npz")
+    watcher = ArtifactWatcher(path, interval=3600, wall_clock=lambda: 1012.0)
+    s = HedgeScreen(watcher, [contract()], ledger(tmp_path))
+    s.start(ScreenContext(clock=lambda: NOW, notify=lambda: None))
+    prices = board({"LIN": 100.0, "LINF": 99.5})
+    marker = PendingUpdate(state="pending", at=at(0, 10, 5), started=1000.0, heartbeat=1010.0, pid=1, host="h",
+                           underlyings=("LIN",), total=1, done=0, solving="NEW-NOTE", label="NEW-NOTE booked")
+    write_pending(path, marker)
+    alerts = {a.key: a for a in s.alerts(prices, NOW)}
+    assert alerts["hedge-pending:LIN"].severity == "warn"
+    for text in ("ticket", "NEW-NOTE", "1 of 1", "12 s"):
+        assert text in alerts["hedge-pending:LIN"].text, text
+    write_pending(path, PendingUpdate(**{**marker.__dict__, "underlyings": ("OTHER",)}))
+    assert "hedge-pending:LIN" not in keys(s.alerts(prices, NOW))          # another underlying's update
+    write_pending(path, PendingUpdate(**{**marker.__dict__, "state": "failed", "underlyings": (), "error": "boom"}))
+    assert {a.key: a for a in s.alerts(prices, NOW)}["hedge-pending:LIN"].severity == "error"  # unknown scope: all
+    clear_pending(path)
+    assert "hedge-pending:LIN" not in keys(s.alerts(prices, NOW))

@@ -26,6 +26,12 @@ During 0.x the public API may still change between minor versions.
   claim on its default state, read exactly as `query` reads (`quantity × claim` is its `per_position` pv bitwise).
 - Same-day notes struck after the build instant are flagged `provisional_terms`; `GridExposure.provisional_positions`
   lists them and `complete` is False while any is present.
+- `update_scenario_grid_file(path, ...)` updates a saved grid in place and writes a pending marker
+  (`<path>.pending.json`, `PendingUpdate`, `read_pending`) while it solves, removed after the atomic save; it is left
+  `failed` with the error if the update raises. `update_scenario_grid(..., progress=)` reports each solve as an
+  `UpdateProgress`. Workstation: SGRID alerts `grid-update` and HEDGE `hedge-pending:<underlying>` while an update
+  is pending, failed or stalled (no heartbeat for `ArtifactWatcher(stall_after=30)` s): the ticket sizes the book
+  before that booking.
 - Workstation: SGRID flags provisional notes (PROV on the row's status and on the position; the row's
   `complete` is False), and HEDGE alerts when a ticket includes one (`hedge-provisional:<underlying>`).
 

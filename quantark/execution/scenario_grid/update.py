@@ -21,15 +21,17 @@ import time
 from copy import copy
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from quantark.execution.scenario_grid.contracts import (ColumnSide, PositionGrid, RealizedPnl, ScenarioGridBook,
                                                         UncoveredPosition, UnderlyingScenarioGrid)
 from quantark.util.exceptions import ValidationError
 
-__all__ = ["UnderlyingUpdate", "UpdateReport", "missing_event_columns", "update_scenario_grid"]
+__all__ = ["UnderlyingUpdate", "UpdateProgress", "UpdateReport", "missing_event_columns", "update_scenario_grid",
+           "update_scenario_grid_file"]
 
 _REBUILD = "a full rebuild is needed"
+ProgressCallback = Callable[["UpdateProgress"], None]
 _LIFECYCLE = "lifecycle moved past the build in a way the map does not carry; rebuild"
 
 
@@ -52,6 +54,37 @@ class UnderlyingUpdate:
     unchanged: Tuple[str, ...] = ()
     realized: float = 0.0
     solve_seconds: float = 0.0
+
+
+@dataclass(frozen=True)
+class UpdateProgress:
+    """Where an update is: sent before each solve (``done`` solves finished of ``total``; ``position_id`` the one
+    starting, or ``"<underlying> (new grid)"``; ``kind`` ``"added"`` / ``"amended"`` / ``"new underlying"``) and
+    once at the end (``kind="done"``, ``done == total``). An update with nothing to solve sends nothing."""
+
+    at: datetime
+    total: int
+    done: int
+    underlying: Optional[str]
+    position_id: Optional[str]
+    kind: str
+    underlyings: Tuple[str, ...] = ()                   # every grid this update changes, solved or not
+
+
+class _Ticker:
+    def __init__(self, callback: Optional[ProgressCallback], at: datetime, total: int,
+                 underlyings: Tuple[str, ...]) -> None:
+        self.callback, self.at, self.total, self.done, self.underlyings = callback, at, total, 0, underlyings
+
+    def before(self, underlying: str, position_id: str, kind: str) -> None:
+        if self.callback is not None:
+            self.callback(UpdateProgress(self.at, self.total, self.done, underlying, position_id, kind,
+                                         self.underlyings))
+        self.done += 1
+
+    def end(self) -> None:
+        if self.callback is not None and self.total:
+            self.callback(UpdateProgress(self.at, self.total, self.total, None, None, "done", self.underlyings))
 
 
 @dataclass(frozen=True)
@@ -368,7 +401,7 @@ def _open_new(grid: UnderlyingScenarioGrid, ids, at: datetime, spot: float) -> U
 
 
 def _apply(grid: UnderlyingScenarioGrid, plan: _Plan, env, spec, at: datetime,
-           spot: Optional[float]) -> Tuple[UnderlyingScenarioGrid, UnderlyingUpdate]:
+           spot: Optional[float], ticker: Optional[_Ticker] = None) -> Tuple[UnderlyingScenarioGrid, UnderlyingUpdate]:
     from quantark.execution.scenario_grid import builder
     from quantark.execution.scenario_grid.builder import _axes_of
     from quantark.execution.scenario_grid.query import position_claims
@@ -427,6 +460,8 @@ def _apply(grid: UnderlyingScenarioGrid, plan: _Plan, env, spec, at: datetime,
     axes = _axes_of(grid) if plan.solve else {}
     for position, kind in plan.solve:
         pid = str(position.position_id)
+        if ticker is not None:
+            ticker.before(grid.underlying, pid, kind)
         started = time.perf_counter()
         try:
             pg = _solve_on(grid, position, env, spec, at, axes)
@@ -464,10 +499,12 @@ def _apply(grid: UnderlyingScenarioGrid, plan: _Plan, env, spec, at: datetime,
     return _open_new(new_grid, {p.position_id for p in solved}, at, spot), update
 
 
-def _build_new_underlying(u: str, positions, env, spec, at: datetime,
-                          spot: float) -> Tuple[UnderlyingScenarioGrid, UnderlyingUpdate]:
+def _build_new_underlying(u: str, positions, env, spec, at: datetime, spot: float,
+                          ticker: Optional[_Ticker] = None) -> Tuple[UnderlyingScenarioGrid, UnderlyingUpdate]:
     """A grid for an underlying the book lacks, built at its (build-instant) market from the inputs the build
     knew (A3); every P&L segment opens at ``(at, spot)``."""
+    if ticker is not None:
+        ticker.before(u, f"{u} (new grid)", "new underlying")
     from quantark.execution.scenario_grid import builder
     from quantark.execution.scenario_grid.fingerprint import state_fingerprint
 
@@ -514,7 +551,8 @@ def _build_new_underlying(u: str, positions, env, spec, at: datetime,
 
 
 def update_scenario_grid(book: ScenarioGridBook, portfolio, spec, *, at: datetime, spots: Mapping[str, float],
-                         underlyings: Optional[Iterable[str]] = None) -> Tuple[ScenarioGridBook, UpdateReport]:
+                         underlyings: Optional[Iterable[str]] = None,
+                         progress: Optional[ProgressCallback] = None) -> Tuple[ScenarioGridBook, UpdateReport]:
     """Patch ``book`` to today's ``portfolio`` at the instant ``at`` without rebuilding unchanged positions.
 
     Args:
@@ -528,6 +566,8 @@ def update_scenario_grid(book: ScenarioGridBook, portfolio, spec, *, at: datetim
         spots: underlying -> spot at ``at``, for every underlying with a change; it must lie on that grid's spot
             axis. Extra keys are ignored.
         underlyings: optional restriction to these underlyings.
+        progress: optional callback, sent an ``UpdateProgress`` before each solve and once at the end (nothing when
+            the update solves nothing).
 
     Returns:
         ``(new_book, report)``: the patched book (untouched underlyings shared as they are) and what was done.
@@ -583,10 +623,85 @@ def update_scenario_grid(book: ScenarioGridBook, portfolio, spec, *, at: datetim
 
     grids = dict(book.grids)
     report = {}
+    changing = tuple(u for u, (kind, _g, _e, plan, _s) in work.items()
+                     if kind == "new" or plan.needs_spot or plan.dropped)
+    ticker = _Ticker(progress, at, sum(1 if kind == "new" else len(plan.solve)
+                                       for kind, _grid, _env, plan, _spot in work.values()), changing)
     for u, (kind, grid, env, plan, spot) in work.items():
         if kind == "new":
-            grids[u], report[u] = _build_new_underlying(u, plan, env, spec, at, spot)
+            grids[u], report[u] = _build_new_underlying(u, plan, env, spec, at, spot, ticker)
         else:
-            grids[u], report[u] = _apply(grid, plan, env, spec, at, spot)
+            grids[u], report[u] = _apply(grid, plan, env, spec, at, spot, ticker)
+    ticker.end()
     new_book = ScenarioGridBook(grids=grids, provenance=dict(book.provenance))
     return new_book, UpdateReport(at=at, underlyings=report, wall_seconds=time.perf_counter() - started)
+
+
+def update_scenario_grid_file(path, portfolio, spec, *, at: datetime, spots: Mapping[str, float],
+                              underlyings: Optional[Iterable[str]] = None, label: Optional[str] = None,
+                              heartbeat: float = 5.0) -> Tuple[ScenarioGridBook, UpdateReport]:
+    """Update the grid saved at ``path`` in place, saying so while it solves (see ``scenario_grid.pending``).
+
+    Loads ``path``, runs ``update_scenario_grid`` and saves the result over ``path`` atomically. Before its first
+    solve it writes the pending marker beside ``path`` (what is being solved, ``done`` of ``total``), refreshes it
+    as each solve starts and every ``heartbeat`` seconds, and removes it once the save is done; an update with
+    nothing to solve writes no marker. If anything raises, the marker is left in state ``failed`` with the error
+    and the artifact is untouched; the next successful update of ``path`` removes it. ``label`` is free text for the
+    screens (e.g. what was booked). One writer per artifact.
+    """
+    import os
+    import socket
+    import threading
+
+    from quantark.execution.scenario_grid import pending as pending_mod
+    from quantark.execution.scenario_grid.artifact import load_scenario_grid, save_scenario_grid
+
+    started = time.time()
+    lock = threading.Lock()
+    state: Dict[str, object] = {"marker": None}
+    stop = threading.Event()
+
+    def marker(**kw) -> "pending_mod.PendingUpdate":
+        base = dict(state="pending", at=at, started=started, heartbeat=time.time(), pid=os.getpid(),
+                    host=socket.gethostname(), label=label)
+        base.update(kw)
+        return pending_mod.PendingUpdate(**base)
+
+    def beat() -> None:
+        while not stop.wait(heartbeat):
+            with lock:
+                current = state["marker"]
+                if current is not None:
+                    state["marker"] = replace(current, heartbeat=time.time())
+                    pending_mod.write_pending(path, state["marker"])
+
+    def on_progress(step: UpdateProgress) -> None:
+        if step.kind == "done":
+            return
+        with lock:
+            first = state["marker"] is None
+            state["marker"] = marker(underlyings=step.underlyings, total=step.total, done=step.done,
+                                     solving=step.position_id)
+            pending_mod.write_pending(path, state["marker"])
+        if first:
+            threading.Thread(target=beat, name="grid-update-heartbeat", daemon=True).start()
+
+    try:
+        book = load_scenario_grid(path)
+        new_book, report = update_scenario_grid(book, portfolio, spec, at=at, spots=spots, underlyings=underlyings,
+                                                progress=on_progress)
+        save_scenario_grid(new_book, path)
+    except BaseException as exc:
+        stop.set()
+        with lock:
+            current = state["marker"]
+            failed = (replace(current, state="failed", heartbeat=time.time(), error=f"{type(exc).__name__}: {exc}")
+                      if current is not None else marker(state="failed", error=f"{type(exc).__name__}: {exc}"))
+            state["marker"] = None
+            pending_mod.write_pending(path, failed)
+        raise
+    stop.set()
+    with lock:
+        state["marker"] = None
+        pending_mod.clear_pending(path)
+    return new_book, report

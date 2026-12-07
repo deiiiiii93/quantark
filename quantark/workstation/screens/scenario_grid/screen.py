@@ -15,7 +15,7 @@ from quantark.workstation.page import static_text
 from quantark.workstation.screen import Alert, Screen, ScreenContext
 from quantark.workstation.screens.scenario_grid.horizon import horizon_model, instants
 from quantark.workstation.screens.scenario_grid.panels import PANELS, THEMES, render_panel
-from quantark.workstation.screens.scenario_grid.source import ArtifactWatcher, BookSource
+from quantark.workstation.screens.scenario_grid.source import ArtifactWatcher, BookSource, pending_alert
 from quantark.workstation.screens.scenario_grid.view import (build_snapshot, coverage_gaps, normalise_view,
                                                              price_state)
 
@@ -113,6 +113,12 @@ class ScenarioGridScreen(Screen):
         error = getattr(self.source, "error", None)
         if error:
             out.append(Alert("load", "error", f"artifact failed to load: {error}; still showing the last good grid"))
+        reader = getattr(self.source, "pending_update", None)
+        marker = None if reader is None else reader()
+        if marker is not None:
+            severity, text = pending_alert(marker, self.source.wall_clock(), self.source.stall_after)
+            where = f" on {', '.join(marker.underlyings)}" if marker.underlyings else ""
+            out.append(Alert("grid-update", severity, f"{text}; the grid shown is the book before it{where}"))
         horizon = horizon_model(book, now)
         if horizon.previous_session:
             built = min(g.built_at for g in book.grids.values())
