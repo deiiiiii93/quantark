@@ -100,6 +100,10 @@ gate table and the build provenance. They are static, shown in a frame, and serv
 **Alerts.** The alert bar lists a failed artifact reload (the last good grid stays on screen), a grid from a
 previous session, a missing or stale price, an out-of-range price, and positions the grid does not cover or that
 failed its gate. A gate-failed position is left out of the total and flagged GATE.
+A same-day note booked by an incremental update before its strike close is in the total on provisional
+terms: it is flagged PROV, the row's status counts it, and HEDGE alerts that the ticket includes it
+(`hedge-provisional:<underlying>`). Its delta is the fixed-strike delta until the strike is set; the next
+build replaces it.
 
 **Reload.** The screen watches the artifact file. When it changes and has stopped changing, it loads the new grid
 and swaps it in whole. If the load fails, the old grid stays and an alert shows the error.
@@ -164,7 +168,7 @@ exactly. It needs the same session match as the P&L, and the ledger's `opening` 
 basis P&L then shows a dash.
 
 **Alerts.** A failed ledger write, a missing or stale spot or future, a price outside the grid, a grid that leaves
-positions out (the ticket then sizes a partial book), a missing P&L, a ticket left open longer than
+positions out (the ticket then sizes a partial book), a note on provisional terms in the ticket, a missing P&L, a ticket left open longer than
 `ticket_alert_minutes` (default 5), and a basis alert (`hedge-basis:<underlying>`). The basis alert has two
 limits: `basis_alert_bp`, the basis move since the build point in bp of the index, which says the move is unusual
 (for lots held since the build point it is the basis P&L in bp of their delta cash, since the size cancels; lots

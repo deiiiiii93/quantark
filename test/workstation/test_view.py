@@ -103,6 +103,23 @@ def test_status_lists_gate_uncovered_and_completeness(book):
     assert row(snap(book), "SMILE")["status"]["complete"] is True
 
 
+def test_a_provisional_note_is_listed_and_the_row_is_not_complete():
+    """A same-day note booked by an incremental update is in the total on terms that are not final yet."""
+    from dataclasses import replace
+
+    smile = smile_grid()
+    first = smile.positions[0]
+    marked = replace(smile, positions=(replace(first, provisional_terms=True),) + smile.positions[1:])
+    s = snap(make_book(IDX=idx_grid(), SMILE=marked))
+    status = row(s, "SMILE")["status"]
+    assert status["provisional"] == [first.position_id] and status["complete"] is False
+    assert status["gate_failed"] == [] and status["uncovered"] == []
+    assert row(snap(make_book(IDX=idx_grid(), SMILE=smile)), "SMILE")["status"]["provisional"] == []
+    flags = {p["position_id"]: p["provisional"] for p in snap(make_book(IDX=idx_grid(), SMILE=marked),
+                                                    {"selected": "SMILE"})["selected"]["positions"]}
+    assert flags[first.position_id] is True and not any(v for k, v in flags.items() if k != first.position_id)
+
+
 # --- AC1: positions -------------------------------------------------------------------------------------------------
 
 def test_positions_are_the_query_contributions_in_position_order_and_sum_to_the_row(book):

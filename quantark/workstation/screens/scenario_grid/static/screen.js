@@ -257,6 +257,9 @@
                                  st.uncovered.map(function (x) { return x.position_id; }).join(", "));
     if (st.legs_excluded.length) add(st.legs_excluded.length + " LEGS", "cash legs excluded: " +
                                      st.legs_excluded.join(", "));
+    if (st.provisional.length) add(st.provisional.length + " PROV", "in the total on provisional terms (struck " +
+                                   "after the build; fixed-strike delta until the strike close): " +
+                                   st.provisional.join(", "));
     if (st.near_level) add("NEAR LEVEL", "the price is near an event level");
     if (u.non_default) add("NON-DEFAULT", "states or arrears differ from the defaults");
     if (u.time_state !== "ok") add("OUT OF TIME", "the horizon is outside this grid's time range");
@@ -300,6 +303,7 @@
           var sub = el("tr", "sub");
           var id = cell("td", p.position_id);
           if (!p.gate_passed) id.appendChild(flag("GATE"));
+          if (p.provisional) id.appendChild(flag("PROV"));
           sub.appendChild(id);
           sub.appendChild(cell("td", p.product_type, "dim"));
           sub.appendChild(cell("td", "qty " + signed(p.quantity, dec("quantity")), "dim"));
@@ -449,6 +453,7 @@
       var id = cell("td", p.position_id);
       if (!p.gate_passed) id.appendChild(flag("GATE", "failed the gate: excluded from the total"));
       if (p.legs_excluded) id.appendChild(flag("LEGS", "cash legs excluded"));
+      if (p.provisional) id.appendChild(flag("PROV", "provisional terms: fixed-strike delta until the strike close"));
       tr.appendChild(id);
       tr.appendChild(cell("td", p.product_type, "dim txt"));
       tr.appendChild(cell("td", signed(p.quantity, dec("quantity"))));

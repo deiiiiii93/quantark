@@ -220,6 +220,21 @@ def test_a_ticket_sized_on_a_partial_book_says_so(tmp_path):
     assert "hedge-book:LIN" not in keys(screen(tmp_path).alerts(board({"LIN": 100.0, "LINF": 99.5}), NOW))
 
 
+def test_a_ticket_that_includes_a_provisional_note_says_so(tmp_path):
+    from dataclasses import replace
+
+    lin = linear_grid()
+    first = lin.positions[0]
+    marked = replace(lin, positions=(replace(first, provisional_terms=True),) + lin.positions[1:])
+    s = HedgeScreen(Static(make_book(LIN=marked)), [contract()], ledger(tmp_path))
+    s.start(ScreenContext(clock=lambda: NOW, notify=lambda: None))
+    alerts = {a.key: a for a in s.alerts(board({"LIN": 100.0, "LINF": 99.5}), NOW)}
+    assert alerts["hedge-provisional:LIN"].severity == "warn"
+    assert first.position_id in alerts["hedge-provisional:LIN"].text
+    assert "hedge-book:LIN" not in alerts                     # in the total, not left out of it
+    assert "hedge-provisional:LIN" not in keys(screen(tmp_path).alerts(board({"LIN": 100.0, "LINF": 99.5}), NOW))
+
+
 def test_a_ticket_left_outstanding_past_the_limit_alerts_until_booked(tmp_path):
     s = screen(tmp_path, ticket_alert_minutes=5.0)
     prices = board({"LIN": 100.0, "LINF": 99.5})

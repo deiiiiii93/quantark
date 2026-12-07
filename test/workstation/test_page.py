@@ -49,6 +49,11 @@ def test_the_bar_names_a_replayed_feed_and_a_simulated_clock():
         assert text in js, text
 
 
+def test_provisional_notes_are_flagged_on_the_row_and_on_each_position():
+    js = SGRID_JS.read_text(encoding="utf-8")
+    assert js.count("st.provisional") >= 2 and '" PROV"' in js and js.count('flag("PROV"') == 2
+
+
 def test_the_slider_cannot_stay_latched_and_posts_the_stop_it_previewed():
     js = SGRID_JS.read_text(encoding="utf-8")
     for text in ('"pointerup"', '"pointercancel"', '"blur"', "function endDrag", "previewed"):

@@ -213,6 +213,13 @@ def coverage_gaps(grid) -> List[str]:
     return parts
 
 
+def provisional_ids(grid) -> List[str]:
+    """Positions in the total on provisional terms: same-day notes an incremental update booked before their strike
+    close (``provisional_terms``). Their delta is the fixed-strike delta until the strike is set; the next build
+    replaces them. They are in the total, so ``coverage_gaps`` does not list them."""
+    return [p.position_id for p in grid.positions if p.provisional_terms]
+
+
 def price_state(grid, prices, name: str, now: datetime):
     """``(state, price, at)`` of one underlying: ``live``, ``stale``, ``out_of_range`` or ``no_price``.
 
@@ -268,6 +275,7 @@ def _positions(read: _Read) -> List[Dict[str, Any]]:
         out.append({
             "position_id": p.position_id, "product_type": p.product_type, "quantity": float(p.quantity),
             "gate_passed": bool(p.gate.passed), "legs_excluded": bool(p.legs_excluded),
+            "provisional": bool(p.provisional_terms),
             "states": list(p.states), "state": read.states.get(p.position_id, p.default_state),
             "default_state": p.default_state, "arrears": arrears,
             "contribution": None if per is None else {f: per[p.position_id][f] for f in GREEKS},
@@ -344,6 +352,7 @@ def _underlying_row(read: _Read, view: Mapping) -> Dict[str, Any]:
     grid = read.grid
     gate_failed = [p.position_id for p in grid.positions if not p.gate.passed]
     legs = [p.position_id for p in grid.positions if p.legs_excluded]
+    provisional = provisional_ids(grid)
     change = None if read.price is None else read.price - float(grid.spot0)
     return {
         "name": read.name, "built_at": grid.built_at, "spot0": float(grid.spot0), "spot_range": read.spot_range,
@@ -355,8 +364,9 @@ def _underlying_row(read: _Read, view: Mapping) -> Dict[str, Any]:
             **_greeks(read.exposure), "theta_gap_seconds": read.exposure.theta_gap_seconds,
             "near_event_level": read.exposure.near_event_level},
         "status": {"gate_failed": gate_failed, "uncovered": _uncovered(grid), "legs_excluded": legs,
+                   "provisional": provisional,
                    "near_level": bool(read.exposure is not None and read.exposure.near_event_level),
-                   "complete": not (gate_failed or legs or grid.uncovered)},
+                   "complete": not (gate_failed or legs or grid.uncovered or provisional)},
         "non_default": bool(view["states"].get(read.name) or view["arrears"].get(read.name)),
     }
 
