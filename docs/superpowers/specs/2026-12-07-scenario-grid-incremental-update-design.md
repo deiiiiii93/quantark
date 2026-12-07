@@ -247,3 +247,44 @@ P&L becomes correct through `grid.pnl`. Optional: SGRID marks added/provisional 
 - `pnl` at an instant before the latest update raises.
 - Atomic writing becomes the default for every save.
 - Refusal of the whole update on market/spec/`at`/`spots` mismatch; per-position problems never refuse the update.
+
+## Amendments after the design review (2026-12-07) — these supersede the sections above where they differ
+
+- **A1 (KI switch P&L).** At the switch `realized_pnl += quantity × (V_alive(S, at) − opened_value)` and the new
+  segment opens with `opened_value = V_alive(S, at)` on `ki`, so afterwards the position contributes
+  `quantity × (V_ki(s, t) − v0)` (telescoping) and `pnl` at (S, at) itself moves by exactly
+  `quantity × (V_ki(S, at) − V_alive(S, at))`: the jump IS the event's P&L. Tests assert the jump and the
+  telescoping, not continuity.
+- **A2 (closed ids).** The grid remembers every closed id in `realized` (`RealizedPnl.position_id`). Diff rows added:
+  grid-absent id with quantity 0 in the book → ignored; a closed id whose book entry has quantity 0 or a terminated
+  lifecycle (knocked out / not alive) → ignored; a closed id back with quantity ≠ 0 and alive → added.
+- **A3 (build-time inputs for solves).** Every `_prepare` the update runs (added, amended, new underlying) gets the
+  position's fixings with timestamp ≤ `built_at` only, and its lifecycle state only when the checkpoint instant is
+  ≤ `built_at` (else `lifecycle_state=None`); a later checkpoint is then applied by the O5 rules after the solve.
+  The fresh build of a new underlying gets the same filtered fixings/states.
+- **A4 (state fingerprint never raises on a later checkpoint).** The checkpoint instant is computed with
+  `checkpoint_instant_of(position, spec, at)` (valuation `at`) and compared with `built_at`; a later checkpoint
+  gives the marker `"after-build"`. The state part uses `quantark.intraday.provisional.lifecycle_state_fingerprint`.
+  Any raise on the STATE side routes the position to uncovered "lifecycle moved past the build in a way the map
+  does not carry; rebuild" — never to amended.
+- **A5 (axis kinds).** The builder stores each axis instant `(timestamp, kind, paired)` in provenance
+  `axis_instants`; the update rebuilds `instants` from it (the gate samples by kind), and taus/col_instant/after
+  exactly as the builder computes them. Test: rebuilt axes equal the builder's own (kind included, taus bitwise).
+- **A6 (column check window).** Only plan events with `built_at ≤ timestamp ≤ last axis instant` must be paired
+  instants; events beyond the axis are not columns by design.
+- **A7 (ended value).** A position that ends (knocked out, touched, not alive) closes at claim value 0:
+  realized `quantity × (0 − opened_value) + realized_pnl`; cash paid at the event stays outside the claim.
+  `RealizedPnl` gains `cash_outside: bool`; `pnl(...).cash_events_between` is True when any realized entry has it.
+- **A8 (provisional test).** `is_provisional(product, spec, built_at)`: the strike fixing instant
+  `spec.session_calendar` close of `initial_date` is later than `built_at` (a pre-open build on the strike day is
+  provisional).
+- **A9 (zero-quantity placeholders).** `UncoveredPosition` gains `zero_quantity: bool`; such an entry is tried as
+  added once the book gives it quantity ≠ 0.
+- **A10 (P3s).** Cross-process stability tests for terms and state fingerprints too; "priced before" is done via
+  `value_intraday` (aware env); AC15's bitwise guarantee excludes the new `complete=False` for provisional
+  positions; O5 tests include a timed intraday checkpoint in (built_at, at] and a date-only checkpoint for today
+  (refused at `at` → uncovered "rebuild", documented: desk trackers must write timed checkpoints for intraday
+  events); an uncovered re-try with the same reason is reported unchanged; atomic save keeps the target file's
+  mode (0644 for a new file); `source.py`'s docstring updated; measured numbers in public docs name no desk trade;
+  a new underlying requires every existing grid's `built_at` to be equal and its market's `valuation_date` to
+  match.

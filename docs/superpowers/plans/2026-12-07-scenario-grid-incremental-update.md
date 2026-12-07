@@ -14,7 +14,8 @@ manifest keys and is written atomically.
 
 **Tech Stack:** Python 3.10–3.13, numpy, pytest (`-n auto`), quantark intraday PDE route.
 
-**Spec:** `docs/superpowers/specs/2026-12-07-scenario-grid-incremental-update-design.md` (owner decisions O1–O6).
+**Spec:** `docs/superpowers/specs/2026-12-07-scenario-grid-incremental-update-design.md` (owner decisions O1–O6;
+**Amendments A1–A10 at its end supersede earlier sections**).
 Branch `feat/scenario-grid-update` from main 0c88271a.
 
 ## Global Constraints
@@ -145,15 +146,17 @@ Branch `feat/scenario-grid-update` from main 0c88271a.
     `value_tree(engine.grid_binder.config)` from builder `_engine_for(position, spec)`; `bool(getattr(position,
     "cash_legs", None))`; builder `_gate_notional(position, env)`; the product's `contract_multiplier`.
     Never the quantity. Raises whatever `_engine_for` / `_gate_notional` raise.
-  - `state_fingerprint(position, spec, built_at) -> str` — over the position's fixings in `spec.fixings` with
-    timestamp ≤ `built_at` as sorted `(iso_utc, value)`, and `value_tree(position.lifecycle_state)` when its
-    checkpoint instant is ≤ `built_at` (else the marker `"after-build"`).
+  - `state_fingerprint(position, spec, built_at, at=None) -> str` — over the position's fixings in `spec.fixings`
+    with timestamp ≤ `built_at` as sorted `(iso_utc, value)`, and `lifecycle_state_fingerprint(state)` (from
+    `quantark.intraday.provisional`) when its checkpoint instant — `checkpoint_instant_of(position, spec, at or
+    built_at)` — is ≤ `built_at`, else the marker `"after-build"` (spec A4).
   - `checkpoint_instant_of(position, spec, at) -> Optional[datetime]` — via
     `quantark.intraday.provisional.checkpoint_instant(state, spec.session_calendar, at, spec.event_phase)`; None
     without a lifecycle state or valuation point.
   - `spec_fingerprint(spec) -> str` — over `value_tree(dataclasses.replace(spec, fixings=None))`.
-  - `is_provisional(product, built_at) -> bool` — `initial_date` (aware-compared on the session calendar's tz when
-    naive) later than `built_at`.
+  - `is_provisional(product, spec, built_at) -> bool` — `spec.session_calendar.close_at(initial_date.date())` later
+    than `built_at` (spec A8; test a pre-open build on the strike day).
+  - Builder also writes provenance `axis_instants`: `[(iso timestamp, kind, paired), ...]` (spec A5).
 - Builder writes: `PositionGrid.terms_fingerprint/state_fingerprint/provisional_terms`; after all positions of an
   underlying are solved, `opened_at=built_at`, `opened_spot=spot0`, `opened_value` = that position's per-contract
   PV from Task 2's `position_claims(grid, spot0, built_at)` on the assembled grid; `UncoveredPosition` fingerprints when computable (empty strings otherwise);
@@ -163,7 +166,8 @@ Branch `feat/scenario-grid-update` from main 0c88271a.
   `EuropeanPDESolver`, one 7-month `dated_snowball` on `SnowballPDESolver` with `_history` fixings; build once,
   module scope):
   - `test_terms_fingerprint_ignores_quantity_and_object_identity`: deep-copied position with another quantity →
-    equal; a re-created equal product → equal; the same position after `engine.price(product, env)` → equal.
+    equal; a re-created equal product → equal; the same position after it was valued through `value_intraday` → equal; both fingerprints equal across two
+    `subprocess` runs (spec A10).
   - `test_terms_fingerprint_sees_terms_engine_model_and_legs`: KI barrier 75 → 74 differs; desk engine
     `SnowballPDESolver` → `SnowballMCEngine` differs; `cash_legs=[object()]` differs; `spec.pde_params` changed
     differs.
@@ -275,7 +279,11 @@ Branch `feat/scenario-grid-update` from main 0c88271a.
   - `test_a_fixing_off_the_columns_leaves_the_trade_uncovered_and_applies_the_rest`: monkeypatch
     `update._event_timestamps` to add `TS.replace(hour=10, minute=45) + 1 day`; reason contains "not a column";
     a resize in the same update applied; `query(...).complete is False`.
-  - `test_missing_event_columns`: closes → `()`; 10:45 → that instant.
+  - `test_missing_event_columns`: closes → `()`; 10:45 → that instant; an event beyond the last axis instant →
+    `()` (spec A6).
+  - `test_rebuilt_axes_equal_the_builders` (kinds from provenance `axis_instants`, taus bitwise; spec A5).
+  - `test_an_add_with_a_fixing_after_the_build_is_prepared_on_build_time_inputs` (spec A3).
+  - `test_a_zero_quantity_placeholder_is_solved_once_it_has_quantity` (spec A9).
   - `test_a_same_day_note_is_provisional_and_resolved_when_its_terms_move`: snowball with `initial_date = TS +
     1 day` → `provisional_terms`, in `report.provisional`, `complete is False`; second update with a changed
     `initial_price` → re-solved (counted in `amended`).
@@ -310,12 +318,19 @@ Branch `feat/scenario-grid-update` from main 0c88271a.
   `ValuationPoint` for `TS.date()` — covers that day's close, after `TS`; `AT = next trading day 10:00`):
   - `test_a_recorded_knock_in_switches_to_the_ki_branch_without_a_solve`: `AutocallableLifecycleState(
     knocked_in=True, ki_date=…, valuation_point=…)` → `default_state == "ki"`, no `_solve_position` call,
-    `pnl(S1, AT)` continuous across the update (the branch jump appears only through later moves).
+    `pnl_after(S1, AT) − pnl_before(S1, AT) == q·(V_ki(S1, AT) − V_alive(S1, AT))` (`is_close`) and, at a later
+    (s, t), the position's contribution equals `q·(V_ki(s, t) − v0)` (spec A1).
   - `test_a_routine_checkpoint_roll_is_not_a_change`: alive, no event, checkpoint after build → unchanged.
   - `test_a_knock_out_ends_the_position`: `knocked_out=True, alive=False` → dropped, amount in `realized`,
     report `"ended"`.
   - `test_a_knocked_in_barrier_without_a_ki_branch_is_uncovered`: a position whose grid states lack `ki` →
     uncovered with "rebuild".
+  - `test_a_timed_intraday_checkpoint_reaches_the_switch` (timed `ValuationPoint` in (built_at, at]) and
+    `test_a_date_only_checkpoint_for_today_is_uncovered_rebuild` (spec A10).
+  - `test_a_knock_out_closes_at_zero_claim_and_flags_cash`: realized `== q·(0 − opened_value)`, and
+    `pnl(...).cash_events_between is True` afterwards (spec A7).
+  - `test_closed_ids_stay_closed_on_the_next_update`: after an unwind-to-zero and a KO-ended position, a second
+    update with the same book reports them neither added nor uncovered (spec A2).
 - [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** **Step 4: Run** `test/execution/` — PASS.
 - [ ] **Step 5: Commit** (`feat(scenario-grid): intraday lifecycle events update as state changes`).
 
