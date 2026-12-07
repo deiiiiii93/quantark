@@ -12,54 +12,32 @@ from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.product.option import AmericanOption, EuropeanVanillaOption
 from quantark.asset.equity.product.option.barrier_option import BarrierOption
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord, ObservationSchedule
-from quantark.execution import PricingSession, ScenarioGridBook, ScenarioGridSpec, build_scenario_grid
+from quantark.execution import PricingSession, ScenarioGridBook, build_scenario_grid
 from quantark.execution.scenario_grid import MEASURES, ColumnSide, GridGate
-from quantark.intraday import Fixing, IntradayValuationRequest, VarianceProfile, value_intraday
-from quantark.intraday.events import resolve_timeline
+from quantark.intraday import IntradayValuationRequest, value_intraday
 from quantark.param import GridVolSurface
 from quantark.portfolio.equity.portfolio import EquityPortfolio
-from quantark.portfolio.equity.position import EquityPosition
 from quantark.util.enum.option_enums import BarrierType, ObservationType, OptionType
 from quantark.util.exceptions import ValidationError
 
+from execution.scenario_grid_helpers import DESK, T0, TS, _history, _position, _spec  # noqa: F401
+from execution.scenario_grid_helpers import sse_calendar as _sse_calendar
+from execution.scenario_grid_helpers import sse_sessions as _sse_sessions
 from intraday.conftest import SHANGHAI, dated_snowball, digital, flat_env
 
-T0 = datetime(2026, 3, 16)
-TS = datetime(2026, 9, 15, 10, 0, tzinfo=SHANGHAI)            # Tuesday morning; the snowball observes on 09-16
 EXPIRY = datetime(2026, 10, 15)
-DESK = VarianceProfile("desk", "1", 244, 0.25, (0.35, 0.35), (0.05,))
 PV, DELTA, GAMMA, THETA, VEGA = range(5)
 WEEKLY = [datetime(2026, 9, 18), datetime(2026, 9, 24), datetime(2026, 10, 9), datetime(2026, 10, 15)]
 
 
 @pytest.fixture(scope="module")
 def sse_calendar():
-    from quantark.util.calendar import CalendarType, create_calendar
-
-    return create_calendar(CalendarType.CHINA_SSE, year_range=(2026, 2028))
+    return _sse_calendar()
 
 
 @pytest.fixture(scope="module")
 def sse_sessions(sse_calendar):
-    from datetime import time
-
-    from quantark.intraday import TradingSession, TradingSessionCalendar
-
-    return TradingSessionCalendar(name="SSE", tz=SHANGHAI, calendar=sse_calendar,
-                                  sessions=(TradingSession(time(9, 30), time(11, 30)),
-                                            TradingSession(time(13, 0), time(15, 0))))
-
-
-def _position(pid, product, quantity, engine, underlying="IDX"):
-    return EquityPosition(product=product, quantity=quantity, entry_price=0.0, underlying=underlying, engine=engine,
-                          entry_timestamp=TS, position_id=pid)
-
-
-def _history(product, sessions, level=100.0, overrides=None):
-    """A fixing at every contract instant before TS (``overrides``: instant index -> level)."""
-    timeline = resolve_timeline(product, sessions, flat_env(TS))
-    instants = sorted({e.timestamp for e in timeline.events if e.timestamp < TS})
-    return tuple(Fixing(t, (overrides or {}).get(i, level)) for i, t in enumerate(instants))
+    return _sse_sessions(sse_calendar)
 
 
 def _barrier(kind, observation, barrier=110.0):
@@ -72,12 +50,6 @@ def _barrier(kind, observation, barrier=110.0):
 def _vanilla(strike, option_type, multiplier=1.0):
     return EuropeanVanillaOption(strike=strike, option_type=option_type, exercise_date=EXPIRY,
                                  contract_multiplier=multiplier)
-
-
-def _spec(sessions, fixings=None, **kw):
-    kw.setdefault("horizon_trading_days", 3)
-    kw.setdefault("spot_step", 0.01)
-    return ScenarioGridSpec(session_calendar=sessions, variance_profile=DESK, fixings=fixings, **kw)
 
 
 @pytest.fixture(scope="module")

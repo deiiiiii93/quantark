@@ -27,6 +27,8 @@ from quantark.execution.scenario_grid.axis import base_instants, expand_columns,
 from quantark.execution.scenario_grid.contracts import (MEASURES, SCHEMA_VERSION, ColumnSide, GateRecord,
                                                         PositionGrid, ScenarioGridBook, ScenarioGridSpec,
                                                         UncoveredPosition, UnderlyingScenarioGrid)
+from quantark.execution.scenario_grid.fingerprint import (is_provisional, spec_fingerprint, state_fingerprint,
+                                                          terms_fingerprint)
 from quantark.execution.scenario_grid.gate import run_gate
 from quantark.util.exceptions import ValidationError
 
@@ -37,6 +39,10 @@ _PV, _DELTA, _GAMMA, _THETA, _VEGA = (MEASURES.index(m) for m in MEASURES)
 
 class _Uncovered(Exception):
     """A position the grid cannot carry; the message is the reported reason."""
+
+
+class _ZeroQuantity(_Uncovered):
+    """A placeholder the book holds at quantity 0 (spec A9): tried as added once it has a quantity."""
 
 
 @dataclass(eq=False)
@@ -141,7 +147,7 @@ def _prepare(position, env, spec: ScenarioGridSpec) -> _Candidate:
     if not (hasattr(position, "product") and hasattr(position, "engine") and hasattr(position, "_get_unit_notional")):
         raise _Uncovered(f"{type(position).__name__} is not an option position priced by an engine")
     if not float(position.quantity) != 0.0:
-        raise _Uncovered("the position has zero quantity")
+        raise _ZeroQuantity("the position has zero quantity")
     engine = _engine_for(position, spec)
     request = IntradayValuationRequest(
         product=position.product, pricing_env=env, session_calendar=spec.session_calendar,
@@ -267,6 +273,39 @@ def _reason(exc: BaseException) -> str:
     return str(exc) if isinstance(exc, _Uncovered) else f"{type(exc).__name__}: {exc}"
 
 
+def _stamps(position, env, spec: ScenarioGridSpec, built_at: datetime) -> dict:
+    """The update's identity fields of a covered position (spec 2026-12-07 §Fingerprints, O6/A8)."""
+    return {"terms_fingerprint": terms_fingerprint(position, env, spec),
+            "state_fingerprint": state_fingerprint(position, spec, built_at),
+            "provisional_terms": is_provisional(position.product, spec, built_at)}
+
+
+def _uncovered(position, env, spec: ScenarioGridSpec, built_at: datetime, reason: str,
+               zero_quantity: bool = False) -> UncoveredPosition:
+    """An uncovered entry with the fingerprints that can be computed (empty strings for the others)."""
+    try:
+        terms = terms_fingerprint(position, env, spec)
+    except Exception:                                                    # e.g. no map engine, no notional
+        terms = ""
+    try:
+        state = state_fingerprint(position, spec, built_at)
+    except Exception:                                                    # e.g. a checkpoint after the build
+        state = ""
+    return UncoveredPosition(str(position.position_id), type(getattr(position, "product", position)).__name__,
+                             reason, terms_fingerprint=terms, state_fingerprint=state, zero_quantity=zero_quantity)
+
+
+def _open_segments(grid: UnderlyingScenarioGrid, stamps: Mapping[str, dict]) -> UnderlyingScenarioGrid:
+    """``grid`` with every position's fingerprints and its P&L segment opened at the build point (spec O4): the
+    per-contract claim read exactly as ``pnl`` reads it. Arrays and gate records are kept as they are."""
+    from quantark.execution.scenario_grid.query import position_claims
+
+    claims = position_claims(grid, grid.spot0, grid.built_at)
+    positions = tuple(replace(p, **stamps[p.position_id], opened_at=grid.built_at, opened_spot=grid.spot0,
+                              opened_value=claims[p.position_id]) for p in grid.positions)
+    return replace(grid, positions=positions)
+
+
 def _build_underlying(underlying: str, env, positions: Sequence, spec: ScenarioGridSpec) -> UnderlyingScenarioGrid:
     from quantark import __version__
     from quantark.asset.equity.engine.pde.base_pde_solver import bind_shared_surface_layout
@@ -280,13 +319,17 @@ def _build_underlying(underlying: str, env, positions: Sequence, spec: ScenarioG
     spots.setflags(write=False)
 
     candidates: List[_Candidate] = []
-    failed = {}                                                          # position_id -> UncoveredPosition
+    failed = {}                                                          # id(position) -> UncoveredPosition
+    stamps = {}                                                          # position_id -> fingerprints, provisional
     for position in positions:
         try:
-            candidates.append(_prepare(position, env, spec))
+            cand = _prepare(position, env, spec)
+            stamps[str(position.position_id)] = _stamps(position, env, spec, built_at)
         except Exception as exc:                                         # one position never fails the build
-            failed[id(position)] = UncoveredPosition(str(position.position_id),
-                                                     type(getattr(position, "product", position)).__name__, _reason(exc))
+            failed[id(position)] = _uncovered(position, env, spec, built_at, _reason(exc),
+                                              zero_quantity=isinstance(exc, _ZeroQuantity))
+            continue
+        candidates.append(cand)
 
     instants = base_instants(spec.session_calendar, built_at, phase=spec.event_phase,
                              intraday_step_minutes=spec.intraday_step_minutes,
@@ -336,8 +379,11 @@ def _build_underlying(underlying: str, env, positions: Sequence, spec: ScenarioG
                     grid = replace(grid, gate=replace(grid.gate, shared_mesh_note=note))
             except Exception as exc:                                      # one position never fails the build
                 position = cand.position
-                failed[id(position)] = UncoveredPosition(str(position.position_id), type(position.product).__name__,
-                                                         f"the value surface could not be solved: {_reason(exc)}")
+                stamp = stamps[str(position.position_id)]
+                failed[id(position)] = UncoveredPosition(
+                    str(position.position_id), type(position.product).__name__,
+                    f"the value surface could not be solved: {_reason(exc)}",
+                    terms_fingerprint=stamp["terms_fingerprint"], state_fingerprint=stamp["state_fingerprint"])
                 continue
         grids[id(cand.position)] = grid
 
@@ -352,6 +398,8 @@ def _build_underlying(underlying: str, env, positions: Sequence, spec: ScenarioG
                  "delta_abs_floor": spec.gate.delta_abs_floor, "sample_spots": list(spec.gate.sample_spots),
                  "reference": "intraday PDE route, point convention, contingent PV"},
         "min_num_std": spec.min_num_std, "shared_mesh": shared,
+        "spec_fingerprint": spec_fingerprint(spec),
+        "axis_instants": [(i.timestamp, i.kind, bool(i.paired)) for i in instants],
         "model": "Black-Scholes with rate, carry and vol term structure; 1D PDE",
         "units": {"pv": "claim value at the column instant, per contract; excludes build-instant pending "
                         "receivables and paid cash; an after column includes cash fixed at that instant",
@@ -360,12 +408,13 @@ def _build_underlying(underlying: str, env, positions: Sequence, spec: ScenarioG
                   "vega": "central, per +1 vol point; not the desk one-sided vega",
                   "totals": "sum over covered positions of signed quantity x per-contract value; product claim only"},
     }
-    return UnderlyingScenarioGrid(
+    grid = UnderlyingScenarioGrid(
         underlying=underlying, built_at=built_at, spot0=spot0, spots=spots, columns=columns,
         theta_gap_seconds=theta_gap,
         positions=tuple(grids[id(p)] for p in positions if id(p) in grids),
         uncovered=tuple(failed[id(p)] for p in positions if id(p) in failed),
-        provenance=_plain(provenance), build_seconds=time.perf_counter() - started)
+        provenance=_plain(provenance), build_seconds=0.0)
+    return replace(_open_segments(grid, stamps), build_seconds=time.perf_counter() - started)
 
 
 def build_scenario_grid(portfolio, spec: ScenarioGridSpec, *,
