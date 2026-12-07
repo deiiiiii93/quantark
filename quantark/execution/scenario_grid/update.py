@@ -152,20 +152,32 @@ class _Plan:
     unwound: List[str] = field(default_factory=list)              # covered ids to close
     dropped: List[str] = field(default_factory=list)              # uncovered ids gone from the book
     solve: List[Tuple[object, str]] = field(default_factory=list)  # (book position, "added" | "amended"), book order
-    state: List[object] = field(default_factory=list)             # covered positions with a post-build checkpoint
+    events: Dict[str, str] = field(default_factory=dict)          # covered id -> "ki" | "ended" (O5)
     lifecycle_uncovered: Dict[str, str] = field(default_factory=dict)  # covered id -> reason
     uncovered_kept: List[str] = field(default_factory=list)
     quantities: Dict[str, float] = field(default_factory=dict)
 
     @property
     def needs_spot(self) -> bool:
-        return bool(self.unwound or self.solve or self.state or self.lifecycle_uncovered
+        return bool(self.unwound or self.solve or self.events or self.lifecycle_uncovered
                     or any(v == "resized" for v in self.kept.values()))
 
 
 def _terminated(position) -> bool:
     state = getattr(position, "lifecycle_state", None)
     return state is not None and (bool(getattr(state, "knocked_out", False)) or not getattr(state, "alive", True))
+
+
+def _outcome(position, states: Tuple[str, ...], default_state: str) -> Optional[str]:
+    """The O5 reading of a checkpoint recorded after the build: ``"ended"`` (knocked out or no longer alive),
+    ``"ki"`` (knocked in and the stored ``ki`` branch is not yet in force), ``"uncovered"`` (knocked in without a
+    stored ``ki`` branch: still a live claim the map does not hold), or None (no event: a routine roll)."""
+    state = position.lifecycle_state
+    if _terminated(position):
+        return "ended"
+    if bool(getattr(state, "knocked_in", False)) and default_state != "ki":
+        return "ki" if "ki" in states else "uncovered"
+    return None
 
 
 def _diff(grid: UnderlyingScenarioGrid, positions, env, spec, at: datetime) -> _Plan:
@@ -200,10 +212,15 @@ def _diff(grid: UnderlyingScenarioGrid, positions, env, spec, at: datetime) -> _
             except Exception as exc:                                     # spec A4: the state side never amends
                 plan.lifecycle_uncovered[pid] = f"{_LIFECYCLE} ({exc})"
                 continue
-            if later is not None and _utc(later) > _utc(grid.built_at):
-                plan.state.append(position)                              # O5, read on every update
-                continue
-            if state != stored.state_fingerprint:
+            if later is not None and _utc(later) > _utc(grid.built_at):  # O5, read on every update
+                outcome = _outcome(position, stored.states, stored.default_state)
+                if outcome == "uncovered":
+                    plan.lifecycle_uncovered[pid] = _LIFECYCLE
+                    continue
+                if outcome is not None:
+                    plan.events[pid] = outcome
+                    continue                                             # (a resize rides on a "ki" switch)
+            elif state != stored.state_fingerprint:
                 plan.solve.append((position, "amended"))                # history before the build corrected
                 continue
             plan.kept[pid] = "unchanged" if q == float(stored.quantity) else "resized"
@@ -268,9 +285,21 @@ def _solve_on(grid: UnderlyingScenarioGrid, position, env, spec, at: datetime, a
     if missing:
         raise builder._Uncovered(f"fixes at {missing[0].isoformat()}, not a column of this grid; rebuild to carry it")
     solved = builder._solve_position(cand, None, False, **axes, spec=prepared_spec)
+    if prepared_position is not position:                     # its checkpoint is after the build: O5 on arrival
+        outcome = _outcome(position, solved.states, solved.default_state)
+        if outcome == "ended":
+            raise _EndedOnArrival()
+        if outcome == "uncovered":
+            raise builder._Uncovered(_LIFECYCLE)
+        if outcome == "ki":                                   # it enters the book knocked in: opens on ki
+            solved = replace(solved, default_state="ki")
     return replace(solved, terms_fingerprint=terms_fingerprint(position, env, spec),
                    state_fingerprint=state_fingerprint(position, spec, built_at, at),
                    provisional_terms=is_provisional(position.product, spec, built_at), added_at=at)
+
+
+class _EndedOnArrival(Exception):
+    """A trade the book adds already knocked out: it never holds a claim on the grid."""
 
 
 # --- applying the diff ------------------------------------------------------------------------------------------------
@@ -308,35 +337,45 @@ def _apply(grid: UnderlyingScenarioGrid, plan: _Plan, env, spec, at: datetime,
     from quantark.execution.scenario_grid.builder import _axes_of
     from quantark.execution.scenario_grid.query import position_claims
 
-    if plan.state:
-        raise NotImplementedError("lifecycle state changes are applied in plan Task 6")
-
     claims = position_claims(grid, spot, at) if spot is not None and grid.positions else {}
     at_build = position_claims(grid, grid.spot0, grid.built_at) if any(
         p.opened_value is None for p in grid.positions) else {}
     amended_ids = {str(position.position_id) for position, kind in plan.solve if kind == "amended"}
-    closing = set(plan.unwound) | set(plan.lifecycle_uncovered) | amended_ids
     realized = list(grid.realized)
     banked = 0.0
     kept: List[PositionGrid] = []
     resized: Dict[str, Tuple[float, float]] = {}
+    state_changed: Dict[str, str] = {}
     newly_uncovered: Dict[str, str] = {}
     new_entries: List[UncoveredPosition] = []
     for p in grid.positions:
         pid = p.position_id
-        verdict = plan.kept.get(pid)
+        verdict, event = plan.kept.get(pid), plan.events.get(pid)
         if verdict == "unchanged":
             kept.append(p)
             continue
-        if verdict is None and pid not in closing:
+        if event == "ended":                                              # A7: closes at claim value 0
+            segment = float(p.quantity) * (0.0 - _opened(p, at_build))
+            banked += segment
+            realized.append(RealizedPnl(pid, p.realized_pnl + segment, at, cash_outside=True))
+            state_changed[pid] = "ended"
             continue
+        if verdict is None and event is None and pid not in amended_ids and pid not in plan.unwound \
+                and pid not in plan.lifecycle_uncovered:
+            continue                                                      # not on today's book in any form
         segment = float(p.quantity) * (claims[pid] - _opened(p, at_build))
         banked += segment
-        if verdict == "resized":
+        if verdict == "resized" or event == "ki":
+            # the segment closes on the branch in force; the new one opens there at the same value, so a switch to
+            # ki moves pnl by exactly quantity x (V_ki - V_alive) at (spot, at): the event's P&L (A1)
             q = plan.quantities[pid]
-            resized[pid] = (float(p.quantity), q)
+            if q != float(p.quantity):
+                resized[pid] = (float(p.quantity), q)
+            if event == "ki":
+                state_changed[pid] = "ki"
             kept.append(replace(p, quantity=q, realized_pnl=p.realized_pnl + segment, opened_at=at,
-                                opened_spot=spot, opened_value=claims[pid]))
+                                opened_spot=spot, opened_value=claims[pid],
+                                default_state="ki" if event == "ki" else p.default_state))
             continue
         realized.append(RealizedPnl(pid, p.realized_pnl + segment, at))
         if pid in plan.lifecycle_uncovered:
@@ -354,6 +393,9 @@ def _apply(grid: UnderlyingScenarioGrid, plan: _Plan, env, spec, at: datetime,
         started = time.perf_counter()
         try:
             pg = _solve_on(grid, position, env, spec, at, axes)
+        except _EndedOnArrival:
+            state_changed[pid] = "ended"
+            continue
         except Exception as exc:                                          # one position never fails the update
             reason = builder._reason(exc)
             entry = builder._uncovered(position, env, spec, grid.built_at, reason,
@@ -375,8 +417,8 @@ def _apply(grid: UnderlyingScenarioGrid, plan: _Plan, env, spec, at: datetime,
     uncovered = tuple(u for u in grid.uncovered if u.position_id not in replaced) + tuple(new_entries)
     update = UnderlyingUpdate(
         underlying=grid.underlying, added=tuple(added), amended=tuple(amended), resized=resized,
-        unwound=tuple(plan.unwound) + tuple(plan.dropped), provisional=tuple(provisional),
-        newly_uncovered=newly_uncovered,
+        unwound=tuple(plan.unwound) + tuple(plan.dropped), state_changed=state_changed,
+        provisional=tuple(provisional), newly_uncovered=newly_uncovered,
         unchanged=tuple(pid for pid, v in plan.kept.items() if v == "unchanged") + tuple(plan.uncovered_kept)
         + tuple(retried_same),
         realized=banked, solve_seconds=solve_seconds)

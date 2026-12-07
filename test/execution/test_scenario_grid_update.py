@@ -422,3 +422,128 @@ def test_two_updates_through_save_and_load(built, tmp_path):
         assert math.isclose(second["IDX"].pnl(s, t).value, first["IDX"].pnl(s, t).value, rel_tol=1e-12,
                             abs_tol=1e-9)
     assert len(second["IDX"].provenance["updates"]) == 2
+
+
+# --- Task 6: intraday lifecycle events as state changes (O5) -----------------------------------------------------
+
+from quantark.asset.equity.lifecycle import AutocallableLifecycleState, ValuationPoint  # noqa: E402
+
+TIMED = ValuationPoint(date=datetime(2026, 9, 15, 10, 30))         # an explicit intraday checkpoint in (TS, AT]
+TODAY = ValuationPoint(date=datetime(2026, 9, 15))                 # date-only: covers 09-15's close, after AT
+NEXT_MORNING = datetime(2026, 9, 16, 10, 0, tzinfo=TS.tzinfo)
+
+
+def _with_state(pid, state, quantity=None):
+    """The book's position ``pid`` carrying ``state`` (a lifecycle checkpoint recorded after the build)."""
+    position = _portfolio().positions[pid]
+    if quantity is not None:
+        position.quantity = float(quantity)
+    position.lifecycle_state = state
+    return position
+
+
+def _knocked_in(point=TIMED):
+    return AutocallableLifecycleState(knocked_in=True, ki_date=datetime(2026, 9, 15), valuation_point=point)
+
+
+def _ki_value(grid, spot, t):
+    return grid.query(spot, t, states={"sb": "ki"}).per_position["sb"]["pv"] / QUANTITIES["sb"]
+
+
+@pytest.mark.parametrize("point, at", [(TIMED, AT), (TODAY, NEXT_MORNING)], ids=["timed-intraday", "date-only"])
+def test_a_recorded_knock_in_switches_to_the_ki_branch_without_a_solve(built, monkeypatch, point, at):
+    spec, book = built
+    _no_solve(monkeypatch)
+    old = book["IDX"]
+    assert "ki" in _by_id(old)["sb"].states and _by_id(old)["sb"].default_state == "alive"
+    new_book, report = update_scenario_grid(book, _portfolio(extra=(_with_state("sb", _knocked_in(point)),)), spec,
+                                            at=at, spots={"IDX": S1})
+    grid = new_book["IDX"]
+    sb = _by_id(grid)["sb"]
+    assert report.underlyings["IDX"].state_changed == {"sb": "ki"} and sb.default_state == "ki"
+    assert sb.values["ki"] is _by_id(old)["sb"].values["ki"]
+    q, v_alive = QUANTITIES["sb"], position_claims(old, S1, at)["sb"]
+    jump = q * (_ki_value(old, S1, at) - v_alive)                    # the event's P&L (spec A1)
+    assert math.isclose(grid.pnl(S1, at).value - old.pnl(S1, at).value, jump, rel_tol=1e-9, abs_tol=1e-9)
+    later = old.columns[-1].timestamp
+    for s in (97.0, 103.5):                                          # telescoping: q x (V_ki(s, t) - v0)
+        assert math.isclose(grid.pnl(s, later).value, old.pnl(s, later, states={"sb": "ki"}).value,
+                            rel_tol=1e-9, abs_tol=1e-9)
+
+
+def test_a_routine_checkpoint_roll_is_not_a_change(built, monkeypatch):
+    spec, book = built
+    _no_solve(monkeypatch)
+    rolled = _with_state("sb", AutocallableLifecycleState(valuation_point=TIMED))
+    new_book, report = update_scenario_grid(book, _portfolio(extra=(rolled,)), spec, at=AT, spots={})
+    assert "sb" in report.underlyings["IDX"].unchanged and report.underlyings["IDX"].state_changed == {}
+    assert _by_id(new_book["IDX"])["sb"] is _by_id(book["IDX"])["sb"]
+
+
+def test_a_knock_out_closes_at_zero_claim_and_flags_cash(built, monkeypatch):
+    spec, book = built
+    _no_solve(monkeypatch)
+    out = AutocallableLifecycleState(alive=False, knocked_out=True, ko_date=datetime(2026, 9, 15),
+                                     valuation_point=TIMED)
+    new_book, report = update_scenario_grid(book, _portfolio(extra=(_with_state("sb", out),)), spec, at=AT,
+                                            spots={"IDX": S1})
+    grid = new_book["IDX"]
+    assert report.underlyings["IDX"].state_changed == {"sb": "ended"} and "sb" not in _by_id(grid)
+    (closed,) = grid.realized
+    assert closed.cash_outside and closed.amount == QUANTITIES["sb"] * (0.0 - _by_id(book["IDX"])["sb"].opened_value)
+    assert grid.pnl(S1, AT).cash_events_between is True
+
+
+def test_a_knocked_in_barrier_without_a_ki_branch_is_uncovered(built, monkeypatch):
+    spec, book = built
+    _no_solve(monkeypatch)
+    assert "ki" not in _by_id(book["IDX"])["call"].states
+    new_book, report = update_scenario_grid(book, _portfolio(extra=(_with_state("call", _knocked_in()),)), spec,
+                                            at=AT, spots={"IDX": S1})
+    assert "rebuild" in report.underlyings["IDX"].newly_uncovered["call"]
+    assert "call" not in _by_id(new_book["IDX"]) and new_book["IDX"].query(S1, AT).complete is False
+
+
+def test_a_date_only_checkpoint_for_today_is_uncovered_rebuild(built, monkeypatch):
+    spec, book = built
+    _no_solve(monkeypatch)
+    new_book, report = update_scenario_grid(book, _portfolio(extra=(_with_state("sb", _knocked_in(TODAY)),)), spec,
+                                            at=AT, spots={"IDX": S1})
+    assert "rebuild" in report.underlyings["IDX"].newly_uncovered["sb"]
+    assert [u.position_id for u in new_book["IDX"].uncovered] == ["sb"]
+
+
+def test_closed_ids_stay_closed_on_the_next_update(built, monkeypatch):
+    spec, book = built
+    _no_solve(monkeypatch)
+    out = AutocallableLifecycleState(alive=False, knocked_out=True, ko_date=datetime(2026, 9, 15),
+                                     valuation_point=TIMED)
+
+    def today():
+        return _portfolio({**QUANTITIES, "put": 0.0}, extra=(_with_state("sb", out),))
+
+    first, report = update_scenario_grid(book, today(), spec, at=AT, spots={"IDX": S1})
+    assert report.underlyings["IDX"].unwound == ("put",) and report.underlyings["IDX"].state_changed == {"sb": "ended"}
+    second, report = update_scenario_grid(first, today(), spec, at=AT + timedelta(minutes=30), spots={})
+    update = report.underlyings["IDX"]
+    assert not (update.added or update.unwound or update.newly_uncovered or update.state_changed)
+    assert second["IDX"].uncovered == () and [r.position_id for r in second["IDX"].realized] == ["put", "sb"]
+
+
+def test_a_trade_added_already_knocked_in_opens_on_ki_and_one_knocked_out_never_lands(built):
+    spec, book = built
+    spec2 = _with_fixings(spec, sb2=_sb2_history(spec))
+    entered_ki = _sb2()
+    entered_ki.lifecycle_state = _knocked_in()
+    new_book, report = update_scenario_grid(book, _portfolio(extra=(entered_ki,)), spec2, at=AT, spots={"IDX": S1})
+    sb2 = _by_id(new_book["IDX"])["sb2"]
+    assert report.underlyings["IDX"].added == ("sb2",) and sb2.default_state == "ki"
+    assert sb2.opened_value == position_claims(new_book["IDX"], S1, AT)["sb2"]       # opened on the ki branch
+    assert math.isclose(new_book["IDX"].pnl(S1, AT).value, book["IDX"].pnl(S1, AT).value, rel_tol=1e-12,
+                        abs_tol=1e-9)
+    gone = _sb2()
+    gone.lifecycle_state = AutocallableLifecycleState(alive=False, knocked_out=True, ko_date=datetime(2026, 9, 15),
+                                                      valuation_point=TIMED)
+    new_book, report = update_scenario_grid(book, _portfolio(extra=(gone,)), spec2, at=AT, spots={"IDX": S1})
+    assert report.underlyings["IDX"].state_changed == {"sb2": "ended"} and report.underlyings["IDX"].added == ()
+    assert "sb2" not in _by_id(new_book["IDX"]) and new_book["IDX"].realized == ()
