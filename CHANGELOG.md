@@ -11,7 +11,7 @@ During 0.x the public API may still change between minor versions.
 
 #### Added
 
-- `update_scenario_grid(book, portfolio, spec, *, at, spots)` (`quantark.execution`) patches a built grid with
+- `update_scenario_grid(book, portfolio, spec, *, at, spots, underlyings=None)` (`quantark.execution`) patches a built grid with
   today's whole book instead of rebuilding it: a resize or unwind reweights or drops the stored surface (no solve), a
   new or amended trade is solved alone on the grid's own axes from the build-time inputs, a trade on a new underlying
   builds that underlying's grid at the book's build instant, and a knock-in / knock-out recorded after the build is a

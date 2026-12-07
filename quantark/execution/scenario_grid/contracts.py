@@ -339,7 +339,8 @@ class UnderlyingScenarioGrid:
     def pnl(self, spot: float, timestamp: datetime, *, side: Optional[Any] = None,
             states: Optional[Mapping[str, str]] = None,
             arrears: Optional[Mapping[str, int]] = None) -> GridPnl:
-        """Claim-value change against (spot0, now) at the default states (spec A3)."""
+        """P&L at the default states: each position since its current size entered the book, plus what closed
+        positions banked (see ``query.pnl``; a never-updated grid gives the change against (spot0, built_at))."""
         from quantark.execution.scenario_grid.query import pnl
 
         return pnl(self, spot, timestamp, side=side, states=states, arrears=arrears)

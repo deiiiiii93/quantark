@@ -195,13 +195,14 @@ snowballs, two 12M phoenix notes, two listed puts — built after the close for 
 naive `at`; `at` before the build or the last update; a changed grid whose last column is before `at`;
 a pricing environment that is not the build market; a spec that differs from the build's; a grid
 saved before this version (no fingerprints: rebuild once); a missing or off-axis spot for a changed
-underlying.
+underlying; an underlying with no pricing environment; for a new underlying, a book whose grids
+do not share one build instant, or a new market not at that instant.
 
 **What it leaves uncovered** (listed with the reason; the rest of the update still applies, and
 `query(...).complete` turns False): a new trade with an event between columns of the grid ("not a
 column of this grid; rebuild to carry it"); a trade that cannot be solved; a knock-in on a product
-without a stored `ki` branch; a lifecycle checkpoint the reconstruction refuses — in particular a
-**date-only checkpoint for today**, which claims today's close before it has happened. Lifecycle
+without a stored `ki` branch; a `ki` branch in force that the booking now says never knocked in; a
+lifecycle checkpoint the reconstruction refuses — in particular a **date-only checkpoint for today**, which claims today's close before it has happened. Lifecycle
 trackers must write timed checkpoints for intraday events.
 
 **P&L** (`grid.pnl`) counts each position from when its current size entered the book:
