@@ -3,6 +3,7 @@ import dataclasses
 import json
 import math
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -412,8 +413,18 @@ def test_two_updates_through_save_and_load(built, tmp_path):
     spec, book = built
     call3 = _position("call3", _option(OptionType.CALL, strike=102.0), 2.0, EuropeanPDESolver(PDEParams()))
     portfolio = _portfolio({**QUANTITIES, "put": -6.0}, extra=(call3,))
-    first, _ = update_scenario_grid(book, portfolio, spec, at=AT, spots={"IDX": S1})
-    loaded = load_scenario_grid(first.save(tmp_path / "first.npz"))
+    first, _ = update_scenario_grid(book, _portfolio({"call": 7.0, "sb": -3.0}, extra=(call3,)), spec, at=AT,
+                                    spots={"IDX": S1})                                   # unwinds the put
+    first, _ = update_scenario_grid(first, portfolio, spec, at=AT, spots={"IDX": S1})    # and books it again
+    path = first.save(tmp_path / "first.npz")
+    jsonschema = pytest.importorskip("jsonschema")
+    schema = json.loads((Path(__file__).resolve().parents[2] / "docs" / "execution" / "schemas"
+                         / "scenario-grid.v1.schema.json").read_text())
+    with np.load(path, allow_pickle=False) as npz:
+        manifest = json.loads(str(npz["manifest"]))
+    assert manifest["underlyings"][0]["realized"] and manifest["underlyings"][0]["updated_at"]
+    jsonschema.validate(manifest, schema)
+    loaded = load_scenario_grid(path)
     later = AT + timedelta(minutes=30)
     second, report = update_scenario_grid(loaded, portfolio, spec, at=later, spots={"IDX": 99.0})
     update = report.underlyings["IDX"]
@@ -421,7 +432,7 @@ def test_two_updates_through_save_and_load(built, tmp_path):
     for s, t in ((99.0, later), (102.5, first["IDX"].columns[-1].timestamp)):
         assert math.isclose(second["IDX"].pnl(s, t).value, first["IDX"].pnl(s, t).value, rel_tol=1e-12,
                             abs_tol=1e-9)
-    assert len(second["IDX"].provenance["updates"]) == 2
+    assert len(second["IDX"].provenance["updates"]) == 3
 
 
 # --- Task 6: intraday lifecycle events as state changes (O5) -----------------------------------------------------

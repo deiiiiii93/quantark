@@ -7,6 +7,36 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Scenario grid — incremental update
+
+#### Added
+
+- `update_scenario_grid(book, portfolio, spec, *, at, spots)` (`quantark.execution`) patches a built grid with
+  today's whole book instead of rebuilding it: a resize or unwind reweights or drops the stored surface (no solve), a
+  new or amended trade is solved alone on the grid's own axes from the build-time inputs, a trade on a new underlying
+  builds that underlying's grid at the book's build instant, and a knock-in / knock-out recorded after the build is a
+  state change (switch to the stored `ki` branch / end at claim 0). It returns the new book and an `UpdateReport`
+  (`UnderlyingUpdate` per underlying). Refusals (`ValidationError`, rebuild needed) and uncovered reasons are listed
+  in `docs/execution/scenario-grid.md` § "Updating a grid during the day", with measured costs (desk-shaped book:
+  one added 24M daily-knock-in snowball 47.4 s, a resize-only update 241 ms).
+- P&L by segment: `grid.pnl` counts each position from when its current size entered the book; closed positions bank
+  into the grid's `realized` (`RealizedPnl`, with `cash_outside` for a knock-out). A grid never updated gives the old
+  change against the build point bitwise. `pnl` before the last update raises (forward only).
+- `position_claims(grid, spot, timestamp, *, side=None)` in the query module: each covered position's per-contract
+  claim on its default state, read exactly as `query` reads (`quantity × claim` is its `per_position` pv bitwise).
+- Same-day notes struck after the build instant are flagged `provisional_terms`; `GridExposure.provisional_positions`
+  lists them and `complete` is False while any is present.
+
+#### Changed
+
+- The artifact gains optional manifest keys (position and uncovered fingerprints, P&L segment fields, `realized`,
+  `updated_at`, `added_at`, `provisional_terms`, `zero_quantity`), documented in
+  `docs/execution/schemas/scenario-grid.v1.schema.json`. Artifacts saved earlier load unchanged; only
+  `update_scenario_grid` refuses them (rebuild once). The builder writes `spec_fingerprint` and `axis_instants` into
+  each grid's provenance.
+- `ScenarioGridBook.save` is atomic: it writes a temporary file in the target's directory, fsyncs it and
+  `os.replace`s it, keeping the existing file's mode, so the workstation's watcher never reads a partial file.
+
 ## [0.19.1] - 2026-12-05
 
 Follow-ups on 0.19.0: the replay's QUADRATURE route, both autocallable risk reports and the replay dashboard build

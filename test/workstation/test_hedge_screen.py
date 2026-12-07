@@ -434,3 +434,15 @@ def test_sgrid_and_hedge_share_one_artifact_and_book_over_the_socket(tmp_path):
     # a restart reads the ledger file: the booked fill is still there
     again = HedgeScreen(Static(make_book(LIN=linear_grid())), [contract()], ledger(tmp_path))
     assert again.ledger.quantity("LINF") == 101 and len(again.ledger.fills()) == 1
+
+
+def test_an_empty_grid_targets_zero_lots(tmp_path):
+    """Every option on the underlying unwound by an incremental update: option delta 0, target 0 lots, no error."""
+    from dataclasses import replace
+
+    empty = replace(linear_grid(), positions=(), uncovered=())
+    s = HedgeScreen(Static(make_book(LIN=empty)), [contract()], ledger(tmp_path, held=0.0))
+    s.start(ScreenContext(clock=lambda: NOW, notify=lambda: None))
+    data = s.snapshot(board({"LIN": 100.0, "LINF": 99.5}), s.validate_view(s.default_view()), NOW)
+    (row,) = data["rows"]
+    assert row["target"] == 0 and row["held"] == 0

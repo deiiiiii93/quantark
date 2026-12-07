@@ -146,11 +146,88 @@ gaps measured are 3.1 bp of notional in PV and 0.025 in delta, at that one colum
 so read the `FAILS AT` column of the report before discounting a flagged position.
 Refining the mesh for the columns just before a maturity is the known follow-up.
 
+## Updating a grid during the day
+
+A grid is built once, typically after the previous close. When the book changes during the session,
+patch it instead of rebuilding:
+
+```python
+from quantark.execution import load_scenario_grid, update_scenario_grid
+
+book = load_scenario_grid(path)
+book, report = update_scenario_grid(book, portfolio, spec, at=now, spots={"000852": 6123.4})
+book.save(path)            # atomic: the workstation's watcher swaps the new book in on its next poll
+```
+
+- `portfolio` is **today's whole book**; its pricing environments must be **the build market** (the
+  same valuation instant and market snapshot the grid was built on). `spec` is the build's spec;
+  its `fixings` may hold fixings booked after the build (they are read as state, not as amendments).
+- `at` is the update instant (timezone-aware). `spots` gives the spot at `at` for every underlying
+  that changed; P&L segments close and open there. At a fixing instant they are read on the
+  `before` side, as `query` defaults.
+
+The update compares the book with the grid **by position id** through two fingerprints per position:
+what the surface was solved from (product, engines, grid config, legs, notional — never the quantity)
+and what the build knew of its history (fixings and lifecycle checkpoint up to the build instant).
+
+| Change in the book | What the update does | Cost |
+|---|---|---|
+| Quantity changed | Reweights the stored surface; the P&L segment closes at `(at, spot)` and reopens there | No solve |
+| Gone, or quantity 0 | Banks its P&L in the grid's `realized`; drops the surface | No solve |
+| New trade, or terms changed | Solves it alone on its own mesh, on the grid's own time and spot axes, gated as the builder gates | One surface |
+| Trade on an underlying the book lacks | Builds that underlying's grid at the book's build instant | That grid's build |
+| Knock-in recorded after the build | Switches to the stored `ki` branch | No solve |
+| Knock-out recorded after the build | Ends the position at claim value 0; the knock-out cash stays outside the claim | No solve |
+
+**Measured** (commit 4ccc6367, Apple-silicon laptop, one session, load average 5.3 at the start and
+2.2 at the end; a desk-shaped book of eleven positions on three index underlyings — seven 24M
+snowballs, two 12M phoenix notes, two listed puts — built after the close for the next session,
+5-day horizon, 121 spots, 3-spot gate):
+
+| Step | Wall | Surfaces solved |
+|---|---|---|
+| Build without one 24M daily-knock-in snowball | 412.8 s | 10 |
+| Update adding that snowball | 47.4 s | 1 (gate passed) |
+| Update resizing one 24M snowball | 241 ms | 0 |
+| Update with no change | 223 ms | 0 |
+
+**What it refuses** (before any work, `ValidationError`, the message says a full rebuild is needed): a
+naive `at`; `at` before the build or the last update; a changed grid whose last column is before `at`;
+a pricing environment that is not the build market; a spec that differs from the build's; a grid
+saved before this version (no fingerprints: rebuild once); a missing or off-axis spot for a changed
+underlying.
+
+**What it leaves uncovered** (listed with the reason; the rest of the update still applies, and
+`query(...).complete` turns False): a new trade with an event between columns of the grid ("not a
+column of this grid; rebuild to carry it"); a trade that cannot be solved; a knock-in on a product
+without a stored `ki` branch; a lifecycle checkpoint the reconstruction refuses — in particular a
+**date-only checkpoint for today**, which claims today's close before it has happened. Lifecycle
+trackers must write timed checkpoints for intraday events.
+
+**P&L** (`grid.pnl`) counts each position from when its current size entered the book:
+`quantity × (value now − opened value) + realized_pnl`, plus what closed positions banked. A grid
+never updated gives exactly the old change against the build point. Bookkeeping runs forward only:
+asking for an instant before the last update raises. A knock-in moves P&L at the update point by
+`quantity × (V_ki − V_alive)` — the event's P&L, not lost. Cash paid on the way (coupons, knock-out
+payments) is still not credited; `cash_events_between` says when there was some.
+
+**Same-day notes.** A note whose strike fixing (its `initial_date` close) is after the build instant is
+solved as booked and flagged `provisional_terms`; queries list it in `provisional_positions` and
+report `complete=False`. Its delta is the fixed-strike delta until the strike close, which overstates
+the true pre-strike delta (≈ PV/S for a note struck at the close) — an accepted risk until the
+overnight rebuild replaces it. Rebooking its provisional terms re-solves it.
+
+**One writer.** Exactly one process should update and save a given artifact; the save is atomic
+(temporary file in the target's directory, then `os.replace`, keeping the file's mode), so readers
+never see a partial file. Changes not listed above, or many of them, are a reason to rebuild.
+
 ## Artifact
 
-`book.save(path)` writes one `.npz`: the arrays plus a JSON manifest validated by
+`book.save(path)` writes one `.npz` atomically: the arrays plus a JSON manifest validated by
 [`schemas/scenario-grid.v1.schema.json`](schemas/scenario-grid.v1.schema.json). Loading
 needs numpy only and imports no pricing engine. Arrays come back bit for bit and read-only.
+The incremental-update keys (fingerprints, P&L segments, `realized`, `updated_at`) are optional:
+artifacts saved before them load unchanged, and only `update_scenario_grid` refuses them.
 
 ## Report
 

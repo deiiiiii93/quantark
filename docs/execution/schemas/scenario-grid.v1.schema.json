@@ -29,7 +29,22 @@
         "provenance": {"type": "object"},
         "build_seconds": {"$ref": "#/$defs/float"},
         "uncovered": {"type": "array", "items": {"$ref": "#/$defs/uncovered"}},
-        "positions": {"type": "array", "items": {"$ref": "#/$defs/position"}}
+        "positions": {"type": "array", "items": {"$ref": "#/$defs/position"}},
+        "realized": {"description": "Optional (incremental update): P&L banked by positions that left the grid.",
+                     "type": "array", "items": {"$ref": "#/$defs/realized"}},
+        "updated_at": {"description": "Optional: the last incremental update's instant; null before any.",
+                       "anyOf": [{"$ref": "#/$defs/timestamp"}, {"type": "null"}]}
+      }
+    },
+    "realized": {
+      "type": "object",
+      "required": ["position_id", "amount", "closed_at"],
+      "properties": {
+        "position_id": {"type": "string"},
+        "amount": {"$ref": "#/$defs/float"},
+        "closed_at": {"$ref": "#/$defs/timestamp"},
+        "cash_outside": {"description": "Cash paid at the event stays outside the claim (a knock-out).",
+                         "type": "boolean"}
       }
     },
     "column": {
@@ -47,7 +62,12 @@
       "properties": {
         "position_id": {"type": "string"},
         "product_type": {"type": "string"},
-        "reason": {"type": "string"}
+        "reason": {"type": "string"},
+        "terms_fingerprint": {"description": "Optional (incremental update); empty when not computable.",
+                              "type": "string"},
+        "state_fingerprint": {"description": "Optional (incremental update); empty when not computable.",
+                              "type": "string"},
+        "zero_quantity": {"description": "Optional: a placeholder held at quantity 0.", "type": "boolean"}
       }
     },
     "position": {
@@ -82,7 +102,22 @@
           "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/float"}}
         },
         "has_arrears_unit": {"type": "boolean"},
-        "gate": {"$ref": "#/$defs/gate"}
+        "gate": {"$ref": "#/$defs/gate"},
+        "terms_fingerprint": {"description": "Optional: what the surface was solved from, never the quantity.",
+                              "type": "string"},
+        "state_fingerprint": {"description": "Optional: fixings and checkpoint as of the build instant.",
+                              "type": "string"},
+        "added_at": {"description": "Optional: when an incremental update added it; null for the build.",
+                     "anyOf": [{"$ref": "#/$defs/timestamp"}, {"type": "null"}]},
+        "provisional_terms": {"description": "Optional: struck after the build instant (terms not final).",
+                              "type": "boolean"},
+        "opened_at": {"description": "Optional: start of the current P&L segment.",
+                      "anyOf": [{"$ref": "#/$defs/timestamp"}, {"type": "null"}]},
+        "opened_spot": {"anyOf": [{"$ref": "#/$defs/float"}, {"type": "null"}]},
+        "opened_value": {"description": "Optional: per-contract claim at the segment's opening; null: the build point.",
+                         "anyOf": [{"$ref": "#/$defs/float"}, {"type": "null"}]},
+        "realized_pnl": {"description": "Optional: P&L banked by earlier segments of this position.",
+                         "$ref": "#/$defs/float"}
       }
     },
     "gate": {

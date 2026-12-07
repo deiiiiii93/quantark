@@ -97,6 +97,15 @@ def test_fixing_crossed_counts_events_after_now_up_to_the_horizon():
     assert not fixing_crossed(smile, at(0, 13, 45), at(0, 14), None)   # an event AT now is not after now
 
 
+def test_horizon_with_an_empty_grid():
+    """An incremental update can leave an underlying with no positions (every trade unwound): still a grid."""
+    from dataclasses import replace
+
+    empty = replace(idx_grid(), positions=(), uncovered=())
+    h = horizon_model(make_book(IDX=empty, SMILE=smile_grid()), NOW)
+    assert h.now_available and h.closes
+
+
 def test_naive_now_is_refused(book):
     from quantark.util.exceptions import ValidationError
     with pytest.raises(ValidationError):
