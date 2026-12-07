@@ -31,7 +31,7 @@ from quantark.util.exceptions import ValidationError
 
 __all__ = [
     "MEASURES", "SCHEMA_VERSION", "STATES", "ColumnSide", "GateRecord", "GateSample", "GridColumn", "GridExposure",
-    "GridGate", "GridPnl", "PositionGrid", "ScenarioGridBook", "ScenarioGridSpec", "UncoveredPosition",
+    "GridGate", "GridPnl", "PositionGrid", "RealizedPnl", "ScenarioGridBook", "ScenarioGridSpec", "UncoveredPosition",
     "UnderlyingScenarioGrid",
 ]
 
@@ -221,6 +221,15 @@ class PositionGrid:
     continuous_levels: Tuple[float, ...] = ()  # levels monitored continuously (every live column)
     desk_engine: str = ""                      # the engine class the position is booked on
     map_engine: str = ""                       # the 1D BSM PDE solver class the map was solved with
+    # Incremental-update bookkeeping (optional in the artifact; defaults read as "never updated").
+    terms_fingerprint: str = ""
+    state_fingerprint: str = ""
+    added_at: Optional[datetime] = None        # when an update added the position (None: part of the build)
+    provisional_terms: bool = False            # terms not final at the build (strike fixing still ahead)
+    opened_at: Optional[datetime] = None       # start of the current P&L segment
+    opened_spot: Optional[float] = None
+    opened_value: Optional[float] = None       # per-contract claim at (opened_spot, opened_at); None: the build point
+    realized_pnl: float = 0.0                  # P&L banked by earlier segments
 
 
 @dataclass(frozen=True)
@@ -230,6 +239,19 @@ class UncoveredPosition:
     position_id: str
     product_type: str
     reason: str
+    terms_fingerprint: str = ""
+    state_fingerprint: str = ""
+    zero_quantity: bool = False                # a placeholder the book holds at quantity 0
+
+
+@dataclass(frozen=True)
+class RealizedPnl:
+    """P&L banked by a position that left the grid (closed, knocked out, ended)."""
+
+    position_id: str
+    amount: float
+    closed_at: datetime
+    cash_outside: bool = False                 # cash paid at the event stays outside the claim value
 
 
 @dataclass(frozen=True)
@@ -259,6 +281,7 @@ class GridExposure:
     uncovered_positions: Tuple[str, ...]
     legs_excluded_positions: Tuple[str, ...]
     complete: bool
+    provisional_positions: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -289,6 +312,8 @@ class UnderlyingScenarioGrid:
     provenance: Mapping[str, Any]
     build_seconds: float = 0.0
     measures: Tuple[str, ...] = MEASURES
+    realized: Tuple[RealizedPnl, ...] = ()
+    updated_at: Optional[datetime] = None
 
     def total(self, states: Optional[Mapping[str, str]] = None,
               arrears: Optional[Mapping[str, int]] = None) -> np.ndarray:

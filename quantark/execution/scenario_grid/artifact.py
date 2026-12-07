@@ -19,16 +19,18 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Union
+from typing import Any, Dict, List, Mapping, Optional, Union
 
 import numpy as np
 
 from quantark.execution.scenario_grid.contracts import (MEASURES, SCHEMA_VERSION, ColumnSide, GateRecord, GateSample,
-                                                        GridColumn, PositionGrid, ScenarioGridBook, UncoveredPosition,
-                                                        UnderlyingScenarioGrid)
+                                                        GridColumn, PositionGrid, RealizedPnl, ScenarioGridBook,
+                                                        UncoveredPosition, UnderlyingScenarioGrid)
 from quantark.util.exceptions import ValidationError
 
 __all__ = ["load_scenario_grid", "save_scenario_grid"]
@@ -59,6 +61,22 @@ def _stamp(value: datetime) -> str:
     return value.isoformat()
 
 
+def _opt_stamp(value: Optional[datetime]) -> Optional[str]:
+    return None if value is None else _stamp(value)
+
+
+def _opt_time(raw: Optional[str]) -> Optional[datetime]:
+    return None if raw is None else datetime.fromisoformat(raw)
+
+
+def _opt_enc(x: Optional[float]) -> Union[float, str, None]:
+    return None if x is None else _enc(x)
+
+
+def _opt_dec(x: Any) -> Optional[float]:
+    return None if x is None else _dec(x)
+
+
 def _array_key(*parts: Any) -> str:
     return "/".join(str(p) for p in parts)
 
@@ -78,6 +96,10 @@ def _position_manifest(position: PositionGrid, gate: GateRecord) -> Dict[str, An
         "desk_engine": position.desk_engine, "map_engine": position.map_engine,
         "event_levels": {str(int(k)): [_enc(v) for v in levels] for k, levels in position.event_levels.items()},
         "has_arrears_unit": position.arrears_unit is not None,
+        "terms_fingerprint": position.terms_fingerprint, "state_fingerprint": position.state_fingerprint,
+        "added_at": _opt_stamp(position.added_at), "provisional_terms": bool(position.provisional_terms),
+        "opened_at": _opt_stamp(position.opened_at), "opened_spot": _opt_enc(position.opened_spot),
+        "opened_value": _opt_enc(position.opened_value), "realized_pnl": _enc(position.realized_pnl),
         "gate": {
             "passed": bool(gate.passed), "skipped": int(gate.skipped),
             "shared_mesh_failed": bool(gate.shared_mesh_failed), "skip_reasons": list(gate.skip_reasons),
@@ -117,14 +139,33 @@ def save_scenario_grid(book: ScenarioGridBook, path: Union[str, Path]) -> Path:
             "columns": [{"timestamp": _stamp(c.timestamp), "side": ColumnSide(c.side).value, "tau": _enc(c.tau)}
                         for c in grid.columns],
             "provenance": dict(grid.provenance), "build_seconds": _enc(grid.build_seconds),
-            "uncovered": [{"position_id": u.position_id, "product_type": u.product_type, "reason": u.reason}
-                          for u in grid.uncovered],
+            "uncovered": [{"position_id": u.position_id, "product_type": u.product_type, "reason": u.reason,
+                           "terms_fingerprint": u.terms_fingerprint, "state_fingerprint": u.state_fingerprint,
+                           "zero_quantity": bool(u.zero_quantity)} for u in grid.uncovered],
+            "realized": [{"position_id": r.position_id, "amount": _enc(r.amount), "closed_at": _stamp(r.closed_at),
+                          "cash_outside": bool(r.cash_outside)} for r in grid.realized],
+            "updated_at": _opt_stamp(grid.updated_at),
             "positions": positions,
         })
     manifest = {"schema": SCHEMA_VERSION, "provenance": dict(book.provenance), "underlyings": underlyings}
     arrays["manifest"] = np.array(json.dumps(manifest, allow_nan=False))
-    with open(path, "wb") as handle:
-        np.savez_compressed(handle, **arrays)
+    # Atomic: write a temp file beside the target, then rename over it, so a reader never sees a half-written file.
+    try:
+        mode = path.stat().st_mode & 0o7777
+    except FileNotFoundError:
+        mode = 0o644                            # NamedTemporaryFile creates 0600
+    handle = tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name, suffix=".tmp", delete=False)
+    try:
+        with handle:
+            np.savez_compressed(handle, **arrays)
+        os.chmod(handle.name, mode)
+        os.replace(handle.name, path)
+    except BaseException:
+        try:
+            os.unlink(handle.name)
+        except FileNotFoundError:
+            pass
+        raise
     return path
 
 
@@ -169,7 +210,11 @@ def _position(raw: Mapping[str, Any], base: str, archive: Mapping[str, np.ndarra
         arrears_count0=int(raw["arrears_count0"]), arrears_period_cash=_dec(raw["arrears_period_cash"]),
         resolution=raw["resolution"], solve_seconds=_dec(raw["solve_seconds"]),
         continuous_levels=tuple(_dec(v) for v in raw["continuous_levels"]),
-        desk_engine=str(raw["desk_engine"]), map_engine=str(raw["map_engine"]))
+        desk_engine=str(raw["desk_engine"]), map_engine=str(raw["map_engine"]),
+        terms_fingerprint=str(raw.get("terms_fingerprint", "")), state_fingerprint=str(raw.get("state_fingerprint", "")),
+        added_at=_opt_time(raw.get("added_at")), provisional_terms=bool(raw.get("provisional_terms", False)),
+        opened_at=_opt_time(raw.get("opened_at")), opened_spot=_opt_dec(raw.get("opened_spot")),
+        opened_value=_opt_dec(raw.get("opened_value")), realized_pnl=_dec(raw.get("realized_pnl", 0.0)))
 
 
 def _underlying(raw: Mapping[str, Any], i: int, archive: Mapping[str, np.ndarray],
@@ -192,8 +237,13 @@ def _underlying(raw: Mapping[str, Any], i: int, archive: Mapping[str, np.ndarray
     return UnderlyingScenarioGrid(
         underlying=raw["underlying"], built_at=datetime.fromisoformat(raw["built_at"]), spot0=_dec(raw["spot0"]),
         spots=spots, columns=columns, theta_gap_seconds=gaps, positions=positions,
-        uncovered=tuple(UncoveredPosition(u["position_id"], u["product_type"], u["reason"]) for u in raw["uncovered"]),
-        provenance=dict(raw["provenance"]), build_seconds=_dec(raw["build_seconds"]), measures=measures)
+        uncovered=tuple(UncoveredPosition(u["position_id"], u["product_type"], u["reason"],
+                                          str(u.get("terms_fingerprint", "")), str(u.get("state_fingerprint", "")),
+                                          bool(u.get("zero_quantity", False))) for u in raw["uncovered"]),
+        provenance=dict(raw["provenance"]), build_seconds=_dec(raw["build_seconds"]), measures=measures,
+        realized=tuple(RealizedPnl(r["position_id"], _dec(r["amount"]), datetime.fromisoformat(r["closed_at"]),
+                                   bool(r.get("cash_outside", False))) for r in raw.get("realized", ())),
+        updated_at=_opt_time(raw.get("updated_at")))
 
 
 def load_scenario_grid(path: Union[str, Path]) -> ScenarioGridBook:

@@ -4,8 +4,9 @@ A book source has one method, ``current() -> (book, version)``; the version chan
 version ships one source, ``ArtifactWatcher``, which follows a saved artifact file. A rebuild hook would be a second
 implementation of the same protocol.
 
-``save_scenario_grid`` writes its file in place, not atomically, so a change is loaded only once the file's
-(modification time, size) is the same on two consecutive polls. The new book is loaded off to the side and swapped
+``save_scenario_grid`` writes a temp file and renames it over the target (atomic), but a writer outside this
+library may still write in place, so a change is loaded only once the file's (modification time, size) is the
+same on two consecutive polls. The new book is loaded off to the side and swapped
 in whole; if it fails to load, the old book stays, the error is kept for an alert, and the file is tried again on
 the next poll (a failed signature is never marked as consumed).
 """

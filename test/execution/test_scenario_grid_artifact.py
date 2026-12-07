@@ -13,8 +13,8 @@ import pytest
 
 from quantark.execution.scenario_grid.artifact import load_scenario_grid, save_scenario_grid
 from quantark.execution.scenario_grid.contracts import (MEASURES, SCHEMA_VERSION, ColumnSide, GateRecord, GateSample,
-                                                        GridColumn, PositionGrid, ScenarioGridBook, UncoveredPosition,
-                                                        UnderlyingScenarioGrid)
+                                                        GridColumn, PositionGrid, RealizedPnl, ScenarioGridBook,
+                                                        UncoveredPosition, UnderlyingScenarioGrid)
 from quantark.util.exceptions import ValidationError
 
 SH = timezone(timedelta(hours=8))
@@ -332,3 +332,78 @@ def test_measures_other_than_the_fixed_five_are_refused(book, tmp_path, measures
     manifest["underlyings"][0]["measures"] = measures
     with pytest.raises(ValidationError, match="measures"):
         load_scenario_grid(_rewrite(path, tmp_path / "m.npz", manifest=manifest))
+
+
+# ---- incremental-update fields (optional in the artifact) and the atomic save ---------------------------------------
+LATER = NOW + timedelta(hours=1)
+
+
+def _updated_book():
+    pos = _position("upd", 2.0, 4, terms_fingerprint="t" * 8, state_fingerprint="s" * 8, added_at=LATER,
+                    provisional_terms=True, opened_at=LATER, opened_spot=101.5, opened_value=-3.75, realized_pnl=-12.5)
+    unc = (UncoveredPosition("u1", "Asian", "why", terms_fingerprint="tf", state_fingerprint="sf", zero_quantity=True),)
+    grid = dataclasses.replace(_grid("X", pos, uncovered=unc),
+                               realized=(RealizedPnl("gone", 3.25, LATER), RealizedPnl("ko", -1.5, LATER, True)),
+                               updated_at=LATER)
+    return ScenarioGridBook(grids={"X": grid}, provenance={})
+
+
+def test_new_position_fields_round_trip(tmp_path):
+    book = _updated_book()
+    loaded = load_scenario_grid(save_scenario_grid(book, tmp_path / "g.npz"))
+    _assert_books_equal(book, loaded)
+    x, y = book.grids["X"], loaded.grids["X"]
+    assert y.realized == x.realized and y.updated_at == x.updated_at == LATER
+    assert y.updated_at.utcoffset() == LATER.utcoffset()
+    assert y.realized[1].cash_outside is True and y.realized[0].cash_outside is False
+    p = y.positions[0]
+    assert (p.terms_fingerprint, p.state_fingerprint, p.added_at, p.provisional_terms) == ("t" * 8, "s" * 8, LATER, True)
+    assert (p.opened_at, p.opened_spot, p.opened_value, p.realized_pnl) == (LATER, 101.5, -3.75, -12.5)
+    assert y.uncovered[0].zero_quantity is True and y.uncovered[0].terms_fingerprint == "tf"
+
+
+def test_an_artifact_without_the_new_keys_loads_with_defaults(tmp_path):
+    path = save_scenario_grid(_updated_book(), tmp_path / "g.npz")
+    manifest = _manifest_of(path)
+    for u in manifest["underlyings"]:
+        u.pop("realized"), u.pop("updated_at")
+        for e in u["uncovered"]:
+            for k in ("terms_fingerprint", "state_fingerprint", "zero_quantity"):
+                e.pop(k)
+        for q in u["positions"]:
+            for k in ("terms_fingerprint", "state_fingerprint", "added_at", "provisional_terms", "opened_at",
+                      "opened_spot", "opened_value", "realized_pnl"):
+                q.pop(k)
+    old = _rewrite(path, tmp_path / "old.npz", manifest=manifest)
+    g = load_scenario_grid(old).grids["X"]
+    p = g.positions[0]
+    assert p.terms_fingerprint == "" and p.state_fingerprint == "" and p.added_at is None
+    assert p.provisional_terms is False and p.opened_at is None and p.opened_spot is None
+    assert p.opened_value is None and p.realized_pnl == 0.0
+    assert g.realized == () and g.updated_at is None
+    assert g.uncovered[0] == UncoveredPosition("u1", "Asian", "why")
+
+
+def test_save_is_atomic(tmp_path, monkeypatch):
+    first = _updated_book()
+    p = save_scenario_grid(first, tmp_path / "g.npz")
+    before = p.read_bytes()
+
+    def boom(handle, **arrays):
+        handle.write(b"partial")
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(np, "savez_compressed", boom)
+    with pytest.raises(RuntimeError):
+        save_scenario_grid(_updated_book(), p)
+    assert p.read_bytes() == before
+    _assert_books_equal(first, load_scenario_grid(p))
+    assert [f.name for f in tmp_path.iterdir()] == ["g.npz"]
+
+
+def test_save_keeps_the_target_mode_and_new_files_are_0644(tmp_path):
+    p = save_scenario_grid(_updated_book(), tmp_path / "new.npz")
+    assert (p.stat().st_mode & 0o777) == 0o644
+    os.chmod(p, 0o640)
+    save_scenario_grid(_updated_book(), p)
+    assert (p.stat().st_mode & 0o777) == 0o640
