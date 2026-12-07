@@ -4,7 +4,7 @@ An incremental update compares today's book with the saved grid by position id. 
 tell it what changed without solving anything:
 
 * ``terms_fingerprint`` -- what the map was solved from: the product as booked, the desk engine's class, the map
-  engine's class and resolved grid config, the cash-legs flag, the gate notional and the contract multiplier.
+  engine's class, parameters and resolved grid config, the cash-legs flag, the gate notional and the contract multiplier.
   Never the quantity (a resize is not a re-solve).
 * ``state_fingerprint`` -- what the build knew of the position's history: its fixings at or before the build
   instant and its lifecycle checkpoint when that covers no later instant (a later one is the marker
@@ -17,11 +17,11 @@ Engines are imported inside the functions only.
 from __future__ import annotations
 
 import dataclasses
-from copy import deepcopy
+import hashlib
+from copy import copy
 from datetime import date, datetime
 from typing import Optional
 
-from quantark.execution.cache.fingerprint import fingerprint
 from quantark.util.exceptions import ValidationError
 
 __all__ = ["AFTER_BUILD", "checkpoint_instant_of", "is_provisional", "spec_fingerprint", "state_fingerprint",
@@ -31,6 +31,13 @@ __all__ = ["AFTER_BUILD", "checkpoint_instant_of", "is_provisional", "spec_finge
 AFTER_BUILD = "after-build"
 
 
+def _digest(tree) -> str:
+    """sha256 of a ``value_tree`` result. Such a tree is already canonical -- nested tuples of strings whose leaves
+    are ``canonical_tree`` atoms (type-tagged, floats as ``hex``) -- so its ``repr`` is hashed directly instead of
+    being re-canonicalized (which cost three quarters of a 24M note's fingerprint, CP1 finding 2)."""
+    return hashlib.sha256(repr(tree).encode()).hexdigest()
+
+
 def _class_name(obj) -> Optional[str]:
     return None if obj is None else f"{type(obj).__module__}.{type(obj).__qualname__}"
 
@@ -38,9 +45,10 @@ def _class_name(obj) -> Optional[str]:
 def terms_fingerprint(position, env, spec) -> str:
     """Fingerprint of everything the position's map surface was solved from, except its quantity.
 
-    Covers the product (snapshotted as the intraday context snapshots it), the desk engine's class, the map
-    engine's class and its resolved grid config (``builder._engine_for``), whether the position carries cash
-    legs, the gate notional (``builder._gate_notional``) and the product's contract multiplier.
+    Covers the product as booked, the desk engine's class, the map engine's class, its parameters and resolved
+    grid config (``builder._engine_for``), whether the position carries cash legs, the per-contract gate notional
+    (``builder._gate_notional`` read on a one-lot copy: ``(q x p x m) / q`` is not ``p x m`` bit for bit, so the
+    booked quantity would leak in) and the product's contract multiplier.
 
     Raises:
         Whatever ``_engine_for`` or ``_gate_notional`` raise for a position the map cannot carry.
@@ -48,15 +56,18 @@ def terms_fingerprint(position, env, spec) -> str:
     from quantark.execution.scenario_grid.builder import _engine_for, _gate_notional
     from quantark.intraday.context import value_tree
 
-    product = deepcopy(position.product)
+    product = position.product
     engine = _engine_for(position, spec)
-    return fingerprint(value_tree((
-        ("product", value_tree(product)),
+    one_lot = copy(position)
+    one_lot.quantity = 1.0
+    return _digest(value_tree((
+        ("product", product),
         ("desk_engine", _class_name(getattr(position, "engine", None))),
         ("map_engine", _class_name(engine)),
-        ("grid_config", value_tree(engine.grid_binder.config)),
+        ("map_params", engine.params),
+        ("grid_config", engine.grid_binder.config),
         ("cash_legs", bool(getattr(position, "cash_legs", None))),
-        ("unit_notional", float(_gate_notional(position, env))),
+        ("unit_notional", float(_gate_notional(one_lot, env))),
         ("contract_multiplier", float(getattr(product, "contract_multiplier", 1.0))),
     )))
 
@@ -107,7 +118,7 @@ def state_fingerprint(position, spec, built_at: datetime, at: Optional[datetime]
             lifecycle = AFTER_BUILD
         else:
             lifecycle = lifecycle_state_fingerprint(state)
-    return fingerprint(value_tree((("fixings", known), ("lifecycle", lifecycle))))
+    return _digest(value_tree((("fixings", known), ("lifecycle", lifecycle))))
 
 
 def spec_fingerprint(spec) -> str:
@@ -117,7 +128,7 @@ def spec_fingerprint(spec) -> str:
     """
     from quantark.intraday.context import value_tree
 
-    return fingerprint(value_tree(dataclasses.replace(spec, fixings=None)))
+    return _digest(value_tree(dataclasses.replace(spec, fixings=None)))
 
 
 def is_provisional(product, spec, built_at: datetime) -> bool:

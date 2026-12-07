@@ -218,7 +218,7 @@ def test_the_builder_writes_fingerprints_opening_values_and_spec_fingerprint(bui
     by_id = {u.position_id: u for u in grid.uncovered}
     assert set(by_id) == {"digital", "zero"}
     assert by_id["zero"].zero_quantity is True and by_id["digital"].zero_quantity is False
-    assert by_id["zero"].terms_fingerprint == ""                     # no unit notional at quantity 0
+    assert by_id["zero"].terms_fingerprint == terms_fingerprint(portfolio.positions["zero"], env, spec)  # one-lot
     assert by_id["zero"].state_fingerprint == state_fingerprint(portfolio.positions["zero"], spec, TS)
     assert by_id["digital"].terms_fingerprint == ""                  # no 1D BSM PDE solver: not computable
     assert by_id["digital"].state_fingerprint == state_fingerprint(portfolio.positions["digital"], spec, TS)
@@ -237,3 +237,21 @@ def test_the_builder_stores_every_axis_instant_with_its_kind(built):
     assert {row[1] for row in axis} <= {"now", "intraday", "close", "event"} and axis[0][1] == "now"
     expanded = [datetime.fromisoformat(ts) for ts, _, paired in axis for _ in range(2 if paired else 1)]
     assert expanded == [c.timestamp for c in grid.columns]
+
+
+@pytest.mark.parametrize("price, multiplier", [(6123.45, 1.0), (3871.17, 200.0), (5555.55, 300.0)])
+def test_a_resize_never_changes_the_terms_fingerprint(price, multiplier):
+    """(q x p x m) / q is not p x m bit for bit (CP1 finding 1): the fingerprint must not read a quantity-scaled
+    notional, or a resize would read as an amendment and re-solve."""
+    cal = sse_calendar()
+    sessions = sse_sessions(cal)
+    snowball = dated_snowball(cal, T0, months=7)
+    snowball.initial_price = price
+    snowball.contract_multiplier = multiplier
+    spec, env = _spec(sessions), flat_env(TS)
+    base = _position("sb", snowball, 3.0, SnowballPDESolver(PDEParams()))
+    expected = terms_fingerprint(base, env, spec)
+    for quantity in (13.0, -7.0, 0.37, 1e6, 0.0):
+        resized = copy.copy(base)
+        resized.quantity = quantity
+        assert terms_fingerprint(resized, env, spec) == expected, quantity

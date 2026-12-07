@@ -261,7 +261,8 @@ class GridExposure:
     Totals and ``per_position`` values are signed position contributions
     (``quantity x per-contract value``); each total is the position-order sum of
     ``per_position``. ``complete`` is False when the total is partial: a position
-    is uncovered, has cash legs the grid excludes, or failed the gate.
+    is uncovered, has cash legs the grid excludes, failed the gate, or carries
+    provisional terms (struck after the build, ``provisional_positions``).
     """
 
     spot: float
@@ -286,11 +287,16 @@ class GridExposure:
 
 @dataclass(frozen=True)
 class GridPnl:
-    """Claim-value change against (spot0, now) at the default states.
+    """Claim-value change of the book since each position's current size entered it (spec 2026-12-07 O4).
+
+    Each covered position contributes ``quantity x (value now - opened_value) + realized_pnl``; positions that
+    left the grid add their banked ``RealizedPnl``. A never-updated grid gives the change against (spot0, build
+    instant) at the default states.
 
     ``cash_events_between`` is True when a live covered position has an event
     instant between the build and the query (or at the query on the ``after``
-    side): cash fixed there is not credited in ``value``.
+    side), or a closed position paid cash outside its claim (``cash_outside``):
+    such cash is not credited in ``value``.
     """
 
     value: float

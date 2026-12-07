@@ -158,6 +158,8 @@ def save_scenario_grid(book: ScenarioGridBook, path: Union[str, Path]) -> Path:
     try:
         with handle:
             np.savez_compressed(handle, **arrays)
+            handle.flush()
+            os.fsync(handle.fileno())           # durable before the rename: a crash never leaves a renamed stub
         os.chmod(handle.name, mode)
         os.replace(handle.name, path)
     except BaseException:
