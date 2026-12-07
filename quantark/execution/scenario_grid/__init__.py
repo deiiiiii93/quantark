@@ -18,16 +18,19 @@ from quantark.execution.scenario_grid.contracts import (
     GridGate,
     GridPnl,
     PositionGrid,
+    RealizedPnl,
     ScenarioGridBook,
     ScenarioGridSpec,
     UncoveredPosition,
     UnderlyingScenarioGrid,
 )
+from quantark.execution.scenario_grid.update import UnderlyingUpdate, UpdateReport
 
 __all__ = [
     "MEASURES", "SCHEMA_VERSION", "STATES", "ColumnSide", "GateRecord", "GateSample", "GridColumn", "GridExposure",
-    "GridGate", "GridPnl", "PositionGrid", "ScenarioGridBook", "ScenarioGridSpec", "UncoveredPosition",
-    "UnderlyingScenarioGrid", "build_scenario_grid", "load_scenario_grid", "render_scenario_grid_report",
+    "GridGate", "GridPnl", "PositionGrid", "RealizedPnl", "ScenarioGridBook", "ScenarioGridSpec", "UncoveredPosition",
+    "UnderlyingScenarioGrid", "UnderlyingUpdate", "UpdateReport", "build_scenario_grid", "load_scenario_grid",
+    "render_scenario_grid_report", "update_scenario_grid",
 ]
 
 
@@ -50,3 +53,10 @@ def render_scenario_grid_report(book, path):
     from quantark.execution.scenario_grid.report import render_scenario_grid_report as _render
 
     return _render(book, path)
+
+
+def update_scenario_grid(book, portfolio, spec, *, at, spots, underlyings=None):
+    """Patch a saved book to today's portfolio without rebuilding unchanged positions (see ``scenario_grid.update``)."""
+    from quantark.execution.scenario_grid.update import update_scenario_grid as _update
+
+    return _update(book, portfolio, spec, at=at, spots=spots, underlyings=underlyings)
