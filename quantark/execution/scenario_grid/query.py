@@ -14,7 +14,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from datetime import datetime, timezone
 from math import isfinite, log
-from typing import Mapping, Optional
+from typing import Dict, Mapping, Optional
 
 import numpy as np
 
@@ -22,7 +22,7 @@ from quantark.execution.scenario_grid.aggregate import resolve_selection, select
 from quantark.execution.scenario_grid.contracts import ColumnSide, GridExposure, GridPnl
 from quantark.util.exceptions import ValidationError
 
-__all__ = ["pnl", "query"]
+__all__ = ["pnl", "position_claims", "query"]
 
 _CACHE = "_lookup_cache"
 
@@ -64,7 +64,8 @@ class _Lookup:
         self.gate_failed = tuple(p.position_id for p in positions if not p.gate.passed)
         self.legs_excluded = tuple(p.position_id for p in positions if p.legs_excluded)
         self.uncovered = tuple(u.position_id for u in grid.uncovered)
-        self.complete = not (self.gate_failed or self.legs_excluded or self.uncovered)
+        self.provisional = tuple(p.position_id for p in positions if p.provisional_terms)
+        self.complete = not (self.gate_failed or self.legs_excluded or self.uncovered or self.provisional)
         self.measures = tuple(grid.measures)
         self.pv, self.theta = self.measures.index("pv"), self.measures.index("theta")
         self.gaps = np.asarray(grid.theta_gap_seconds, dtype=float).tolist()
@@ -206,20 +207,64 @@ def query(grid, spot: float, timestamp: datetime, *, side=None, states: Optional
         delta_cash=by_measure["delta"] * spot, gamma_cash_1pct=by_measure["gamma"] * spot * spot / 100.0,
         theta_gap_seconds=gap, near_event_level=_near_level(lookup, where), per_position=per_position,
         gate_failed_positions=lookup.gate_failed, uncovered_positions=lookup.uncovered,
-        legs_excluded_positions=lookup.legs_excluded, complete=lookup.complete)
+        legs_excluded_positions=lookup.legs_excluded, complete=lookup.complete,
+        provisional_positions=lookup.provisional)
+
+
+def position_claims(grid, spot: float, timestamp: datetime, *, side=None) -> Dict[str, float]:
+    """Per-contract claim value (pv) of every covered position on its default state at ``(spot, timestamp)``.
+
+    Read exactly as ``query`` reads, so ``quantity x position_claims(...)[id]`` is ``query(...).per_position[id]
+    ["pv"]`` bit for bit. ``side`` as in ``query``.
+    """
+    lookup = _lookup(grid)
+    ka, kb, wt, _ = _locate_time(lookup, timestamp, side)
+    _, i, i2, ws = _locate_spot(lookup, spot)
+    values = _measures_at(lookup, lookup.default, (ka, kb, wt, i, i2, ws))
+    return {pid: float(values[n, lookup.pv]) for n, pid in enumerate(lookup.ids)}
 
 
 def pnl(grid, spot: float, timestamp: datetime, *, side=None, states: Optional[Mapping[str, str]] = None,
         arrears: Optional[Mapping[str, int]] = None) -> GridPnl:
-    """Claim-value change of the covered positions against (spot0, build instant) at the default states (spec A3).
+    """Claim-value change of the book since each position's current size entered it, at map value (spec 2026-12-07 O4).
+
+    Each covered position contributes ``quantity x (value now - opened_value) + realized_pnl``: its open segment
+    started at ``opened_at`` (the build instant unless an update resized, added or switched it), and earlier
+    segments are banked in ``realized_pnl``; positions that left the grid are banked in ``grid.realized``. A grid
+    never updated gives exactly the claim-value change against (spot0, build instant) at the default states (spec
+    A3). The bookkeeping runs forward only: an instant before the last update raises.
 
     Cash fixed between the build instant and the query (a coupon, a knock-out payment) is not credited:
-    ``cash_events_between`` says when a position has an event instant on the way.
+    ``cash_events_between`` says when a position has an event instant on the way, or a closed position paid cash
+    outside its claim.
     """
     lookup = _lookup(grid)
+    stamp = _utc(timestamp)
+    updated_at = getattr(grid, "updated_at", None)
+    if updated_at is not None and stamp < _utc(updated_at, "updated_at"):
+        raise ValidationError(f"{timestamp.isoformat()} is before the grid's last update {updated_at.isoformat()}: "
+                              "P&L since each position entered the book is kept forward only")
     there = query(grid, spot, timestamp, side=side, states=states, arrears=arrears)
-    here = query(grid, grid.spot0, grid.built_at)
-    start, stamp = lookup.instants[0], _utc(timestamp)
+    opened = _opened_total(grid, lookup)
+    value = there.pv - opened
+    banked = [float(p.realized_pnl) for p in grid.positions if p.realized_pnl] + [float(r.amount)
+                                                                               for r in grid.realized]
+    for amount in banked:                      # nothing banked: the value stays bit for bit there.pv - opened
+        value = value + amount
+    start = lookup.instants[0]
     crossed = any(start <= event and (event < stamp or (event == stamp and there.side is ColumnSide.AFTER))
-                  for event in lookup.event_instants)
-    return GridPnl(value=there.pv - here.pv, cash_events_between=bool(crossed))
+                  for event in lookup.event_instants) or any(r.cash_outside for r in grid.realized)
+    return GridPnl(value=value, cash_events_between=bool(crossed))
+
+
+def _opened_total(grid, lookup: _Lookup) -> float:
+    """Position-order sum of ``quantity x opened_value``, summed as ``query`` sums its total, so a never-updated grid
+    reproduces the build point's ``query(...).pv`` bit for bit; a missing ``opened_value`` (an artifact from before
+    the bookkeeping) is read at (spot0, build instant)."""
+    if not grid.positions:
+        return 0.0
+    missing = any(p.opened_value is None for p in grid.positions)
+    at_build = position_claims(grid, grid.spot0, grid.built_at) if missing else {}
+    opened = np.asarray([float(p.opened_value) if p.opened_value is not None else at_build[p.position_id]
+                         for p in grid.positions], dtype=float)
+    return float(0.0 + np.cumsum(lookup.quantity * opened)[-1])

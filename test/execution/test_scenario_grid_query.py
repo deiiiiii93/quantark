@@ -261,3 +261,77 @@ def test_median_query_time_for_a_hundred_positions_is_under_a_millisecond():
 def test_time_of_day_helper_is_not_needed_the_axis_is_absolute(grid):
     assert time(10, 0) == NOW.timetz().replace(tzinfo=None)
     assert grid.query(100.0, NOW).timestamp == NOW
+
+
+# --- incremental update bookkeeping (spec 2026-12-07: P&L since each size entered the book, provisional) ---------
+
+def _old_pnl_value(grid, spot, timestamp, side=None):
+    """The pnl value as computed before segment bookkeeping existed: there.pv - here.pv."""
+    from quantark.execution.scenario_grid.query import query
+    return query(grid, spot, timestamp, side=side).pv - query(grid, grid.spot0, grid.built_at).pv
+
+
+def test_pnl_of_a_never_updated_grid_is_bitwise_unchanged(grid):
+    from quantark.execution.scenario_grid.query import position_claims
+
+    opened = position_claims(grid, grid.spot0, grid.built_at)
+    stamped = _grid(*(replace(p, opened_at=NOW, opened_spot=100.0, opened_value=opened[p.position_id])
+                      for p in grid.positions))
+    for spot, t, side in ((105.0, NOW + timedelta(hours=1), None), (97.3, NOW + timedelta(minutes=95), None),
+                          (110.0, NOW + timedelta(hours=2), "after"), (100.0, NOW, None)):
+        expected = _old_pnl_value(grid, spot, t, side)
+        assert grid.pnl(spot, t, side=side).value == expected            # opened_value None: read at the build point
+        assert stamped.pnl(spot, t, side=side).value == expected         # opened_value stamped as the builder does
+
+
+def test_pnl_counts_realized_and_segments(grid):
+    from quantark.execution.scenario_grid.contracts import RealizedPnl
+    from quantark.execution.scenario_grid.query import position_claims
+
+    t1, t2 = NOW + timedelta(hours=1), NOW + timedelta(hours=3)
+    v_a = position_claims(grid, 95.0, t1)["a"]
+    base = position_claims(grid, grid.spot0, grid.built_at)
+    a, b, c = grid.positions
+    updated = replace(_grid(replace(a, opened_at=t1, opened_spot=95.0, opened_value=v_a, realized_pnl=-7.25), b, c),
+                      realized=(RealizedPnl("gone", 3.5, t1),), updated_at=t1)
+    now = position_claims(updated, 104.0, t2)
+    expected = (a.quantity * (now["a"] - v_a) + b.quantity * (now["b"] - base["b"])
+                + c.quantity * (now["c"] - base["c"]) - 7.25 + 3.5)
+    assert math.isclose(updated.pnl(104.0, t2).value, expected, rel_tol=1e-13, abs_tol=1e-9)
+
+
+def test_pnl_before_the_last_update_raises(grid):
+    later = replace(grid, updated_at=NOW + timedelta(hours=2))
+    with pytest.raises(ValidationError, match="update"):
+        later.pnl(100.0, NOW + timedelta(hours=1))
+    later.pnl(100.0, NOW + timedelta(hours=3))                                   # at or after the update: fine
+
+
+def test_a_closed_position_with_cash_outside_flags_cash_events(grid):
+    from quantark.execution.scenario_grid.contracts import RealizedPnl
+
+    t1 = NOW + timedelta(minutes=30)
+    ended = replace(grid, realized=(RealizedPnl("ko", -40.0, t1, cash_outside=True),), updated_at=t1)
+    result = ended.pnl(100.0, NOW + timedelta(hours=1))
+    assert result.cash_events_between and result.value == _old_pnl_value(grid, 100.0, NOW + timedelta(hours=1)) - 40.0
+
+
+def test_a_provisional_position_makes_the_exposure_incomplete(grid):
+    a, b, c = grid.positions
+    flagged = _grid(a, replace(b, provisional_terms=True), c)
+    got = flagged.query(100.0, NOW)
+    assert got.provisional_positions == ("b",) and got.complete is False
+    assert grid.query(100.0, NOW).provisional_positions == () and grid.query(100.0, NOW).complete is True
+
+
+def test_position_claims_match_query_per_contract(grid):
+    from quantark.execution.scenario_grid.query import position_claims
+
+    for spot, t, side in ((100.0, NOW, None), (101.7, NOW + timedelta(minutes=40), None),
+                          (95.0, NOW + timedelta(hours=2), None), (95.0, NOW + timedelta(hours=2), "after")):
+        claims = position_claims(grid, spot, t, side=side)
+        got = grid.query(spot, t, side=side)
+        for p in grid.positions:
+            assert p.quantity * claims[p.position_id] == got.per_position[p.position_id]["pv"]
+    fixing = NOW + timedelta(hours=2)
+    assert position_claims(grid, 95.0, fixing) == position_claims(grid, 95.0, fixing, side="before")
