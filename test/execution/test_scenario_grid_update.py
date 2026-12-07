@@ -541,6 +541,22 @@ def test_an_untouched_underlying_past_its_last_column_does_not_refuse_the_update
     portfolio.pricing_environments["IDX2"] = flat_env(TS)
     new_book, report = update_scenario_grid(two, portfolio, spec, at=AT, spots={"IDX": S1})
     assert report.underlyings["IDX"].resized == {"put": (-4.0, -6.0)}
+    # a populated, unchanged grid past its last column, with its spot supplied anyway (CP2 re-review)
+    expired = grid.columns[-1].timestamp + timedelta(days=1)
+    _, report = update_scenario_grid(book, _portfolio(), spec, at=expired, spots={"IDX": S1})
+    assert set(report.underlyings["IDX"].unchanged) == {"call", "put", "sb"}
+
+
+def test_an_uncovered_trade_that_later_ends_is_dropped(built, monkeypatch):
+    spec, book = built
+    _no_solve(monkeypatch)
+    first, _ = update_scenario_grid(book, _portfolio(extra=(_with_state("call", _knocked_in()),)), spec, at=AT,
+                                    spots={"IDX": S1})
+    out = AutocallableLifecycleState(alive=False, knocked_out=True, ko_date=datetime(2026, 9, 15),
+                                     valuation_point=TIMED)
+    second, report = update_scenario_grid(first, _portfolio(extra=(_with_state("call", out),)), spec,
+                                          at=AT + timedelta(minutes=30), spots={})
+    assert "call" in report.underlyings["IDX"].unwound and second["IDX"].uncovered == ()
 
 
 def test_closed_ids_stay_closed_on_the_next_update(built, monkeypatch):

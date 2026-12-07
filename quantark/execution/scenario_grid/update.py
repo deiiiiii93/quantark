@@ -238,6 +238,9 @@ def _diff(grid: UnderlyingScenarioGrid, positions, env, spec, at: datetime) -> _
             plan.kept[pid] = "unchanged" if q == float(stored.quantity) else "resized"
         elif pid in uncovered:
             entry = uncovered[pid]
+            if _terminated(position):                                    # it ended: nothing left to carry
+                plan.dropped.append(pid)
+                continue
             if q == 0.0:
                 (plan.uncovered_kept if entry.zero_quantity else plan.dropped).append(pid)
                 continue
@@ -572,10 +575,10 @@ def update_scenario_grid(book: ScenarioGridBook, portfolio, spec, *, at: datetim
         _check_build_inputs(grid, env, spec)
         plan = _diff(grid, by_underlying.get(u, ()), env, spec, at)
         lo, hi = float(grid.spots[0]), float(grid.spots[-1])
+        spot = None                                                       # an unchanged grid reads no value at all
         if plan.needs_spot:
             _check_last_column(grid, at)
-        spot = _check_spot(u, spots, lo, hi) if plan.needs_spot else (
-            float(spots[u]) if u in spots and lo <= float(spots[u]) <= hi else None)
+            spot = _check_spot(u, spots, lo, hi)
         work[u] = ("diff", grid, env, plan, spot)
 
     grids = dict(book.grids)
