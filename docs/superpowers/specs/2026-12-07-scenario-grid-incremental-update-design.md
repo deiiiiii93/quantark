@@ -152,16 +152,19 @@ build instant; its P&L segments open at `at`, `spots[u]`.
 
 ### State changes (O5)
 
-The booking's lifecycle state carries a checkpoint dated after the build. Read its outcome:
-- knocked in, and the position stores a `ki` branch → the position's default branch becomes `ki` (the stored
-  surface, no solve); report `state_changed: ki`. Its P&L segment is unaffected (the claim is the same position;
-  the branch switch is what the map reads from `at` on — `pnl` reads the alive branch before `at` and the `ki`
-  branch after).
-- terminated (knocked out, touched) or knocked in with no stored `ki` branch → the position ends: its segment
-  closes at (`at`, `spots[u]`) at map value of the branch it was on, the surface is dropped; report `ended`.
-  (Cash paid at the event is outside the claim, as everywhere on the grid.)
-- any other post-build state the update cannot read → uncovered with the reason "lifecycle moved past the build in
-  a way the map does not carry; rebuild".
+The booking's lifecycle state carries a checkpoint dated after the build. Read its outcome (`alive`,
+`knocked_in`, `knocked_out` on `AutocallableLifecycleState` / `BarrierLifecycleState`):
+- no event (alive, not knocked out, knocked in only if the position's default branch already is `ki`) → unchanged
+  (a routine checkpoint roll is not a change);
+- knocked in, and the position stores a `ki` branch it is not yet on → the open segment closes at (`at`,
+  `spots[u]`) on the alive branch and a new one opens there on the `ki` branch **at the alive branch's value**, so
+  the jump between the branches is counted as P&L, not lost; default branch becomes `ki` (stored surface, no
+  solve); report `state_changed: ki`;
+- knocked out, or no longer alive → the position ends: its segment closes at (`at`, `spots[u]`) on its branch,
+  the surface is dropped; report `ended` (cash paid at the event stays outside the claim, as everywhere);
+- knocked in with no stored `ki` branch (a knock-in barrier option becomes a vanilla: still a live claim), or any
+  other post-build state → uncovered with the reason "lifecycle moved past the build in a way the map does not
+  carry; rebuild".
 
 ### Added and amended positions
 
@@ -178,15 +181,17 @@ BEFORE and AFTER columns is paired), taus, `col_instant`, `after`, spots from th
 
 ### P&L bookkeeping (O4)
 
-Each `PositionGrid` gains an open segment `(opened_at, opened_spot, quantity)` and `realized_pnl` (float); each
-`UnderlyingScenarioGrid` gains `realized` — a tuple of `(position_id, amount, closed_at)` for closed positions.
-- Build: every position opens at (`built_at`, `spot0`, its quantity), `realized_pnl = 0`.
-- Closing a segment at (`at`, S): `quantity × (V(S, at) − V(opened_spot, opened_at))` with V the per-contract
-  claim read with the same lookup rule `pnl` uses today (branch in force), added to `realized_pnl`
-  (resize/state-change/ending) or to the underlying's `realized` (unwind/amend/end).
-- `pnl(spot, instant)` = Σ positions `realized_pnl + quantity × (V(spot, instant) − V(opened_spot, opened_at))` +
-  Σ `realized` entries with `closed_at ≤ instant`. Asking for an instant earlier than the latest update raises
-  (the bookkeeping is forward-only; history before an update is not reconstructed).
+Each `PositionGrid` gains an open segment — `opened_at`, `opened_spot`, `opened_value` (per-contract claim at
+opening, default branch) — and `realized_pnl`; each `UnderlyingScenarioGrid` gains `realized` (closed positions:
+`(position_id, amount, closed_at)`) and `updated_at` (the last update's `at`, None before any).
+- Build: every position opens at (`built_at`, `spot0`) with `opened_value` read by the same lookup `pnl` uses
+  today, `realized_pnl = 0`.
+- Closing a segment at (`at`, S): `quantity × (V(S, at) − opened_value)` → `realized_pnl` (resize, branch switch)
+  or the underlying's `realized` (unwind, amend, end), V the per-contract claim on the branch in force.
+- `pnl(spot, instant)` = (Σ quantity × V(spot, instant), as `query`) − (Σ quantity × `opened_value`, position-order
+  sum) + Σ `realized_pnl` + Σ `realized`. For a grid never updated this is bitwise today's
+  `there.pv − here.pv`. An instant earlier than `updated_at` raises (the bookkeeping is forward-only). An artifact
+  saved before this change (no `opened_value`) reads its opening values from the lookup at (`spot0`, `built_at`).
 - `pnl` still excludes cash fixed on the way (`cash_events_between` unchanged).
 
 ### Provenance
