@@ -87,13 +87,14 @@ def march_segmented(prepared, *, kernel: Optional[Callable] = None):
 
     Args:
         prepared: a ``PreparedProblem`` whose ``march_backend`` resolved NUMBA.
-        kernel: the segment kernel ``kernel(inputs, j_hi, j_lo) -> 0``; ``None`` is the backend's kernel (numba
-            required, spec A7). Tests pass ``march_segment_reference`` here (spec A6).
+        kernel: the segment kernel ``kernel(inputs, j_hi, j_lo) -> code`` (``segment.plan``'s return-code
+            contract); ``None`` is the backend's kernel, ``numba_kernel.march_segment_numba`` (numba required, spec
+            A7; imported and compiled on the first NUMBA march). Tests pass ``march_segment_reference`` here (A6).
     """
     if kernel is None:
         _backend.require_numba()          # unpickled params skip PDEParams.__post_init__ (spec A7)
-        from .reference import march_segment_reference
-        kernel = march_segment_reference  # the numba kernel replaces it in T4
+        from . import numba_kernel
+        kernel = numba_kernel.march_segment_numba
     from ..march import MarchResult, _march_python
 
     n_steps = len(prepared.layout.time.t) - 1
