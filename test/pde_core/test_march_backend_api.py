@@ -215,3 +215,109 @@ def test_context_manager_restores_a_previously_exported_value(numba_present, mon
     with mb.default_march_backend("numba"):
         assert __import__("os").environ[mb.ENV_VAR] == "numba"
     assert __import__("os").environ[mb.ENV_VAR] == "python"
+
+
+# --- CP1 fixes: every identity walker honours the resolved backend (spec A1, D4, A15) ------------------------------
+
+# computed at base 0a6d9d8b (before the field existed) with QUANTARK_PDE_MARCH_BACKEND unset
+BASE_ENGINE_FP = {"standard": "3468adff8de23aefd84a5615b8f2510a", "fast": "3b5ca0a25fa6998c2732c9fd52a56a67"}
+BASE_CANONICAL_FP = {"standard": "34be5d45745907d8d585c27c95106e1a1c3fb1261d3516ec7aff185e3eddcb6b",
+                     "fast": "1575bdf702e64059950bd69cfb6d61b733d998398381f51d5e0dca6b491e2bab"}
+BASE_SPEC_FP_FAST = "f8187d2c662a0fd16d608ca161d61999f49c6221aa0114a0cb4e71a4329fe22f"
+
+
+def _engine_fp(params):
+    from quantark.backtest.replay import AutocallableEngineConfig
+    from quantark.backtest.simulation.pricing.repricing import engine_fingerprint
+    from quantark.util.enum.engine_enums import EngineType
+    return engine_fingerprint(AutocallableEngineConfig(pricing_engine_type=EngineType.PDE, pde_params=params),
+                              None, None)
+
+
+def _canonical_fp(params):
+    from quantark.execution.cache.fingerprint import fingerprint
+    return fingerprint(params)
+
+
+def _spec_fp(params):
+    from execution.scenario_grid_helpers import _spec, sse_calendar, sse_sessions
+    from quantark.execution.scenario_grid.fingerprint import spec_fingerprint
+    return spec_fingerprint(_spec(sse_sessions(sse_calendar()), pde_params=params))
+
+
+def _ids(params):
+    return _engine_fp(params), _canonical_fp(params), _digest(value_tree(params))
+
+
+@pytest.mark.parametrize("accuracy", ["standard", "fast"])
+def test_default_backtest_and_cache_fingerprints_are_the_base_ones(accuracy):
+    p = PDEParams(accuracy=accuracy)
+    assert _engine_fp(p) == BASE_ENGINE_FP[accuracy]
+    assert _canonical_fp(p) == BASE_CANONICAL_FP[accuracy]
+    assert "march_backend" not in repr(p)
+
+
+def test_default_scenario_grid_spec_fingerprint_is_the_base_one():
+    assert _spec_fp(PDEParams(accuracy="fast")) == BASE_SPEC_FP_FAST
+
+
+def test_explicit_python_has_the_default_identities():
+    assert _ids(PDEParams(march_backend="python")) == _ids(PDEParams())
+
+
+def test_explicit_numba_moves_every_identity(numba_present):
+    ids = _ids(PDEParams(march_backend="numba"))
+    assert all(a != b for a, b in zip(ids, _ids(PDEParams())))
+
+
+def test_process_default_numba_moves_every_identity(numba_present):
+    base = _ids(PDEParams())
+    with mb.default_march_backend("numba"):
+        moved = _ids(PDEParams())
+        assert moved == _ids(PDEParams(march_backend="numba"))   # the same march, the same identity
+    assert all(a != b for a, b in zip(moved, base))
+    assert _ids(PDEParams()) == base
+
+
+def test_two_d_evidence_never_shows_the_process_default(numba_present):
+    with mb.default_march_backend("numba"):
+        assert "march_backend" not in PDEParams().evidence(route="2D")
+        assert PDEParams().evidence()["march_backend"] == "numba"
+
+
+def test_a_solver_subclass_outside_the_library_gets_no_plan():
+    # a hook the stage methods delegate to (no identity check sees it) must not reach a pre-written row (spec A2)
+    from quantark.asset.equity.engine.pde.core.adapters.snowball import SnowballAdapter
+    from quantark.asset.equity.engine.pde.core.segment.plan import Unsupported, exact_plan
+
+    class Hooked(SnowballPDESolver):
+        def _boundary_rows_v0(self, *args, **kwargs):
+            return super()._boundary_rows_v0(*args, **kwargs)
+
+    adapter = SnowballAdapter.__new__(SnowballAdapter)
+    adapter.solver = Hooked(PDEParams(accuracy="fast"))
+    refused = exact_plan(adapter, SnowballAdapter, SnowballPDESolver)
+    assert isinstance(refused, Unsupported) and "outside the library" in refused.reason
+    adapter.solver = SnowballPDESolver(PDEParams(accuracy="fast"))
+    assert exact_plan(adapter, SnowballAdapter, SnowballPDESolver) is None
+
+
+def test_kernel_return_codes_map_to_each_backends_own_error():
+    # a native kernel reports a singular pivot by group; the driver raises what that group's backend raises (A9)
+    from types import SimpleNamespace
+
+    import numpy as np
+    from scipy.linalg import LinAlgError
+
+    from quantark.asset.equity.engine.pde.core.segment.driver import _raise_kernel_code
+    from quantark.asset.equity.engine.pde.core.segment.plan import SPARSE_LU_SINGULAR
+    from quantark.util.exceptions import NumericalError
+
+    inp = SimpleNamespace(group_lu=np.array([0, 1], dtype=np.uint8))
+    with pytest.raises(LinAlgError, match="singular matrix"):
+        _raise_kernel_code(inp, -1)
+    with pytest.raises(NumericalError, match=SPARSE_LU_SINGULAR):
+        _raise_kernel_code(inp, -2)
+    for code in (-3, 7):
+        with pytest.raises(NumericalError, match=f"code {code}"):
+            _raise_kernel_code(inp, code)

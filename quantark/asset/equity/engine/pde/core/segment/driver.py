@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional, Tuple
 
 import numpy as np
+from scipy.linalg import LinAlgError
 
 from quantark.util.enum.engine_enums import PDEMarchBackend
 from quantark.util.exceptions import NumericalError
@@ -22,7 +23,7 @@ from .. import march_backend as _backend
 from ..backends import banded_advance, sparse_lu_advance
 from ..components import CrankNicolson, validate_advanced
 from ..groups import Backend, GroupState
-from .plan import Unsupported, build_inputs
+from .plan import SPARSE_LU_SINGULAR, Unsupported, build_inputs
 
 __all__ = ["MarchInfo", "march_segmented", "request_unsupported"]
 
@@ -152,8 +153,9 @@ def march_segmented(prepared, *, kernel: Optional[Callable] = None):
             j_lo = j
             while j_lo - 1 >= 1 and plain[j_lo - 1]:
                 j_lo -= 1
-            if kernel(inp, j, j_lo) != 0:
-                raise NumericalError("segment march: the kernel failed (refine the grid)")
+            code = kernel(inp, j, j_lo)
+            if code != 0:
+                _raise_kernel_code(inp, int(code))
             native += j - j_lo + 1
             # a plain step has no event: the step_events captures are the post-step columns
             if branch is not None:
@@ -180,6 +182,15 @@ def march_segmented(prepared, *, kernel: Optional[Callable] = None):
                 raise NumericalError("segment march: advanced columns are not finite")
     _record(prepared, native, python, met)
     return MarchResult(states=states, captures=captures)
+
+
+def _raise_kernel_code(inp, code: int) -> None:
+    """The error a nonzero kernel return code stands for (``segment.plan``'s contract, spec A9)."""
+    if -len(inp.group_lu) <= code < 0:
+        if inp.group_lu[-code - 1]:
+            raise NumericalError(SPARSE_LU_SINGULAR)
+        raise LinAlgError("singular matrix")
+    raise NumericalError(f"segment march: the kernel failed with code {code} (refine the grid)")
 
 
 class _PythonStep:

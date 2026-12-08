@@ -26,15 +26,9 @@ from quantark.priceenv import PricingEnvironment
 from quantark.priceenv.clock_validation import is_clock_wrapped
 from quantark.util.calendar.day_counter import DayCountConvention
 from quantark.util.exceptions import ValidationError
+from quantark.util.identity_fields import identity_entry
 
 _HORIZON_PAD = timedelta(days=2)
-
-
-def _omitted_default(obj, f) -> bool:
-    """A field marked ``metadata={"identity": "omit_if_default"}`` that holds its default is left out of the tree:
-    a field added that way moves no existing identity (``PDEParams.march_backend``)."""
-    return (f.metadata.get("identity") == "omit_if_default" and f.default is not dataclasses.MISSING
-            and getattr(obj, f.name) == f.default)
 
 
 def value_tree(obj, _seen=frozenset()):
@@ -60,12 +54,14 @@ def value_tree(obj, _seen=frozenset()):
     if isinstance(obj, Mapping):
         return ("map", tuple(sorted(((repr(k), value_tree(v, seen)) for k, v in obj.items()), key=lambda kv: kv[0])))
     fields = dataclasses.fields(obj) if dataclasses.is_dataclass(obj) else ()
-    omitted = {f.name for f in fields if _omitted_default(obj, f)}
-    names = [f.name for f in fields if f.name not in omitted]
+    # a field marked omit_if_default records its identity value, or nothing at its identity default
+    # (quantark.util.identity_fields: PDEParams.march_backend)
+    entries = {f.name: identity_entry(obj, f) for f in fields}
+    names = [n for n, (included, _) in entries.items() if included]
     if hasattr(obj, "__dict__"):
-        names += sorted(set(vars(obj)) - set(names) - omitted)
+        names += sorted(set(vars(obj)) - set(entries))
     return ("obj", f"{type(obj).__module__}.{type(obj).__qualname__}",
-            tuple((n, value_tree(getattr(obj, n), seen)) for n in names))
+            tuple((n, value_tree(entries[n][1] if n in entries else getattr(obj, n), seen)) for n in names))
 
 
 def _iso_utc(ts):

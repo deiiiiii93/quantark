@@ -48,13 +48,25 @@ int64``), applied in that order after every group's solve; ``op_kind, op_dst, op
   r[i] * lam`` for every row ``i`` (the FIRST_PASSAGE correction ``v0 += G * lam``).
 - ``ADD_ZERO``: ``a[i, j] = a[i, j] + 0.0`` for every row (the correction's ``zeros_like`` where the geometry has
   none: it turns ``-0.0`` into ``+0.0``, spec A5 (iii)).
-- ``MAX_COLUMN``: ``a[i, j] = max(a[i, j], r[i])`` for every row (the American obstacle, ``np.maximum``).
+- ``MAX_COLUMN``: ``a[i, j] = max(a[i, j], r[i])`` for every row (the American obstacle), with ``np.maximum``'s
+  NaN rule: a NaN in either operand gives NaN (a native ``max`` that drops a NaN would hide a failed solve from the
+  driver's finiteness check).
 - ``SET_RANGE``: ``a[lo:hi, j] = val`` (a continuous barrier's breach value).
 
 Only steps the driver hands to the kernel (plain steps) carry ops; every other step has none. The fields after
 ``ops_rows`` (``step_sets``, ``groups``) are Python objects for the NumPy reference kernel only (it runs the march's
 own ``banded_advance`` and factorization cache, so it is bitwise the Python march); a native kernel never reads
 them.
+
+Factorizations: the reference kernel shares the march's ``FactorizationCache`` (keyed on ``round(dt, 12)``, the first
+build of a key wins, a session's seeded factors honoured). A native kernel keeps its own slots keyed EXACTLY on
+``(set_key, dt, theta)`` (spec A5 (i)), so where two steps' ``dt`` differ below ``round(dt, 12)`` it factors each
+exactly and the native march is D5-close to the Python march rather than bitwise, even on a BANDED route.
+
+The kernel's return code (``kernel(inputs, j_hi, j_lo) -> int``), mapped by the driver (spec A9): ``0`` success;
+``-(g + 1)`` a zero pivot in group ``g`` -- ``LinAlgError("singular matrix")`` for a BANDED group,
+``NumericalError(SPARSE_LU_SINGULAR)`` where ``group_lu[g]``; any other nonzero code a generic ``NumericalError``.
+The reference kernel raises those errors itself and returns ``0``.
 """
 from __future__ import annotations
 
@@ -118,8 +130,13 @@ class SegmentPlan:
 
 
 def exact_plan(adapter, adapter_cls, solver_cls, methods: Sequence[str] = ()) -> Optional[Unsupported]:
-    """``None`` when ``adapter`` is exactly ``adapter_cls`` and every solver method in ``methods`` is
-    ``solver_cls``'s own (spec A2), else the ``Unsupported`` naming what differs."""
+    """``None`` when ``adapter`` is exactly ``adapter_cls``, its solver is ``solver_cls`` or one of the library's own
+    PDE solver subclasses of it, and every solver method in ``methods`` is ``solver_cls``'s own (spec A2), else the
+    ``Unsupported`` naming what differs.
+
+    A solver class defined outside ``quantark.asset.equity.engine.pde`` is never planned: it may override a hook the
+    stage methods delegate to (``_boundary_rows_v0``, ``_termination_rows``, ``_certain_knock_out_row`` ...), which no
+    identity check here sees. The library's own subclasses (the local-vol solvers) are covered by the parity matrix."""
     if type(adapter) is not adapter_cls:
         return Unsupported(f"{type(adapter).__name__}: no segment plan")
     solver_type = type(adapter.solver)
@@ -128,10 +145,13 @@ def exact_plan(adapter, adapter_cls, solver_cls, methods: Sequence[str] = ()) ->
     for name in methods:
         if getattr(solver_type, name, None) is not getattr(solver_cls, name):
             return Unsupported(f"{solver_type.__name__}: stage overridden ({name})")
+    if solver_type is not solver_cls and not solver_type.__module__.startswith(_LIBRARY_SOLVERS):
+        return Unsupported(f"{solver_type.__name__}: a solver subclass outside the library")
     return None
 
 
 DISCRETE_STAGE = "discrete event stage"
+_LIBRARY_SOLVERS = "quantark.asset.equity.engine.pde."
 
 #: What a singular SPARSE_LU group raises (``NumericalError``), as ``core.backends.sparse_lu_factor`` words ``splu``'s
 #: exact-singularity error (spec A9)

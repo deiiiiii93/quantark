@@ -50,6 +50,18 @@ _ENGINE_FIELDS = (
 _STATE_PREFIXES = ("_otc_",)
 
 
+def _numba_march_marker(engine_config: Any) -> bytes:
+    """``b"march_backend=numba"`` when ``engine_config`` prices with a 1D PDE march that resolves NUMBA (explicitly
+    or through ``QUANTARK_PDE_MARCH_BACKEND``), else ``b""``: NUMBA and PYTHON results never share a cache entry."""
+    if "pde" not in str(getattr(engine_config, "pricing_engine_type", "")).lower():
+        return b""
+    from quantark.asset.equity.engine.pde.core.march_backend import resolve
+    from quantark.util.enum.engine_enums import PDEMarchBackend
+
+    return b"march_backend=numba" if resolve(getattr(engine_config, "pde_params", None)) is PDEMarchBackend.NUMBA \
+        else b""
+
+
 def engine_fingerprint(
     engine_config: Any, delta_bump_size: Optional[float], gamma_bump_size: Optional[float],
     *, spot_step: Optional[float] = None, vol_step: Optional[float] = None, q_step: Optional[float] = None,
@@ -60,6 +72,9 @@ def engine_fingerprint(
         h.update(repr(getattr(engine_config, name, None)).encode())
         h.update(b"\x1f")
     h.update(repr((delta_bump_size, gamma_bump_size)).encode())
+    marker = _numba_march_marker(engine_config)
+    if marker:                       # only a PDE run whose march resolves NUMBA: default fingerprints are unchanged
+        h.update(marker)
     h.update(repr(("ladder" if spot_step is not None else "exact", spot_step, vol_step, q_step)).encode())
     return h.hexdigest()
 

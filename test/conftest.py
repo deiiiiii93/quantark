@@ -21,6 +21,10 @@ try:
     _os.environ.setdefault("MPLCONFIGDIR", _mplconfig)
 except OSError:
     pass
+
+# The suite's defaults, goldens and certificates are the PYTHON march: a QUANTARK_PDE_MARCH_BACKEND exported in the
+# developer's shell would flip every default PDE test to NUMBA. Tests that want NUMBA ask for it explicitly.
+_os.environ.pop("QUANTARK_PDE_MARCH_BACKEND", None)
 del _os, _tempfile, _mplconfig
 
 from datetime import datetime

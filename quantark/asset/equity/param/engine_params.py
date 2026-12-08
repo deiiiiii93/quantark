@@ -432,6 +432,12 @@ def _next_power_of_two(n: int) -> int:
     return 1 << (n - 1).bit_length()
 
 
+def _resolved_march_backend(params) -> PDEMarchBackend:
+    """``march_backend``'s identity value: the backend a march of ``params`` resolves (``quantark.util.identity_fields``)."""
+    from quantark.asset.equity.engine.pde.core.march_backend import resolve
+    return resolve(params)
+
+
 @keyword_only_init(REMOVED_PDE_NAMES)
 @dataclass(kw_only=True)
 class PDEParams(EngineParams):
@@ -504,7 +510,9 @@ class PDEParams(EngineParams):
     # process default (``core.march_backend``; PYTHON unless set). Left out of every
     # identity while unset, so adding the field moves no saved fingerprint (spec A1).
     march_backend: Optional[Union[PDEMarchBackend, str]] = field(
-        default=None, metadata={"identity": "omit_if_default"})
+        default=None, repr=False,
+        metadata={"identity": "omit_if_default", "identity_value": _resolved_march_backend,
+                  "identity_default": PDEMarchBackend.PYTHON})
 
     def __post_init__(self):
         """Validate PDE parameters."""
@@ -571,7 +579,7 @@ class PDEParams(EngineParams):
                 f"string value, got {type(self.event_projection).__name__}"
             )
 
-    def evidence(self) -> dict:
+    def evidence(self, *, route: Optional[str] = None) -> dict:
         """What this params object runs with, as certificate data (spec 2 §4.6).
 
         The built-in stepper by its settings; any other stepper, and a non-built-in
@@ -600,7 +608,9 @@ class PDEParams(EngineParams):
         out["cache_enabled"] = self.cache_enabled
         from quantark.asset.equity.engine.pde.core.march_backend import resolve
 
-        if resolve(self) is PDEMarchBackend.NUMBA:      # only then: default evidence is unchanged (spec D10)
+        # only a NUMBA march adds the key (spec D10); a 2D route never takes NUMBA (spec A4): its callers pass
+        # route="2D" (no 2D certificate serializes PDEParams evidence today)
+        if resolve(self, _Route(route) if route else None) is PDEMarchBackend.NUMBA:
             out["march_backend"] = PDEMarchBackend.NUMBA.value
         for f in fields(EngineParams):
             out[f.name] = getattr(self, f.name)
@@ -673,6 +683,13 @@ class PDEParams(EngineParams):
 #: ``QuadratureCore._calculate_final_value`` already does for the
 #: product-agnostic path.  See docs/bucket-futures-hedge/quad-readout/.
 QUAD_READOUT_MODES = ("legacy_linear", "transition")
+
+
+class _Route:
+    """A stand-in adapter carrying only ``route`` (``PDEParams.evidence(route=...)``)."""
+
+    def __init__(self, route: str):
+        self.route = route
 
 
 @dataclass

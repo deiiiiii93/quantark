@@ -11,6 +11,8 @@ from enum import Enum
 
 import numpy as np
 
+from quantark.util.identity_fields import identity_entry
+
 __all__ = ["Uncanonicalizable", "canonical_tree", "fingerprint", "try_fingerprint"]
 
 
@@ -52,8 +54,12 @@ def canonical_tree(obj):
         return (
             "dc", f"{cls.__module__}.{cls.__qualname__}",
             tuple(
-                (f.name, canonical_tree(getattr(obj, f.name)))
+                (f.name, canonical_tree(value))
                 for f in dataclasses.fields(cls)
+                # a field marked omit_if_default records its identity value, or nothing at its identity default
+                # (quantark.util.identity_fields: PDEParams.march_backend)
+                for included, value in (identity_entry(obj, f),)
+                if included
             ),
         )
     raise Uncanonicalizable(
