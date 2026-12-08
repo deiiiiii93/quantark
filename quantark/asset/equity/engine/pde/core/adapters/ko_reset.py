@@ -123,6 +123,51 @@ class KOResetAdapter(SnowballAdapter):
         return bool(product.has_ki_barrier and not solver._ki_continuous and live
                     and j in solver._ki_observation_indices)
 
+    # --- segment march (adopt-numba spec D5, A2) ----------------------------------------------
+    #
+    # A plain step has no seed, knock-out or discrete knock-in (``_discrete_stage_at``): after the solve
+    # ``_two_surface_events`` runs only the continuous knock-in (``_ki_columns``), while the first contract lives
+    # (``j <= _v0_seed_idx``), which the plan states as ops.
+
+    _SEGMENT_STAGES = ("_apply_step_modifications_two_surface", "_two_surface_events", "_ki_columns",
+                       "_set_boundary_conditions_v0", "_set_boundary_conditions_v1")
+
+    def segment_plan(self, prepared):
+        from quantark.asset.equity.engine.pde.ko_reset_snowball_pde_solver import KOResetSnowballPDESolver
+        return self._ko_reset_segment_plan(prepared, KOResetAdapter, KOResetSnowballPDESolver)
+
+    def _ko_reset_segment_plan(self, prepared, adapter_cls, solver_cls):
+        from ..segment.plan import SegmentPlan, Unsupported, exact_plan
+        refused = exact_plan(self, adapter_cls, solver_cls, self._SEGMENT_STAGES)
+        if refused is not None:
+            return refused
+        if prepared.events is not None:
+            return Unsupported(f"{type(self).__name__}: an event table (the plan covers the inline path)")
+        if prepared.product.has_ki_barrier and self.solver._ki_continuous and prepared.request.life_surface:
+            return Unsupported("life surface with a continuous knock-in stage: its branch capture precedes the stage")
+        return SegmentPlan(name=type(self).__name__, bind=self._bind_ko_reset_segments,
+                           branch_surfaces=("alive", "ki"), value_surface=True)
+
+    def _bind_ko_reset_segments(self, prepared, states):
+        from ..segment.plan import BoundPlan, index_runs, plain_steps
+        from .snowball import continuous_ki_ops
+        solver, product = self.solver, prepared.product
+        plain, ops, reasons = plain_steps(prepared, lambda j: self._discrete_stage_at(prepared, j))
+        if product.has_ki_barrier and solver._ki_continuous:
+            seed = solver._v0_seed_idx            # set by terminal(): the march couples while the first contract lives
+            active = [j for j in range(len(plain) - 1, 0, -1) if seed is None or j <= seed]
+            names = tuple(states)
+            s, reverse, runs = prepared.layout.spatial.s, bool(product.is_reverse), {}
+
+            def runs_at(b):
+                if b not in runs:
+                    runs[b] = index_runs(np.flatnonzero(solver._event_nodal_mask(s, b, reverse, False)))
+                return runs[b]
+
+            continuous_ki_ops(prepared, plain, ops, reasons, ((names.index("alive"), names.index("ki")),), active,
+                              solver._resolve_ki_barrier_at_tidx, runs_at)
+        return BoundPlan(plain=plain, ops=ops, reasons=reasons)
+
     def _continuous_stage_on_pre(self, prepared, pre, j) -> None:
         seed = self.solver._v0_seed_idx
         if seed is not None and j > seed:

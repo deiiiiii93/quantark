@@ -261,6 +261,30 @@ class DCNAdapter(FamilyAdapter):
         v0, v1 = ev.apply(states["alive"][:, j].copy(), states["ki"][:, j].copy(), ev.obs_at_node.get(j), t_j)
         states["alive"][:, j], states["ki"][:, j] = v0, v1
 
+    # --- segment march (adopt-numba spec D5, A2) ----------------------------------------------
+    #
+    # A plain step is one off the daily dates (``j not in event_nodes``): ``step_events`` applies nothing there, so
+    # a plain step is the solve alone. The rows are ``DCNEvents.rows`` of the step's time (time-only).
+
+    def segment_plan(self, prepared):
+        from quantark.asset.equity.engine.pde.dcn_pde_solver import DCNPDEEngine
+        return self._dcn_segment_plan(prepared, DCNAdapter, DCNPDEEngine)
+
+    def _dcn_segment_plan(self, prepared, adapter_cls, solver_cls):
+        from ..segment.plan import SegmentPlan, Unsupported, exact_plan
+        refused = exact_plan(self, adapter_cls, solver_cls)
+        if refused is not None:
+            return refused
+        if type(prepared.events) is not DCNEvents:
+            return Unsupported(f"{type(self).__name__}: events are not the DCN's own")
+        return SegmentPlan(name=type(self).__name__, bind=self._bind_dcn_segments, value_surface=True)
+
+    def _bind_dcn_segments(self, prepared, states):
+        from ..segment.plan import BoundPlan, plain_steps
+        nodes = prepared.events.event_nodes
+        plain, ops, reasons = plain_steps(prepared, lambda j: j in nodes)
+        return BoundPlan(plain=plain, ops=ops, reasons=reasons)
+
     # --- value surface (scenario-grid spec D2, D5) ----------------------------------------------
     #
     # The slabs carry ``direction_sign`` (price() applies it in ``read``), so a slab's column read at the spot is

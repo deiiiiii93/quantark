@@ -284,6 +284,16 @@ class FamilyAdapter:
     def step_events(self, prepared, states, captures, j) -> None:
         pass
 
+    def segment_plan(self, prepared):
+        """The segment march's plan for this family's plain steps (adopt-numba spec D5, A2): a
+        ``core.segment.plan.SegmentPlan``, or ``Unsupported(reason)`` -- the march then runs in Python.
+
+        Plans are an exact allowlist: a family that has one checks its EXACT adapter type and the identity of
+        every solver method the plan stands in for, so a subclass never inherits a plan implicitly. The base has
+        none."""
+        from ..segment.plan import Unsupported   # lazily: the default march never loads core.segment
+        return Unsupported(f"{type(self).__name__}: no segment plan")
+
     #: Whether ``after_solve`` applies the node's EVENTS (a barrier observation): the value surface
     #: then captures each column before it. False where it applies an obstacle the value never
     #: falls below (American exercise, scenario-grid spec A10): ``pre`` is ``post``.

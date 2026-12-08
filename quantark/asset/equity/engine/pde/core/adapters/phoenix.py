@@ -226,6 +226,54 @@ class PhoenixAdapter(SnowballAdapter):
         for k in range(self._max_k(product) + 1):
             solver._ki_columns(pre[f"v0[{k}]"][:, j], pre[f"v1[{k}]"][:, j], s, j, n_t, product)
 
+    # --- segment march (adopt-numba spec D5, A2) ----------------------------------------------
+    #
+    # A plain step has no group, coupon, knock-out or discrete knock-in (``_discrete_stage_at``): after the solves
+    # ``_apply_step_modifications_vector_surface`` runs only the continuous knock-in -- ``_ki_columns`` on every
+    # memory state's (v0[k], v1[k]), then on W -- which the plan states as ops.
+
+    _SEGMENT_STAGES = ("_apply_step_modifications_vector_surface", "_apply_ki_jump", "_ki_columns",
+                       "_set_boundary_conditions_v0", "_set_boundary_conditions_v1", "_set_termination_boundary")
+
+    def segment_plan(self, prepared):
+        from quantark.asset.equity.engine.pde.phoenix_pde_solver import PhoenixPDESolver
+        return self._phoenix_segment_plan(prepared, PhoenixAdapter, PhoenixPDESolver)
+
+    def _phoenix_segment_plan(self, prepared, adapter_cls, solver_cls):
+        from ..segment.plan import SegmentPlan, exact_plan
+        refused = exact_plan(self, adapter_cls, solver_cls, self._SEGMENT_STAGES)
+        if refused is not None:
+            return refused
+        return SegmentPlan(name=type(self).__name__, bind=self._bind_phoenix_segments, value_surface=True)
+
+    def _bind_phoenix_segments(self, prepared, states):
+        from ..segment.plan import BoundPlan, index_runs, plain_steps
+        from .snowball import continuous_ki_ops
+        solver, product = self.solver, prepared.product
+        plain, ops, reasons = plain_steps(prepared, lambda j: self._discrete_stage_at(prepared, j))
+        if product.has_ki_barrier and solver._ki_continuous:
+            names = tuple(states)
+            pairs = [(names.index(f"v0[{k}]"), names.index(f"v1[{k}]")) for k in range(self._max_k(product) + 1)]
+            active = range(len(plain) - 1, 0, -1)
+            if solver._term_w0 is not None:
+                if states.get("w0") is not solver._term_w0 or states.get("w1") is not solver._term_w1:
+                    for j in active:
+                        if plain[j]:
+                            plain[j] = False
+                            reasons[j] = "continuous knock-in: the termination surfaces are not march states"
+                else:
+                    pairs.append((names.index("w0"), names.index("w1")))
+            s, reverse, runs = prepared.layout.spatial.s, bool(product.is_reverse), {}
+
+            def runs_at(b):
+                if b not in runs:
+                    runs[b] = index_runs(np.flatnonzero(solver._event_nodal_mask(s, b, reverse, False)))
+                return runs[b]
+
+            continuous_ki_ops(prepared, plain, ops, reasons, tuple(pairs), active,
+                              solver._resolve_ki_barrier_at_tidx, runs_at)
+        return BoundPlan(plain=plain, ops=ops, reasons=reasons)
+
     # --- value surface (scenario-grid spec D5) ---------------------------------------------------
     #
     # The march carries v0[k] / v1[k], k in {0} (no memory) or {0, 1} (memory), plus W (w0, w1) under EXPIRY.
@@ -303,6 +351,11 @@ class PhoenixAdapter(SnowballAdapter):
 
 class LocalVolPhoenixAdapter(LocalVolAdapterMixin, PhoenixAdapter):
     """``LocalVolPhoenixPDESolver``: a local-vol row per step, no flat-exact replacement."""
+
+    def segment_plan(self, prepared):
+        # the phoenix's plan, opted into explicitly (inherited plans never apply, spec A2)
+        from quantark.asset.equity.engine.pde.phoenix_vol_pde_solvers import LocalVolPhoenixPDESolver
+        return self._phoenix_segment_plan(prepared, LocalVolPhoenixAdapter, LocalVolPhoenixPDESolver)
 
 
 class Heston2DPhoenixAdapter(PhoenixAdapter):

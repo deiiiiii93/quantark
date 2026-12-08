@@ -1,0 +1,60 @@
+"""The NumPy reference segment kernel (adopt-numba spec D13, A5): the test oracle of every plan and of the native
+kernel. Internal, not a public backend.
+
+It advances each group with the march's own ``banded_advance`` -- the march's ``FactorizationCache`` (``factor()``,
+key ``round(dt, 12)``, first build wins) and the step's own ``dt`` -- then applies the step's post-solve ops in
+order. On a route whose groups are banded it is therefore bitwise the Python march (spec AC4).
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from ..backends import banded_advance
+from ..groups import GroupState
+from .plan import ADD_ZERO, COPY_RANGE, FP_CORRECT, MAX_COLUMN, SET_RANGE, SegmentInputs
+
+__all__ = ["march_segment_reference"]
+
+
+def march_segment_reference(inp: SegmentInputs, j_hi: int, j_lo: int) -> int:
+    """Advance steps ``j_hi, j_hi - 1, ..., j_lo`` (descending, each a plain step) in place. Returns 0.
+
+    The Dirichlet rows of every column are already written; column ``j_hi + 1`` holds the known values."""
+    surf, off, mem = inp.surfaces, inp.group_offsets, inp.group_members
+    n_x = inp.n_x
+    for j in range(j_hi, j_lo - 1, -1):
+        s, dt = inp.step_sets[j], inp.dt[j]
+        for g, group in enumerate(inp.groups):
+            members = mem[off[g]:off[g + 1]]
+            if len(members) == 1:
+                a = surf[members[0]]
+                v_next = a[:, j + 1:j + 2]
+                lower, upper = a[0:1, j].copy(), a[-1:, j].copy()
+            else:
+                v_next = np.empty((n_x, len(members)))
+                lower, upper = np.empty(len(members)), np.empty(len(members))
+                for c, i in enumerate(members):
+                    a = surf[i]
+                    v_next[:, c] = a[:, j + 1]
+                    lower[c], upper[c] = a[0, j], a[-1, j]
+            out = banded_advance(GroupState(group, v_next), s, dt, float(inp.theta[g, j]), (lower, upper))
+            for c, i in enumerate(members):
+                surf[i][1:-1, j] = out[:, c]
+        for q in range(inp.op_offsets[j], inp.op_offsets[j + 1]):
+            kind, a = inp.op_kind[q], surf[inp.op_dst[q]]
+            if kind == COPY_RANGE:
+                lo, hi = inp.op_lo[q], inp.op_hi[q]
+                a[lo:hi, j] = surf[inp.op_src[q]][lo:hi, j]
+            elif kind == FP_CORRECT:
+                k = inp.op_lo[q]
+                lam = (surf[inp.op_src[q]][k, j] - a[k, j]) / inp.op_val[q]
+                a[:, j] += inp.ops_rows[inp.op_row[q]] * lam
+            elif kind == ADD_ZERO:
+                a[:, j] += 0.0
+            elif kind == MAX_COLUMN:
+                a[:, j] = np.maximum(a[:, j], inp.ops_rows[inp.op_row[q]])
+            elif kind == SET_RANGE:
+                a[inp.op_lo[q]:inp.op_hi[q], j] = inp.op_val[q]
+            else:
+                raise ValueError(f"unknown segment op kind {kind}")
+    return 0

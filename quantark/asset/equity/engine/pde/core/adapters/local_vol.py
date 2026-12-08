@@ -30,3 +30,8 @@ class LocalVolBarrierAdapter(_LocalVolCoreAdapter, BarrierAdapter):
 
 class LocalVolDCNAdapter(LocalVolAdapterMixin, DCNAdapter):
     """``LocalVolDCNPDEEngine``: two surfaces, banded (``DCNAdapter.groups``)."""
+
+    def segment_plan(self, prepared):
+        # the DCN's plan, opted into explicitly (inherited plans never apply, adopt-numba spec A2)
+        from quantark.asset.equity.engine.pde.dcn_vol_pde_solvers import LocalVolDCNPDEEngine
+        return self._dcn_segment_plan(prepared, LocalVolDCNAdapter, LocalVolDCNPDEEngine)

@@ -1,0 +1,265 @@
+"""Segment plans and the arrays a segment kernel consumes (adopt-numba spec D5, D6, D9, D13, A2, A5).
+
+An adapter's ``segment_plan(prepared)`` answers, before the march allocates anything, whether its plain steps can
+be handed to a segment kernel: a ``SegmentPlan`` or ``Unsupported(reason)``. Plans are an EXACT allowlist (A2): a
+plan checks the adapter's exact type and the identity of every solver method it stands in for, so a subclass or an
+override marches in Python. After the terminal conditions, ``SegmentPlan.bind(prepared, states)`` states which
+steps are plain and the post-solve ops of each plain step, in the order the Python step applies them; a step it
+cannot express is simply not plain (it runs the Python step, its reason recorded).
+
+The array contract (``SegmentInputs``, what the native kernel of T4 reads)
+-------------------------------------------------------------------------
+Every native-facing field is a C-contiguous numpy array of float64, int64 or uint8 (or a Python int). ``j`` indexes
+the step from column ``j + 1`` to column ``j``; ``T = n_t - 1`` steps; ``S`` surfaces, ``G`` groups, ``K`` distinct
+coefficient sets, ``n_ops`` post-solve ops, ``R`` op rows.
+
+``surfaces``
+    ``S`` arrays ``(n_x, n_t)`` float64, C-contiguous, the march's own states, written in place (a homogeneous
+    tuple). ``surf_ptrs (S,) uint64`` holds their data addresses.
+``group_offsets (G + 1,) int64``, ``group_members (sum,) int64``
+    Group ``g`` advances surfaces ``group_members[group_offsets[g]:group_offsets[g + 1]]`` as the right-hand-side
+    columns of one tridiagonal solve, in that column order.
+``group_one_d (G,) uint8``
+    The group's ``one_dimensional_rhs`` flag (the arithmetic per column is the same either way).
+``coef_l, coef_c, coef_u (K, n_x) float64``; ``set_idx (T,) int64``; ``set_key (K,) int64``
+    Step ``j`` uses stencil row ``set_idx[j]``; ``set_key[row]`` is the coefficient set's own index (the
+    factorization cache key's first element).
+``dt (T,) float64``; ``theta (G, T) float64``
+    The step's interval and each group's θ (the zero-diffusion θ = 1 override already applied).
+The solve of group ``g`` at step ``j`` is ``banded_factor`` / ``banded_advance`` (``core.backends``) on stencil
+``set_idx[j]``, ``dt[j]``, ``theta[g, j]``: rows 0 and ``n_x - 1`` of column ``j`` are the Dirichlet rows (already
+written), column ``j + 1`` the known values; the interior rows ``1 .. n_x - 2`` of column ``j`` are the result.
+
+Ops (D6), CSR per step: step ``j``'s ops are ``op_offsets[j] .. op_offsets[j + 1] - 1`` (``op_offsets (T + 1,)
+int64``), applied in that order after every group's solve; ``op_kind, op_dst, op_src, op_lo, op_hi, op_row
+(n_ops,) int64``, ``op_val (n_ops,) float64``, ``ops_rows (R, n_x) float64``. With ``a = surfaces[op_dst]``,
+``b = surfaces[op_src]``, ``r = ops_rows[op_row]``:
+
+- ``COPY_RANGE``: ``a[lo:hi, j] = b[lo:hi, j]`` (the continuous knock-in copy).
+- ``FP_CORRECT``: ``lam = (b[k, j] - a[k, j]) / val`` with ``k = op_lo``, read once; then ``a[i, j] = a[i, j] +
+  r[i] * lam`` for every row ``i`` (the FIRST_PASSAGE correction ``v0 += G * lam``).
+- ``ADD_ZERO``: ``a[i, j] = a[i, j] + 0.0`` for every row (the correction's ``zeros_like`` where the geometry has
+  none: it turns ``-0.0`` into ``+0.0``, spec A5 (iii)).
+- ``MAX_COLUMN``: ``a[i, j] = max(a[i, j], r[i])`` for every row (the American obstacle, ``np.maximum``).
+- ``SET_RANGE``: ``a[lo:hi, j] = val`` (a continuous barrier's breach value).
+
+Only steps the driver hands to the kernel (plain steps) carry ops; every other step has none. The fields after
+``ops_rows`` (``step_sets``, ``groups``) are Python objects for the NumPy reference kernel only (it runs the march's
+own ``banded_advance`` and factorization cache, so it is bitwise the Python march); a native kernel never reads
+them.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+__all__ = ["Unsupported", "SegmentPlan", "BoundPlan", "SegmentInputs", "OpTable", "build_inputs", "exact_plan",
+           "plain_steps", "index_runs", "DISCRETE_STAGE",
+           "COPY_RANGE", "FP_CORRECT", "ADD_ZERO", "MAX_COLUMN", "SET_RANGE", "OP_NAMES"]
+
+# op kinds (D6); values are the int64 codes in ``op_kind``
+COPY_RANGE = 0
+FP_CORRECT = 1
+ADD_ZERO = 2
+MAX_COLUMN = 3
+SET_RANGE = 4
+OP_NAMES = {COPY_RANGE: "COPY_RANGE", FP_CORRECT: "FP_CORRECT", ADD_ZERO: "ADD_ZERO", MAX_COLUMN: "MAX_COLUMN",
+            SET_RANGE: "SET_RANGE"}
+
+
+@dataclass(frozen=True)
+class Unsupported:
+    """Why a march (or a step) cannot run in the segment kernel; the march runs in Python and records it."""
+    reason: str
+
+
+@dataclass(frozen=True)
+class BoundPlan:
+    """A plan bound to one march's states (after the terminal conditions).
+
+    Attributes:
+        plain: ``(T,)`` bool, the steps the kernel may advance (never ``j == 0``).
+        ops: the post-solve ops of the plain steps (an ``OpTable``).
+        reasons: ``{j: reason}`` for the steps ``j > 0`` that are not plain.
+    """
+    plain: np.ndarray
+    ops: "OpTable"
+    reasons: Dict[int, str]
+
+
+@dataclass(frozen=True)
+class SegmentPlan:
+    """What an adapter's ``segment_plan`` returns when its plain steps can be handed to a kernel.
+
+    Attributes:
+        name: the plan, for provenance.
+        bind: ``bind(prepared, states) -> BoundPlan``, called after ``allocate`` and ``terminal``.
+        branch_surfaces: the (alive, ki) states a life surface's ``branch`` capture copies on a plain step (the
+            plan guarantees nothing runs between the solve and the capture there), or ``None``: no capture.
+        value_surface: whether a value-surface request's pre-event columns equal the post columns on a plain step
+            (the family captures in ``step_events`` and a plain step has no event).
+    """
+    name: str
+    bind: Callable
+    branch_surfaces: Optional[Tuple[str, str]] = None
+    value_surface: bool = False
+
+
+def exact_plan(adapter, adapter_cls, solver_cls, methods: Sequence[str] = ()) -> Optional[Unsupported]:
+    """``None`` when ``adapter`` is exactly ``adapter_cls`` and every solver method in ``methods`` is
+    ``solver_cls``'s own (spec A2), else the ``Unsupported`` naming what differs."""
+    if type(adapter) is not adapter_cls:
+        return Unsupported(f"{type(adapter).__name__}: no segment plan")
+    solver_type = type(adapter.solver)
+    if not issubclass(solver_type, solver_cls):
+        return Unsupported(f"{solver_type.__name__}: not a {solver_cls.__name__}")
+    for name in methods:
+        if getattr(solver_type, name, None) is not getattr(solver_cls, name):
+            return Unsupported(f"{solver_type.__name__}: stage overridden ({name})")
+    return None
+
+
+DISCRETE_STAGE = "discrete event stage"
+
+
+def plain_steps(prepared, discrete_at: Callable[[int], bool]):
+    """``(plain, ops, reasons)`` of a march whose steps ``j > 0`` are plain unless ``discrete_at(j)``: the
+    ``(T,)`` bool mask, an empty ``OpTable`` and ``{j: reason}`` of the others."""
+    n_t = len(prepared.layout.time.t)
+    T = n_t - 1
+    plain = np.zeros(T, dtype=bool)
+    reasons: Dict[int, str] = {}
+    for j in range(1, T):
+        if discrete_at(j):
+            reasons[j] = DISCRETE_STAGE
+        else:
+            plain[j] = True
+    return plain, OpTable(T, len(prepared.layout.spatial.x)), reasons
+
+
+def index_runs(idx) -> Tuple[Tuple[int, int], ...]:
+    """The ascending indices ``idx`` as maximal ``(lo, hi)`` runs (``hi`` exclusive): a mask copy as slices."""
+    idx = np.asarray(idx, dtype=np.int64)
+    if idx.size == 0:
+        return ()
+    breaks = np.flatnonzero(np.diff(idx) != 1)
+    starts = np.concatenate(([0], breaks + 1))
+    ends = np.concatenate((breaks + 1, [idx.size]))
+    return tuple((int(idx[a]), int(idx[b - 1]) + 1) for a, b in zip(starts, ends))
+
+
+class OpTable:
+    """The post-solve ops of every plain step, gathered per step and emitted as the D6 CSR arrays."""
+
+    def __init__(self, n_steps: int, n_x: int):
+        self.n_steps, self.n_x = int(n_steps), int(n_x)
+        self._ops: List[List[tuple]] = [[] for _ in range(self.n_steps)]
+        self._rows: List[np.ndarray] = []
+        self._row_of: Dict[object, int] = {}
+
+    def row(self, values, key=None) -> int:
+        """The index of ``values`` (an ``(n_x,)`` profile or obstacle column) in ``ops_rows``; rows sharing
+        ``key`` (default: the array's identity) are stored once."""
+        k = id(values) if key is None else key
+        r = self._row_of.get(k)
+        if r is None:
+            arr = np.ascontiguousarray(values, dtype=np.float64)
+            if arr.shape != (self.n_x,):
+                raise ValueError(f"an op row has shape {arr.shape}, expected ({self.n_x},)")
+            r = self._row_of[k] = len(self._rows)
+            self._rows.append(arr)
+        return r
+
+    def add(self, j: int, kind: int, dst: int, src: int = -1, lo: int = 0, hi: int = 0, row: int = -1,
+            val: float = 0.0) -> None:
+        self._ops[j].append((int(kind), int(dst), int(src), int(lo), int(hi), int(row), float(val)))
+
+    def clear(self, j: int) -> None:
+        self._ops[j] = []
+
+    def arrays(self) -> dict:
+        counts = np.array([len(o) for o in self._ops], dtype=np.int64)
+        offsets = np.zeros(self.n_steps + 1, dtype=np.int64)
+        np.cumsum(counts, out=offsets[1:])
+        flat = [op for ops in self._ops for op in ops]
+        cols = list(zip(*flat)) if flat else [()] * 7
+        ints = [np.ascontiguousarray(c, dtype=np.int64) for c in cols[:6]]
+        rows = (np.ascontiguousarray(np.stack(self._rows), dtype=np.float64) if self._rows
+                else np.zeros((0, self.n_x), dtype=np.float64))
+        return dict(op_offsets=offsets, op_kind=ints[0], op_dst=ints[1], op_src=ints[2], op_lo=ints[3],
+                    op_hi=ints[4], op_row=ints[5], op_val=np.ascontiguousarray(cols[6], dtype=np.float64),
+                    ops_rows=rows)
+
+
+@dataclass(eq=False)
+class SegmentInputs:
+    """Everything a segment kernel reads (the module docstring's array contract)."""
+    n_x: int
+    n_t: int
+    surfaces: tuple
+    surf_ptrs: np.ndarray
+    group_offsets: np.ndarray
+    group_members: np.ndarray
+    group_one_d: np.ndarray
+    coef_l: np.ndarray
+    coef_c: np.ndarray
+    coef_u: np.ndarray
+    set_idx: np.ndarray
+    set_key: np.ndarray
+    dt: np.ndarray
+    theta: np.ndarray
+    op_offsets: np.ndarray
+    op_kind: np.ndarray
+    op_dst: np.ndarray
+    op_src: np.ndarray
+    op_lo: np.ndarray
+    op_hi: np.ndarray
+    op_row: np.ndarray
+    op_val: np.ndarray
+    ops_rows: np.ndarray
+    # Python-only: the NumPy reference kernel's march objects (never read by a native kernel)
+    step_sets: tuple = field(default=(), repr=False)
+    groups: tuple = field(default=(), repr=False)
+
+
+def build_inputs(prepared, states: dict, ops: OpTable) -> SegmentInputs:
+    """The ``SegmentInputs`` of one march: its states, groups, stencils, θ schedule and ``ops``.
+
+    Coefficient sets and θ are resolved exactly as ``core.march._march_python`` resolves them per step."""
+    layout, coeffs, cache = prepared.layout, prepared.coefficients, prepared.factorizations
+    n_x, n_t = len(layout.spatial.x), len(layout.time.t)
+    T = n_t - 1
+    names = tuple(states)
+    index = {n: i for i, n in enumerate(names)}
+    surfaces = tuple(states[n] for n in names)
+    groups = tuple(prepared.groups)
+    offsets = np.zeros(len(groups) + 1, dtype=np.int64)
+    members: List[int] = []
+    for g, group in enumerate(groups):
+        members.extend(index[n] for n in group.surfaces)
+        offsets[g + 1] = len(members)
+    set_of = [coeffs.set_at(j) for j in range(T)]
+    keys = sorted(set(set_of))
+    row_of = {k: r for r, k in enumerate(keys)}
+    sets = {k: coeffs.step_set(k, cache) for k in keys}
+    thetas = [float(x) for x in prepared.theta_schedule]
+    theta = np.empty((len(groups), T), dtype=np.float64)
+    for g, group in enumerate(groups):
+        zd = bool(group.policy.zero_diffusion_theta_one)
+        for j in range(T):
+            theta[g, j] = 1.0 if (zd and coeffs.is_zero_diffusion(set_of[j])) else thetas[j]
+    stencil = lambda attr: np.ascontiguousarray([getattr(sets[k], attr) for k in keys], dtype=np.float64)
+    return SegmentInputs(
+        n_x=n_x, n_t=n_t, surfaces=surfaces,
+        surf_ptrs=np.array([a.ctypes.data for a in surfaces], dtype=np.uint64),
+        group_offsets=offsets, group_members=np.array(members, dtype=np.int64),
+        group_one_d=np.array([bool(g.one_dimensional_rhs) for g in groups], dtype=np.uint8),
+        coef_l=stencil("l"), coef_c=stencil("c"), coef_u=stencil("u"),
+        set_idx=np.array([row_of[k] for k in set_of], dtype=np.int64),
+        set_key=np.array(keys, dtype=np.int64),
+        dt=np.ascontiguousarray(layout.time.dt[:T], dtype=np.float64), theta=theta,
+        **ops.arrays(),
+        step_sets=tuple(sets[k] for k in set_of), groups=groups,
+    )

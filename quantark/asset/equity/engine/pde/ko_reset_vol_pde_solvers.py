@@ -9,7 +9,10 @@ from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockO
 
 
 class _LocalVolKOResetAdapter(LocalVolAdapterMixin, KOResetAdapter):
-    pass
+
+    def segment_plan(self, prepared):
+        # the KO-reset's plan, opted into explicitly (inherited plans never apply, adopt-numba spec A2)
+        return self._ko_reset_segment_plan(prepared, _LocalVolKOResetAdapter, LocalVolKOResetSnowballPDESolver)
 
 
 class LocalVolKOResetSnowballPDESolver(LocalVolSurfaceMixin, LocalVolBarrierCrossingMixin,
