@@ -17,10 +17,12 @@ from types import MappingProxyType
 from .backends import FactorizationCache, banded_advance, factor, sparse_lu_advance
 from .components import CrankNicolson, validate_advanced
 from .groups import Backend, GroupState
+from quantark.util.enum.engine_enums import PDEMarchBackend
 
 __all__ = ["MarchResult", "march", "warm_factorizations"]
 
 _BUILTIN_STEP = CrankNicolson.step
+_NUMBA = PDEMarchBackend.NUMBA
 
 
 @dataclass(eq=False)
@@ -30,7 +32,18 @@ class MarchResult:
 
 
 def march(prepared) -> MarchResult:
-    """One loop over the layout's steps, last to first (spec 2 §5.3). No product branches."""
+    """One loop over the layout's steps, last to first (spec 2 §5.3). No product branches.
+
+    A problem whose march backend resolved NUMBA (``PDEParams.march_backend``) goes to the segment march
+    (``core.segment``); every other problem runs ``_march_python``, this function's body as it always was."""
+    if getattr(prepared, "march_backend", None) is _NUMBA:
+        from .segment.driver import march_segmented
+        return march_segmented(prepared)
+    return _march_python(prepared)
+
+
+def _march_python(prepared) -> MarchResult:
+    """The shared core's own march: the body of ``march`` (spec 2 §5.3), unchanged."""
     adapter, layout, stats = prepared.adapter, prepared.layout, prepared.statistics
     cache = prepared.factorizations
     cache.clear()

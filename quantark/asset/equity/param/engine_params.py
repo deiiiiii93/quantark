@@ -5,7 +5,7 @@ Engine configuration parameters.
 import math
 from dataclasses import dataclass, field, fields
 from typing import Any, Mapping, Optional, Union
-from quantark.util.enum.engine_enums import EventProjectionMode, KnockInMonitoringMode
+from quantark.util.enum.engine_enums import EventProjectionMode, KnockInMonitoringMode, PDEMarchBackend
 from quantark.util.exceptions import ValidationError
 
 from .pde_removed_names import REMOVED_PDE_NAMES, keyword_only_init
@@ -500,6 +500,11 @@ class PDEParams(EngineParams):
     # nodal treatment either way.
     event_projection: Optional[Union[EventProjectionMode, str]] = None
     cache_enabled: bool = True
+    # Which march advances the plain time steps (adopt-numba spec D1). None = the
+    # process default (``core.march_backend``; PYTHON unless set). Left out of every
+    # identity while unset, so adding the field moves no saved fingerprint (spec A1).
+    march_backend: Optional[Union[PDEMarchBackend, str]] = field(
+        default=None, metadata={"identity": "omit_if_default"})
 
     def __post_init__(self):
         """Validate PDE parameters."""
@@ -540,6 +545,12 @@ class PDEParams(EngineParams):
                     f"PDEParams.{name} must provide {', '.join(methods)}; "
                     f"{type(getattr(self, name)).__name__} lacks {', '.join(missing)}"
                 )
+        # march_backend: coerce, and a NUMBA request needs numba installed (spec D12)
+        from quantark.asset.equity.engine.pde.core import march_backend as _march_backend
+
+        self.march_backend = _march_backend.coerce(self.march_backend)
+        if self.march_backend is PDEMarchBackend.NUMBA:
+            _march_backend.require_numba()
         # Coerce event_projection to the enum; None is the route's treatment.
         if self.event_projection is None:
             pass
@@ -587,6 +598,10 @@ class PDEParams(EngineParams):
                 out[name] = component_fingerprint(component) or "uncertifiable"
         out["event_projection"] = getattr(self.event_projection, "value", self.event_projection)
         out["cache_enabled"] = self.cache_enabled
+        from quantark.asset.equity.engine.pde.core.march_backend import resolve
+
+        if resolve(self) is PDEMarchBackend.NUMBA:      # only then: default evidence is unchanged (spec D10)
+            out["march_backend"] = PDEMarchBackend.NUMBA.value
         for f in fields(EngineParams):
             out[f.name] = getattr(self, f.name)
         return out

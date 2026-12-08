@@ -16,11 +16,14 @@ from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
 
+from quantark.util.enum.engine_enums import PDEMarchBackend
+
 from quantark.asset.equity.engine.pde.grid import resolve_bound_layout
 
 from .backends import FactorizationCache
 from .components import validate_schedule
 from .identity import factorization_key, market_fingerprints, problem_identity
+from .march_backend import resolve as resolve_march_backend
 from .march import march          # run resolves it here: a spy on core.prepare.march sees every entry
 from .readout import read
 from .statistics import create_statistics
@@ -111,6 +114,7 @@ class PreparedProblem:
     identity: Optional[Mapping[str, Optional[str]]] = None
     market_fps: Optional[Mapping[str, Optional[str]]] = None
     statistics: Any = None            # the statistics group's columns, events and readout (§5.4)
+    march_backend: PDEMarchBackend = PDEMarchBackend.PYTHON   # resolved once in prepare (adopt-numba D4)
 
     @classmethod
     def terminal_only(cls, solver, adapter, product, env, request, lifecycle_state, tau, terminal):
@@ -322,7 +326,8 @@ def prepare(solver, product, env, request, *, lifecycle_state=None, frozen=None,
                                   solve_state=solve_state, market=market, grid_request=grid_request,
                                   layout=layout, samples=samples, coefficients=coefficients, stepper=stepper,
                                   theta_schedule=schedule, groups=groups, factorizations=factorizations,
-                                  readout=solver.params.readout, events=events, identity=identity, market_fps=fps)
+                                  readout=solver.params.readout, events=events, identity=identity, market_fps=fps,
+                                  march_backend=resolve_march_backend(solver.params, adapter))
         if request.event_stats and adapter.supports_statistics_group:     # the statistics group (§5.4)
             statistics = create_statistics(problem, request.streams)
             if statistics is not None:

@@ -30,6 +30,13 @@ from quantark.util.exceptions import ValidationError
 _HORIZON_PAD = timedelta(days=2)
 
 
+def _omitted_default(obj, f) -> bool:
+    """A field marked ``metadata={"identity": "omit_if_default"}`` that holds its default is left out of the tree:
+    a field added that way moves no existing identity (``PDEParams.march_backend``)."""
+    return (f.metadata.get("identity") == "omit_if_default" and f.default is not dataclasses.MISSING
+            and getattr(obj, f.name) == f.default)
+
+
 def value_tree(obj, _seen=frozenset()):
     """Structural value of ``obj`` for identities: canonical leaves, containers and objects walked by field.
 
@@ -52,9 +59,11 @@ def value_tree(obj, _seen=frozenset()):
         return ("set", tuple(sorted((value_tree(x, seen) for x in obj), key=repr)))
     if isinstance(obj, Mapping):
         return ("map", tuple(sorted(((repr(k), value_tree(v, seen)) for k, v in obj.items()), key=lambda kv: kv[0])))
-    names = [f.name for f in dataclasses.fields(obj)] if dataclasses.is_dataclass(obj) else []
+    fields = dataclasses.fields(obj) if dataclasses.is_dataclass(obj) else ()
+    omitted = {f.name for f in fields if _omitted_default(obj, f)}
+    names = [f.name for f in fields if f.name not in omitted]
     if hasattr(obj, "__dict__"):
-        names += sorted(set(vars(obj)) - set(names))
+        names += sorted(set(vars(obj)) - set(names) - omitted)
     return ("obj", f"{type(obj).__module__}.{type(obj).__qualname__}",
             tuple((n, value_tree(getattr(obj, n), seen)) for n in names))
 

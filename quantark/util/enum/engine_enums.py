@@ -38,6 +38,21 @@ class PDEMethod(Enum):
         return self.value
 
 
+class PDEMarchBackend(Enum):
+    """How a 1D PDE march advances its plain time steps (``PDEParams.march_backend``).
+
+    PYTHON is the shared core's own march (the default, bitwise as ever). NUMBA
+    hands every run of plain steps to one compiled kernel and matches PYTHON to
+    ``rel 1e-9``; it needs the ``accel`` extra (``pip install "quantark[accel]"``).
+    """
+
+    PYTHON = "python"
+    NUMBA = "numba"
+
+    def __str__(self):
+        return self.value
+
+
 class ConvertibleBondMethod(Enum):
     """Methods for convertible bond pricing."""
 

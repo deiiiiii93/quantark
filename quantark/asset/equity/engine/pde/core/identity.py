@@ -79,7 +79,15 @@ def factorization_key(prepared) -> Optional[str]:
     parts = (prepared.identity["coefficient_key"], component_fingerprint(prepared.stepper),
              tuple(g.backend.value for g in prepared.groups),
              tuple(group_schedule(prepared, g) for g in prepared.groups))
+    parts += _march_backend_part(prepared)
     return None if parts[0] is None or parts[1] is None else try_fingerprint(parts)
+
+
+def _march_backend_part(prepared) -> tuple:
+    """``(("march_backend", "numba"),)`` for a NUMBA march, else ``()``: a PYTHON identity is unchanged (adopt-numba
+    spec D4) and no cache keyed on it mixes the two backends."""
+    backend = getattr(prepared, "march_backend", None)
+    return (("march_backend", backend.value),) if backend is not None and backend.value != "python" else ()
 
 
 def plain(value):

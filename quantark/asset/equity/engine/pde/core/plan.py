@@ -155,6 +155,12 @@ def _settings(solver, product) -> Section:
                         "applicability": rules.get(f"stepper.{s.name}", "honoured")}
             continue
         default = f.default if f.default is not dataclasses.MISSING else None
+        if f.name == "march_backend":           # effective = the resolved backend (process default included)
+            from .march_backend import resolve
+            out[f.name] = {"requested": plain(value), "effective": plain(resolve(params, solver.adapter)),
+                           "source": "preset" if value == default else "overlay",
+                           "applicability": rules.get(f.name, "honoured")}
+            continue
         out[f.name] = {"requested": plain(value), "effective": plain(value),
                        "source": "preset" if value == default else "overlay",
                        "applicability": rules.get(f.name, "honoured")}

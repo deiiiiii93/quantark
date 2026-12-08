@@ -21,6 +21,7 @@ import dataclasses
 from dataclasses import dataclass
 from typing import Any, Tuple
 
+from quantark.util.enum.engine_enums import PDEMarchBackend
 from quantark.util.exceptions import ValidationError
 
 INAPPLICABLE = "inapplicable"
@@ -45,6 +46,12 @@ ROUTE_RULES = {
             REJECTED,
             "the 2D ADI solvers damp in whole steps; damping='half_step' cannot be applied",
             allowed=("full_step",),
+        ),
+        Rule(
+            "march_backend",
+            REJECTED,
+            "the 2D ADI solvers do not march on the 1D shared core; only the 1D routes take a numba march",
+            allowed=(PDEMarchBackend.PYTHON,),
         ),
     ),
 }

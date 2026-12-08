@@ -118,7 +118,7 @@ def test_pdeparams_field_list_is_final():
     inherited = {f.name for f in dataclasses.fields(EngineParams)}
     own = [f.name for f in dataclasses.fields(PDEParams) if f.name not in inherited]
     assert own == ["accuracy", "grid", "stepper", "operator", "readout", "event_projection",
-                   "cache_enabled"]
+                   "cache_enabled", "march_backend"]   # march_backend: adopt-numba spec A4
 
 
 def test_gridconfig_field_list_is_final():
