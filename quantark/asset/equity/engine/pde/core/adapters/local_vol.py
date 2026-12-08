@@ -23,9 +23,19 @@ class _LocalVolCoreAdapter(LocalVolAdapterMixin):
 class LocalVolEuropeanAdapter(_LocalVolCoreAdapter, EuropeanAdapter):
     """``LocalVolPDESolver``."""
 
+    def segment_plan(self, prepared):
+        # the European's plan, opted into explicitly (inherited plans never apply, adopt-numba spec A2)
+        return self._european_segment_plan(prepared, LocalVolEuropeanAdapter)
+
 
 class LocalVolBarrierAdapter(_LocalVolCoreAdapter, BarrierAdapter):
     """``LocalVolBarrierPDESolver``."""
+
+    def segment_plan(self, prepared):
+        # the barrier's plan, opted into explicitly (inherited plans never apply, adopt-numba spec A2); its stage
+        # methods must be BarrierPDESolver's own, the stage the plan mirrors
+        from quantark.asset.equity.engine.pde.barrier_pde_solver import BarrierPDESolver
+        return self._barrier_segment_plan(prepared, LocalVolBarrierAdapter, BarrierPDESolver)
 
 
 class LocalVolDCNAdapter(LocalVolAdapterMixin, DCNAdapter):

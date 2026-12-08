@@ -254,7 +254,7 @@ def _synthetic_inputs(ops, n_x=6, n_t=3):
     return a, b, SegmentInputs(
         n_x=n_x, n_t=n_t, surfaces=(a, b), surf_ptrs=np.zeros(2, dtype=np.uint64),
         group_offsets=np.zeros(1, dtype=np.int64), group_members=np.zeros(0, dtype=np.int64),
-        group_one_d=np.zeros(0, dtype=np.uint8), coef_l=z, coef_c=z, coef_u=z,
+        group_one_d=np.zeros(0, dtype=np.uint8), group_lu=np.zeros(0, dtype=np.uint8), coef_l=z, coef_c=z, coef_u=z,
         set_idx=np.zeros(n_t - 1, dtype=np.int64), set_key=np.zeros(0, dtype=np.int64),
         dt=np.ones(n_t - 1), theta=np.zeros((0, n_t - 1)), step_sets=(None,) * (n_t - 1), groups=(), **arrays)
 

@@ -21,6 +21,14 @@ coefficient sets, ``n_ops`` post-solve ops, ``R`` op rows.
     columns of one tridiagonal solve, in that column order.
 ``group_one_d (G,) uint8``
     The group's ``one_dimensional_rhs`` flag (the arithmetic per column is the same either way).
+``group_lu (G,) uint8``
+    1 where the group's march backend is ``SPARSE_LU``. The segment kernel solves such a group on the banded
+    system too (D8: the same Crank-Nicolson system ``banded_factor`` builds, solved by tridiagonal elimination
+    with partial pivoting instead of ``splu``), so a SPARSE_LU route is D5-close to the Python march, not
+    bitwise; a BANDED route is bitwise. The flag only maps a singular system to the error the group's own
+    backend raises (A9): a zero pivot in a BANDED group raises ``scipy.linalg.LinAlgError("singular matrix")``
+    (``_tridiagonal_solve``), in a SPARSE_LU group ``NumericalError(SPARSE_LU_SINGULAR)`` (``sparse_lu_factor``'s
+    message for ``splu``'s "Factor is exactly singular").
 ``coef_l, coef_c, coef_u (K, n_x) float64``; ``set_idx (T,) int64``; ``set_key (K,) int64``
     Step ``j`` uses stencil row ``set_idx[j]``; ``set_key[row]`` is the coefficient set's own index (the
     factorization cache key's first element).
@@ -55,8 +63,10 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from ..groups import Backend
+
 __all__ = ["Unsupported", "SegmentPlan", "BoundPlan", "SegmentInputs", "OpTable", "build_inputs", "exact_plan",
-           "plain_steps", "index_runs", "DISCRETE_STAGE",
+           "plain_steps", "index_runs", "DISCRETE_STAGE", "SPARSE_LU_SINGULAR",
            "COPY_RANGE", "FP_CORRECT", "ADD_ZERO", "MAX_COLUMN", "SET_RANGE", "OP_NAMES"]
 
 # op kinds (D6); values are the int64 codes in ``op_kind``
@@ -122,6 +132,10 @@ def exact_plan(adapter, adapter_cls, solver_cls, methods: Sequence[str] = ()) ->
 
 
 DISCRETE_STAGE = "discrete event stage"
+
+#: What a singular SPARSE_LU group raises (``NumericalError``), as ``core.backends.sparse_lu_factor`` words ``splu``'s
+#: exact-singularity error (spec A9)
+SPARSE_LU_SINGULAR = "Failed to factorize matrix: Factor is exactly singular"
 
 
 def plain_steps(prepared, discrete_at: Callable[[int], bool]):
@@ -203,6 +217,7 @@ class SegmentInputs:
     group_offsets: np.ndarray
     group_members: np.ndarray
     group_one_d: np.ndarray
+    group_lu: np.ndarray
     coef_l: np.ndarray
     coef_c: np.ndarray
     coef_u: np.ndarray
@@ -256,6 +271,7 @@ def build_inputs(prepared, states: dict, ops: OpTable) -> SegmentInputs:
         surf_ptrs=np.array([a.ctypes.data for a in surfaces], dtype=np.uint64),
         group_offsets=offsets, group_members=np.array(members, dtype=np.int64),
         group_one_d=np.array([bool(g.one_dimensional_rhs) for g in groups], dtype=np.uint8),
+        group_lu=np.array([g.backend is Backend.SPARSE_LU for g in groups], dtype=np.uint8),
         coef_l=stencil("l"), coef_c=stencil("c"), coef_u=stencil("u"),
         set_idx=np.array([row_of[k] for k in set_of], dtype=np.int64),
         set_key=np.array(keys, dtype=np.int64),

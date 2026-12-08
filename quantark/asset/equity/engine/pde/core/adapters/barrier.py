@@ -246,6 +246,77 @@ class _BarrierFamilyAdapter(FamilyAdapter):
                          solver._terminal_event(product, env).evidence()))
         return BaseFamilyEvents(tuple(rows), projection)
 
+    # --- segment march (adopt-numba spec D5, D6, A2; risk R5) ----------------------------------------
+    #
+    # After each solve ``after_solve`` runs the solver's ``_apply_step_modifications``. Monitored on every step
+    # (continuous) it builds the step's event (``_step_event`` at the step's current time) and folds it NODALLY
+    # (``fold_nodal``: ``column[breached] = value`` per SET record, in order): a plain step is the solve, then one
+    # SET_RANGE per breached index run of each record, with the record's OWN value (R5: never the Dirichlet row). A
+    # step with an ADD record stays the Python step. Under a schedule only the observation steps act (with the
+    # configured projection): they stay the Python step; every other step is the solve alone. The rows
+    # (``set_boundary_conditions``) are time-only. The gate below mirrors the solver's own stage, so the plan checks
+    # that ``_apply_step_modifications`` IS that solver class's (A2).
+
+    #: The solver methods the plan stands in for (the rows written ahead, the step stage, its nodal fold)
+    _SEGMENT_STAGES = ("set_boundary_conditions", "_apply_step_modifications", "_apply_discrete_event_at")
+
+    def _segment_every_step(self, prepared) -> bool:
+        """Whether the stage applies an event (nodally) on every step: monitoring other than DISCRETE."""
+        return prepared.product.observation_type != ObservationType.DISCRETE
+
+    def _segment_observes(self, prepared, j) -> bool:
+        """Whether step ``j > 0`` is an observation step of a schedule (the Python stage acts there)."""
+        return j in self.solver._observation_indices
+
+    def _segment_current_time(self, prepared, tau):
+        solver = self.solver
+        return solver._current_time(solver._total_tau, tau)
+
+    def _barrier_segment_plan(self, prepared, adapter_cls, solver_cls):
+        from ..segment.plan import SegmentPlan, exact_plan
+
+        refused = exact_plan(self, adapter_cls, solver_cls, self._SEGMENT_STAGES)
+        if refused is not None:
+            return refused
+        # a value surface captures each column BEFORE the stage: only where a plain step has no stage (a schedule)
+        return SegmentPlan(name=type(self).__name__, bind=self._bind_barrier_segments,
+                           value_surface=not self._segment_every_step(prepared))
+
+    def _bind_barrier_segments(self, prepared, states):
+        from quantark.asset.equity.engine.pde.grid.events import EventOp
+        from ..segment.plan import SET_RANGE, BoundPlan, OpTable, index_runs
+
+        layout, product, env = prepared.layout, prepared.product, prepared.env
+        t, s_vec = layout.time.t, layout.spatial.s
+        T = len(t) - 1
+        plain = np.zeros(T, dtype=bool)
+        ops = OpTable(T, len(s_vec))
+        reasons = {}
+        dst = tuple(states).index("value")
+        if not self._segment_every_step(prepared):
+            for j in range(1, T):
+                if self._segment_observes(prepared, j):
+                    reasons[j] = "discrete observation: its projection stays in Python"
+                else:
+                    plain[j] = True
+            return BoundPlan(plain=plain, ops=ops, reasons=reasons)
+        solver, runs_of = self.solver, {}
+        for j in range(1, T):
+            # the stage's own event at the stage's own current time (after_solve passes tau - t[j])
+            event = solver._step_event(product, env, j, self._segment_current_time(prepared, prepared.tau - t[j]))
+            if any(rec.op is not EventOp.SET for rec in event.records):
+                reasons[j] = "continuous barrier: an ADD record stays in Python"
+                continue
+            plain[j] = True
+            for rec in event.records:
+                key = (rec.lower, rec.upper)
+                runs = runs_of.get(key)
+                if runs is None:
+                    runs = runs_of[key] = index_runs(np.flatnonzero(rec.breached(s_vec)))
+                for lo, hi in runs:
+                    ops.add(j, SET_RANGE, dst, lo=lo, hi=hi, val=rec.value)
+        return BoundPlan(plain=plain, ops=ops, reasons=reasons)
+
 
 def _hard_bounds(solution) -> tuple:
     """A part's hard bounds (``HardBound``): the domain edges its layout request fixes (a continuous knock-out
@@ -564,6 +635,28 @@ class BarrierAdapter(_KnockInAdapter):
     def _participation(self, product):
         return product.participation_rate
 
+    def segment_plan(self, prepared):
+        from quantark.asset.equity.engine.pde.barrier_pde_solver import BarrierPDESolver
+        return self._barrier_segment_plan(prepared, BarrierAdapter, BarrierPDESolver)
+
+    def _segment_every_step(self, prepared) -> bool:
+        # BarrierPDESolver._apply_step_modifications: continuous monitoring applies the event on every step
+        return self.solver._monitored_continuously(prepared.product)
+
+    def _segment_observes(self, prepared, j) -> bool:
+        # EXPIRY observes at maturity only (the terminal); DISCRETE at its nodes
+        return (prepared.product.observation_type != ObservationType.EXPIRY
+                and j in self.solver._observation_indices)
+
+    def _segment_current_time(self, prepared, tau):
+        solver, product = self.solver, prepared.product
+        total_tau = (
+            solver._total_tau
+            if solver._total_tau > 0
+            else product.get_maturity(prepared.env)
+        )
+        return solver._current_time(total_tau, tau)
+
 
 class DoubleBarrierAdapter(_KnockInAdapter):
     """``double_barrier_pde_solver.py``: no EXPIRY check; the vanilla carries no participation."""
@@ -618,6 +711,10 @@ class DoubleBarrierAdapter(_KnockInAdapter):
     def _participation(self, product):
         return None     # _price_vanilla multiplies by nothing (not by 1.0)
 
+    def segment_plan(self, prepared):
+        from quantark.asset.equity.engine.pde.double_barrier_pde_solver import DoubleBarrierPDESolver
+        return self._barrier_segment_plan(prepared, DoubleBarrierAdapter, DoubleBarrierPDESolver)
+
     def _replication_legs(self, product) -> list:
         from .expiry_replication import double_barrier_legs
         return double_barrier_legs(product)
@@ -671,6 +768,10 @@ class OneTouchAdapter(_TouchAdapter):
         from .expiry_replication import one_touch_legs
         return one_touch_legs(product)
 
+    def segment_plan(self, prepared):
+        from quantark.asset.equity.engine.pde.one_touch_pde_solver import OneTouchPDESolver
+        return self._barrier_segment_plan(prepared, OneTouchAdapter, OneTouchPDESolver)
+
 
 class DoubleOneTouchAdapter(_TouchAdapter):
     """``double_one_touch_pde_solver.py``."""
@@ -689,3 +790,7 @@ class DoubleOneTouchAdapter(_TouchAdapter):
     def _replication_legs(self, product) -> list:
         from .expiry_replication import double_one_touch_legs
         return double_one_touch_legs(product)
+
+    def segment_plan(self, prepared):
+        from quantark.asset.equity.engine.pde.double_one_touch_pde_solver import DoubleOneTouchPDESolver
+        return self._barrier_segment_plan(prepared, DoubleOneTouchAdapter, DoubleOneTouchPDESolver)

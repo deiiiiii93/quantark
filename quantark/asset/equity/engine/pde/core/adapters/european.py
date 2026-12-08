@@ -80,3 +80,36 @@ class EuropeanAdapter(FamilyAdapter):
             out["price"] += pending
             return out
         return out + pending
+
+    # --- segment march (adopt-numba spec D5, A2) ----------------------------------------------
+    #
+    # A European step is the solve alone: ``after_solve`` calls the solver's ``_apply_step_modifications``, the base
+    # no-op, and ``step_events`` is empty. Every step j > 0 is plain and carries no op; the rows
+    # (``set_boundary_conditions``) are time-only, so the driver writes them ahead. The group is SPARSE_LU on the
+    # flat-vol route (solved on the banded system in the segment march, D8) and BANDED on the local-vol route.
+
+    #: The solver methods the plan stands in for (the rows written ahead, the no-op step stage)
+    _SEGMENT_STAGES = ("set_boundary_conditions", "_apply_step_modifications")
+
+    def segment_plan(self, prepared):
+        return self._european_segment_plan(prepared, EuropeanAdapter)
+
+    def _european_segment_plan(self, prepared, adapter_cls):
+        from quantark.asset.equity.engine.pde.base_pde_solver import BasePDESolver
+        from quantark.asset.equity.engine.pde.european_pde_solver import EuropeanPDESolver
+        from ..segment.plan import SegmentPlan, Unsupported, exact_plan
+
+        refused = exact_plan(self, adapter_cls, EuropeanPDESolver, self._SEGMENT_STAGES)
+        if refused is not None:
+            return refused
+        if EuropeanPDESolver._apply_step_modifications is not BasePDESolver._apply_step_modifications:
+            return Unsupported("EuropeanPDESolver: its step stage is not the base no-op")
+        # a plain step has no event: the value surface's pre column is the post column
+        return SegmentPlan(name=type(self).__name__, bind=_bind_plain_segments, value_surface=True)
+
+
+def _bind_plain_segments(prepared, states):
+    """Every step j > 0 plain, no op (a family whose after-solve stage does nothing)."""
+    from ..segment.plan import BoundPlan, plain_steps
+    plain, ops, reasons = plain_steps(prepared, lambda j: False)
+    return BoundPlan(plain=plain, ops=ops, reasons=reasons)

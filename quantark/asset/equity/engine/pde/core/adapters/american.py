@@ -134,3 +134,55 @@ class AmericanAdapter(FamilyAdapter):
             * timings.delay_dfs[0]
         )
         return max(value, valuation_obstacle)
+
+    # --- segment march (adopt-numba spec D5, D6, A2) ------------------------------------------
+    #
+    # After each solve ``after_solve`` runs the solver's ``_apply_step_modifications``: on an eligible step
+    # (``timings.eligible[j]``) ``grid[:, j] = np.maximum(grid[:, j], exercise_value)`` over every node, the
+    # exercise value a function of the node and the step's ``delay_dfs[j]`` alone. A plain step (every j > 0) is the
+    # solve, then that obstacle as one MAX_COLUMN whose row is the stage's own ``exercise_value`` (same operands, same
+    # order). The rows (``set_boundary_conditions``, ``_exercise_boundary_delay_dfs[j]``) are time-only.
+
+    #: The solver methods the plan stands in for (the rows written ahead, the exercise stage)
+    _SEGMENT_STAGES = ("set_boundary_conditions", "_apply_step_modifications")
+
+    def segment_plan(self, prepared):
+        from quantark.asset.equity.engine.pde.american_pde_solver import AmericanPDESolver
+        from ..segment.plan import SegmentPlan, exact_plan
+
+        refused = exact_plan(self, AmericanAdapter, AmericanPDESolver, self._SEGMENT_STAGES)
+        if refused is not None:
+            return refused
+        # the obstacle is not an event (after_solve_is_event = False): no value-surface capture runs around it
+        return SegmentPlan(name=type(self).__name__, bind=self._bind_american_segments, value_surface=True)
+
+    def _bind_american_segments(self, prepared, states):
+        from ..segment.plan import MAX_COLUMN, BoundPlan, plain_steps
+
+        plain, ops, reasons = plain_steps(prepared, lambda j: False)
+        timings = self.solver._exercise_timings
+        if timings is None:
+            # the Python stage raises its own PricingError at the first step
+            for j in np.flatnonzero(plain):
+                reasons[int(j)] = "American exercise timings unresolved: the Python stage raises"
+            plain[:] = False
+            return BoundPlan(plain=plain, ops=ops, reasons=reasons)
+        product, s_vec = prepared.product, prepared.layout.spatial.s
+        # _apply_step_modifications' operands, verbatim
+        K = product.strike
+        multiplier = product.contract_multiplier
+        if product.is_call():
+            intrinsic = np.maximum(s_vec - K, 0.0)
+        else:  # put
+            intrinsic = np.maximum(K - s_vec, 0.0)
+        dst = tuple(states).index("value")
+        for j in np.flatnonzero(plain):
+            j = int(j)
+            if not bool(timings.eligible[j]):
+                continue
+            delay = timings.delay_dfs[j]
+            exercise_value = (
+                intrinsic * multiplier * delay
+            )
+            ops.add(j, MAX_COLUMN, dst, row=ops.row(exercise_value, key=("obstacle", np.float64(delay).tobytes())))
+        return BoundPlan(plain=plain, ops=ops, reasons=reasons)

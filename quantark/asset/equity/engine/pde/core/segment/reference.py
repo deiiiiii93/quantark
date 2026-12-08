@@ -3,15 +3,21 @@ kernel. Internal, not a public backend.
 
 It advances each group with the march's own ``banded_advance`` -- the march's ``FactorizationCache`` (``factor()``,
 key ``round(dt, 12)``, first build wins) and the step's own ``dt`` -- then applies the step's post-solve ops in
-order. On a route whose groups are banded it is therefore bitwise the Python march (spec AC4).
+order. On a route whose groups are banded it is therefore bitwise the Python march (spec AC4). A SPARSE_LU group
+is solved on the same banded system (D8), so a sparse-LU route is D5-close to the Python march, not bitwise; a
+singular system there raises the ``NumericalError`` the group's own backend raises (A9).
 """
 from __future__ import annotations
 
 import numpy as np
+from scipy.linalg import LinAlgError
+
+from quantark.util.exceptions import NumericalError
 
 from ..backends import banded_advance
 from ..groups import GroupState
-from .plan import ADD_ZERO, COPY_RANGE, FP_CORRECT, MAX_COLUMN, SET_RANGE, SegmentInputs
+from .plan import (ADD_ZERO, COPY_RANGE, FP_CORRECT, MAX_COLUMN, SET_RANGE, SPARSE_LU_SINGULAR,
+                   SegmentInputs)
 
 __all__ = ["march_segment_reference"]
 
@@ -37,7 +43,12 @@ def march_segment_reference(inp: SegmentInputs, j_hi: int, j_lo: int) -> int:
                     a = surf[i]
                     v_next[:, c] = a[:, j + 1]
                     lower[c], upper[c] = a[0, j], a[-1, j]
-            out = banded_advance(GroupState(group, v_next), s, dt, float(inp.theta[g, j]), (lower, upper))
+            try:
+                out = banded_advance(GroupState(group, v_next), s, dt, float(inp.theta[g, j]), (lower, upper))
+            except LinAlgError:
+                if inp.group_lu[g]:
+                    raise NumericalError(SPARSE_LU_SINGULAR) from None
+                raise
             for c, i in enumerate(members):
                 surf[i][1:-1, j] = out[:, c]
         for q in range(inp.op_offsets[j], inp.op_offsets[j + 1]):
