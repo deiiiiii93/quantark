@@ -429,8 +429,10 @@ KI date. Receivable rows carry the decision time and the payment time on the sam
   `price()`.
 - Continuous `expected_time` sits about half a trading day below MC (day-midpoint convention vs MC
   step bucketing), within the one-trading-day tolerance of the KI table identity.
-- Non-default routes (zero-variance intervals, the pointwise continuous backend, |log weight| ≥ 500)
-  report the KI path fields unavailable with a reason; outcomes and `pv` are produced.
+- Non-default routes (zero-variance intervals, the pointwise continuous backend) report the KI path
+  fields unavailable with a reason; outcomes and `pv` are produced. Every regime of the continuous
+  readouts (reflection, forward term alone, survival integral), on the grid and at the spot, is
+  transposed.
 - Accepts `lifecycle_state` (receivables, terminated states, see above).
   `calculate_event_stats_at_spots` reads the same statistics at several spots.
 - Memory Phoenix `initial_coupon_arrears` are paid (since 0.11.0). With a lifecycle tracker count

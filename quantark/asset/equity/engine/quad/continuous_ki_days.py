@@ -39,7 +39,7 @@ def crossed_by(law, fractions) -> np.ndarray:
     ``law`` is ``((x, weights), mean, variance, barrier, reverse)``: log-spot nodes and their weights at the interval
     start, the interval's log drift and variance, the log barrier and the barrier side (``reverse``: hit from below).
     """
-    from scipy.special import ndtr
+    from scipy.special import log_ndtr, ndtr
 
     (x, weights), mean, variance, barrier, reverse = law
     fractions = np.atleast_1d(np.asarray(fractions, dtype=float))
@@ -56,8 +56,8 @@ def crossed_by(law, fractions) -> np.ndarray:
         m, v = mean * f, variance * f
         drift = -m if reverse else m
         sd = np.sqrt(v)
-        with np.errstate(over="ignore", invalid="ignore"):
-            hit = ndtr((d - drift) / sd) + np.exp(2 * drift * d / v) * ndtr((d + drift) / sd)
+        # the image term in log space: its weight alone overflows where the barrier is far against the drift
+        hit = ndtr((d - drift) / sd) + np.exp(2 * drift * d / v + log_ndtr((d + drift) / sd))
         out[positive] = np.sum(w * hit, axis=0) + through
     return out
 

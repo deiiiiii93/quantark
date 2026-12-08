@@ -7,6 +7,38 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### QUAD V2 continuous knock-in at low volatility and high carry
+
+#### Fixed
+
+- Continuous knock-in readouts reflected the image term `w·F(2B − x)`, `w = e^{lw}`, wherever the weight did not
+  overflow (`|lw| < 500`), so any error in the image came out multiplied by `w`:
+  - the barrier-aligned grid readout (`continuous_grid_readout`) reads the image from a native convolution node whose
+    round-off is absolute (≈ 3.7e-4 of the payoff scale at `|lw|` 30, 7 at 40). At low volatility with high carry
+    (σ ≤ 6 %, q ≳ 20 %) prices came out wrong without warning (−42 bp on a 1Y note) or overflowed (1e124 on a
+    monthly 1Y snowball at σ 5 %, q 30 %), and event statistics raised on a negative probability;
+  - the pointwise readout (`continuous_readout`: the spot price and Greeks, the `pointwise` backend, unaligned
+    meshes) reads the image only within `tail_sd` SDs of the mirrored start; on a long interval (|mean| / sd ≳ 5)
+    the barrier lies outside that window while the image term is O(1) (4e-3 on a kinked payoff over one year at
+    σ 5 %, q 30 %).
+
+  Each safe query now takes one of three exact regimes (`continuous.reflection_regimes` for the grid,
+  `pointwise_regimes` for the pointwise readout; tolerance `REFLECTION_TOLERANCE = 1e-10` of the payoff scale):
+  reflection while the image's error times the weight stays within it, the forward term alone where the image term
+  is provably below it, otherwise the survival integral by quadrature, which never forms the weight (it replaces
+  the per-node `_stable_survival`). Measured on 80 snowball cells (1Y/2Y, σ 5–30 %,
+  q 6–30 %, continuous KI) against a refined V1/PDE reference: 0 cells off by more than 1 bp (10 before; worst now
+  0.54 bp, the reference's own noise); 46 cells, every one at σ ≥ 12 %, price bitwise as before and the other
+  healthy cells move ≤ 0.23 bp; the slowest cell takes 77 ms (34 ms before).
+- The QUAD V2 forward adjoint pass transposes the three regimes, at the grid nodes and at the spot (the survival
+  integral by its quadrature nodes), so knock-in probabilities and times exist in those cells and reconcile with the
+  price; a spot beyond `|log weight|` 500 is no longer refused. `MarchLog.pointwise_recursion` no longer flags grid
+  nodes beyond `|log weight|` 500 (the grid never reads them pointwise now).
+- `continuous_ki_days.crossed_by` (the first-passage law that splits each interval's crossing mass into trading days,
+  QUAD V1 and V2 statistics) forms the image term `e^{2 m d / v} Φ(·)` in log space. Its weight alone overflowed
+  where the barrier is far against the drift (σ 2 %, q 30 %, KI 60 %: e^716), giving inf × 0 = nan and a
+  `ValidationError` from the knock-in table. Where the direct form was finite the values are unchanged to 1e-13.
+
 ### Scenario grid — incremental update
 
 #### Added

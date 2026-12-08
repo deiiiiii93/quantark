@@ -99,3 +99,261 @@ def test_continuous_price_refines_and_greeks_match_bumps():
     assert (prices[2] - 2 * prices[1] + prices[0]) / (s * b) ** 2 == pytest.approx(
         reference["gamma"], abs=2e-6
     )
+
+
+# --- low volatility, high carry: the reflection multiplier amplifies the image's round-off ----------------------------
+#
+# A month of KI monitoring at sigma 6 % and q 25 % has c = -2 mean / variance ~ 129: the reflection weight
+# exp(c (x - B)) reaches e^40 within 0.3 of the barrier in log spot, where the mirrored Gaussian tail it multiplies is
+# known only to round-off. The closed-form survival is evaluated in log space so the reference itself never forms it.
+
+
+def _survival(points, mean, variance, barrier, reverse):
+    """Survival probability and its first two log-spot derivatives, closed form (the image term in log space; its
+    density part uses e^{-2md/v} phi((m-d)/sd) = phi((d+m)/sd))."""
+    from scipy.special import log_ndtr
+
+    sd = np.sqrt(variance)
+    d = (barrier - points) if reverse else (points - barrier)
+    m = -mean if reverse else mean
+    u = (d + m) / sd
+    image = np.exp(-2 * m * d / variance + log_ndtr((m - d) / sd))
+    density = np.exp(-0.5 * u * u) / np.sqrt(2 * np.pi)
+    k = 2 * m / variance
+    first = 2 * density / sd + k * image
+    second = -2 * u * density / variance - k * density / sd - k * k * image
+    return ndtr(u) - image, (-first if reverse else first), second
+
+
+def _low_vol_case(vol, q, months, reverse, cash, asset):
+    """A barrier-aligned mesh carrying ``alive = cash + asset e^y`` (as the recursion hands it to the readouts) and
+    the nodes whose Gaussian window stays inside the mesh (the grid extends its edge cells, the closed form not)."""
+    from quantark.asset.equity.engine.quad.v2.basis import make_mesh
+    from quantark.asset.equity.engine.quad.v2.contract import grid_function
+
+    params = QuadV2Params()
+    barrier = np.log(125.0 if reverse else 75.0)
+    mean = (0.02 - q - 0.5 * vol**2) / 12
+    mean = -mean if reverse else mean
+    variance = vol**2 / 12
+    mesh = make_mesh(np.log([100.0]), np.r_[0.0, [mean] * months], np.r_[0.0, [variance] * months], params,
+                     align=barrier)
+    alive = grid_function(mesh, (cash + asset * np.exp(mesh.nodes))[None])
+    x = mesh.nodes
+    reach = 12 * np.sqrt(variance)
+    keep = (x < barrier) & (x + mean - reach > mesh.lo) if reverse else (x > barrier) & (x + mean + reach < mesh.hi)
+    return params, mesh, alive, barrier, mean, variance, x[keep], keep
+
+
+def _expected(x, mean, variance, barrier, reverse, cash, asset, discount):
+    """Closed form of ``discount E[(cash + asset e^X) 1(no hit)]``; the asset part by Girsanov (the drift raised by
+    the variance), with its two log-spot derivatives."""
+    s = _survival(x, mean, variance, barrier, reverse)
+    g = _survival(x, mean + variance, variance, barrier, reverse)
+    e = np.exp(x + mean + variance / 2)
+    return (discount * (cash * s[0] + asset * e * g[0]),
+            discount * (cash * s[1] + asset * e * (g[0] + g[1])),
+            discount * (cash * s[2] + asset * e * (g[0] + 2 * g[1] + g[2])))
+
+
+_LOW_VOL_CASES = pytest.mark.parametrize("vol, q, months", [(0.05, 0.30, 12), (0.06, 0.25, 24)])
+_PAYOFFS = pytest.mark.parametrize("cash, asset", [(1.0, 0.0), (-1.0, 1 / 75), (0.3, -0.002)])
+
+
+@_LOW_VOL_CASES
+@pytest.mark.parametrize("reverse", [False, True])
+@_PAYOFFS
+def test_low_vol_high_carry_pointwise_survival_is_exact(vol, q, months, reverse, cash, asset):
+    params, mesh, alive, barrier, mean, variance, x, _ = _low_vol_case(vol, q, months, reverse, cash, asset)
+    got = continuous_readout(alive, affine([0.0]), x[::7], mean, variance, 0.97, barrier, reverse, params)[:, 0]
+    value, first, second = _expected(x[::7], mean, variance, barrier, reverse, cash, asset, 0.97)
+    np.testing.assert_allclose(got[0], value, rtol=0, atol=1e-9)
+    # the derivatives reach 1/sd ~ 70 and 1/variance ~ 5000
+    np.testing.assert_allclose(got[1], first, rtol=0, atol=1e-7)
+    np.testing.assert_allclose(got[2], second, rtol=0, atol=1e-5)
+
+
+@_LOW_VOL_CASES
+@pytest.mark.parametrize("reverse", [False, True])
+@_PAYOFFS
+def test_low_vol_high_carry_grid_survival_is_exact(vol, q, months, reverse, cash, asset):
+    """The barrier-aligned grid readout (value only) against the same closed form."""
+    from quantark.asset.equity.engine.quad.v2.continuous import continuous_grid_readout
+    from quantark.asset.equity.engine.quad.v2.operator import Operator
+
+    params, mesh, alive, barrier, mean, variance, x, keep = _low_vol_case(vol, q, months, reverse, cash, asset)
+    got = continuous_grid_readout(alive, affine([0.0]), mean, variance, 0.97, barrier, reverse, Operator(mesh, params))
+    value = _expected(x, mean, variance, barrier, reverse, cash, asset, 0.97)[0]
+    np.testing.assert_allclose(got[0][keep], value, rtol=0, atol=1e-9)
+
+
+def test_low_vol_high_carry_snowball_price_is_finite_and_refines():
+    times = tuple(i / 12 for i in range(1, 13))
+    p = snowball(times=times, continuous=True)
+    e = environment(vol=0.05, q=0.30, r=0.02)
+    standard = SnowballQuadEngineV2().calculate_point_greeks(p, e)
+    fine = SnowballQuadEngineV2(QuadV2Params(order=10, cells_per_sd=3.0)).calculate_point_greeks(p, e)
+    for greek, tolerance in (("price", 1e-8), ("delta", 1e-8), ("gamma", 1e-8)):
+        assert np.isfinite(standard[greek])
+        assert standard[greek] == pytest.approx(fine[greek], abs=tolerance)
+    # independent: QUAD V1 at its default resolution (it has no reflection readout)
+    from quantark.asset.equity.engine.quad import SnowballQuadEngine
+
+    assert standard["price"] == pytest.approx(SnowballQuadEngine().price(p, e), abs=0.03)
+
+
+def test_low_vol_high_carry_event_statistics_are_defined_and_refine():
+    """The forward adjoint pass transposes every grid regime (reflection, forward only, survival integral): the
+    statistics exist where the reflection grid used to overflow, close their partition, reconcile with the price to
+    the reflection tolerance, and agree with refined QUAD V2 and with QUAD V1 (no reflection; 16001 points, where its
+    own refinement step is ~3e-6 in P(KI))."""
+    from quantark.asset.equity.engine.quad import SnowballQuadEngine
+    from quantark.asset.equity.param.engine_params import QuadParams
+
+    p = snowball(times=tuple(i / 12 for i in range(1, 13)), continuous=True)
+    e = environment(vol=0.05, q=0.30, r=0.02)
+    stats = SnowballQuadEngineV2().calculate_event_stats(p, e)
+    fine = SnowballQuadEngineV2(QuadV2Params(order=10, cells_per_sd=3.0)).calculate_event_stats(p, e)
+    assert stats.pv == SnowballQuadEngineV2().price(p, e)
+    assert stats.knock_in.probability is not None
+    assert abs(stats.probability_residual) <= 1e-11
+    assert abs(stats.reconciliation_error) <= 1e-10 * max(1.0, abs(stats.pv))
+    assert stats.knock_in.probability == pytest.approx(fine.knock_in.probability, abs=1e-9)
+    assert stats.knock_in.expected_time == pytest.approx(fine.knock_in.expected_time, abs=1e-9)
+    v1 = SnowballQuadEngine(QuadParams(grid_points=16001)).calculate_event_stats(p, e)
+    assert stats.knock_in.probability == pytest.approx(v1.knock_in.probability, abs=1e-5)
+    assert stats.knock_in.expected_time == pytest.approx(v1.knock_in.expected_time, abs=1e-5)
+
+
+def test_low_vol_high_carry_phoenix_shares_the_grid_readout():
+    """Phoenix continuous KI runs through the same grid readout (it overflowed to ~-1e168 here)."""
+    from quantark.asset.equity.engine.quad.v2.engine import PhoenixQuadEngineV2
+    from quantark.asset.equity.product.option.phoenix_helpers import create_standard_phoenix
+
+    phoenix = create_standard_phoenix(initial_price=100.0, strike=100.0, maturity=1.0, ko_barrier=100.0,
+                                      ki_barrier=70.0, coupon_barrier=80.0, coupon_rate=0.008, num_observations=12,
+                                      memory_coupon=False)
+    e = environment(vol=0.05, q=0.30, r=0.02)
+    stats = PhoenixQuadEngineV2().calculate_event_stats(phoenix, e)
+    fine = PhoenixQuadEngineV2(QuadV2Params(order=10, cells_per_sd=3.0)).calculate_event_stats(phoenix, e)
+    assert np.isfinite(stats.pv)
+    assert stats.pv == pytest.approx(fine.pv, abs=1e-8)
+    assert stats.knock_in.probability == pytest.approx(fine.knock_in.probability, abs=1e-9)
+    assert abs(stats.probability_residual) <= 1e-11
+    assert abs(stats.reconciliation_error) <= 1e-10 * max(1.0, abs(stats.pv))
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_long_interval_kinked_payoff_matches_brute_force_survival(reverse):
+    """One year of KI monitoring at sigma 5 %, q 30 % (|mean| / sd ~ 5.6): near the barrier the image weight is ~e^66
+    while the barrier lies more than ``tail_sd`` SDs from the mirrored start, so a reflected image read inside its
+    Gaussian window misses all of it (it was 4e-3 off here). Both readouts must equal the survival integral itself
+    (adaptive quadrature cut at the payoff's break and the mesh edges) on a kinked, broken grid payoff."""
+    from scipy.integrate import quad
+
+    from quantark.asset.equity.engine.quad.v2.basis import make_mesh
+    from quantark.asset.equity.engine.quad.v2.continuous import _difference, continuous_grid_readout
+    from quantark.asset.equity.engine.quad.v2.contract import Function, Grid, Piece, Source
+    from quantark.asset.equity.engine.quad.v2.operator import Operator
+
+    params = QuadV2Params()
+    barrier = np.log(125.0 if reverse else 75.0)
+    mean = (0.02 - 0.30 - 0.5 * 0.05**2) * (-1.0 if reverse else 1.0)
+    variance = 0.05**2
+    sd = np.sqrt(variance)
+    mesh = make_mesh(np.log([100.0]), np.r_[0.0, mean, mean], np.r_[0.0, variance, variance], params, align=barrier)
+    spots = np.exp(mesh.nodes)
+    kinked = (0.5 * np.maximum(0, 1 - spots / 100) + 0.1 * np.maximum(0, spots / 95 - 1))[None]
+    source = (Source(Grid(mesh, kinked)),)
+    split = np.log(110.0 if reverse else 90.0)
+    alive = Function((Piece(-np.inf, split, np.array([1.0]), np.array([0.0]), source),
+                      Piece(split, np.inf, np.array([0.7]), np.array([0.001]), source)))
+    hit = affine([0.2])
+    x = mesh.nodes.ravel()
+    d = (barrier - x) if reverse else (x - barrier)
+    near = x[(d > 0.25) & (d < 0.33)][::3]
+    diff = _difference(alive, hit, barrier, reverse)
+
+    def survival(xi):
+        def integrand(y):
+            density = np.exp(-0.5 * ((y - xi - mean) / sd) ** 2) / (sd * np.sqrt(2 * np.pi))
+            return diff.evaluate(np.array([y]))[0, 0] * density * -np.expm1(-2 * (xi - barrier) * (y - barrier) / variance)
+
+        lo, hi = (xi + mean - 12 * sd, barrier) if reverse else (barrier, xi + mean + 12 * sd)
+        cuts = [lo] + sorted(c for c in {split, *mesh.edges} if lo < c < hi) + [hi]
+        return 0.97 * (0.2 + sum(quad(integrand, a, b, epsabs=1e-15, epsrel=1e-13, limit=200)[0]
+                                 for a, b in zip(cuts[:-1], cuts[1:])))
+
+    expected = np.array([survival(xi) for xi in near])
+    pointwise = continuous_readout(alive, hit, near, mean, variance, 0.97, barrier, reverse, params)[0, 0]
+    grid = continuous_grid_readout(alive, hit, mean, variance, 0.97, barrier, reverse, Operator(mesh, params)).ravel()
+    np.testing.assert_allclose(pointwise, expected, rtol=0, atol=1e-9)
+    np.testing.assert_allclose(grid[np.isin(x, near)], expected, rtol=0, atol=1e-9)
+
+
+@pytest.mark.parametrize("times", [(1.0,), (1.0, 2.0)])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_spot_in_the_survival_regime_has_exact_statistics(times, reverse):
+    """A one-year first KI interval at sigma 5 % and a 30 % carry against the barrier: the spot readout takes the
+    survival integral (one observation: no mesh at all; two: panels cut at the continuation mesh), and the forward
+    pass transposes it: the statistics reconcile to round-off and refine (QUAD V1 too, on the down note)."""
+    from quantark.asset.equity.engine.quad import SnowballQuadEngine
+    from quantark.asset.equity.engine.quad.v2.continuous import pointwise_regimes
+    from quantark.asset.equity.param.engine_params import QuadParams
+
+    ki, q = (125.0, -0.26) if reverse else (75.0, 0.30)
+    p = snowball(times=times, continuous=True, ki=ki, reverse=reverse, ko=97.0 if reverse else 103.0)
+    e = environment(vol=0.05, q=q, r=0.02)
+    mean, variance = (0.02 - q - 0.5 * 0.05**2), 0.05**2
+    assert pointwise_regimes(np.log([100.0]), mean, variance, np.log(ki), reverse, QuadV2Params())[2][0]
+    stats = SnowballQuadEngineV2().calculate_event_stats(p, e)
+    fine = SnowballQuadEngineV2(QuadV2Params(order=10, cells_per_sd=3.0)).calculate_event_stats(p, e)
+    assert stats.pv == SnowballQuadEngineV2().price(p, e)
+    assert abs(stats.reconciliation_error) <= 1e-12 * max(1.0, abs(stats.pv))
+    assert abs(stats.probability_residual) <= 1e-12
+    assert stats.knock_in.probability == pytest.approx(fine.knock_in.probability, abs=1e-9)
+    if not reverse:
+        v1 = SnowballQuadEngine(QuadParams(grid_points=16001)).calculate_event_stats(p, e)
+        assert stats.knock_in.probability == pytest.approx(v1.knock_in.probability, abs=1e-5)
+
+
+def test_crossing_law_stays_finite_where_the_image_weight_overflows():
+    """``crossed_by`` (the first-passage law splitting each interval's crossing mass into days, QUAD V1 and V2) forms
+    the image term in log space: equal to the direct closed form where that is finite, a probability where the
+    weight alone overflows (it was inf * 0 = nan, and the statistics raised)."""
+    from scipy.special import ndtr
+
+    from quantark.asset.equity.engine.quad.continuous_ki_days import crossed_by
+
+    fractions = np.array([0.25, 0.5, 1.0])
+    x, barrier = np.array([np.log(100.0)]), np.log(80.0)
+    for mean, variance in ((-0.05, 0.04), (0.02, 0.01)):
+        got = crossed_by(((x, np.ones(1)), mean, variance, barrier, False), fractions)
+        m, v = mean * fractions, variance * fractions
+        d = barrier - x[0]
+        direct = ndtr((d - m) / np.sqrt(v)) + np.exp(2 * m * d / v) * ndtr((d + m) / np.sqrt(v))
+        np.testing.assert_allclose(got, direct, rtol=1e-13, atol=0)
+    # drift 28 % a year away from a barrier 51 % below, sigma 2 %: 2 m d / v ~ 715 at the full interval
+    got = crossed_by(((np.array([np.log(100.0)]), np.ones(1)), -0.2802, 0.0004, np.log(60.0), False), fractions)
+    assert np.all(np.isfinite(got)) and np.all((got >= 0.0) & (got <= 1.0)) and np.all(np.diff(got) >= 0.0)
+
+
+@pytest.mark.parametrize("times", [(1.0,), (1.0, 2.0)])
+def test_spot_in_the_forward_only_regime_has_exact_statistics(times):
+    """sigma 2 %, q 30 %, KI 60 %: at the spot the reflection weight is e^716 and the image term is provably
+    negligible, so the readout takes the forward term alone; the statistics exist (the crossing law no longer
+    overflows), reconcile to round-off and refine. (On (1, 2) MC with 400k paths gives P(KI) 0.96215 and E[t]
+    1.8165 against 0.96244 and 1.8145 here.)"""
+    from quantark.asset.equity.engine.quad.v2.continuous import pointwise_regimes
+
+    p = snowball(times=times, continuous=True, ki=60.0)
+    e = environment(vol=0.02, q=0.30, r=0.02)
+    assert pointwise_regimes(np.log([100.0]), (0.02 - 0.30 - 0.5 * 0.02**2), 0.02**2, np.log(60.0), False,
+                             QuadV2Params())[1][0]
+    stats = SnowballQuadEngineV2().calculate_event_stats(p, e)
+    fine = SnowballQuadEngineV2(QuadV2Params(order=10, cells_per_sd=3.0)).calculate_event_stats(p, e)
+    assert stats.pv == SnowballQuadEngineV2().price(p, e)
+    assert stats.knock_in.probability is not None
+    assert abs(stats.reconciliation_error) <= 1e-12 * max(1.0, abs(stats.pv))
+    assert abs(stats.probability_residual) <= 1e-12
+    assert stats.knock_in.probability == pytest.approx(fine.knock_in.probability, abs=1e-9)

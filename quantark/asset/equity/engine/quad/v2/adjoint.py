@@ -6,8 +6,10 @@ cash/asset payoff plus a weighted sum of continuation states); between events ev
 against the interval's Gaussian increment onto the mesh nodes (``Operator.integrate``: analytic moments for the
 affine parts, the cell kernels for the grid sources -- the main block kernel with edge extension and the partial-cell
 kernels at region ends), or, for a not-knocked-in state under continuous knock-in, by the reflection readout of the
-pair (``continuous_grid_readout``); the price is the Gaussian readout of the first event's function at the spot
-(``gaussian.readout`` / ``continuous_readout``, or the deterministic evaluation of an event at the valuation instant).
+pair (``continuous_grid_readout``: per safe node reflection, the forward convolution alone, or the survival
+integral's quadrature, ``continuous.reflection_regimes``); the price is the Gaussian readout of the first event's
+function at the spot (``gaussian.readout`` / ``continuous_readout``, or the deterministic evaluation of an event at the
+valuation instant).
 
 Every one of these maps is linear in the continuation values, so the price is ``Σ <dual, source>``. This module runs
 the exact transpose forward in time, from the readout at the spot: a dual vector on each note state's mesh nodes
@@ -31,8 +33,7 @@ not probability (their channel-selected continuations, ``channel_terms``, are no
 
 Refused with a reason (``AdjointUnavailable``), never approximated: a zero-variance interval after the valuation (a
 deterministic shift of the grid functions), a continuous route off the barrier-aligned reflection grid (``pointwise``
-backend, unaligned mesh, shifted sources), and reflection nodes whose multiplier leaves the ordinary range (the
-pointwise survival integral).
+backend, unaligned mesh, shifted sources).
 """
 from __future__ import annotations
 
@@ -45,12 +46,11 @@ from quantark.asset.equity.engine.pde.core.statistics.adjoint import AdjointUnav
 from quantark.util.exceptions import NumericalError
 
 from .basis import gauss, interpolation_weights
+from .continuous import pointwise_regimes, reflection_regimes, survival_kernel, survival_points, survival_rows
 from .gaussian import _INV_SQRT_2PI, affine_moments
 
 __all__ = ["MarchLog", "ForwardPass", "forward_pass"]
 
-#: ``continuous_grid_readout``'s ordinary reflection range: ``|log weight| < 500``
-_ORDINARY_LOG_WEIGHT = 500
 #: ``continuous_grid_readout``'s own barrier-alignment test of the mesh (its literal, mirrored, not a tolerance choice)
 _ALIGNED = 1e-9
 
@@ -91,14 +91,8 @@ class MarchLog:
         if barrier is None:
             return False
         coordinate = (2 * barrier - 2 * self.mesh.lo) / self.mesh.h
-        if self.params.continuous_grid_backend == "pointwise" or abs(coordinate - round(coordinate)) > _ALIGNED:
-            return True
-        x = self.mesh.nodes.ravel()
-        safe = x < barrier if self.contract.reverse else x > barrier
-        for mean, variance in zip(self.means[1:], self.variances[1:]):
-            if np.any(np.abs(-2 * mean / variance * (x[safe] - barrier)) >= _ORDINARY_LOG_WEIGHT):
-                return True
-        return False
+        # on the aligned grid every regime is per channel (``continuous_grid_readout`` never reads pointwise)
+        return self.params.continuous_grid_backend == "pointwise" or abs(coordinate - round(coordinate)) > _ALIGNED
 
 
 @dataclass(frozen=True, eq=False)
@@ -373,18 +367,13 @@ class _Pass:
         hit_side = base
         if len(indices):
             log_weight = -2 * mean / variance * (x[indices] - barrier)
-            ordinary = np.abs(log_weight) < _ORDINARY_LOG_WEIGHT
-            if np.any(flat[indices[~ordinary]] != 0.0):
-                # TODO(unified event statistics):
-                # transpose the pointwise survival integral of the non-ordinary reflection nodes
-                raise AdjointUnavailable(
-                    "undefined: a reflection node's multiplier leaves the ordinary range (|log weight| >= 500); the "
-                    "forward pass does not transpose the pointwise survival integral there"
-                )
+            ordinary, forward_only, survival = reflection_regimes(x[indices], mean, variance, barrier, reverse)
             idx = indices[ordinary]
             w = np.exp(log_weight[ordinary])
             q = np.zeros(mesh.cells * mesh.order)
             q[idx] += discount * flat[idx]
+            plain = indices[forward_only]
+            q[plain] += discount * flat[plain]
             cells, nodes = idx // mesh.order, idx % mesh.order
             mirror_cells = self.coordinate - cells - 1
             mirror_nodes = mesh.order - nodes - 1
@@ -402,6 +391,10 @@ class _Pass:
                 image = self.point_transpose(points, coefficients, regions, mean, variance,
                                              [r for r in wanted if r in safe_regions])
                 diff.add(image)
+            folded = indices[survival]
+            if np.any(flat[folded] != 0.0):
+                diff.add(self.survival_transpose(x[folded], discount * flat[folded], event, regions, mean, variance,
+                                                 [r for r in wanted if r in safe_regions], mesh.edges))
             alive_side = _FunctionDual.zeros(len(regions))
             alive_side.add(diff, regions=safe_regions)
             hit_side = _FunctionDual.zeros(len(regions))
@@ -413,6 +406,38 @@ class _Pass:
         if crossed != 0.0:
             interval["mass"] += crossed
             interval["laws"].append((x.copy(), discount * flat.copy()))
+
+    def survival_transpose(self, x, coefficients, event, regions, mean, variance, wanted, edges) -> _FunctionDual:
+        """The dual of ``Σ_i c_i S(x_i)``, ``S`` the survival integral of ``alive - hit`` by
+        ``continuous._survival_quadrature`` with panels cut at ``edges`` (the same nodes and kernel), on ``F``'s
+        regions: each quadrature node ``y_j`` carries ``a_j = Σ_i c_i K[i, j]`` onto its region's mass, asset moment
+        and (regions in ``wanted``) the grid interpolation weights at ``y_j``."""
+        mesh, params = self.mesh, self.params
+        barrier, reverse = self.contract.continuous_barrier, self.contract.reverse
+        breaks = [b for b in tuple(event.breaks) + (barrier,) if np.isfinite(b)]
+        y, weights = survival_points(breaks, edges, x, mean, variance, barrier, reverse, params)
+        dual = _FunctionDual.zeros(len(regions))
+        if not len(y):
+            return dual
+        a = np.zeros(len(y))
+        rows = survival_rows(len(y), len(x), params)
+        for i0 in range(0, len(x), rows):
+            a += coefficients[i0:i0 + rows] @ survival_kernel(x[i0:i0 + rows], y, weights, mean, variance, barrier,
+                                                              params)[0]
+        region = np.searchsorted(np.asarray(event.breaks, dtype=float), y, side="right")
+        if mesh is not None:
+            u = (y - mesh.lo) / mesh.h
+            cells = np.clip(np.floor(u).astype(int), 0, mesh.cells - 1)
+            theta = interpolation_weights(mesh.theta, np.clip(u - cells, 0, 1))
+        for r in np.unique(region).tolist():
+            at = region == r
+            dual.m0[r] = float(np.sum(a[at]))
+            dual.m1[r] = float(np.sum(a[at] * np.exp(y[at])))
+            if mesh is not None and r in wanted:
+                d = np.zeros((mesh.cells, mesh.order))
+                np.add.at(d, cells[at], (a[at] * theta[:, at]).T)
+                dual.d[r] = d
+        return dual
 
     def _outside_images_take_the_pointwise_readout(self, points, mean, variance) -> None:
         """``readout(diff, points)`` of mirrors beyond the mesh runs ``_source_readout`` per point (never the batch
@@ -469,19 +494,25 @@ class _Pass:
             duals[hit] = base
             self.valuation_law = None
             return duals
-        c = -2 * mean / variance
-        log_weight = c * (x0 - barrier)
-        if abs(log_weight) >= _ORDINARY_LOG_WEIGHT:
-            # TODO(unified event statistics): transpose ``_stable_survival`` at the spot
-            raise AdjointUnavailable(
-                "undefined: the spot's reflection multiplier leaves the ordinary range (|log weight| >= 500); the "
-                "forward pass does not transpose the stable survival integral"
-            )
+        log_weight = -2 * mean / variance * (x0 - barrier)
         safe_regions = [r for r, (lo, hi) in enumerate(regions)
                         if not ((reverse and lo >= barrier) or (not reverse and hi <= barrier))]
         wanted = [r for r in sorted(set(hit_wanted) | set(alive_wanted)) if r in safe_regions]
-        diff = self.point_transpose([x0, 2 * barrier - x0], [discount, -discount * np.exp(log_weight)], regions,
-                                    mean, variance, wanted)
+        # ``continuous_readout``'s regime at the spot
+        reflect, forward_only, _ = pointwise_regimes(np.array([x0]), mean, variance, barrier, reverse, self.params)
+        if reflect[0]:
+            diff = self.point_transpose([x0, 2 * barrier - x0], [discount, -discount * np.exp(log_weight)], regions,
+                                        mean, variance, wanted)
+        elif forward_only[0]:
+            diff = self.point_transpose([x0], [discount], regions, mean, variance, wanted)
+        else:
+            # the forward cuts its panels at the edges of the sources ``alive - hit`` reads on the safe side (the
+            # continuations, on the recursion's mesh)
+            sourced = self.mesh is not None and any(
+                action.terms or action.channel_terms
+                for state in (init, hit) for r, action in enumerate(event.rows[state]) if r in safe_regions)
+            diff = self.survival_transpose(np.array([x0]), np.array([discount]), event, regions, mean, variance,
+                                           wanted, self.mesh.edges if sourced else np.zeros(0))
         alive_side = _FunctionDual.zeros(len(regions))
         alive_side.add(diff, regions=safe_regions)
         hit_side = _FunctionDual.zeros(len(regions))
