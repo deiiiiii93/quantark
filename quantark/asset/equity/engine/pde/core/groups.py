@@ -42,6 +42,9 @@ class ColumnGroup:
     policy: GroupPolicy
     one_dimensional_rhs: bool = False   # Phoenix banded: a 1-D right-hand side (nrhs=1)
     rolling: bool = False               # states hold ONE column set, replaced every step (statistics)
+    #: a continuous knock-in solved as an implicit interface on the group's (alive, ki) column pairs
+    #: (``knock_in_interface.KnockInInterface``); ``None``: the plain step for every column
+    interface: object = None
 
 
 class GroupState(NamedTuple):
@@ -50,3 +53,5 @@ class GroupState(NamedTuple):
     A NamedTuple, not a dataclass: the march builds one per group per step."""
     group: ColumnGroup
     v_next: np.ndarray
+    #: the time index of the column the step produces (an interface active only on some steps reads it)
+    j: int = -1

@@ -45,6 +45,8 @@ class StepSet:
     u: np.ndarray
     operator: Callable
     factorizations: FactorizationCache
+    #: the set's step vol is exactly 0.0: first-order upwind rows (``StepCoefficients.zero_diffusion_sets``)
+    zero_diffusion: bool = False
 
 
 @dataclass(eq=False)
@@ -72,4 +74,4 @@ class CoefficientsInForce:
 
     def step_set(self, k: int, cache: FactorizationCache) -> StepSet:
         l, c, u = self.lcu(k)
-        return StepSet(k, l, c, u, lambda: self.operator(k), cache)
+        return StepSet(k, l, c, u, lambda: self.operator(k), cache, self.is_zero_diffusion(k))

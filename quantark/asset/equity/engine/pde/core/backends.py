@@ -19,7 +19,7 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 from scipy.linalg import LinAlgError, get_lapack_funcs
 
-from quantark.util.exceptions import NumericalError
+from quantark.util.exceptions import NumericalError, PricingError
 
 from .groups import Backend, GroupState
 
@@ -180,6 +180,8 @@ def factor(backend: Backend, s, dt, theta):
 
 def sparse_lu_advance(state: GroupState, s, dt, theta, boundaries):
     """Each column in order: rhs = M1 @ v, inject, solve (base march; snowball/phoenix LU fallback)."""
+    if state.group.interface is not None:
+        raise PricingError("a continuous knock-in interface is solved on the banded backend only")
     M1, M2_lu = factor(_SPARSE_LU, s, dt, theta)
     v = state.v_next
     lo, up = boundaries
@@ -193,7 +195,19 @@ def sparse_lu_advance(state: GroupState, s, dt, theta, boundaries):
 
 
 def banded_advance(state: GroupState, s, dt, theta, boundaries):
-    """One solve_banded call for the whole group (decision 7)."""
+    """One solve_banded call for the whole group (decision 7); a group with a continuous knock-in interface then
+    re-solves its alive columns on the live side (``knock_in_interface``)."""
+    interface = state.group.interface
+    if interface is None or not interface.active(state.j):
+        return _banded_plain(state, s, dt, theta, boundaries)
+    if state.group.one_dimensional_rhs:
+        raise PricingError("a continuous knock-in interface needs its alive and knocked-in surfaces in one group")
+    out = _banded_plain(state, s, dt, theta, boundaries)
+    return interface.solve(out, state.group, state.v_next, s, dt, theta, boundaries[0], boundaries[1],
+                           factor(_BANDED, s, dt, theta), _tridiagonal_solve, _inject)
+
+
+def _banded_plain(state: GroupState, s, dt, theta, boundaries):
     banded, lower1, main1, upper1 = factor(_BANDED, s, dt, theta)
     v = state.v_next
     lo, up = boundaries

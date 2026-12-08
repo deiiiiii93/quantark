@@ -109,7 +109,7 @@ def _march_python(prepared) -> MarchResult:
                 n_cols = None
             if not builtin:
                 v_next.setflags(write=False)   # a component gets a read-only view (§5.8); the built-in never writes
-            out = step(GroupState(group, v_next), s, dt, theta, (lower, upper))
+            out = step(GroupState(group, v_next, j), s, dt, theta, (lower, upper))
             # the validator's two checks inline; it runs (and raises, naming the
             # stepper) only when one of them fails, or for a rolling group
             if shape is None or type(out) is not np.ndarray or out.shape != shape \
