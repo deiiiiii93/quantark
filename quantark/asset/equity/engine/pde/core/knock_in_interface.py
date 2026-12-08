@@ -30,7 +30,8 @@ class KnockInInterface:
     ``pairs`` name (alive, knocked-in) surfaces of the group; a group whose right-hand side stacks ``w`` columns per
     surface (the statistics group) pairs column ``i`` of the alive surface with column ``i`` of its partner.
     ``last_active``: the interface applies to a step producing column ``j`` only when ``j <= last_active`` (the
-    KO-reset coupling, which starts at its seed column); ``None``: every step.
+    KO-reset coupling, which starts at its seed column); ``None``: every step; a callable: read at each step (the
+    KO-reset seed is staged by the terminal conditions, after the groups are built).
     """
 
     def __init__(self, *, x, s, barrier: float, reverse: bool, pairs, last_active: Optional[int] = None):
@@ -39,7 +40,7 @@ class KnockInInterface:
         n = len(x)
         self.reverse = bool(reverse)
         self.pairs = tuple((str(a), str(k)) for a, k in pairs)
-        self.last_active = None if last_active is None else int(last_active)
+        self.last_active = last_active if (last_active is None or callable(last_active)) else int(last_active)
         self.n = n
         self.b = float(np.log(barrier))
         breached = (s >= barrier) if self.reverse else (s <= barrier)
@@ -69,7 +70,10 @@ class KnockInInterface:
         self.w = (self.b - x[lo]) / (x[lo + 1] - x[lo])
 
     def active(self, j: int) -> bool:
-        return self.mode != "inert" and (self.last_active is None or j <= self.last_active)
+        if self.mode == "inert":
+            return False
+        last = self.last_active() if callable(self.last_active) else self.last_active
+        return last is None or j <= last
 
     def columns(self, group, n_cols: int):
         """The (alive, knocked-in) column indices of the group's right-hand side, pair by pair."""

@@ -173,9 +173,9 @@ class PhoenixStatistics(SnowballStatistics):
                 X[:, self._TU] = 0.0
                 X[:, L.unit] = solver._term_df_maturity[-1]
         if not self.prepared.request.price:
-            # PhoenixAdapter.terminal builds the FIRST_PASSAGE state after its terminal events; a
-            # statistics-only march runs no value terminal, so it builds the same state here (decision 14)
-            solver._prepare_continuous_ki_correction(product, env, self.t)
+            # PhoenixAdapter.terminal clears the FIRST_PASSAGE state (a continuous knock-in is the march's
+            # interface); a statistics-only march runs no value terminal, so it clears it here (decision 14)
+            solver._ki_fp = None
 
     def step_events(self, states, captures, j):
         # _apply_step_modifications_vector_surface's order: coupon, knock-in, knock-out

@@ -81,3 +81,50 @@ def test_knock_in_statistics_from_the_transposed_interface(vol, q, reverse):
         assert not s.unavailable, s.unavailable
         errors.append(abs(s.knock_in.probability - ref.knock_in.probability))
     assert errors[-1] < errors[0], errors
+
+
+# --- Phoenix (memory states, the EXPIRY termination pair) and KO-reset (seed-gated) -- AC4 ------------------------
+# Measured 2026-12-08 against QUAD V2 (order 10, 3 cells per sd), points 400 / 800 / 1600 at 4 steps per day:
+#   Phoenix plain / memory / EXPIRY  pv -1.4e-4 -2.8e-4 -3.0e-5   P(KI) 5e-6 1.2e-5 2e-6   (before: pv to -3.2e-3)
+#   Phoenix sigma 6 % q 25 %         pv -4.4e-3 -1.9e-3 -1.3e-3   (before: +4.0e-2 +8.6e-3 +1.1e-2)
+#   KO-reset                         pv -1.3e-4 -4.9e-4 -1.7e-4   P(KI) 3e-6 1.1e-5 6e-6   (before: pv -1.0e-3 flat)
+#   KO-reset sigma 6 % q 25 %        pv +1.8e-2 +9.8e-3 +3.2e-3   (before: +1.1e-1 +7.6e-3 -4.9e-3)
+
+def _family_cases():
+    from pde_3a.products import KO_RESET, PHOENIX
+    from quantark.asset.equity.engine.pde import KOResetSnowballPDESolver, PhoenixPDESolver
+    from quantark.asset.equity.engine.quad.v2.engine import KOResetSnowballQuadEngineV2, PhoenixQuadEngineV2
+    from quantark.modelvalidation.builders.equity_ko_reset import make_ko_reset
+    from quantark.modelvalidation.builders.equity_phoenix import make_phoenix
+    ph = (PhoenixPDESolver, PhoenixQuadEngineV2)
+    kr = (KOResetSnowballPDESolver, KOResetSnowballQuadEngineV2)
+    return {
+        "phoenix": ph + (lambda: make_phoenix(PHOENIX), {}),
+        "phoenix_memory": ph + (lambda: make_phoenix(dict(PHOENIX, memory_coupon=True)), {}),
+        "phoenix_expiry": ph + (lambda: make_phoenix(dict(PHOENIX, coupon_pay_type="expiry")), {}),
+        "phoenix_low_vol": ph + (lambda: make_phoenix(PHOENIX), dict(vol=0.06, div_yield=0.25)),
+        "ko_reset": kr + (lambda: make_ko_reset(KO_RESET), {}),
+        "ko_reset_low_vol": kr + (lambda: make_ko_reset(KO_RESET), dict(vol=0.06, div_yield=0.25)),
+    }
+
+
+@pytest.mark.parametrize("name", ["phoenix", "phoenix_memory", "phoenix_expiry", "phoenix_low_vol", "ko_reset",
+                                  "ko_reset_low_vol"])
+def test_phoenix_and_ko_reset(name):
+    from pde_3a.products import env
+    Pde, V2, make, over = _family_cases()[name]
+    p, e = make(), env(**over)
+    ref = V2(QuadV2Params(order=10, cells_per_sd=3.0)).calculate_event_stats(p, e)
+    pv, pki = [], []
+    for n in (400, 800, 1600):
+        solver = Pde(params=PDEParams(grid=GridConfig(points=n, steps_per_day=4.0), cache_enabled=False))
+        s = solver.calculate_event_stats(p, e)
+        assert s.pv == solver.price(p, e)
+        assert abs(s.reconciliation_error) <= 1e-10
+        assert not s.unavailable, s.unavailable
+        pv.append(abs(s.pv - ref.pv))
+        pki.append(abs(s.knock_in.probability - ref.knock_in.probability))
+    if name.endswith("low_vol"):
+        assert all(b < a for a, b in zip(pv, pv[1:])) and all(b < a for a, b in zip(pki, pki[1:])), (pv, pki)
+    else:
+        assert max(pv) <= 6e-4 and max(pki) <= 3e-5, (pv, pki)

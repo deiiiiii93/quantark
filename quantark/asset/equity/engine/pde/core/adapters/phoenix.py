@@ -16,7 +16,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..groups import VALUE, Backend, ColumnGroup
-from .base import capture_value_surface_pre
+from .base import capture_value_surface_pre, knock_in_interface
 from .snowball import LocalVolAdapterMixin, SnowballAdapter
 
 __all__ = ["PhoenixAdapter", "LocalVolPhoenixAdapter", "Heston2DPhoenixAdapter"]
@@ -55,11 +55,16 @@ class PhoenixAdapter(SnowballAdapter):
         backend = Backend.BANDED if use_banded else Backend.SPARSE_LU
         names = [f"v0[{k}]" for k in range(self._max_k(product) + 1)]
         names += [f"v1[{k}]" for k in range(self._max_k(product) + 1)]
+        pairs = [(f"v0[{k}]", f"v1[{k}]") for k in range(self._max_k(product) + 1)]
         if self.solver._termination_surface_active(product):
             names += ["w0", "w1"]
-        if use_banded and product.has_memory_coupon:
+            pairs.append(("w0", "w1"))
+        # a continuous knock-in: the interface on every (alive, knocked-in) pair, which then share one group
+        interface = knock_in_interface(self, product, layout, tuple(pairs),
+                                       last_active=self.knock_in_last_active(product, layout))
+        if use_banded and (product.has_memory_coupon or interface is not None):
             # one multi-column banded solve per step (spec 2026-10-15 D5)
-            return (ColumnGroup("value", tuple(names), backend, VALUE),)
+            return (ColumnGroup("value", tuple(names), backend, VALUE, interface=interface),)
         return tuple(ColumnGroup(n, (n,), backend, VALUE,
                                  one_dimensional_rhs=use_banded) for n in names)
 
@@ -101,8 +106,9 @@ class PhoenixAdapter(SnowballAdapter):
         else:
             self._terminal_events(prepared, grid_v0_list, grid_v1_list, s_vec, terminal_tidx)
 
-        # the vector-surface march's preamble, in its order
-        solver._prepare_continuous_ki_correction(product, env, t_vec)
+        # the vector-surface march's preamble, in its order (a continuous knock-in is the march's interface: no
+        # FIRST_PASSAGE state on the 1D march)
+        solver._ki_fp = None
         term = solver._prepare_termination_surfaces(product, env, t_vec, len(x_vec))
         if term is not None:
             states["w0"], states["w1"] = term

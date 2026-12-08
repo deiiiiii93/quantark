@@ -36,9 +36,15 @@ class KOResetAdapter(SnowballAdapter):
         return super().solve_state(product, env, request)
 
     def prepare_events(self, product, env, layout, tau, request):
-        # certified pre/post dispatch stays inline: no event table
-        self.solver._prepare_continuous_ki_correction(product, env, layout.time.t)
+        # certified pre/post dispatch stays inline: no event table; a continuous knock-in is the march's interface
+        self.solver._ki_fp = None
         return None
+
+    def knock_in_last_active(self, product, layout):
+        # the march couples the knock-in only while the first contract lives: up to the column V0 is seeded at
+        # (staged by terminal(), so read at each step)
+        solver = self.solver
+        return lambda: solver._v0_seed_idx
 
     def terminal(self, prepared, states, captures) -> None:
         # _solve, verbatim: V1's terminal, then V0 staged at the pre-KI maturity
