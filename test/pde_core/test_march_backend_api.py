@@ -279,6 +279,18 @@ def test_process_default_numba_moves_every_identity(numba_present):
     assert _ids(PDEParams()) == base
 
 
+def test_numba_params_inside_vol_model_options_move_the_backtest_fingerprint(numba_present):
+    from quantark.backtest.replay import AutocallableEngineConfig
+    from quantark.backtest.simulation.pricing.repricing import engine_fingerprint
+    from quantark.util.enum.engine_enums import EngineType
+
+    def fp(params):
+        return engine_fingerprint(AutocallableEngineConfig(
+            pricing_engine_type=EngineType.QUADRATURE, vol_model_engine_options={"pde_params": params}), None, None)
+    assert fp(PDEParams(march_backend="numba")) != fp(PDEParams())
+    assert fp(PDEParams(march_backend="python")) == fp(PDEParams())
+
+
 def test_two_d_evidence_never_shows_the_process_default(numba_present):
     with mb.default_march_backend("numba"):
         assert "march_backend" not in PDEParams().evidence(route="2D")

@@ -51,15 +51,24 @@ _STATE_PREFIXES = ("_otc_",)
 
 
 def _numba_march_marker(engine_config: Any) -> bytes:
-    """``b"march_backend=numba"`` when ``engine_config`` prices with a 1D PDE march that resolves NUMBA (explicitly
-    or through ``QUANTARK_PDE_MARCH_BACKEND``), else ``b""``: NUMBA and PYTHON results never share a cache entry."""
-    if "pde" not in str(getattr(engine_config, "pricing_engine_type", "")).lower():
-        return b""
+    """``b"march_backend=numba"`` when ``engine_config`` can price with a 1D PDE march that resolves NUMBA, else
+    ``b""``: NUMBA and PYTHON results never share a cache entry. ``repr`` hides ``PDEParams.march_backend`` (so
+    default fingerprints are the base ones), hence this marker covers every ``PDEParams`` the config carries: its
+    ``pde_params`` (unset resolves the ``QUANTARK_PDE_MARCH_BACKEND`` process default on a PDE config) and any held
+    in ``vol_model_engine_options``."""
     from quantark.asset.equity.engine.pde.core.march_backend import resolve
+    from quantark.asset.equity.param import PDEParams
     from quantark.util.enum.engine_enums import PDEMarchBackend
 
-    return b"march_backend=numba" if resolve(getattr(engine_config, "pde_params", None)) is PDEMarchBackend.NUMBA \
-        else b""
+    pde_params = getattr(engine_config, "pde_params", None)
+    candidates = [v for v in (getattr(engine_config, "vol_model_engine_options", None) or {}).values()
+                  if isinstance(v, PDEParams)]
+    if isinstance(pde_params, PDEParams):
+        candidates.append(pde_params)
+    elif "pde" in str(getattr(engine_config, "pricing_engine_type", "")).lower():
+        candidates.append(None)                           # the process default
+    numba = any(resolve(p) is PDEMarchBackend.NUMBA for p in candidates)
+    return b"march_backend=numba" if numba else b""
 
 
 def engine_fingerprint(
