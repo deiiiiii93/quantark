@@ -43,7 +43,14 @@ Prototype (runtime-patched, price only; demo in the session scratchpad): sigma 5
 
 - **R1 Scope.** 1D routes with continuous KI: Snowball, Phoenix, KO-reset and their local-vol twins. DCN has no
   continuous KI (daily discrete). The 2D ADI routes keep FIRST_PASSAGE; the 1D statistics march they reuse
-  (`flat_vol_surrogate`) takes the interface.
+  (`flat_vol_surrogate`) takes the interface. Owner, 2026-12-08: "acceptable but within good reason". The reasons:
+  (a) the surrogate is by definition the flat-vol 1D statistics model, and its provenance already says so
+  (`statistics_model='flat_vol_1d'` next to the 2D `price_model`), so it never claimed the 2D march's barrier
+  treatment; (b) its knock-in probability moves toward the exact flat-vol answer (the erratic FIRST_PASSAGE error
+  is in P(KI) itself, spec §1), so keeping the old treatment would keep a known error in a reported number;
+  (c) keeping it would keep FIRST_PASSAGE alive on the 1D march solely for this path, a second 1D continuous-KI
+  treatment with its own adjoint channel. The 2D prices do not move. The changelog states that the surrogate's
+  statistics move and why.
 - **R2 Where.** In the step, not in an event stage: `ColumnGroup.interface` names the (alive, ki) surface pairs; the
   banded advance solves the non-alive columns with the step's own factorization, then the alive columns with the
   interface factorization (cached per step set, dt, theta and interface). Products without continuous KI build no

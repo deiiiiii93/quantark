@@ -309,6 +309,12 @@ class ForwardResult:
     #: per time index holding a same-instant knock-in split (``KnockIn.parts``): the discounted cumulative first
     #: knock-in mass at each narrower effective level, contract order
     ki_parts: Optional[Dict[int, np.ndarray]] = None
+    #: per step ``j`` of a continuous knock-in interface (``knock_in_interface``): the first knock-in mass the step
+    #: moves from the alive surface to the knocked-in one, crossing in (t[j], t[j+1]] -- ``ki_step`` onto the
+    #: knocked-in surface at t[j] (identity rows; the interface row's new level), discounted to t[j];
+    #: ``ki_step_late`` onto it at t[j+1] (the interface row's old level), discounted to t[j+1]. ``None``: zero.
+    ki_step: Optional[np.ndarray] = None
+    ki_step_late: Optional[np.ndarray] = None
 
 
 def _builtin_crank_nicolson(stepper) -> bool:
@@ -347,13 +353,7 @@ def banded_step_transpose(prepared, j: int, p: np.ndarray, thetas, zero_diffusio
     V(j+1), duals on the step's lower rows, duals on its upper rows)`` -- same set, ``dt``, ``θ`` (Rannacher /
     zero-diffusion steps included) and the very factorization the march used. ``bands`` caches ``M2^T``'s bands per
     factorization."""
-    coeffs = prepared.coefficients
-    k = coeffs.set_at(j)
-    s = coeffs.step_set(k, prepared.factorizations)
-    theta = thetas[j]
-    if zero_diffusion_theta_one and coeffs.is_zero_diffusion(k):
-        theta = 1.0
-    dt = prepared.layout.time.dt[j]
+    s, dt, theta = _step_operands(prepared, j, thetas, zero_diffusion_theta_one)
     banded, lower1, main1, upper1 = factor(Backend.BANDED, s, dt, theta)
     cached = bands.get(id(banded))
     if cached is None or cached[0] is not banded:
@@ -379,6 +379,94 @@ def banded_step_transpose(prepared, j: int, p: np.ndarray, thetas, zero_diffusio
     return out, on_lower, on_upper
 
 
+def _step_operands(prepared, j, thetas, zero_diffusion_theta_one):
+    """The march's step set, ``dt`` and ``θ`` of step ``j`` (Rannacher / zero-diffusion steps included)."""
+    coeffs = prepared.coefficients
+    k = coeffs.set_at(j)
+    s = coeffs.step_set(k, prepared.factorizations)
+    theta = thetas[j]
+    if zero_diffusion_theta_one and coeffs.is_zero_diffusion(k):
+        theta = 1.0
+    return s, prepared.layout.time.dt[j], theta
+
+
+def interface_step_transpose(prepared, j: int, p: np.ndarray, thetas, zero_diffusion_theta_one: bool, bands: dict,
+                             interface):
+    """The transpose of a step whose alive surface is solved with a continuous knock-in interface
+    (``KnockInInterface.solve``) on duals ``p`` (``(2, n_nodes)``: alive, knocked in): ``(duals on V(j+1), on the
+    lower rows, on the upper rows, early, late)``. ``early`` / ``late``: the alive duals moved onto the knocked-in
+    surface at t[j] (identity rows; the interface row's new level) and at t[j+1] (its old level) -- the step's
+    first knock-in mass."""
+    s, dt, theta = _step_operands(prepared, j, thetas, zero_diffusion_theta_one)
+    n = p.shape[1]
+    pa = p[ALIVE]
+    pk = p[KI].copy()
+    out_a = np.zeros(n)
+    out_k = np.zeros(n)
+    on_lo_a, on_up_a = float(pa[0]), float(pa[-1])
+    extra_lo_k = extra_up_k = 0.0
+    early = late = 0.0
+    if interface.mode == "breached":
+        pk[1:-1] += pa[1:-1]
+        early = float(np.sum(pa[1:-1]))
+    else:
+        banded, lower1, main1, upper1 = factor(Backend.BANDED, s, dt, theta)
+        ab, (l2, c2, u2) = interface.system(s, banded, dt, theta)
+        rhs = np.array(pa[1:-1], dtype=float)
+        _, _, _, q, info = _GTSV(np.ascontiguousarray(ab[0, 1:]), np.ascontiguousarray(ab[1, :]),
+                                 np.ascontiguousarray(ab[2, :-1]), rhs, False, False, False, True)
+        if info != 0:
+            raise NumericalError(f"the transposed interface step {j} is singular (gtsv info {info})")
+        m = n - 2
+        g = interface.g
+        i = g - 1
+        breached = np.arange(i + 1, m) if interface.reverse else np.arange(0, i)
+        plain = np.ones(m, dtype=bool)
+        plain[i] = False
+        plain[breached] = False
+        qp = np.where(plain, q, 0.0)
+        r = main1 * qp
+        r[:-1] += lower1 * qp[1:]
+        r[1:] += upper1 * qp[:-1]
+        out_a[1:-1] = r
+        l1, u_2 = s.l[1], s.u[-2]
+        out_a[0] = dt * (1.0 - theta) * l1 * qp[0]
+        out_a[-1] = dt * (1.0 - theta) * u_2 * qp[-1]
+        on_lo_a += dt * theta * l1 * qp[0]
+        on_up_a += dt * theta * u_2 * qp[-1]
+        qi = float(q[i])
+        out_a[g] += (1.0 + (1.0 - theta) * dt * c2) * qi
+        far, c_far, c_b = (g - 1, l2, u2) if interface.reverse else (g + 1, u2, l2)
+        out_a[far] += (1.0 - theta) * dt * c_far * qi
+        if far == 0:
+            on_lo_a += theta * dt * c_far * qi
+        elif far == n - 1:
+            on_up_a += theta * dt * c_far * qi
+        k0, w = interface.bracket, interface.w
+        old, new = dt * c_b * (1.0 - theta) * qi, dt * c_b * theta * qi
+        out_k[k0] += (1.0 - w) * old
+        out_k[k0 + 1] += w * old
+        for node, share in ((k0, 1.0 - w), (k0 + 1, w)):
+            if node == 0:
+                extra_lo_k += share * new
+            elif node == n - 1:
+                extra_up_k += share * new
+            else:
+                pk[node] += share * new
+        pk[breached + 1] += q[breached]
+        early = float(np.sum(q[breached])) + new
+        late = old
+    ko, kl, ku = banded_step_transpose(prepared, j, pk[None, :], thetas, zero_diffusion_theta_one, bands)
+    out = np.empty((2, n))
+    out[ALIVE] = out_a
+    out[KI] = ko[0] + out_k
+    on_lower = np.empty(2)
+    on_upper = np.empty(2)
+    on_lower[ALIVE], on_lower[KI] = on_lo_a, kl[0] + extra_lo_k
+    on_upper[ALIVE], on_upper[KI] = on_up_a, ku[0] + extra_up_k
+    return out, on_lower, on_upper, early, late
+
+
 class _Pass:
     """One forward pass over a marched statistics block."""
 
@@ -395,6 +483,8 @@ class _Pass:
         self.ki_fp = np.zeros(self.N)
         self.clean_ko = np.zeros(self.N)
         self.ki_edge = np.zeros(self.N)
+        self.ki_step = np.zeros(self.N)
+        self.ki_step_late = np.zeros(self.N)
         self.ki_parts: Dict[int, np.ndarray] = {}
         self.ki_edge_row = -1 if bool(statistics.product.is_reverse) else 0
         self.reconstruct = reconstruct
@@ -409,8 +499,15 @@ class _Pass:
     def step(self, j: int, p: np.ndarray) -> np.ndarray:
         """Duals on ``V(j+1)`` from the duals ``p`` on the step's output ``V_pre(j) = [rows; M2^{-1}(M1 V(j+1) +
         inject); rows]`` (``banded_advance``)."""
-        out, on_lower, on_upper = banded_step_transpose(self.prepared, j, p, self.thetas,
-                                                        self.zero_diffusion_theta_one, self._bands)
+        interface = self.statistics.group.interface
+        if interface is not None and interface.active(j):
+            out, on_lower, on_upper, early, late = interface_step_transpose(
+                self.prepared, j, p, self.thetas, self.zero_diffusion_theta_one, self._bands, interface)
+            self.ki_step[j] += early
+            self.ki_step_late[j] += late
+        else:
+            out, on_lower, on_upper = banded_step_transpose(self.prepared, j, p, self.thetas,
+                                                            self.zero_diffusion_theta_one, self._bands)
         if self.statistics.alive_ki_edge_knocks_in(j):
             # the price's not-knocked-in row there knocks in (D23, ``rows.knocks_in``): its absorbed dual is first
             # knock-in mass; a row with no event matures not knocked in and is no knock-in
@@ -498,7 +595,8 @@ class _Pass:
             p = self.events(j + 1, p)
         return ForwardResult(times=self.times, ki_copy=self.ki_copy, ki_fp=self.ki_fp, clean_ko=self.clean_ko,
                              ki_edge=self.ki_edge,
-                             reconstructed=self.recon, ki_parts=self.ki_parts)
+                             reconstructed=self.recon, ki_parts=self.ki_parts, ki_step=self.ki_step,
+                             ki_step_late=self.ki_step_late)
 
 
 def forward_pass(statistics, states, captures, *, reconstruct: bool = False) -> ForwardResult:
@@ -609,8 +707,11 @@ def knock_in_from_forward_pass(statistics, states, captures):
     horizon = float(statistics.knock_in_horizon())
     if statistics.solver._ki_continuous:
         days, dates = knock_in_day_axis(product, env, horizon)
-        # copy at t[j]: crossed in (t[j-1], t[j]]; FP and the knock-in edge over the step from t[j]: (t[j], t[j+1]]
+        # copy at t[j]: crossed in (t[j-1], t[j]]; FP, the knock-in edge and the interface step over the step from
+        # t[j]: (t[j], t[j+1]] -- the interface's old-level share discounted to t[j+1]
         interval = copy_p[1:] + fp_p[:-1] + edge_p[:-1]
+        if result.ki_step is not None:
+            interval = interval + result.ki_step[:-1] / df[:-1] + result.ki_step_late[:-1] / df[1:]
         probability = step_overlap(t[1:], interval, days)
         if probability.size:
             probability[0] += copy_p[0]             # a knock-in read at the valuation instant
@@ -627,6 +728,9 @@ def knock_in_from_forward_pass(statistics, states, captures):
         times = np.array([float(r.observation_time) for r in records], dtype=float)
         column_of = result.column_of or (lambda x: _column_of(layout, x, tau))
         columns = [column_of(float(x)) for x in times]
+        if result.ki_step is not None and (np.any(result.ki_step != 0.0) or np.any(result.ki_step_late != 0.0)):
+            raise PricingError("the forward pass found continuous knock-in interface mass on a discretely "
+                               "monitored knock-in")
         mass = copy_p + fp_p
         off_schedule = np.ones(len(t), dtype=bool)
         off_schedule[columns] = False

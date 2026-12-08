@@ -18,11 +18,11 @@ from ..identity import coefficient_key, component_fingerprint
 from ..prepare import Operation, TerminalOutcome
 from ..samples import SampleKind, sample_bsm
 from quantark.util.enum import ObservationType
-from quantark.util.exceptions import ValidationError
+from quantark.util.exceptions import PricingError, ValidationError
 from quantark.util.numerical import same_instant
 
 __all__ = ["FamilyAdapter", "allocate_value_surface_pre", "capture_value_surface_pre", "continuous_knock_in",
-           "refuse_value_surface", "surface_interior_times"]
+           "knock_in_interface", "refuse_value_surface", "surface_interior_times"]
 
 
 def continuous_knock_in(product) -> bool:
@@ -35,6 +35,28 @@ def continuous_knock_in(product) -> bool:
         return False
     bc = product.barrier_config
     return bool(bc.ki_continuous or bc.ki_observation_type == ObservationType.CONTINUOUS)
+
+
+def knock_in_interface(adapter, product, layout, pairs, *, last_active=None):
+    """The continuous knock-in interface of a 1D march (spec 2026-12-08 pde-1d-continuous-ki-interface), or ``None``
+    when the contract's knock-in is not continuously monitored.
+
+    Its rows are backed out of the built-in central (or zero-diffusion upwind) stencil: a custom operator's stencil
+    form is unknown, so it is refused under continuous monitoring; so is a mesh too small for the banded solve.
+    """
+    solver = adapter.solver
+    if not (getattr(product, "has_ki_barrier", False) and solver._ki_continuous):
+        return None
+    from ..components import CentralDifference
+    from ..knock_in_interface import KnockInInterface
+    if type(solver.params.operator) is not CentralDifference:
+        raise PricingError("continuous knock-in monitoring solves its barrier interface from the built-in "
+                           "central-difference stencil; a custom operator is not supported with it")
+    if len(layout.spatial.x) - 2 <= 2:
+        raise ValidationError(f"continuous knock-in monitoring needs at least 3 interior grid nodes, got "
+                              f"{len(layout.spatial.x) - 2}")
+    return KnockInInterface(x=layout.spatial.x, s=layout.spatial.s, barrier=float(solver._ki_barrier),
+                            reverse=bool(product.is_reverse), pairs=pairs, last_active=last_active)
 
 
 def refuse_value_surface(solver, reason: str):
@@ -165,7 +187,7 @@ class FamilyAdapter:
             check_route_applicability(params, self.route)
         # the operator must assemble what this route samples (§5.8)
         if self.sample_kind not in params.operator.supports:
-            from quantark.util.exceptions import ValidationError
+            from quantark.util.exceptions import PricingError, ValidationError
             raise ValidationError(
                 f"PDEParams.operator {type(params.operator).__name__} does not support the "
                 f"{self.sample_kind.value} samples of {type(self.solver).__name__}"
@@ -245,6 +267,10 @@ class FamilyAdapter:
         # otherwise collapse to the flat-vol stencil (spec 3C decision 11)
         collapse = sc.n_unique == 1 and self.sample_kind is SampleKind.SCALAR
         return CoefficientsInForce(flat=flat, sets=None if collapse else sc, num_x=num_x)
+
+    def knock_in_last_active(self, product, layout):
+        """The last column whose step a continuous knock-in interface couples (``None``: every step)."""
+        return None
 
     def damping_key(self, product) -> str:
         """The ``DAMPING_DEFAULTS`` row this product's solves resolve against (decision 12)."""

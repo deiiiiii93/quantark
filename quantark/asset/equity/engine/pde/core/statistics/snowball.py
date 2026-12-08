@@ -27,6 +27,7 @@ from quantark.util.numerical import same_instant
 from quantark.asset.equity.engine.pde.grid import project_between, project_piecewise
 from quantark.asset.equity.engine.pde.grid.events import project_piecewise_event
 
+from ..adapters.base import knock_in_interface
 from ..groups import VALUE, Backend, ColumnGroup
 from . import adjoint
 from . import event_statistics as es
@@ -98,7 +99,12 @@ class SnowballStatistics(RollingStatistics):
             for rec, _col in members:
                 self._shared_cols[float(rec.observation_time)] = members
         self.n_cols = self.layout.n_cols
-        self.group = ColumnGroup("stats", ("stats_v0", "stats_v1"), Backend.BANDED, VALUE, rolling=True)
+        # a continuous knock-in: the value march's interface on every (stats_v0, stats_v1) column pair
+        adapter = prepared.adapter
+        interface = knock_in_interface(adapter, self.product, prepared.layout, (("stats_v0", "stats_v1"),),
+                                       last_active=adapter.knock_in_last_active(self.product, prepared.layout))
+        self.group = ColumnGroup("stats", ("stats_v0", "stats_v1"), Backend.BANDED, VALUE, rolling=True,
+                                 interface=interface)
         self.breach = self._breach()
         self.knocked_in_at_valuation = bool(prepared.solve_state["knocked_in"])
         self.already_knocked_in = bool(getattr(self.product, "_otc_lifecycle_knocked_in", False))

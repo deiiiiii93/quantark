@@ -19,7 +19,8 @@ from ..components import validate_readout
 from ..groups import VALUE, Backend, ColumnGroup
 from ..samples import SampleKind
 from ..prepare import Operation, TerminalOutcome
-from .base import (FamilyAdapter, capture_value_surface_pre, continuous_knock_in, refuse_value_surface,
+from .base import (FamilyAdapter, capture_value_surface_pre, continuous_knock_in, knock_in_interface,
+                   refuse_value_surface,
                    surface_interior_times)
 
 __all__ = ["SnowballAdapter", "LocalVolAdapterMixin", "LocalVolSnowballAdapter", "Heston2DSnowballAdapter"]
@@ -154,19 +155,22 @@ class SnowballAdapter(FamilyAdapter):
         return self.solver.grid_request(product, market, tau, extra_times=extra)
 
     def prepare_events(self, product, env, layout, tau, request):
-        # _solve built the interior event table right after the grids; the march's
-        # FIRST_PASSAGE state is built from the same forward coefficients
+        # _solve built the interior event table right after the grids. A continuous knock-in is solved as the
+        # march's implicit interface (value_groups): no FIRST_PASSAGE state on the 1D march
         schedule = self._event_schedule(product, env, layout)
-        self.solver._prepare_continuous_ki_correction(product, env, layout.time.t)
+        self.solver._ki_fp = None
         return schedule
 
     def groups(self, product, layout, request) -> tuple:
         return self.value_groups(product, layout)
 
     def value_groups(self, product, layout) -> tuple:
-        # the legacy two-surface march: banded whenever the interior system is non-trivial
+        # the legacy two-surface march: banded whenever the interior system is non-trivial; a continuous
+        # knock-in is the group's interface (refused on a smaller mesh)
+        interface = knock_in_interface(self, product, layout, (("alive", "ki"),),
+                                       last_active=self.knock_in_last_active(product, layout))
         if (len(layout.spatial.x) - 2) > 2:
-            return (ColumnGroup("value", ("alive", "ki"), Backend.BANDED, VALUE),)
+            return (ColumnGroup("value", ("alive", "ki"), Backend.BANDED, VALUE, interface=interface),)
         return (ColumnGroup("alive", ("alive",), Backend.SPARSE_LU, VALUE),
                 ColumnGroup("ki", ("ki",), Backend.SPARSE_LU, VALUE))
 
