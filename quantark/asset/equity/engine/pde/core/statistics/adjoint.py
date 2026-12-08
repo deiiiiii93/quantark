@@ -660,6 +660,14 @@ def knock_in_from_forward_pass(statistics, states, captures):
                                  f"{float(times[k])!r} ({float(probability[k])!r}): its discrete transition is not "
                                  f"monotone on this grid; refine the grid")
     survival = _survival(times, probability, ko_times, ko_probability)
+    if np.any(survival < -Tolerance.PROBABILITY) or np.any(np.diff(survival) > Tolerance.PROBABILITY):
+        # every row inside the slack, their running sum not (``KnockInTable``'s own survival rule): the same
+        # non-monotone transition, accumulated over the rows (a convection-dominated step whose mesh is coarser than
+        # ``sigma^2 / |mu|``, its centred drift a negative off-diagonal). Refused, never clipped
+        k = int(np.argmin(survival)) if np.any(survival < -Tolerance.PROBABILITY) else int(np.argmax(np.diff(survival)))
+        raise AdjointUnavailable(f"undefined: the march's knock-in survival leaves [0, 1] or rises at the row at t = "
+                                 f"{float(times[k])!r} ({float(survival[k])!r}): its discrete transition is not "
+                                 f"monotone on this grid; refine the grid")
     table = KnockInTable(times=times, payment_times=times, dates=dates, payment_dates=dates,
                          probability=probability, survival=survival, interpolated=interpolated,
                          interpolation_scheme=STEP_OVERLAP if bool(np.any(interpolated)) else None)

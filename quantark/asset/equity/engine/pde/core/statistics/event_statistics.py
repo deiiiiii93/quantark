@@ -26,6 +26,8 @@ from typing import Callable, Dict, Optional, Sequence
 import numpy as np
 
 from quantark.asset.equity.engine.knock_in_days import at_valuation_dates  # noqa: F401 (re-export)
+from quantark.util.exceptions import NumericalError
+from quantark.util.numerical import Tolerance
 from quantark.asset.equity.engine.event_stats import (
     CashLedger,
     CouponTable,
@@ -120,7 +122,10 @@ def observation_table(env, records, unit: np.ndarray, *, is_coupon_obs: Optional
                       schedule: Optional[Sequence[str]] = None, order: Optional[np.ndarray] = None,
                       survival: Optional[np.ndarray] = None) -> ObservationTable:
     """The knock-out table of ``records`` from their discounted knock-out units (one paid at the record's
-    settlement): probability ``unit / DF(settlement)``, cash ``unit x payoff`` (the knock-out redemption)."""
+    settlement): probability ``unit / DF(settlement)``, cash ``unit x payoff`` (the knock-out redemption).
+
+    Raises:
+        NumericalError: a unit read negative beyond the contract's slack (as ``outcome_row``)."""
     records = list(records)
     n = len(records)
     order = np.arange(n) if order is None else np.asarray(order, dtype=int)
@@ -131,6 +136,11 @@ def observation_table(env, records, unit: np.ndarray, *, is_coupon_obs: Optional
     unit = np.asarray(unit, dtype=float)
     df = np.array([float(env.get_discount_factor(t)) for t in payment], dtype=float)
     probability = unit / df
+    if np.any(probability < -Tolerance.PROBABILITY):
+        k = int(np.argmin(probability))
+        raise NumericalError(f"the march reads the knock-out at t = {float(times[k])!r} with probability "
+                             f"{float(probability[k])!r}: its discrete transition is not monotone on this grid; "
+                             f"refine the grid")
     discounted = unit * payoff
     cash_to_pay = payoff * probability
     is_ko = np.array([r.barrier is not None for r in records], dtype=bool)
@@ -154,7 +164,16 @@ def observation_table(env, records, unit: np.ndarray, *, is_coupon_obs: Optional
 
 def outcome_row(env, *, time: float, payment_time: float, date=None, payment_date=None, probability: float,
                 discounted: float) -> OutcomeRow:
-    """A scalar outcome paid at a deterministic time: cash to pay ``discounted / DF(payment)``."""
+    """A scalar outcome paid at a deterministic time: cash to pay ``discounted / DF(payment)``.
+
+    Raises:
+        NumericalError: the march reads the outcome's probability negative beyond the contract's slack (its discrete
+            transition is not monotone on this grid). An outcome row is a required field: refused, never clipped.
+    """
+    if float(probability) < -Tolerance.PROBABILITY:
+        raise NumericalError(f"the march reads the outcome at t = {float(time)!r} with probability "
+                             f"{float(probability)!r}: its discrete transition is not monotone on this grid; refine "
+                             f"the grid")
     return OutcomeRow(time=float(time), payment_time=float(payment_time), date=date, payment_date=payment_date,
                       probability=float(probability), discounted_cash=float(discounted),
                       cash_to_pay=float(to_pay(env, [discounted], [payment_time])[0]))

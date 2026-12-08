@@ -7,6 +7,20 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### PDE 1D at low volatility and high carry
+
+#### Fixed
+
+- The PDE event statistics raised a raw `ValidationError` from the knock-in table ("survival has a negative
+  probability") on a convection-dominated march (σ 2 %, q −26 %, reverse KI 140 at the 400-point profile). The
+  forward pass refused a knock-in row negative beyond the probability slack, but each row there is inside it
+  (−3.9e-7) while their running sum is not (survival −3.6e-6). The pass now checks the survival curve by the table's
+  own rule and reports the knock-in path fields `unavailable` ("not monotone on this grid; refine the grid"); the
+  price and the outcome rows are still served.
+- An outcome row or knock-out row the march reads negative beyond the slack (the maturity unit at −7e-6 on the
+  200-point profile above) raises `NumericalError` naming the grid instead of the table's `ValidationError`. These
+  rows are required fields: refused, never clipped. The readouts are shared, so QUAD V1/V2 raise the same type.
+
 ### QUAD V2 continuous knock-in at low volatility and high carry
 
 #### Fixed
