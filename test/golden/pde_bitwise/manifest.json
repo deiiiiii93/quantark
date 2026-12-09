@@ -2226,11 +2226,11 @@
   ]
  },
  "lu_fallback|phoenix": {
-  "error": null,
+  "error": "ValidationError",
   "none": []
  },
  "lu_fallback|snowball": {
-  "error": null,
+  "error": "ValidationError",
   "none": []
  },
  "lu_fallback|snowball|stats": {

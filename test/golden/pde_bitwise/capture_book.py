@@ -1737,10 +1737,14 @@ def rows():
     def lu_params():
         return PDEParams(grid=GridConfig(points=4, eps_crit=1.0))
 
+    # Both products monitor knock-in continuously, and a 4-point grid leaves 2 interior nodes:
+    # since the knock-in interface (spec 2026-12-08) that is a ValidationError, not an LU march.
     out["lu_fallback|snowball"] = _row(
-        lambda: solver_price_greeks(_solvers()[0](params=lu_params()), snowball(), env_flat()))
+        lambda: solver_price_greeks(_solvers()[0](params=lu_params()), snowball(), env_flat()),
+        error="ValidationError")
     out["lu_fallback|phoenix"] = _row(
-        lambda: solver_price_greeks(_solvers()[1](params=lu_params()), make_phoenix(PHOENIX), env_flat()))
+        lambda: solver_price_greeks(_solvers()[1](params=lu_params()), make_phoenix(PHOENIX), env_flat()),
+        error="ValidationError")
     out["lu_fallback|snowball|stats"] = _row(
         lambda: stats_only(_solvers()[0](params=lu_params()), snowball(), env_flat()),
         error="ValidationError")
