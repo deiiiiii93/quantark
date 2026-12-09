@@ -324,22 +324,97 @@ def test_random_interface_marches_match_the_reference(seed):
     _assert_kernels_agree(ref, nb)
 
 
+@pytest.mark.parametrize("reverse", [False, True], ids=["down", "up"])
+def test_interface_slots_are_keyed_on_set_dt_and_theta(reverse):
+    """One repeated dt: the interface slots hit, and keys that differ only in theta or only in the set (two
+    interfaced groups: only in the interface) must not share an elimination. More keys than slots: evictions."""
+    T = 11
+    theta = np.full((2, T), 0.5)
+    theta[:, 1::2] = 1.0           # sets cycle j % 3, theta j % 2: every set meets both thetas at the same dt
+    groups = ((("a", "b"), Backend.BANDED, False), (("c", "d"), Backend.BANDED, False))
+    faces = {0: dict(at=(5, 0.7), reverse=reverse, pairs=(("a", "b"),)),
+             1: dict(at=(6, 0.2), reverse=reverse, pairs=(("c", "d"),))}
+    ref, nb, code = _both(n_x=14, n_t=T + 1, n_sets=3, groups=groups, interfaces=faces, dt=np.full(T, 0.37),
+                          theta=theta)
+    assert code == 0
+    _assert_kernels_agree(ref, nb)
+
+
 def test_interface_slots_persist_across_calls_of_one_march():
     face = dict(at=(5, 0.7), reverse=True, pairs=_KI_PAIRS)
-    one_states, one = _synthetic(n_t=9, groups=_KI_GROUPS, interfaces={0: face})
-    two_states, two = _synthetic(n_t=9, groups=_KI_GROUPS, interfaces={0: face})
+    kw = dict(n_t=9, n_sets=1, dt=np.full(8, 0.37), groups=_KI_GROUPS, interfaces={0: face})
+    one_states, one = _synthetic(**kw)
+    two_states, two = _synthetic(**kw)
+    slots = lambda inp: numba_kernel._SCRATCH[inp][-2][1:].reshape(-1, 5 + 5 * (inp.n_x - 2))   # interface slots
     assert march_segment_numba(one, 7, 1) == 0
-    assert march_segment_numba(two, 7, 4) == 0 and march_segment_numba(two, 3, 1) == 0
+    assert march_segment_numba(two, 7, 4) == 0
+    first = slots(two).copy()
+    assert (first[:, 0] > 0).sum() == 1                 # one key (one set, one dt, one theta): built once
+    assert march_segment_numba(two, 3, 1) == 0
+    after = slots(two)
+    assert (after[:, 0] > 0).sum() == 1 and _same_bits(after[:, 1:], first[:, 1:])   # reused, not rebuilt
     for name in one_states:
         assert _same_bits(one_states[name], two_states[name])
 
 
-@pytest.mark.parametrize("field,value", [("ki_alive", 4), ("ki_g", 11), ("ki_bracket", 11)])
-def test_interface_inputs_outside_the_contract_are_refused(field, value):
+def test_an_inert_interface_is_no_interface():
+    """A barrier below the mesh (down-and-in): nothing is knocked in, the group marches plain."""
+    face = dict(at=(0, -3.0), reverse=False, pairs=_KI_PAIRS)
+    states, inp = _synthetic(n_x=12, groups=_KI_GROUPS, interfaces={0: face})
+    plain, plain_inp = _synthetic(n_x=12, groups=_KI_GROUPS)
+    assert inp.groups[0].interface.mode == "inert" and inp.ki_group.tolist() == [-1, -1]
+    assert march_segment_numba(inp, 5, 1) == 0 and march_segment_numba(plain_inp, 5, 1) == 0
+    for name in states:
+        assert _same_bits(states[name], plain[name])
+
+
+def test_a_singular_interface_system_returns_the_group_code():
+    """The interface row (node g = 6, row i = 5) has diagonal 1 - theta dt c2 = 0 and, with l[7] = 0, nothing below
+    it to interchange with: a zero pivot. The plain system is diagonally dominant (regular). The kernel returns
+    -(g + 1), which the driver maps to the banded backend's LinAlgError."""
+    face = dict(at=(5, 0.7), reverse=False, pairs=_KI_PAIRS)
+
+    def stencil(k):
+        l = 1.0 + 0.1 * np.arange(12.0)
+        l[7] = 0.0
+        return l, np.full(12, -2.5), np.ones(12)
+    kw = dict(n_x=12, n_t=4, n_sets=1, dt=np.full(3, 0.25), stencil=stencil, groups=_KI_GROUPS,
+              interfaces={0: face})
+    _, inp = _synthetic(**kw)
+    assert inp.groups[0].interface.g == 6
+    row = inp.ki_row.copy()
+    row[0, 0, 1] = 1.0 / (0.5 * 0.25)                    # c2: theta dt c2 == 1 exactly
+    plain_states, plain = _synthetic(**{**kw, "interfaces": None})
+    assert march_segment_numba(plain, 2, 1) == 0         # the step's own system is regular
+    inp = dataclasses.replace(inp, ki_row=row)
+    assert march_segment_numba(inp, 2, 1) == -1
+    with pytest.raises(LinAlgError, match="singular matrix"):
+        _raise_kernel_code(inp, -1)
+
+
+#: each case replaces arrays of a valid input, breaking one rule of the ki contract
+_KI_BAD = {
+    "alive_outside_group": lambda inp: dict(ki_alive=np.array([4, 3])),
+    "node_on_edge": lambda inp: dict(ki_g=np.array([11])),
+    "bracket_on_edge": lambda inp: dict(ki_bracket=np.array([11])),
+    "aliased_pair": lambda inp: dict(ki_ki=np.array([0, 1])),             # alive a is also the first pair's ki
+    "alive_reused": lambda inp: dict(ki_alive=np.array([0, 0])),
+    "two_groups_one_interface": lambda inp: dict(ki_group=np.array([0, 0])),
+    "pair_offsets": lambda inp: dict(ki_pair_offsets=np.array([0, 3])),
+    "row_shape": lambda inp: dict(ki_row=np.zeros((1, inp.coef_l.shape[0] + 1, 3))),
+    "active_shape": lambda inp: dict(ki_active=np.zeros((1, inp.n_t), dtype=np.uint8)),
+    "active_dtype": lambda inp: dict(ki_active=inp.ki_active.astype(np.int64)),
+    "mode": lambda inp: dict(ki_mode=np.array([3])),
+    "sparse_lu_group": lambda inp: dict(group_lu=np.array([1, 0], dtype=np.uint8)),
+    "one_d_group": lambda inp: dict(group_one_d=np.array([1, 0], dtype=np.uint8)),
+}
+
+
+@pytest.mark.parametrize("case", list(_KI_BAD))
+def test_interface_inputs_outside_the_contract_are_refused(case):
     _, inp = _synthetic(n_x=12, groups=_KI_GROUPS, interfaces={0: dict(at=(5, 0.7), reverse=False, pairs=_KI_PAIRS)})
-    bad = getattr(inp, field).copy()
-    bad[0] = value
-    assert march_segment_numba(dataclasses.replace(inp, **{field: bad}), 4, 1) == numba_kernel.STATUS_BAD_INPUTS
+    assert numba_kernel._valid(inp)
+    assert march_segment_numba(dataclasses.replace(inp, **_KI_BAD[case](inp)), 4, 1) == numba_kernel.STATUS_BAD_INPUTS
 
 
 # --- ops (D6) ---------------------------------------------------------------------------------------------------------

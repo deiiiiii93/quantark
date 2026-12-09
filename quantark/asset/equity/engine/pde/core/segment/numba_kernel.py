@@ -589,8 +589,9 @@ def _valid(inp) -> bool:
 
 
 def _valid_interfaces(inp, ki, G, K, T) -> bool:
-    """The ``ki_*`` part of the array contract: one interface per group, its pair columns inside the group, an
-    interface node and bracket inside the mesh."""
+    """The ``ki_*`` part of the array contract: one interface per group, on a banded multi-column group (Python
+    raises otherwise), its pair columns inside the group and all distinct (the kernel re-solves the pairs in place,
+    one after another), an interface node and bracket inside the mesh."""
     for name, dtype in _KI_DTYPES.items():
         a = ki[name]
         if not (isinstance(a, np.ndarray) and a.dtype == dtype and a.flags.c_contiguous):
@@ -613,11 +614,11 @@ def _valid_interfaces(inp, ki, G, K, T) -> bool:
     nx = int(inp.n_x)
     for q in range(Q):
         g = owner[q]
-        if g < 0 or mode[q] not in (1, 2):
+        if g < 0 or mode[q] not in (1, 2) or inp.group_lu[g] or inp.group_one_d[g]:
             return False
         width = inp.group_offsets[g + 1] - inp.group_offsets[g]
         cols = np.concatenate((ki["ki_alive"][offsets[q]:offsets[q + 1]], ki["ki_ki"][offsets[q]:offsets[q + 1]]))
-        if cols.size and (cols.min() < 0 or cols.max() >= width):
+        if cols.size and (cols.min() < 0 or cols.max() >= width or np.unique(cols).size != cols.size):
             return False
         if mode[q] == 1 and not (1 <= ki["ki_g"][q] <= nx - 2 and 0 <= ki["ki_bracket"][q] <= nx - 2):
             return False
