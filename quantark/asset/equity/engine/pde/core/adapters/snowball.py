@@ -592,24 +592,14 @@ class SnowballAdapter(FamilyAdapter):
             return refused
         if type(prepared.events) is not EventSchedule:
             return Unsupported(f"{type(self).__name__}: no event table")
-        continuous = bool(prepared.product.has_ki_barrier and self.solver._ki_continuous)
-        if continuous and prepared.request.life_surface:
-            return Unsupported("life surface with a continuous knock-in stage: its branch capture precedes the stage")
         return SegmentPlan(name=type(self).__name__, bind=self._bind_snowball_segments,
                            branch_surfaces=("alive", "ki"), value_surface=True)
 
     def _bind_snowball_segments(self, prepared, states):
-        from ..segment.plan import BoundPlan, index_runs, plain_steps
-        solver, product = self.solver, prepared.product
+        from ..segment.plan import BoundPlan, plain_steps
+        # a continuous knock-in is an interface of the step (core.knock_in_interface): such a group never reaches a
+        # plan (segment.driver.request_unsupported marches it in Python), so the plain steps carry no knock-in ops
         plain, ops, reasons = plain_steps(prepared, lambda j: self._discrete_stage_at(prepared, j))
-        if product.has_ki_barrier and solver._ki_continuous:
-            # the event table's continuous stage: the breached slice of the raw comparison, every step j > 0
-            kib, reverse = float(solver._ki_barrier), bool(getattr(product, "is_reverse", False))
-            s = prepared.layout.spatial.s
-            runs = index_runs(np.flatnonzero((s >= kib) if reverse else (s <= kib)))
-            names = tuple(states)
-            continuous_ki_ops(prepared, plain, ops, reasons, ((names.index("alive"), names.index("ki")),),
-                              range(len(plain) - 1, 0, -1), lambda j: kib, lambda b: runs)
         return BoundPlan(plain=plain, ops=ops, reasons=reasons)
 
     def value_surface_state_at_valuation(self, prepared) -> str:
@@ -720,49 +710,6 @@ class SnowballAdapter(FamilyAdapter):
         from quantark.asset.equity.engine.pde.base_pde_solver import PDESessionOutputs
         return PDESessionOutputs(npv=float(npv), solution=solution, event_stats=event_stats,
                                  event_distribution=None)
-
-
-def continuous_ki_ops(prepared, plain, ops, reasons, pairs, active_steps, barrier_at, runs_at) -> None:
-    """The ops of a continuous knock-in stage on the plain steps (adopt-numba spec D6, A5).
-
-    ``pairs``: ``(alive, ki)`` surface indices, in the order the Python stage visits them; ``active_steps``: every
-    step whose continuous stage runs, plain or not, DESCENDING; ``barrier_at(j)``: the stage's barrier at ``j``;
-    ``runs_at(b)``: the breached ``(lo, hi)`` index runs of barrier ``b``. Per pair: ``COPY_RANGE`` per run, then
-    the FIRST_PASSAGE correction (``FP_CORRECT``, or ``ADD_ZERO`` where the step has no geometry: the Python
-    stage's ``zeros_like`` addition).
-
-    ``fp._geometry`` caches on a rounded key and the first build wins, so it is built here for EVERY active step
-    in the march's own descending order (spec A5 (ii)): the cache then holds the march's own entries. A correction
-    this plan cannot express (another class, per-column coefficients) leaves its steps to the Python step.
-    """
-    from quantark.asset.equity.engine.pde.snowball_pde_solver import _ContinuousKIFirstPassage
-    from ..segment.plan import ADD_ZERO, COPY_RANGE, FP_CORRECT
-
-    fp = prepared.solver._ki_fp
-    if fp is not None and (type(fp) is not _ContinuousKIFirstPassage or fp._columnar):
-        for j in active_steps:
-            if plain[j]:
-                plain[j] = False
-                reasons[j] = f"continuous knock-in: an unported correction {type(fp).__name__}"
-        return
-    s = prepared.layout.spatial.s
-    for j in active_steps:
-        b = barrier_at(j)
-        G = None
-        if fp is not None:
-            G, k_star, dist = fp._geometry(float(fp._dt[j]), float(fp._mu[j]), float(fp._sig2[j]), s, b)
-        if not plain[j]:
-            continue
-        runs = runs_at(b)
-        for alive, ki in pairs:
-            for lo, hi in runs:
-                ops.add(j, COPY_RANGE, alive, ki, lo, hi)
-            if fp is None:
-                continue
-            if G is None:
-                ops.add(j, ADD_ZERO, alive)
-            else:
-                ops.add(j, FP_CORRECT, alive, ki, lo=k_star, row=ops.row(G), val=dist)
 
 
 class LocalVolAdapterMixin:

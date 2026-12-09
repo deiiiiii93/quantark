@@ -559,7 +559,10 @@ Where the kernel does not run:
   - statistics-only requests;
   - custom steppers;
   - tiny grids;
-  - a life surface with continuous knock-in;
+  - a continuously monitored knock-in (Snowball, Phoenix, KO-reset and their local-vol
+    routes): the barrier is a knock-in interface solved inside each step
+    (`core/knock_in_interface.py`), which the kernel does not express, so these notes
+    price bit for bit as under PYTHON;
   - rolling value groups;
   - a value-surface request on a route whose plan cannot capture the pre-event columns
     (the continuously monitored barrier family);

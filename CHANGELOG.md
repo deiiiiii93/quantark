@@ -13,7 +13,9 @@ During 0.x the public API may still change between minor versions.
 
 - `PDEParams.march_backend` (`PDEMarchBackend.PYTHON` | `NUMBA`; `None` = the process default):
   - NUMBA advances each run of plain time steps of a 1D shared-core march in one compiled kernel (`core/segment/`):
-    - every autocall route, BSM and local vol: snowball, phoenix, KO-reset;
+    - every autocall route, BSM and local vol: snowball, phoenix, KO-reset. A continuously monitored knock-in is
+      solved as an interface inside the step (below), which the kernel does not express, so such notes march in
+      Python under NUMBA, bit for bit PYTHON;
     - DCN;
     - european, american, the barrier / double barrier / touch family, and their local-vol routes.
   - Prices and engine Greeks match PYTHON within `rel 1e-9`. A march is bit for bit PYTHON where the kernel matches the linked LAPACK's `dgtsv` arithmetic and no two step sizes share a factorization key (the local-vol routes, on the platforms checked).

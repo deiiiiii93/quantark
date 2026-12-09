@@ -51,6 +51,7 @@ from quantark.util.enum.engine_enums import PDEMarchBackend
 from quantark.util.exceptions import NumericalError
 from quantark.util.numerical import compare_arrays, is_close
 
+from pde_core.test_segment_march_autocall import INTERFACE_ROUTES
 from pde_core.test_segment_march_autocall import ROUTES as AUTOCALL_ROUTES
 from pde_core.test_segment_march_autocall import flat_env, snowball
 from pde_core.test_segment_march_vanilla_barrier import ROUTES as VANILLA_ROUTES
@@ -339,7 +340,7 @@ def _make_singular(inp):
 
 
 @pytest.mark.parametrize("route,error,message", [
-    ("lv_snowball_cont", LinAlgError, "singular matrix"),                 # BANDED group
+    ("lv_snowball_daily", LinAlgError, "singular matrix"),                # BANDED group
     ("lv_european_call", LinAlgError, "singular matrix"),                 # BANDED group
     ("european_call", NumericalError, SPARSE_LU_SINGULAR),                # SPARSE_LU group (spec A9)
     ("american_put", NumericalError, SPARSE_LU_SINGULAR),
@@ -352,7 +353,7 @@ def test_a_singular_system_raises_the_default_backends_error_through_the_driver(
     assert str(err.value) == message
 
 
-@pytest.mark.parametrize("route", ["lv_snowball_cont", "european_call"])
+@pytest.mark.parametrize("route", ["lv_snowball_daily", "european_call"])
 def test_a_non_finite_column_raises_numerical_error_through_the_driver(route, monkeypatch):
     make, product, env = _ROUTES[route][:3]
 
@@ -375,9 +376,10 @@ def test_numba_backend_runs_the_numba_kernel(monkeypatch):
         calls.append((j_hi, j_lo))
         return real(inp, j_hi, j_lo)
     monkeypatch.setattr(numba_kernel, "march_segment_numba", spy)
-    base = SnowballPDESolver(params=PDEParams(accuracy="fast")).price(snowball(), flat_env())
+    # discretely monitored: a continuous knock-in marches in Python (test_segment_march_autocall.INTERFACE_ROUTES)
+    base = SnowballPDESolver(params=PDEParams(accuracy="fast")).price(snowball(ki="daily"), flat_env())
     solver = SnowballPDESolver(params=PDEParams(accuracy="fast", march_backend="numba"))
-    got = solver.price(snowball(), flat_env())
+    got = solver.price(snowball(ki="daily"), flat_env())
     info = solver.last_march_info
     assert info.backend is PDEMarchBackend.NUMBA and info.native_steps > 0
     assert calls and sum(hi - lo + 1 for hi, lo in calls) == info.native_steps
@@ -458,8 +460,9 @@ def _within_gate(got, base, scale):
     assert not bad, bad
 
 
-ROUTE_CELLS = ([(name, "fast") for name in _ROUTES]
-               + [(name, "standard") for name in ("snowball_cont", "phoenix_daily", "dcn", "american_put",
+# the continuous knock-in routes run no kernel (INTERFACE_ROUTES): their NUMBA march is the Python march
+ROUTE_CELLS = ([(name, "fast") for name in _ROUTES if name not in INTERFACE_ROUTES]
+               + [(name, "standard") for name in ("snowball_daily", "phoenix_daily", "dcn", "american_put",
                                                   "barrier_down_in_cont_rebate", "lv_barrier_up_out_cont_rebate")])
 
 

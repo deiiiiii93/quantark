@@ -253,31 +253,10 @@ class PhoenixAdapter(SnowballAdapter):
         return SegmentPlan(name=type(self).__name__, bind=self._bind_phoenix_segments, value_surface=True)
 
     def _bind_phoenix_segments(self, prepared, states):
-        from ..segment.plan import BoundPlan, index_runs, plain_steps
-        from .snowball import continuous_ki_ops
-        solver, product = self.solver, prepared.product
+        from ..segment.plan import BoundPlan, plain_steps
+        # a continuous knock-in is an interface of the step (core.knock_in_interface): such a group never reaches a
+        # plan (segment.driver.request_unsupported marches it in Python), so the plain steps carry no knock-in ops
         plain, ops, reasons = plain_steps(prepared, lambda j: self._discrete_stage_at(prepared, j))
-        if product.has_ki_barrier and solver._ki_continuous:
-            names = tuple(states)
-            pairs = [(names.index(f"v0[{k}]"), names.index(f"v1[{k}]")) for k in range(self._max_k(product) + 1)]
-            active = range(len(plain) - 1, 0, -1)
-            if solver._term_w0 is not None:
-                if states.get("w0") is not solver._term_w0 or states.get("w1") is not solver._term_w1:
-                    for j in active:
-                        if plain[j]:
-                            plain[j] = False
-                            reasons[j] = "continuous knock-in: the termination surfaces are not march states"
-                else:
-                    pairs.append((names.index("w0"), names.index("w1")))
-            s, reverse, runs = prepared.layout.spatial.s, bool(product.is_reverse), {}
-
-            def runs_at(b):
-                if b not in runs:
-                    runs[b] = index_runs(np.flatnonzero(solver._event_nodal_mask(s, b, reverse, False)))
-                return runs[b]
-
-            continuous_ki_ops(prepared, plain, ops, reasons, tuple(pairs), active,
-                              solver._resolve_ki_barrier_at_tidx, runs_at)
         return BoundPlan(plain=plain, ops=ops, reasons=reasons)
 
     # --- value surface (scenario-grid spec D5) ---------------------------------------------------

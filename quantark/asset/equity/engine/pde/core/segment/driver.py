@@ -79,6 +79,9 @@ def request_unsupported(prepared) -> Optional[str]:
     for group in prepared.groups:
         if group.rolling:
             return f"group {group.name!r} is rolling"
+        if group.interface is not None:
+            # the alive surface is solved on its own system inside the step (core.knock_in_interface): no kernel op
+            return f"group {group.name!r} carries a continuous knock-in interface"
     return None
 
 

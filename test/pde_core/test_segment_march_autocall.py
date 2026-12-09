@@ -140,10 +140,14 @@ ROUTES = {
     "phoenix_expiry": (lambda a: PhoenixPDESolver(params=_p(a)), lambda: phoenix(pay=CouponPayType.EXPIRY),
                        flat_env),
     "phoenix_no_memory": (lambda a: PhoenixPDESolver(params=_p(a)), lambda: phoenix(memory=False), flat_env),
+    "phoenix_expiry_daily": (lambda a: PhoenixPDESolver(params=_p(a)),
+                             lambda: phoenix(ki="daily", pay=CouponPayType.EXPIRY), flat_env),
     "ko_reset_daily": (lambda a: KOResetSnowballPDESolver(params=_p(a)), lambda: ko_reset(1.0, 1.0, ki="daily"),
                        flat_env),
     "ko_reset_staged_cont": (lambda a: KOResetSnowballPDESolver(params=_p(a)),
                              lambda: ko_reset(0.5, 1.0, ki="continuous"), flat_env),
+    "ko_reset_staged_daily": (lambda a: KOResetSnowballPDESolver(params=_p(a)),
+                              lambda: ko_reset(0.5, 1.0, ki="daily"), flat_env),
     "lv_snowball_cont": (lambda a: LocalVolSnowballPDESolver(params=_p(a)), lambda: snowball(), skew_env),
     "lv_snowball_daily": (lambda a: LocalVolSnowballPDESolver(params=_p(a)),
                           lambda: snowball(ki="daily", env=skew_env()), skew_env),
@@ -155,6 +159,14 @@ ROUTES = {
 }
 CELLS = [(name, "fast") for name in ROUTES] + [(name, "standard") for name in
                                                 ("snowball_cont", "phoenix_expiry", "ko_reset_staged_cont")]
+
+#: The routes whose knock-in is monitored continuously. Their value group solves the barrier as a knock-in interface
+#: of the step (spec 2026-12-08 pde-1d-continuous-ki-interface), which no segment op expresses: under NUMBA they march
+#: in Python, bitwise the PYTHON march, and say so.
+INTERFACE_ROUTES = frozenset({"snowball_cont", "snowball_reverse", "phoenix_cont", "phoenix_expiry",
+                              "phoenix_no_memory", "ko_reset_staged_cont", "lv_snowball_cont", "lv_phoenix_cont",
+                              "lv_ko_reset_staged_cont"})
+INTERFACE_REASON = "group 'value' carries a continuous knock-in interface"
 
 
 @pytest.fixture
@@ -214,30 +226,12 @@ def test_reference_segment_march_is_bitwise_python(name, accuracy, monkeypatch):
     got, info = _price_and_greeks(make(accuracy), product(), env())
     assert got == base
     assert info is not None and info.backend is PDEMarchBackend.NUMBA
+    if name in INTERFACE_ROUTES:
+        assert info.native_steps == 0 and info.python_reasons == (INTERFACE_REASON,), info
+        return
     assert info.native_steps > 0, info
     assert info.python_steps >= 1                       # the valuation column always runs the Python step
     assert info.native_step_share == info.native_steps / (info.native_steps + info.python_steps)
-
-
-@pytest.mark.parametrize("name", ["snowball_cont", "phoenix_expiry", "ko_reset_staged_cont"])
-def test_a_step_without_crossing_geometry_adds_the_python_zero(name, monkeypatch):
-    """Where the FIRST_PASSAGE geometry is empty the Python stage still adds ``zeros_like`` (spec A5 (iii)): the plan
-    emits ADD_ZERO there and stays bitwise."""
-    from quantark.asset.equity.engine.pde.snowball_pde_solver import _ContinuousKIFirstPassage
-    from quantark.asset.equity.engine.pde.core.segment import plan as plan_mod
-    monkeypatch.setattr(_ContinuousKIFirstPassage, "_BAND_STDS", 0.0)       # an empty band on every step
-    make, product, env = ROUTES[name]
-    base = make("fast").price(product(), env())
-    kinds = set()
-
-    def kernel(inp, j_hi, j_lo):
-        kinds.update(int(k) for k in inp.op_kind[inp.op_offsets[j_lo]:inp.op_offsets[j_hi + 1]])
-        return march_segment_reference(inp, j_hi, j_lo)
-    monkeypatch.setattr(prepare_mod, "march", lambda p: march_segmented(p, kernel=kernel))
-    solver = make("fast")
-    assert solver.price(product(), env()) == base
-    assert plan_mod.ADD_ZERO in kinds and plan_mod.FP_CORRECT not in kinds
-    assert solver.last_march_info.native_steps > 0
 
 
 def _synthetic_inputs(ops, n_x=6, n_t=3):
@@ -328,7 +322,7 @@ def test_life_surface_with_continuous_knock_in_marches_in_python():
     request = OutputRequest(Operation.LIFE_SURFACE, life_surface=True)
     r_py, r_seg, solver = _march_both(lambda: SnowballPDESolver(params=_p("fast")), snowball(), flat_env(), request)
     _same_result(r_py, r_seg)
-    _unsupported(solver.last_march_info, "life surface")
+    _unsupported(solver.last_march_info, "knock-in interface")
 
 
 def test_life_surface_without_a_continuous_stage_is_segmented_bitwise():
@@ -339,7 +333,7 @@ def test_life_surface_without_a_continuous_stage_is_segmented_bitwise():
     assert "branch" in r_seg.captures and solver.last_march_info.native_steps > 0
 
 
-@pytest.mark.parametrize("name", ["snowball_cont", "phoenix_expiry", "ko_reset_staged_cont", "dcn"])
+@pytest.mark.parametrize("name", ["snowball_daily", "phoenix_expiry_daily", "ko_reset_staged_daily", "dcn"])
 def test_value_surface_is_segmented_bitwise(name):
     make, product, env = ROUTES[name]
     p = product()
@@ -351,9 +345,10 @@ def test_value_surface_is_segmented_bitwise(name):
 
 def test_tiny_grid_marches_in_python(segmented):
     params = lambda: PDEParams(grid=GridConfig(points=4, eps_crit=1.0))
-    base = SnowballPDESolver(params=params()).price(snowball(), flat_env())
+    # discretely monitored: a continuous knock-in needs 3 interior nodes for its interface (ValidationError)
+    base = SnowballPDESolver(params=params()).price(snowball(ki="daily"), flat_env())
     solver = SnowballPDESolver(params=params())
-    assert solver.price(snowball(), flat_env()) == base
+    assert solver.price(snowball(ki="daily"), flat_env()) == base
     _unsupported(solver.last_march_info, "tiny grid")
 
 
@@ -366,11 +361,11 @@ class _StubSolver(SnowballPDESolver):
 
 
 def test_stub_adapter_subclass_marches_in_python(segmented):
-    base = SnowballPDESolver(params=_p("fast")).price(snowball(), flat_env())
+    base = SnowballPDESolver(params=_p("fast")).price(snowball(ki="daily"), flat_env())
     solver = _StubSolver(params=_p("fast"))
     assert type(solver.adapter) is _StubAdapter
     assert type(solver.adapter).segment_plan is SnowballAdapter.segment_plan     # inherited, yet never applied
-    assert solver.price(snowball(), flat_env()) == base
+    assert solver.price(snowball(ki="daily"), flat_env()) == base
     _unsupported(solver.last_march_info, "_StubAdapter")
 
 
@@ -380,10 +375,10 @@ class _OverriddenPhoenix(PhoenixPDESolver):
 
 
 def test_overridden_stage_method_marches_in_python(segmented):
-    base = PhoenixPDESolver(params=_p("fast")).price(phoenix(), flat_env())
+    base = PhoenixPDESolver(params=_p("fast")).price(phoenix(ki="daily"), flat_env())
     solver = _OverriddenPhoenix(params=_p("fast"))
     assert type(solver.adapter) is PhoenixAdapter
-    assert solver.price(phoenix(), flat_env()) == base
+    assert solver.price(phoenix(ki="daily"), flat_env()) == base
     _unsupported(solver.last_march_info, "stage overridden (_ki_columns)")
 
 
@@ -394,8 +389,8 @@ def test_an_unknown_capture_runs_every_step_in_python(monkeypatch):
         real(self, prepared, states, captures)
         captures["something_new"] = np.zeros(1)
     monkeypatch.setattr(SnowballAdapter, "terminal", terminal)
-    r_py, r_seg, solver = _march_both(lambda: SnowballPDESolver(params=_p("fast")), snowball(), flat_env(),
-                                      OutputRequest(Operation.PRICE))
+    r_py, r_seg, solver = _march_both(lambda: SnowballPDESolver(params=_p("fast")), snowball(ki="daily"),
+                                      flat_env(), OutputRequest(Operation.PRICE))
     for name in r_py.states:
         assert np.array_equal(_bits(r_py.states[name]), _bits(r_seg.states[name]))
     _unsupported(solver.last_march_info, "something_new")
@@ -415,6 +410,6 @@ def test_numba_backend_marches_segments():
     if os.environ.get("QUANTARK_REQUIRE_NUMBA_MARCH") != "1":     # spec A13: the accel job fails, never skips
         pytest.importorskip("numba", reason='pip install "quantark[accel]"')
     solver = SnowballPDESolver(params=PDEParams(accuracy="fast", march_backend="numba"))
-    solver.price(snowball(), flat_env())
+    solver.price(snowball(ki="daily"), flat_env())       # a continuous knock-in marches in Python (INTERFACE_ROUTES)
     info = solver.last_march_info
     assert info.backend is PDEMarchBackend.NUMBA and info.native_steps > 0
