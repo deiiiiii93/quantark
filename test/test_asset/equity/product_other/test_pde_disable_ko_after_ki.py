@@ -79,9 +79,10 @@ def test_the_flag_moves_the_price():
 
 
 def test_flag_off_is_untouched_at_the_certified_cell():
-    """Regression guard: the certified configuration must not move at all."""
+    """Regression guard: the certified configuration must not move at all (the ``ordinary`` pv cell of
+    snowball-flat-bsm/2026-12-09; the continuous knock-in interface moved it from 96.46065192554826)."""
     assert price(snowball(0.15, disable=False), env=ENV) == pytest.approx(
-        96.46065192554826, abs=1e-9
+        96.46130716202265, abs=1e-9
     )
 
 

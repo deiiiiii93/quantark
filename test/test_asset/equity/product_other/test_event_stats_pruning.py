@@ -115,9 +115,12 @@ def _phoenix():
 # forward adjoint pass's (frozen at 76f2c3d2 + T13 on ARM64). It lies between the KI settlement (KI and no KO
 # after it, 0.1137) and the dropped KI-ever 0.1506 (a knock-in after a knock-out counted); its independent pin is
 # the disable_ko_after_ki twin's KI settlement (``test_pde_forward_adjoint.py``) and the MC reference.
-SNOWBALL_PV = 987699.4565124855  # re-frozen with the FIRST_PASSAGE default
-SNOWBALL_KI = 0.1137292604459367
-SNOWBALL_KI_BEFORE_KO = 0.11520555726411394
+# Continuous knock-in interface (spec 2026-12-08, ARM64): the 1D march solves the knock-in as an interface of the
+# implicit step instead of the FIRST_PASSAGE correction; was pv 987699.4565124855, ki 0.1137292604459367, ki before
+# ko 0.11520555726411394 (pv +3.1e-5 rel, both probabilities -2.1e-4 / -2.2e-4).
+SNOWBALL_PV = 987729.6257449731
+SNOWBALL_KI = 0.11351896603962729
+SNOWBALL_KI_BEFORE_KO = 0.1149819884206604
 
 
 def test_snowball_full_stream_matches_golden():

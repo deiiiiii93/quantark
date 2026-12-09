@@ -445,6 +445,10 @@ def stats_key(stats):
 #:   stats ("carried", "v1"): ['-0x1.2b26b78d22f41p+4', '0x1.5c254b692100fp-5', '0x1.55a04afe61a3ep-4', '0x1.7dfb4341cb7c9p-5', '0x1.4d34d34d34d35p-3', '0x1.5145145145145p-2', '0x1.a28a28a28a28ap-2', '0x0.0p+0', '0x1.a28a28a28a28ap-2', '0x1.a28a28a28a28ap-2', '0x0.0p+0', '0x1.a7a9edb58503cp-1', '0x1.a28a28a28a28ap-2', '0x1.a28a28a28a28ap-2', '-0x1.3361b229cbe0fp+4']
 #:   stats ("expiry", "v1"): ['0x1.1a217628b29b9p+3', '0x1.80449db350e3dp-2', '0x1.24cd7065d8550p-3', '0x1.29493ccbf5ccbp-4', '0x1.bd3743ddeb43fp-11', '0x1.bd279dd5f1adap-10', '0x1.421661503d5dfp-10', '0x1.0000000000000p-1', '0x1.0000000000000p-1', '0x1.0000000000000p-1', '0x1.d34d34d34d34dp-1', '0x1.d34d34d34d34dp-1', '0x1.d34d34d34d34dp-1', '0x1.6497da39f3568p-2', '0x1.0000000000000p-1', '0x1.0000000000000p-1', '0x1.b94e67677bd20p+0', '0x1.d465385de81cap-5', '0x1.d34d34d34d34dp-1', '0x1.d34d34d34d34dp-1', '-0x1.b13fdec6078bep+0']
 #:   stats ("lag", "v1"): ['0x1.1b7afbfc3c02ep+3', '0x1.80449db350e3dp-2', '0x1.24cd7065d8550p-3', '0x1.29493ccbf5ccap-4', '0x1.bd3743ddeb43fp-11', '0x1.bd279dd5f1adbp-10', '0x1.421661503d5dep-10', '0x1.65e991cc4ff83p-3', '0x1.69d0369d0369dp-2', '0x1.0a3d70a3d70a4p-1', '0x1.5f92c5f92c5f9p-1', '0x1.b4e81b4e81b4fp-1', '0x1.dd8aa577243f1p-1', '0x1.6497da39f3568p-2', '0x1.0000000000000p-1', '0x1.0a3d70a3d70a4p-1', '0x1.b921392380732p+0', '0x1.d465385de81cap-5', '0x1.d34d34d34d34dp-1', '0x1.dd8aa577243f1p-1', '-0x1.b11383ab51b4fp+0']
+#: The PDE 1D continuous knock-in interface (spec 2026-12-08) re-pinned the two 1D continuous entries (+3.7e-5 rel,
+#: half the gap to V2; Heston, V1 and V2 bitwise). Superseded:
+#:   price ("continuous", "pde"): 0x1.f8ca5a2a1cd9fp+2
+#:   price ("continuous", "lv_pde"): 0x1.f8ca5a2a1cd75p+2
 PRICE_PINS = {
     ("base", "pde"): "0x1.1ba1680f9314ap+3",
     ("base", "lv_pde"): "0x1.1ba1680f9314cp+3",
@@ -456,8 +460,8 @@ PRICE_PINS = {
     ("disable", "heston"): "0x1.0fb288a3add30p+3",
     ("disable", "v1"): "0x1.1add9b44824e2p+3",
     ("disable", "v2"): "0x1.1aea1a97d6c92p+3",
-    ("continuous", "pde"): "0x1.f8ca5a2a1cd9fp+2",
-    ("continuous", "lv_pde"): "0x1.f8ca5a2a1cd75p+2",
+    ("continuous", "pde"): "0x1.f8cf277cd8705p+2",
+    ("continuous", "lv_pde"): "0x1.f8cf277cd86d7p+2",
     ("continuous", "heston"): "0x1.de7cdccb2c8b5p+2",
     ("continuous", "v1"): "0x1.f8bf40f2f2cd0p+2",
     ("continuous", "v2"): "0x1.f8d4c46c3c435p+2",

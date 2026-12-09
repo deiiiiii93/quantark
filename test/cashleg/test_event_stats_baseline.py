@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Dict
+from typing import Callable, Dict, Optional
 
 import numpy as np
 import pytest
@@ -109,6 +109,13 @@ D9_CAUSES: Dict[str, str] = {
     "r": "D34 intraday twin carries the D33 payment: a numeric KO-reset with first_schedule_settlement_time (the "
          "intraday twin of a dated D33-class note) is paid there; only intraday prices of D33-class notes move (no "
          "banked case carries it: test_no_banked_case_is_in_the_d34_intraday_twin_class)",
+    "v": "PDE 1D continuous knock-in as an interface of the implicit step (spec 2026-12-08): the 1D PDE and local-vol "
+         "PDE routes no longer apply the FIRST_PASSAGE correction, so every record of a continuously monitored 1D case "
+         "that reads the march moves (price included). The previous march is deleted, so the move cannot be undone "
+         "by a recompute: it is pinned by its class (a 1D PDE engine, a continuously monitored contract, the moved "
+         "set exactly ``_INTERFACE_MOVES``) and its measured size (``_INTERFACE_MOVE`` of the record's scale); on a "
+         "record an earlier cause already moved, that cause's live-computed move is netted out first and its own "
+         "live assertions still hold (``_interface_on_top``)",
 }
 
 
@@ -1446,6 +1453,125 @@ def _put_at_exercise_on_the_same_paths(live: dict, banked: dict, record: dict) -
     assert abs(value - banked_price) > tol, f"{record['id']}: the move is round-off"
 
 
+# --- moves (the PDE 1D continuous knock-in interface, cause v) -------------------------------------
+#
+# Every continuously monitored 1D PDE / local-vol PDE case moves wherever a record reads the march. The legs that
+# never read it keep their banked outcome: the ones that raise, the deterministic leg's event and drilldown, the
+# full-schedule accrual's event and drilldown, and on the flat-vol Phoenix cases the margin leg (its move there is
+# under the bank tolerance).
+
+_INTERFACE_COMMON = (
+    *(f"-__{route}" for route in ("price", "event_npv", "fold_drilldown_total", "fold_drilldown_npv")),
+    "accrual_full_schedule__fold_total", "deterministic__fold_total",
+    *(f"{leg}__{route}"
+      for leg in ("accrual_truncate_at_maturity", "accrual_truncate_complete", "accrual_truncate_enter",
+                  "autocallable_backend_premium_no_ko", "autocallable_rebate_with_ki", "fixed_at_ko",
+                  "fixed_at_maturity_any", "fixed_at_maturity_no_ko", "fixed_at_maturity_with_ki")
+      for route in ("event", "fold_drilldown", "fold_total")),
+)
+_INTERFACE_MARGIN = tuple(f"autocallable_margin_nmp_both__{route}" for route in ("event", "fold_drilldown", "fold_total"))
+_INTERFACE_CASES = {
+    "pde_snowball__snowball_cki": _INTERFACE_MARGIN,
+    "pde_snowball__snowball_reverse": _INTERFACE_MARGIN,
+    "pde_lv_snowball__snowball_cki": _INTERFACE_MARGIN,
+    "pde_ko_reset__ko_reset_absolute_cki": _INTERFACE_MARGIN,
+    "pde_lv_phoenix__phoenix_mem_instant": _INTERFACE_MARGIN + ("autocallable_backend_interest_coupon__event",),
+    **{f"pde_phoenix__phoenix_{kind}": ("autocallable_backend_interest_coupon__event",)
+       for kind in ("mem_instant", "mem_expiry", "nomem_instant", "nomem_expiry")},
+}
+_INTERFACE_MOVES = tuple(f"{case}__{suffix}" for case, extra in _INTERFACE_CASES.items()
+                         for suffix in _INTERFACE_COMMON + extra)
+#: the interface's move (net of an earlier cause's) relative to the record's scale: measured max 4.1e-4 (the reverse
+#: Snowball's maturity legs); the bound leaves 2.5x
+_INTERFACE_MOVE = 1e-3
+
+
+def _interface_on_top(prior: Optional[MovedBy]) -> Callable[[dict, dict, dict], None]:
+    """Cause (v), on its own or on top of the record's earlier cause ``prior``."""
+
+    def check(live: dict, banked: dict, record: dict) -> None:
+        share = _interface_share(prior, live, banked, record)
+        scale = float(record["scale"])
+        assert abs(share) <= _INTERFACE_MOVE * scale, (
+            f"{record['id']}: the interface moved it by {share!r}, beyond {_INTERFACE_MOVE} x scale {scale}")
+
+    return check
+
+
+def _interface_share(prior: Optional[MovedBy], live: dict, banked: dict, record: dict) -> float:
+    """The record's move net of ``prior``'s live-computed move, after the class checks and ``prior``'s own live
+    assertions: a 1D PDE route on a continuously monitored contract."""
+    assert "value" in banked and "value" in live, (live, banked)
+    assert record["engine_kind"] in ("pde_1d", "pde_1d_lv"), record["engine_kind"]
+    product = _case(record["case"]).fresh()[1]
+    assert product.barrier_config.ki_continuous, f"{record['id']}: the knock-in is not continuously monitored"
+    value, base = float(live["value"]), float(banked["value"])
+    if prior is None:
+        return value - base
+    if prior.check in (_annualized_ki_edge_row, _edge_row_and_settled_notes):
+        return _interface_under_edge_row(value, base, record, d29=prior.check is _edge_row_and_settled_notes)
+    if prior.check is _maturity_moves_by_the_residual:
+        return _interface_under_residual(value, base, record)
+    if prior.check is _settled_notes_leave_after_their_settlement:
+        return _interface_under_d29(value, base, record)
+    raise AssertionError(f"{record['id']}: cause ({prior.cause}) has no composition with the interface")
+
+
+def _interface_under_edge_row(value: float, base: float, record: dict, *, d29: bool) -> float:
+    """Cause (k) (with (m) when ``d29``) on this march: base's edge row written back gives the record without the
+    D26 move; the D26 move is what (k) pins (the price is the contract-terms row's; any other record moves by its
+    case's price move); the rest, less D29's move from probabilities, is the interface's."""
+    case = _case(record["case"])
+    scale = float(record["scale"])
+    tol = max(GOLDEN_ABS_TOL, GOLDEN_REL_TOL * scale)
+    with _BaseKnockInRow():
+        base_row = float(_route_on(case, record)["value"])
+    edge_move = value - base_row
+    assert abs(edge_move) > tol, f"{record['id']}: the D26 move is round-off"
+    if record["route"] == "price":
+        with _ContractTermsKnockInRow():
+            terms = float(_route_on(case, record)["value"])
+        assert abs(value - terms) <= _ROW_REIMPLEMENTED * scale, (
+            f"{record['id']}: live {value!r} != the contract-terms row's price {terms!r}")
+    else:
+        price = RECORDS[f"{record['case']}__-__price"]
+        with _BaseKnockInRow():
+            price_base_row = float(_route_on(case, price)["value"])
+        price_edge_move = float(_event(record["case"])["price"]["value"]) - price_base_row
+        assert abs(edge_move - price_edge_move) <= _MOVE_IS_THE_PRICE_MOVE * scale, (
+            f"{record['id']}: D26 moved it {edge_move!r}, its case's price {price_edge_move!r}")
+    return base_row - (_d29_delta(record) if d29 else 0.0) - base
+
+
+def _interface_under_residual(value: float, base: float, record: dict) -> float:
+    """Cause (d) on this march: with the absorbed residual undone the leg gives base's converter; that less the
+    banked value is the interface's."""
+    from dataclasses import replace
+
+    from quantark.cashleg import EventType
+    from quantark.util.numerical import Tolerance
+
+    dist, env = _live_distribution(record)
+    residual = dist.probability_residual
+    assert residual != 0.0 and abs(residual) <= Tolerance.PROBABILITY, residual
+    leg = _leg(record)
+    assert leg.value(dist, env, cases.UNIT) == value
+    undone = replace(dist, probabilities={
+        **dist.probabilities,
+        EventType.MATURITY_NO_KO: dist.probabilities[EventType.MATURITY_NO_KO] - residual,
+    })
+    return leg.value(undone, env, cases.UNIT) - base
+
+
+def _interface_under_d29(value: float, base: float, record: dict) -> float:
+    """Cause (m) on this march: an event or drilldown record is D29's leg from probabilities; the move less D29's
+    move from probabilities is the interface's."""
+    if record["route"] in ("event", "fold_drilldown"):
+        expected = _leg_by_rule(record["case"], record["leg"], d29=True)
+        assert abs(value - expected) <= _d29_tol(record, expected), f"{record['id']}: {value!r} != D29 leg {expected!r}"
+    return value - base - _d29_delta(record)
+
+
 #: record id -> MovedBy; every other banked record must reproduce.
 EXPECTED_MOVES: Dict[str, MovedBy] = {
     **{f"{case}__fixed_at_ki__event": MovedBy("e", _carried_knock_in_is_past) for case in _KI_AXIS_MOVES},
@@ -1500,8 +1626,10 @@ EXPECTED_MOVES: Dict[str, MovedBy] = {
     # run 9: the knocked-in KO-reset put at the exercise date (the event_npv record's check also pins cause g)
     **{rid: MovedBy("u", _put_at_exercise_on_the_same_paths) for rid in _RUN9_PUT_AT_EXERCISE},
 }
+# cause (v) on top of whatever moved the record before (the earlier cause's check is composed, not dropped)
+EXPECTED_MOVES.update({rid: MovedBy("v", _interface_on_top(EXPECTED_MOVES.get(rid))) for rid in _INTERFACE_MOVES})
 #: T23 census: records D29 moves on top of an earlier cause (their checks pin both)
-D29_ALSO = frozenset(rid for rid in _D29_MOVES if rid in EXPECTED_MOVES and EXPECTED_MOVES[rid].cause != "m")
+D29_ALSO =frozenset(rid for rid in _D29_MOVES if rid in EXPECTED_MOVES and EXPECTED_MOVES[rid].cause != "m")
 
 
 # --- live recomputation (cached per worker: one event route / one drilldown per case) -------------

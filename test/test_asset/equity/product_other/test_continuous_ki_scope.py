@@ -115,11 +115,20 @@ def test_the_pde_first_passage_state_is_never_built_off_continuous_monitoring(mo
 
 
 def test_the_pde_first_passage_state_is_built_for_continuous_monitoring():
-    """The control: without this the assertions above would pass vacuously."""
+    """The control: without this the assertions above would pass vacuously. Only the 2D ADI route builds the state;
+    the 1D routes solve continuous knock-in as an interface of the implicit step instead (spec 2026-12-08)."""
     product, env = _snowball(**CONTINUOUS_KI), _env()
-    for solver in _pde_solvers():
+    solver = _pde_solvers()[2]
+    solver.price(product, env)
+    assert solver._ki_fp is not None, type(solver).__name__
+
+
+def test_the_1d_routes_never_build_the_first_passage_state():
+    """Continuous knock-in on the 1D routes is the knock-in interface, never the FIRST_PASSAGE correction."""
+    product, env = _snowball(**CONTINUOUS_KI), _env()
+    for solver in _pde_solvers()[:2]:
         solver.price(product, env)
-        assert solver._ki_fp is not None, type(solver).__name__
+        assert solver._ki_fp is None, type(solver).__name__
 
 
 @pytest.mark.parametrize(

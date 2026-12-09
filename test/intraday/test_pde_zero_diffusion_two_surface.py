@@ -15,10 +15,12 @@ from test_asset.equity.product_snowball.test_snowball_pde import create_pricing_
 
 def test_legacy_flat_surface_prices_are_unchanged():
     # pinned before the zero-diffusion theta fix: flat surfaces have no zero-diffusion sets
-    # (frozen on the banking machine; a PDE march drifts by ULPs across architectures)
+    # (frozen on the banking machine; a PDE march drifts by ULPs across architectures). Re-frozen for the continuous
+    # knock-in interface (spec 2026-12-08), which the zero-diffusion fix does not touch: was 0x1.deda181017793p+19 /
+    # 0x1.cce78e3a0e01bp+19 (-9.7e-6 / +3.5e-5 rel)
     frozen = lambda bits: pytest.approx(float.fromhex(bits), rel=GOLDEN_REL_TOL)
-    assert SnowballPDESolver(PDEParams()).price(create_standard_snowball(), create_pricing_env()) == frozen("0x1.deda181017793p+19")
-    assert SnowballPDESolver(PDEParams()).price(create_reverse_snowball(), create_pricing_env()) == frozen("0x1.cce78e3a0e01bp+19")
+    assert SnowballPDESolver(PDEParams()).price(create_standard_snowball(), create_pricing_env()) == frozen("0x1.ded8e66ed45f0p+19")
+    assert SnowballPDESolver(PDEParams()).price(create_reverse_snowball(), create_pricing_env()) == frozen("0x1.ccebac21f9a3fp+19")
 
 
 def _sessions_only_lunch_context(sse_calendar, sse_sessions):
