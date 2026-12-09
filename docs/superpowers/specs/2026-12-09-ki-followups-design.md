@@ -69,6 +69,12 @@ runtime patch (docs/research/pde-transport-points/).
   test/pde_grid/test_transport_sizing.py.
 - AC3.2: every cell at Theta <= 48 is bitwise, and so is the pde_bitwise book (no row crosses).
 - AC3.3: no certified study crosses.
+- Review fixes: the session grid artefact key names the binder's ownership (`GridBinder.key`), and the intraday
+  route refines from the delivered count. On a point-count tie a shared book takes the preset member. A session
+  re-wrap and `explain()` carry the record.
+- Open: a certificate's `grid` evidence (`resolved_grid_evidence`) is market-independent and records the
+  preset's `points`. A future study whose market crosses Theta* would run on more points than that record states.
+  No current study does.
 
 ## Item 4 — closed
 

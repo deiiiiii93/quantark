@@ -21,7 +21,13 @@ During 0.x the public API may still change between minor versions.
   - An explicit `GridConfig(points=...)` is never resized. `bind_shared_surface_layout` inherits its members'
     preset ownership.
   - `SpatialLayout.transport_theta` and `transport_requested_points` record the metric, and the count the rule
-    asked for even when `max_points` capped it. `GridBinder(transport_sizing=...)` overrides the ownership.
+    asked for even when `max_points` capped it. `explain()`'s space section reports both.
+    `GridBinder(transport_sizing=...)` overrides the ownership.
+  - `GridBinder.key` (`config.key` plus the ownership) identifies what a binder delivers. The session's grid
+    artefact is keyed on it: a preset engine and an explicit `GridConfig(points=400)` engine resolve to one config
+    but deliver different layouts.
+  - The intraday PDE route refines from the delivered point count. A time-only refinement used to restart from
+    the config's `points` as an explicit count, which would coarsen a transport-sized grid.
   - Evidence: `docs/research/pde-transport-points/`.
 
 ### The PDE certifications certify the risk module's bump delta and gamma

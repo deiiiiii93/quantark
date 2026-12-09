@@ -152,3 +152,108 @@ def test_a_shared_book_of_preset_members_is_transport_sized():
     shared = bind_shared_surface_layout(members)
     assert shared[0].spatial.transport_requested_points == len(shared[0].spatial.x) > 400
     assert len(bind_shared_surface_layout(members, points=600)[0].spatial.x) == 600
+
+
+@pytest.mark.parametrize("explicit_first", [True, False])
+def test_a_session_keeps_preset_and_explicit_grids_apart(explicit_first):
+    """The session artifact key names the binder's ownership: a preset engine and an explicit
+    GridConfig(points=400) engine resolve to the same config, yet deliver different layouts."""
+    from test_asset.equity.product_other.test_quad_v2_engine import snowball
+    from quantark.asset.equity.engine.pde import SnowballPDESolver
+    from quantark.asset.equity.param import PDEParams
+    from quantark.execution import PricingRequest, PricingSession
+
+    env = _carry_env(0.02, 0.30)
+    prod = snowball(continuous=True, times=(1.0, 2.0), ki=60.0, ko=103.0)
+    makers = {
+        "preset": lambda: SnowballPDESolver(params=PDEParams(accuracy="standard")),
+        "explicit": lambda: SnowballPDESolver(params=PDEParams(accuracy="standard", grid=GridConfig(points=400))),
+    }
+    direct = {name: make().price(prod, env) for name, make in makers.items()}
+    assert direct["preset"] != direct["explicit"]
+    order = ("explicit", "preset") if explicit_first else ("preset", "explicit")
+    with PricingSession() as session:
+        got = {name: session.execute(makers[name](), PricingRequest(product=prod, pricing_env=env)).value
+               for name in order}
+    assert got == direct
+
+
+def test_theta_exactly_at_the_threshold_keeps_the_preset_layout():
+    cfg = resolve_config("standard", None)
+    own = build_space(req(), CARRY, cfg)
+    theta = transport_theta(own, CARRY)
+    # the same layout judged against a threshold equal to its own Theta: inclusive on the preset side
+    from quantark.asset.equity.engine.pde.grid import space as space_mod
+
+    sized = space_mod.build_space_transport_sized
+    import unittest.mock as mock
+    with mock.patch.object(space_mod, "TRANSPORT_THETA_STAR", theta):
+        lay = sized(req(), CARRY, cfg)
+    assert lay.transport_requested_points is None and np.array_equal(lay.x, own.x)
+    with mock.patch.object(space_mod, "TRANSPORT_THETA_STAR", theta * (1.0 - 1e-12)):
+        lay = sized(req(), CARRY, cfg)
+    assert lay.transport_requested_points == cfg.points + 1 == len(lay.x)     # ceil(400 * (1 + 5e-13)) = 401
+
+
+def test_a_capped_request_is_recorded_under_a_configured_max_points():
+    lay = GridBinder("standard", GridConfig(max_points=1200)).bind(req(), STEEP)
+    assert len(lay.spatial.x) == 1200 and lay.spatial.transport_requested_points > 1200
+
+
+def test_a_request_capped_to_the_preset_count_skips_the_rebuild(monkeypatch):
+    """max_points == points: the rule fires and asks for more, and delivers the preset layout itself (one build)."""
+    from quantark.asset.equity.engine.pde.grid import space as space_mod
+
+    calls = []
+    original = space_mod.build_space
+
+    def counting(*a):
+        calls.append(1)
+        return original(*a)
+
+    monkeypatch.setattr(space_mod, "build_space", counting)
+    lay = GridBinder("standard", GridConfig(max_points=400)).bind(req(), STEEP)
+    assert len(calls) == 1 and len(lay.spatial.x) == 400 and lay.spatial.transport_requested_points > 400
+
+
+def test_a_shared_book_prefers_the_preset_member_on_a_tie():
+    """Equal preset counts: the member whose binder sizes by transport wins, whatever the order."""
+    from quantark.asset.equity.engine.pde import EuropeanPDESolver
+    from quantark.asset.equity.engine.pde.base_pde_solver import SharedSurfaceMember, bind_shared_surface_layout
+    from quantark.asset.equity.param import PDEParams
+    from quantark.asset.equity.product.option import EuropeanVanillaOption
+    from quantark.util.enum import OptionType
+
+    env = _carry_env(0.05, 0.30)
+    put = EuropeanVanillaOption(strike=100.0, option_type=OptionType.PUT, maturity=2.0)
+    explicit = SharedSurfaceMember(EuropeanPDESolver(PDEParams(grid=GridConfig(points=400))), put, env, (0.5,))
+    preset = SharedSurfaceMember(EuropeanPDESolver(PDEParams()), put, env, (0.5,))
+    for members in ([explicit, preset], [preset, explicit]):
+        assert len(bind_shared_surface_layout(members)[0].spatial.x) > 400
+
+
+def test_explain_reports_the_transport_record():
+    from test_asset.equity.product_other.test_quad_v2_engine import snowball
+    from quantark.asset.equity.engine.pde import SnowballPDESolver
+    from quantark.asset.equity.param import PDEParams
+
+    prod = snowball(continuous=True, times=(1.0, 2.0), ki=60.0, ko=103.0)
+    space = SnowballPDESolver(params=PDEParams()).explain(prod, _carry_env(0.05, 0.30)).to_dict()["space"]
+    assert space["transport_requested_points"] == space["points"] > 400
+    assert space["transport_theta"] > TRANSPORT_THETA_STAR
+
+
+def test_a_session_injected_layout_keeps_the_transport_record():
+    """A session re-wraps its stored spatial grid for a sibling request; the record travels with the geometry."""
+    from dataclasses import replace
+
+    from quantark.asset.equity.engine.pde import SnowballPDESolver
+    from quantark.asset.equity.engine.pde.core.prepare import _session_layout
+    from quantark.asset.equity.param import PDEParams
+
+    stored = GridBinder("standard", None).bind(req(), CARRY)
+    sibling = replace(req(), critical_prices=(100.0, 103.0))
+    out = _session_layout(SnowballPDESolver(params=PDEParams()), stored, sibling)
+    assert out.spatial.x is stored.spatial.x
+    assert out.spatial.transport_theta == stored.spatial.transport_theta
+    assert out.spatial.transport_requested_points == stored.spatial.transport_requested_points == len(out.spatial.x)

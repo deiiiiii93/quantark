@@ -150,7 +150,7 @@ def grid_state(engine, product, pricing_env, context, *, lifecycle_state=None) -
             return None
         grid_request, market = geometry
         return try_fingerprint(
-            ("pde-grid", _class_path(engine), grid_request, market, engine.grid_binder.config.key)
+            ("pde-grid", _class_path(engine), grid_request, market, engine.grid_binder.key)
         )
 
     fp = key_fp()

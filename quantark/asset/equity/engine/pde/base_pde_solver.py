@@ -1544,7 +1544,9 @@ def bind_shared_surface_layout(members, *, points: Optional[int] = None) -> Tupl
                                   f"from member 0's {requests[0].day_count}")
         requests.append(grid_request)
         markets.append(market)
-    chosen = max(range(len(members)), key=lambda k: members[k].solver.grid_binder.config.points)
+    # the most points wins; on a tie, the member whose preset owns its count (the transport rule may raise it)
+    chosen = max(range(len(members)), key=lambda k: (members[k].solver.grid_binder.config.points,
+                                                     members[k].solver.grid_binder.transport_sizing))
     solver = members[chosen].solver
     config = solver.grid_binder.config
     if points is not None:

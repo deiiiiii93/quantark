@@ -285,6 +285,13 @@ class GridBinder:
             )
         return layouts
 
+    @property
+    def key(self) -> tuple:
+        """What this binder delivers for a (request, market): the resolved config and whether the transport
+        rule may resize it. Two binders with one ``config.key`` deliver different layouts when only one sizes by
+        transport, so a key shared across engines (a session's grid artefact) must use this, not ``config.key``."""
+        return self.config.key + (self.transport_sizing,)
+
     def _build_space(self, request: GridRequest, market: MarketSnapshot) -> SpatialLayout:
         if self.transport_sizing:
             return build_space_transport_sized(request, market, self.config)

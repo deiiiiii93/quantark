@@ -191,6 +191,8 @@ def _space(prepared) -> tuple:
         "achieved_eps": float(spatial.achieved_eps),
         "active_critical_prices": tuple(float(p) for p in spatial.active_critical_prices),
         "ignored_critical_prices": tuple(float(p) for p in spatial.ignored_critical_prices),
+        "transport_theta": None if spatial.transport_theta is None else float(spatial.transport_theta),
+        "transport_requested_points": spatial.transport_requested_points,
     }
     return Section(section), {"x": np.asarray(spatial.x), "s": np.asarray(spatial.s)}
 
@@ -251,7 +253,7 @@ def _identity(prepared) -> Section:
     solver = prepared.solver
     cls = type(solver)
     grid_artefact = try_fingerprint(("pde-grid", f"{cls.__module__}.{cls.__qualname__}", prepared.grid_request,
-                                     prepared.market, solver.grid_binder.config.key))
+                                     prepared.market, solver.grid_binder.key))
     ckey = prepared.identity.get("coefficient_key")
     problem = prepared.identity.get("problem")
     return Section({"layout": prepared.identity.get("layout"), "grid_artefact": grid_artefact,

@@ -238,12 +238,14 @@ class PDERoute:
         budget_bound = False
         if status.status == UNDER_RESOLVED:
             max_cells = INTRADAY_PDE_MAX_GRID_BYTES // bytes_per_grid_cell(solver, twin)
-            points = int(grid.points)
+            # the delivered count, never the config's: a transport-sized grid (grid.space.TRANSPORT_THETA_STAR)
+            # delivers more than grid.points, and an explicit grid.points would turn that sizing off
+            points = max(int(grid.points), int(numbers["points"]))
             if status.required_points > numbers["points"]:
                 points = max(points, min(status.required_points, INTRADAY_PDE_MAX_POINTS))
             steps_now = int(numbers["actual_steps"])
             if points * (steps_now + 1) > max_cells:
-                points, budget_bound = max(int(grid.points), max_cells // (steps_now + 1)), True
+                points, budget_bound = max(int(numbers["points"]), max_cells // (steps_now + 1)), True
             # the time floors are judged on the refined space grid: its smallest cell shrinks with the point count
             dx_min *= numbers["points"] / max(points, numbers["points"])
             factor, requested = 1.0, steps_now

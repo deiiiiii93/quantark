@@ -248,3 +248,37 @@ def test_continuous_barrier_under_zero_carry_cross_checks_the_exact_closed_form(
     exact = route_for(ctx, BarrierAnalyticalEngine()).price(ctx, BarrierAnalyticalEngine())
     assert exact.method == "analytical_zero_carry_time_change"
     assert pde.contingent_pv == pytest.approx(exact.contingent_pv, rel=CROSS_CHECK_REL), "cross-check, not a qualification"
+
+
+def test_time_refinement_keeps_a_transport_sized_space_grid(sse_calendar, sse_sessions, desk, monkeypatch):
+    # low vol, strong carry: the preset's 400 points are transport-sized up (grid.space.TRANSPORT_THETA_STAR). When the
+    # delivered space grid already resolves the layer and only time is refined, the refined solve keeps at least the
+    # delivered count; it never falls back to the preset's 400 as an explicit count (which turns transport sizing off)
+    from dataclasses import replace
+
+    import quantark.intraday.engines.pde as route_mod
+
+    prod = dated_snowball(sse_calendar, T0)
+    probe = resolve_context(IntradayValuationRequest(product=prod, pricing_env=flat_env(datetime(2026, 9, 1, tzinfo=SHANGHAI)),
+                                                     session_calendar=sse_sessions, variance_profile=desk))
+    kos = [e for e in probe.timeline.events if e.kind is EventKind.KO]
+    ctx = resolve_context(IntradayValuationRequest(
+        product=prod, pricing_env=flat_env(kos[5].timestamp - timedelta(days=1), vol=0.02, q=0.30),
+        session_calendar=sse_sessions, variance_profile=desk, fixings=tuple(Fixing(k.timestamp, 100.0) for k in kos[:5])))
+    direct = _pde()
+    direct.price(ctx.numerical.product, ctx.pricing_env)
+    delivered = len(direct.explain(ctx.numerical.product, ctx.pricing_env).to_dict()["space"]["x"])
+    assert delivered > 400, "precondition: the space grid is transport-sized"
+
+    space_resolved = route_mod._plan_status
+
+    def only_time_under_resolved(ctx_, plan, numbers, dx_min):     # the delivered grid resolves the layer in space
+        status = space_resolved(ctx_, plan, numbers, dx_min)
+        if status.required_points is None:
+            return status
+        return replace(status, required_points=min(status.required_points, delivered))
+
+    monkeypatch.setattr(route_mod, "_plan_status", only_time_under_resolved)
+    out = route_for(ctx, _pde()).price(ctx, _pde())
+    assert any("steps per day" in r for r in out.records), "precondition: the time fill is refined"
+    assert out.numerical["points"] >= delivered, (out.numerical["points"], out.records)

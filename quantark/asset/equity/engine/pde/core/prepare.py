@@ -242,6 +242,8 @@ def _session_layout(solver, stored, grid_request):
             if float(s_vec[0]) < float(p) < float(s_vec[-1])
         ),
         ignored_critical_prices=(),
+        transport_theta=stored.spatial.transport_theta,
+        transport_requested_points=stored.spatial.transport_requested_points,
     )
     return Layout(spatial=spatial, time=time_layout, request=grid_request, config_key=config.key)
 

@@ -67,6 +67,8 @@ finer grid sits near −0.007.
 
 ## Open
 
+- A certificate's `grid` evidence records the preset `points`, not the delivered count. That is fine while no
+  certified market crosses Θ*. A study that crosses should record the delivered count.
 - At the cap, the most extreme cells keep about −0.018 per 100 (2Y σ2 % q30 %). Raising `max_points` takes them
   further: the 1600-point run in the diagnosis gave −0.028, and 2000 gives −0.018.
 - Drift removal (log-forward coordinates) would attack the cause rather than the resolution. It was not tried.
