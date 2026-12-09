@@ -42,6 +42,18 @@ During 0.x the public API may still change between minor versions.
   the banded backend).
 - Under continuous knock-in, Phoenix marches every (alive, knocked-in) surface pair in one banded group: the memory
   states, and `w0`/`w1` under EXPIRY coupons. Discrete-knock-in Phoenix keeps its layout.
+- **Performance:** at the same `PDEParams`, continuously monitored 1D prices are slower, because each step solves the
+  alive surface a second time on its own system. Warm ratios to the previous march (db846432), from two runs of the
+  PDE timing harness:
+  - Snowball 1.32–1.39×, Phoenix 1.13×, KO-reset 1.16–1.17×.
+  - Event statistics: 1.21–1.37×.
+  - Local-vol Snowball: 0.99×.
+  - Discretely monitored routes: unchanged.
+
+  Per unit of accuracy the interface is cheaper. Against QUAD V2, `accuracy="standard"` now beats the old march at
+  `"high"`: 1.6× faster with a 90× smaller price error on Snowball, and 2.1× faster with a 4.6× smaller error on
+  Phoenix. Under local vol, each march caches at most 512 alive systems, the bound the banded factorization cache
+  already uses.
 
 #### Fixed
 
@@ -63,6 +75,14 @@ During 0.x the public API may still change between minor versions.
   notional; pins and certificates are re-banked. Discrete-knock-in products and the 2D Heston/SLV prices are bitwise
   unchanged. The 2D routes' `flat_vol_surrogate` statistics come from the 1D march, so their knock-in fields move with
   it. Their provenance already names the flat-vol 1D model.
+- Re-certified (amended, the PDE candidate re-run against the carried MC benchmark; all ADMITTED):
+  - Certificates: `snowball-flat-bsm/2026-12-09` (`e85092fa`), `phoenix-flat-bsm/2026-12-09` (`be0bbcf4`),
+    `ko-reset-flat-bsm/2026-12-09` (`f5a4eae8`) and `snowball-localvol-1d/2026-12-09` (`6026e70b`).
+  - `near_ki` gamma now agrees with QUAD to 1e-5 or better. Before, it was off by 6e-3 on Snowball and 2e-2 on Phoenix.
+  - KO-reset `near_ki` (spot 80.5 against a barrier of 80) uses more of its bound. The benchmark's 1 % central
+    difference reaches across the barrier, while the PDE reports the alive surface's slope. Against QUAD's live-side
+    slope, the PDE is now 4e-4 / 4e-6 off in delta / gamma; it was 1.6e-2 / 5.6e-2.
+  - The event-statistics smoke's refinement allowance for the flat Snowball fell 9–113× on the knock-in fields.
 
 #### Removed
 
