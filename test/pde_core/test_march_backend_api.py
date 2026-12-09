@@ -314,6 +314,25 @@ def test_a_solver_subclass_outside_the_library_gets_no_plan():
     assert exact_plan(adapter, SnowballAdapter, SnowballPDESolver) is None
 
 
+def test_an_unimportable_numba_raises_the_install_error(monkeypatch, numba_present):
+    # numba found but broken (e.g. a numpy / numba version mismatch): the march names the extra, not a raw ImportError
+    import builtins
+
+    from quantark.asset.equity.engine.pde.core.segment import driver
+
+    real_import = builtins.__import__
+
+    def broken(name, globals=None, locals=None, fromlist=(), level=0):
+        if fromlist and "numba_kernel" in fromlist or name.endswith("numba_kernel"):
+            raise ImportError("numba: incompatible numpy")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", broken)
+    with pytest.raises(ValidationError, match=r'quantark\[accel\]') as err:
+        driver._numba_kernel()
+    assert "incompatible numpy" in str(err.value)
+
+
 def test_kernel_return_codes_map_to_each_backends_own_error():
     # a native kernel reports a singular pivot by group; the driver raises what that group's backend raises (A9)
     from types import SimpleNamespace

@@ -7,6 +7,8 @@ record why.
 """
 from datetime import datetime
 
+import os
+
 import numpy as np
 import pytest
 
@@ -407,10 +409,11 @@ def test_base_adapter_has_no_plan():
     assert isinstance(plan, Unsupported) and "no segment plan" in plan.reason
 
 
-# --- the NUMBA backend uses the reference kernel until the numba kernel lands (T4) ---------------------------------
+# --- the NUMBA backend marches segments through the public solver (the numba kernel since T4) ----------------------
 
 def test_numba_backend_marches_segments():
-    pytest.importorskip("numba", reason='pip install "quantark[accel]"')
+    if os.environ.get("QUANTARK_REQUIRE_NUMBA_MARCH") != "1":     # spec A13: the accel job fails, never skips
+        pytest.importorskip("numba", reason='pip install "quantark[accel]"')
     solver = SnowballPDESolver(params=PDEParams(accuracy="fast", march_backend="numba"))
     solver.price(snowball(), flat_env())
     info = solver.last_march_info

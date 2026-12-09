@@ -45,7 +45,7 @@ from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.portfolio import EquityPosition, Portfolio
 from quantark.util.enum.engine_enums import PDEMarchBackend
-from quantark.util.numerical import is_close
+from quantark.util.numerical import compare_arrays, is_close
 
 from pde_core.components_fixtures import BackwardEuler
 from pde_core.test_segment_march_autocall import ROUTES as AUTOCALL_ROUTES
@@ -357,4 +357,5 @@ def test_dcn_event_statistics_follow_the_price_march_within_the_gate():
     assert got.pv == solver.price(dcn(), dcn_env())              # the DCN contract: pv is price(), bitwise
     for name in ("pv", "expected_lifetime", "total_discounted_cash", "total_cash_to_pay"):
         assert is_close(getattr(got, name), getattr(base, name), rel_tol=REL_TOL, abs_tol=ABS_TOL_PER_SCALE * scale), name
-    assert np.allclose(got.observations.probability, base.observations.probability, rtol=REL_TOL, atol=1e-12)
+    assert compare_arrays(got.observations.probability, base.observations.probability, rel_tol=REL_TOL,
+                          abs_tol=1e-12)                       # probabilities: scale 1

@@ -17,7 +17,7 @@ import numpy as np
 from scipy.linalg import LinAlgError
 
 from quantark.util.enum.engine_enums import PDEMarchBackend
-from quantark.util.exceptions import NumericalError
+from quantark.util.exceptions import NumericalError, ValidationError
 
 from .. import march_backend as _backend
 from ..backends import banded_advance, sparse_lu_advance
@@ -93,8 +93,7 @@ def march_segmented(prepared, *, kernel: Optional[Callable] = None):
     """
     if kernel is None:
         _backend.require_numba()          # unpickled params skip PDEParams.__post_init__ (spec A7)
-        from . import numba_kernel
-        kernel = numba_kernel.march_segment_numba
+        kernel = _numba_kernel()
     from ..march import MarchResult, _march_python
 
     n_steps = len(prepared.layout.time.t) - 1
@@ -183,6 +182,18 @@ def march_segmented(prepared, *, kernel: Optional[Callable] = None):
                 raise NumericalError("segment march: advanced columns are not finite")
     _record(prepared, native, python, met)
     return MarchResult(states=states, captures=captures)
+
+
+def _numba_kernel():
+    """The compiled segment kernel, imported (and compiled) on first use. numba found but not importable (e.g. a
+    numpy / numba version mismatch) raises the install error of spec D12, naming the import failure."""
+    try:
+        from . import numba_kernel
+    except ImportError as exc:
+        raise ValidationError(
+            f'march_backend=NUMBA needs a working numba (pip install "quantark[accel]"); importing it failed: {exc}'
+        ) from exc
+    return numba_kernel.march_segment_numba
 
 
 def _raise_kernel_code(inp, code: int) -> None:

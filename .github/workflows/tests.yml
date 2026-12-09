@@ -126,6 +126,9 @@ jobs:
     timeout-minutes: 45
     env:
       QUANTARK_REQUIRE_MESH_KERNEL: numba
+      # the numba march tests (test/pde_core/test_segment_numba_kernel.py, test_numba_march_parity.py) FAIL rather
+      # than skip when numba is missing here
+      QUANTARK_REQUIRE_NUMBA_MARCH: "1"
     strategy:
       fail-fast: false
       matrix:
@@ -138,6 +141,8 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: pip install -e ".[dev,accel]"
+      - name: Which dgtsv arithmetic the numba march matches
+        run: python -c "from quantark.asset.equity.engine.pde.core.segment.numba_kernel import lapack_variant; print('numba march LAPACK variant:', lapack_variant())"
       - name: Mesh kernel and 1D byte-sensitive tests
         run: |
           python -m pytest test/pde_grid test/pde_core test/modelvalidation/test_anchors.py \

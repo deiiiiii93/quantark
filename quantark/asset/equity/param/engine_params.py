@@ -477,6 +477,19 @@ class PDEParams(EngineParams):
     - ``cache_enabled`` -- memory pressure, or a fresh solve every call. Same
       numbers to round-off: a cached run shares one factorization across
       intervals whose dt differ by an ULP (Review Focus 5).
+    - ``march_backend`` -- speed. ``None`` (default) is the process default:
+      the environment variable ``QUANTARK_PDE_MARCH_BACKEND`` ("python" |
+      "numba"; unset = PYTHON), set by ``core.march_backend.
+      set_default_march_backend`` / ``default_march_backend`` or exported in the
+      shell, and inherited by worker processes. PYTHON is the shared core's own
+      march, bitwise as ever. NUMBA (opt-in; ``pip install "quantark[accel]"``)
+      advances runs of plain steps in one compiled kernel: prices and engine
+      greeks match PYTHON within ``rel 1e-9``, not bit for bit (bitwise on the
+      local-vol routes). Steps it cannot run (discrete event stages, j = 0,
+      event statistics, custom steppers, unported adapters) run in Python;
+      ``solver.last_march_info`` says how many and why. The environment
+      variable is process-wide: threaded code should pass the field explicitly.
+      2D routes always march PYTHON.
     - ``bump_config`` (inherited) -- bump sizes for numerical Greeks.
 
     Every 1D route honours every field. The 2D Heston / SLV Snowball and
@@ -507,8 +520,9 @@ class PDEParams(EngineParams):
     event_projection: Optional[Union[EventProjectionMode, str]] = None
     cache_enabled: bool = True
     # Which march advances the plain time steps (adopt-numba spec D1). None = the
-    # process default (``core.march_backend``; PYTHON unless set). Left out of every
-    # identity while unset, so adding the field moves no saved fingerprint (spec A1).
+    # process default (``core.march_backend``; PYTHON unless set). Identities record
+    # the RESOLVED backend and omit it when that is PYTHON, so default fingerprints
+    # are unchanged and a NUMBA march never shares one (``quantark.util.identity_fields``).
     march_backend: Optional[Union[PDEMarchBackend, str]] = field(
         default=None, repr=False,
         metadata={"identity": "omit_if_default", "identity_value": _resolved_march_backend,

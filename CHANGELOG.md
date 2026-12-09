@@ -7,6 +7,29 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Opt-in numba march for the 1D PDE solvers
+
+#### Added
+
+- `PDEParams.march_backend` (`PDEMarchBackend.PYTHON` | `NUMBA`; `None` = the process default):
+  - NUMBA advances each run of plain time steps of a 1D shared-core march in one compiled kernel (`core/segment/`):
+    - every autocall route, BSM and local vol: snowball, phoenix, KO-reset;
+    - DCN;
+    - european, american, the barrier / double barrier / touch family, and their local-vol routes.
+  - Prices and engine Greeks match PYTHON within `rel 1e-9`; the local-vol routes match bit for bit.
+  - Discrete event stages and event statistics run in Python. `solver.last_march_info` reports the native step share and every reason a step ran in Python.
+  - Requires the `accel` extra (`pip install "quantark[accel]"`).
+- Process default: the environment variable `QUANTARK_PDE_MARCH_BACKEND` (`python` | `numba`).
+  - Worker processes inherit it.
+  - Set it with `core.march_backend.set_default_march_backend` or the `default_march_backend` context manager.
+  - The 2D Heston / SLV solvers never take it, and refuse an explicit NUMBA.
+
+#### Unchanged
+
+- The default march, every default price, Greek, evidence record and saved fingerprint are bit for bit as before.
+  Identities (execution cache, scenario grid, backtest engine fingerprint, `problem_identity`) record the resolved
+  backend only when it is NUMBA.
+
 ### PDE 1D at low volatility and high carry
 
 #### Fixed

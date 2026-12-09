@@ -520,7 +520,80 @@ grid plus the scheme's damping, not a serialization of `GridConfig`.
 `PDEParams.evidence()` (what `engine_config(params)` serializes) records `accuracy`, the
 `grid` overlay, the stepper (the built-in's settings; a custom stepper's fingerprint or
 `"uncertifiable"`), `operator` and `readout` only when not the built-in, `event_projection`,
-`cache_enabled`, and the inherited `EngineParams` fields.
+`cache_enabled`, and the inherited `EngineParams` fields. It adds `march_backend: "numba"`
+only when the march resolves NUMBA, so default evidence is unchanged.
+
+## March backend (`PDEParams.march_backend`)
+
+`march_backend` chooses what advances the plain time steps of a 1D march (a plain step has
+no discrete event stage):
+
+- `PYTHON`, the default, is the shared core's own march, bitwise as ever.
+- `NUMBA` hands each run of plain steps to one compiled kernel (`core/segment/`). It
+  needs the optional extra: `pip install "quantark[accel]"`. Asking for it without numba
+  raises `ValidationError` naming that command. The first NUMBA march in a process
+  compiles the kernel (about 1.5 s cold, about 0.15 s with numba's disk cache).
+
+NUMBA prices and engine Greeks match PYTHON within the pricing gate
+(`is_close(rel_tol=1e-9, abs_tol=1e-12 × notional scale)`), not bit for bit:
+
+- The kernel factors each step's system exactly, keyed on `(coefficient set, dt, θ)`.
+  The Python march shares one factorization across intervals whose `dt` round to the same
+  12 places (see `cache_enabled` below).
+- The flat-volatility routes solve with sparse LU in Python; the kernel solves the same
+  Crank-Nicolson system by tridiagonal elimination.
+- The local-vol routes match bit for bit on the platforms checked.
+- Bump Greeks are finite differences of prices, so they inherit that difference amplified
+  by the bump.
+
+Where the kernel does not run:
+
+- **Steps it cannot run in the compiled kernel** go to the Python step: discrete event
+  stages, the valuation column (j = 0), and steps a plan cannot express.
+- **Requests that march in Python as a whole:**
+  - event statistics (`calculate_event_stats`, `price_with_events`);
+  - statistics-only requests;
+  - custom steppers;
+  - tiny grids;
+  - a life surface with continuous knock-in;
+  - any adapter or solver subclass the segment plans do not list exactly.
+- **DCN event statistics** follow the price's march (their `pv` equals `price()` bit for
+  bit under either backend), so under NUMBA they are within the gate of PYTHON.
+
+`solver.last_march_info` (`MarchInfo`) describes the solver's last NUMBA march:
+`native_steps`, `python_steps`, `native_step_share`, and `python_reasons`, which names
+every reason a step ran in Python. A whole-march fallback shows `native_steps == 0`.
+
+Choose the backend per solver or for a whole process:
+
+```python
+PDEParams(march_backend="numba")                      # this solver only
+
+from quantark.asset.equity.engine.pde.core.march_backend import default_march_backend
+with default_march_backend("numba"):                  # every PDEParams left unset
+    book_value = portfolio.value()
+```
+
+- **The process default** is the environment variable `QUANTARK_PDE_MARCH_BACKEND`
+  (`python` | `numba`; unset = PYTHON). `set_default_march_backend` and the
+  `default_march_backend` context manager write it, and it can be exported in the shell.
+- **Worker processes** started after it is set inherit it (spawn, fork, subprocess, the
+  execution framework's process backend), so one switch covers a parallel book or a
+  scenario grid.
+- **Threads:** the variable is process-wide, so code that prices in threads should pass
+  `march_backend` explicitly.
+- **2D routes:** the Heston / SLV solvers never take the default, and an explicit NUMBA
+  on them raises `ValidationError` (`route_applicability`).
+
+Identities record the backend the march resolves to and leave it out when that is PYTHON:
+
+- the execution cache fingerprint;
+- scenario-grid terms and spec fingerprints;
+- the backtest engine fingerprint;
+- `problem_identity`.
+
+So a default run keeps every saved fingerprint, and a NUMBA run never shares a cache entry
+with a PYTHON one.
 
 ## `explain`
 
