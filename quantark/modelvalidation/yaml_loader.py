@@ -281,7 +281,9 @@ def load_study_text(text: str) -> CertificationStudy:
             params=params,
             **arm_extra,
         )
-        # an arm that takes its Greeks by a bump certifies them against the reference's bump: one stencil
+        # an arm that takes its Greeks by a bump certifies them against the reference's bump: one stencil.
+        # Load-bearing: a PDE arm's identity records how its Greeks are taken but not the width when the study
+        # leaves bump_config undeclared, so this check is what keeps that width equal to sampling.bump.
         # (read the property directly: getattr's default would swallow an error the property raises)
         greeks_bump = candidate.greeks_bump if hasattr(type(candidate), "greeks_bump") else None
         if greeks_bump is not None and greeks_bump != sampling.bump:

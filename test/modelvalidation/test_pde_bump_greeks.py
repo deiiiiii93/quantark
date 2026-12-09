@@ -74,6 +74,25 @@ def test_a_pde_bump_other_than_the_sampling_bump_fails_the_study_at_load():
         load_study_text(_with_pde_bump(text, 0.02))
 
 
+@pytest.mark.parametrize("name, builder", [("snowball_flat_bsm", "equity.snowball.quad"),
+                                           ("phoenix_flat_bsm", "equity.phoenix.quad"),
+                                           ("ko_reset_flat_bsm", "equity.ko_reset_snowball.quad")])
+def test_a_quad_bump_other_than_the_sampling_bump_fails_the_study_at_load(name, builder):
+    text = (GOLDEN / f"{name}.yaml").read_text()
+    new, n = re.subn(rf"(builder: {re.escape(builder)}\n\s+params: \{{grid_points: \d+)\}}", r"\1, bump: 0.02}", text,
+                     count=1)
+    assert n == 1
+    with pytest.raises(ValidationError, match="sampling.bump"):
+        load_study_text(new)
+
+
+def test_an_unknown_bump_config_key_is_a_validation_error():
+    from quantark.asset.equity.param import PDEParams
+
+    with pytest.raises(ValidationError, match="spotbump"):
+        PDEParams.from_config({"bump_config": {"spotbump": 0.01}})
+
+
 def test_a_separate_gamma_bump_fails_the_study_at_load():
     text = (GOLDEN / "snowball_flat_bsm.yaml").read_text()
     text = _with_pde_bump(text, 0.01).replace("spot_bump: 0.01}", "spot_bump: 0.01, gamma_spot_bump: 0.005}")

@@ -529,6 +529,11 @@ class SnowballPDECandidate(_SnowballArm):
 class SnowballQuadCandidate(_SnowballArm):
     """Quadrature engine; Greeks by central difference on the same bump width."""
 
+    @property
+    def greeks_bump(self) -> float:
+        """The relative spot bump of this arm's central difference (the study ties it to ``sampling.bump``)."""
+        return float(self._params.get("bump", 0.01))
+
     def name(self) -> str:
         """The default readout keeps the name it has always had.
 
@@ -599,7 +604,7 @@ class SnowballQuadCandidate(_SnowballArm):
     def _greeks(self, case, grid_points: int) -> dict:
         environment, product_spec = self._specs(case)
         product = make_snowball(product_spec)
-        bump = float(self._params.get("bump", 0.01))
+        bump = self.greeks_bump
 
         def price_at(spot: float) -> float:
             engine = SnowballQuadEngine(params=self._engine_params(grid_points))

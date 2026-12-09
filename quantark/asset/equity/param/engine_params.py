@@ -683,6 +683,9 @@ class PDEParams(EngineParams):
         bump_config = data.get("bump_config")
         if isinstance(bump_config, Mapping):
             # a nested mapping of BumpConfig fields; left a dict, every bumped greek would fail on it
+            unknown = sorted(set(bump_config) - {f.name for f in fields(BumpConfig)})
+            if unknown:
+                raise ValidationError(f"PDEParams.from_config: bump_config has unknown keys {unknown}")
             data["bump_config"] = BumpConfig(**bump_config)
         return cls(**data)
 

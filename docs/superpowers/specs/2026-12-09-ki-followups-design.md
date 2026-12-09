@@ -11,8 +11,10 @@ rows have priced nothing since 2026-11-25. Three 2D statistics rows (`heston_sno
 `heston_phoenix|stats`) are declared `StatisticsRefused` but price since 0.11.0. Together: 20 manifest violations
 (10 rows x 2 sides).
 
-Fix. `env_244` declares `rate_curve_quoting=CurveQuotingBasis.TRADING_YEAR` (the pre-0.15 "read as is" meaning);
-the manifest is regenerated (`--write-manifest`).
+Fix. `env_244` declares `rate_curve_quoting` and `div_yield_quoting` `CurveQuotingBasis.TRADING_YEAR` (the
+pre-0.15 "read as is" meaning; the check names one curve at a time, so both are needed); the manifest is regenerated
+(`--write-manifest`). The `3b|ko_reset_carried|obs1|*` rows' stale `error="KeyError"` declaration is dropped (they
+price on main).
 
 AC1.1 The 7 repaired rows are bit for bit the rows captured at the last commit before 9c577c5b (detached worktree).
 AC1.2 `compare.py --manifest` on the new book: 0 violations; every other row bitwise the previous book.
@@ -21,7 +23,8 @@ AC1.2 `compare.py --manifest` on the new book: 0 violations; every other row bit
 
 Facts. The PDE certification candidates report the solver's local (grid) delta and gamma; the MC reference and the
 QUAD candidates report a 1 % relative central difference. Measured: the "delta readout gap" (Snowball near_expiry
--0.0038, Phoenix low_vol -0.0015) is that definition difference; like for like the engines agree to 3e-5 / 2e-6.
+-0.0038, Phoenix low_vol -0.0015) is that definition difference; like for like, with both 1 % central differences
+converged under refinement, the engines agree to 3e-5 / 2e-6.
 
 Fix. The PDE candidates take delta and gamma from the risk-measures module:
 `GreeksCalculator(greeks_mode=GreeksCalculationMode.BUMP)` with `BumpConfig.spot_bump` equal to the study's
@@ -29,7 +32,12 @@ Fix. The PDE candidates take delta and gamma from the risk-measures module:
 
 AC2.1 Every certification whose PDE arm reported the grid delta reports the bump delta; its identity moves.
 AC2.2 The affected certificates are re-banked, every one PASS; the near_expiry / low_vol delta gaps fall to the
-like-for-like level.
+standard-accuracy residual of the bump itself.
+
+Outcome (2026-12-09): `2026-12-09-2`, every cell PASS. At standard, PDE - QUAD delta: Snowball near_expiry
+-3.77e-3 -> -4.80e-4, low_vol -3.83e-3 -> -7e-6; Phoenix low_vol -1.45e-3 -> +1.2e-5. The near_expiry residual is
+the frozen-layout difference's discretization at standard (frozen +0.114788 vs converged +0.114967); it converges
+to the like-for-like level under refinement. Every bump-Greeks arm (PDE and QUAD) is tied to `sampling.bump` at load.
 
 ## Item 3 — the boundary layer at a continuous KI barrier (decision A, gated)
 
