@@ -2104,7 +2104,7 @@
   "none": []
  },
  "heston_phoenix|stats": {
-  "error": "StatisticsRefused",
+  "error": null,
   "none": []
  },
  "heston_snowball": {
@@ -2116,7 +2116,7 @@
   "none": []
  },
  "heston_snowball|stats": {
-  "error": "StatisticsRefused",
+  "error": null,
   "none": []
  },
  "intraday_snowball": {
@@ -2466,7 +2466,7 @@
   "none": []
  },
  "slv_snowball|stats": {
-  "error": "StatisticsRefused",
+  "error": null,
   "none": []
  },
  "snowball_cont|bus244": {

@@ -48,6 +48,7 @@ from quantark.modelvalidation.builders.equity_snowball import make_snowball  # n
 from quantark.param import FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote  # noqa: E402
 from quantark.param.carry import FlatDividendYield  # noqa: E402
 from quantark.priceenv import PricingEnvironment  # noqa: E402
+from quantark.priceenv.curve_quoting import CurveQuotingBasis  # noqa: E402
 from quantark.util.calendar import CalendarType, DayCountConvention, create_calendar  # noqa: E402
 from quantark.util.enum import BarrierType, ObservationType, OptionType  # noqa: E402
 from quantark.util.enum.option_enums import (  # noqa: E402
@@ -97,6 +98,8 @@ def env_244():
         valuation_date=datetime(2026, 6, 26),
         day_count_convention=DayCountConvention.BUSINESS_DAYS, bus_days_in_year=244,
         calendar=create_calendar(CalendarType.CHINA_SSE),
+        # per trading year, read as is: the meaning these rows had before the quoting basis (0.15.0)
+        rate_curve_quoting=CurveQuotingBasis.TRADING_YEAR, div_yield_quoting=CurveQuotingBasis.TRADING_YEAR,
     )
 
 
@@ -1147,8 +1150,8 @@ def rows_3b(existing):
             p = _ko_reset_carried()
             return _stats_or_greeks(o, solver(KR), p, _dated_env(p, _first_obs(p), 100.0))
         out[f"3b|dkak_carried|obs1|{op}"] = _row(dkak, tags={"valuation_rules"})
-        # the dated post schedule never reaches the grid (F11): KeyError until stage 2 (d)
-        out[f"3b|ko_reset_carried|obs1|{op}"] = _row(kr_carried, error="KeyError", tags={"valuation_rules"})
+        # the dated post schedule reaches the grid since stage 2 (d) (F11): these rows price
+        out[f"3b|ko_reset_carried|obs1|{op}"] = _row(kr_carried, tags={"valuation_rules"})
     # 2D: the half-step scheme (the 2D price path already refuses it on fc569df1) and the surrogate option
     for name in ("heston_snowball", "slv_snowball"):
         out[f"3b|{name}|half_step|stats"] = _row(
