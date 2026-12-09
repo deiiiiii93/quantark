@@ -30,7 +30,7 @@ from quantark.asset.equity.product.option import (
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType
 from quantark.util.enum.engine_enums import EngineType
-from quantark.util.exceptions import ValidationError
+from quantark.util.exceptions import NumericalError, ValidationError
 from quantark.util.numerical import is_zero
 
 
@@ -156,21 +156,59 @@ class DiscreteQuadEngine(BaseEngine):
         return adapter.finalize_price(product, pricing_env, context, core_price, self)
 
     def _select_grid_points(
-        self, observation_times: np.ndarray, maturity: float, vol: float
+        self, observation_times: np.ndarray, maturity: float, vol
     ) -> int:
-        """Select appropriate grid size for stability."""
-        intervals = np.diff(np.concatenate(([0.0], observation_times)))
-        dt_min = float(np.min(intervals)) if intervals.size else maturity
-        vol_max = vol if np.isscalar(vol) else float(np.max(vol))
+        """Size the lattice from the product: ``discrete_min_stddev_cells`` cells per one-step std.
 
-        approx_log_c = (
-            10.0 * vol_max * math.sqrt(maturity)
-            + (1.0 + 0.5 * vol_max**2) * maturity
-        )
-        range_width = 2.0 * approx_log_c
-        target_h = 0.5 * vol_max * math.sqrt(dt_min)
-        safe_grid_x = int(range_width / target_h) + 1
-        return max(self.params.grid_points, safe_grid_x)
+        Each step integrates the value function against a Gaussian kernel of standard deviation
+        ``s_i = vol_i * sqrt(dt_i)``, truncated at the barrier (composite Simpson plus its 3-point
+        tail). That truncation's error is O((h / s)^4): measured on a 1Y daily one-touch, 2 cells
+        per ``s`` (the former floor) +1.39 bp, 3.6 cells +0.11 bp, 7.1 cells +0.007 bp; the domain
+        width has no effect at fixed ``h``. So the cell ``h`` is set from the SMALLEST ``s_i`` over
+        the steps that carry variance (zero-variance plateaus take an exact shift), on the domain
+        ``QuadratureCore`` builds (``QuadratureMath``: 10 std devs at the largest vol plus the drift
+        allowance, over the last observation). The smallest odd count meeting the floor is used,
+        never fewer than ``grid_points``; past ``max_adaptive_grid_points`` it raises rather than
+        price an unresolved lattice (an explicitly requested ``grid_points`` is always honoured).
+        """
+        requested = int(self.params.grid_points)
+        min_cells = float(self.params.discrete_min_stddev_cells)
+        times = np.asarray(observation_times, dtype=float)
+        if min_cells <= 0.0 or times.size == 0:
+            return requested
+        intervals = np.diff(np.concatenate(([0.0], times)))
+        vols = np.asarray(vol, dtype=float).ravel()
+        if vols.size == 1:
+            vols = np.full(intervals.size, float(vols[0]))
+        elif vols.size == intervals.size + 1:   # QuadratureCore's padded layout (slot 0 unused)
+            vols = vols[1:]
+        elif vols.size != intervals.size:
+            raise ValidationError(
+                f"vol must be scalar or one per observation interval ({intervals.size}), got {vols.size}"
+            )
+        step_std = vols * np.sqrt(np.maximum(intervals, 0.0))
+        carrying = step_std > 0.0
+        if not np.any(carrying):
+            return requested                     # no diffusion step: QuadratureCore refuses it
+        s_min = float(np.min(step_std[carrying]))
+        vol_max = float(np.max(vols[carrying]))
+        horizon = float(times[-1])
+        log_half_width = 10.0 * vol_max * math.sqrt(horizon) + (1.0 + 0.5 * vol_max * vol_max) * horizon
+        required = int(math.ceil(1.0 + 2.0 * log_half_width * min_cells / s_min))
+        if required % 2 == 0:
+            required += 1
+        if requested >= required:
+            return requested
+        cap = int(self.params.max_adaptive_grid_points)
+        if required > cap:
+            raise NumericalError(
+                f"DiscreteQuadEngine: resolving the shortest diffusion step (vol*sqrt(dt) = {s_min:.3g}) at "
+                f"discrete_min_stddev_cells={min_cells:g} needs {required} grid points, above "
+                f"max_adaptive_grid_points={cap}. Raise max_adaptive_grid_points, request grid_points >= "
+                f"{required} explicitly, or lower discrete_min_stddev_cells (the truncation error is "
+                f"O((h / (vol*sqrt(dt)))^4))."
+            )
+        return required
 
     def __repr__(self) -> str:
         return "DiscreteQuadEngine()"

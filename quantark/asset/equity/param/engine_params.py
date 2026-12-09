@@ -784,6 +784,16 @@ class QuadParams(EngineParams):
             BGK_APPROXIMATION. Set to 0 to disable adaptive refinement.
         max_adaptive_grid_points: Maximum grid size selected by adaptive
             refinement. Explicitly requested larger grids are still honored.
+        discrete_min_stddev_cells: DiscreteQuadEngine (discretely monitored
+            barrier / touch products): minimum spatial-grid cells per one-step
+            diffusion standard deviation vol_i * sqrt(dt_i), over every
+            observation interval. The barrier truncation error is
+            O((h / (vol * sqrt(dt)))^4); the default 4.0 keeps a 1Y-2Y daily
+            one-touch within ~0.13 bp of the converged lattice (the former
+            implicit floor, 2.0, was +1.4 to +2.2 bp off). Refinement past
+            max_adaptive_grid_points raises NumericalError. Set to 0 to
+            disable (grid_points is then used as given). Does not affect
+            the snowball-family engines (see min_diffusion_stddev_cells).
         ki_monitoring_mode: Treatment of discrete KI schedules
             (KnockInMonitoringMode or its string value, case-insensitive).
             EXACT_DISCRETE (default) prices every KI observation date exactly
@@ -831,6 +841,7 @@ class QuadParams(EngineParams):
     )
     min_diffusion_stddev_cells: float = 2.5
     max_adaptive_grid_points: int = 5001
+    discrete_min_stddev_cells: float = 4.0
     ki_monitoring_mode: Union[KnockInMonitoringMode, str] = (
         KnockInMonitoringMode.EXACT_DISCRETE
     )
@@ -994,6 +1005,11 @@ class QuadParams(EngineParams):
             raise ValidationError(
                 "min_diffusion_stddev_cells must be non-negative, "
                 f"got {self.min_diffusion_stddev_cells}"
+            )
+        if not math.isfinite(self.discrete_min_stddev_cells) or self.discrete_min_stddev_cells < 0:
+            raise ValidationError(
+                "discrete_min_stddev_cells must be finite and non-negative, "
+                f"got {self.discrete_min_stddev_cells}"
             )
         if self.max_adaptive_grid_points < 101:
             raise ValidationError(

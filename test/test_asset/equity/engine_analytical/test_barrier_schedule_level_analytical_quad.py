@@ -481,7 +481,9 @@ def _quad():
     from quantark.asset.equity.engine.quad import DiscreteQuadEngine
     from quantark.asset.equity.param import QuadParams
 
-    return DiscreteQuadEngine(params=QuadParams(grid_points=401))
+    # the schedule-semantics pins below are taken on this explicit coarse lattice; the resolution floor
+    # (discrete_min_stddev_cells, default 4) would refine it to 421 / 525 nodes and move them by <= 9.4e-5
+    return DiscreteQuadEngine(params=QuadParams(grid_points=401, discrete_min_stddev_cells=0.0))
 
 
 #: the QUAD kinds: (analytical kind giving the contract and spots) -- the sharkfins have no QUAD adapter
