@@ -605,3 +605,31 @@ def run_all_tests():
 if __name__ == "__main__":
     success = run_all_tests()
     sys.exit(0 if success else 1)
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "method",
+    [MonteCarloMethod.PSEUDO, MonteCarloMethod.QUASI, MonteCarloMethod.RANDOMIZED_QUASI],
+)
+def test_contract_multiplier_scales_price_and_std_error(method):
+    """One contract is contract_multiplier units of the payout, as on EuropeanMCEngine and the
+    analytical digital engine; the MC used to return the per-unit value at any multiplier."""
+    env = PricingEnvironment(
+        spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(0.2),
+        rate_curve=FlatRateCurve(0.02), div_yield=FlatDividendYield(0.01),
+        valuation_date=datetime(2026, 11, 5),
+    )
+
+    def run(mult):
+        product = CashOrNothingDigitalOption(strike=100.0, payout=10.0, option_type=OptionType.CALL,
+                                             maturity=1.0, contract_multiplier=mult)
+        engine = DigitalOptionMCEngine(MCParams(num_paths=4096, seed=3), method=method)
+        return engine.price(product, env), engine.get_last_std_error()
+
+    p1, se1 = run(1.0)
+    pm, sem = run(0.01)
+    assert pm == pytest.approx(0.01 * p1, rel=1e-12)
+    assert sem == pytest.approx(0.01 * se1, rel=1e-12)

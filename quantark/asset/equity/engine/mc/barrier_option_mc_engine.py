@@ -259,6 +259,11 @@ class BarrierOptionMCEngine(BaseEngine):
                 product, pricing_env, S, K, T, r, q, sigma
             )
 
+        # The paths carry the per-unit payoff (vanilla, rebate and knock-out cash alike);
+        # one contract is contract_multiplier units, as on the analytical / QUAD / PDE routes.
+        multiplier = product.contract_multiplier
+        price *= multiplier
+        std_error *= multiplier
         self._last_std_error = std_error
 
         if price < 0.0:
@@ -303,8 +308,8 @@ class BarrierOptionMCEngine(BaseEngine):
                 ),
                 pricing_env,
             )
-            return cash * timing.payment_df
-        return cash * self._terminal_df
+            return cash * timing.payment_df * product.contract_multiplier
+        return cash * self._terminal_df * product.contract_multiplier
 
     def _price_vanilla_mc(
         self, product: BarrierOption, pricing_env: PricingEnvironment
@@ -321,11 +326,13 @@ class BarrierOptionMCEngine(BaseEngine):
             settlement_convention=product.settlement_convention,
         )
 
+        # the vanilla is one unit (multiplier 1): participation and the contract multiplier scale it here
         engine = EuropeanMCEngine(params=self.params, method=self.method)
         price = engine.price(vanilla, pricing_env)
-        self._last_std_error = engine.get_last_std_error()
+        scale = product.participation_rate * product.contract_multiplier
+        self._last_std_error = engine.get_last_std_error() * scale
         self._last_rqmc_result = engine.get_last_rqmc_result()
-        return price * product.participation_rate
+        return price * product.participation_rate * product.contract_multiplier
 
     def _create_path_generator(
         self,
@@ -894,14 +901,15 @@ def barrier_expiry_value(product: BarrierOption, spot: float, terminal_df: float
     """A barrier option at its exercise instant (T = 0): a knock-out hit at ``spot`` pays its rebate, else the
     participating payoff; a knock-in carried as triggered (``knocked_in``: ``knock_in_carried``, ruling 2026-10-10)
     or hit at ``spot`` pays the participating payoff, else (never knocked in) its rebate -- times the terminal payment
-    discount ``terminal_df``. A DISCRETE schedule decides on its record at the exercise instant: that record's level,
+    discount ``terminal_df``, per contract (payoff, rebate and knock-out cash alike times ``contract_multiplier``). A DISCRETE schedule decides on its record at the exercise instant: that record's level,
     and a knock-out its payoff (``valuation_barrier_terms``, W18b). This engine's expiry value; the vol-model barrier
     MC routes settle on it before their model runs (W9, ruling 2026-10-10)."""
     level, knock_out_cash = valuation_barrier_terms(product, pricing_env)
     hit = _beyond(product, spot, level)
-    payoff = product.get_payoff(spot) * product.participation_rate
+    payoff = product.get_payoff(spot) * product.participation_rate   # get_payoff carries the multiplier
+    multiplier = product.contract_multiplier
     if product.is_knock_out:
-        value = knock_out_cash if hit else payoff
+        value = knock_out_cash * multiplier if hit else payoff
     else:
-        value = payoff if (knocked_in or hit) else product.rebate
+        value = payoff if (knocked_in or hit) else product.rebate * multiplier
     return value * terminal_df

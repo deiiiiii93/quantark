@@ -191,8 +191,6 @@ class DigitalOptionMCEngine(BaseEngine):
                 product, S, K, payout, T, r, q, sigma, term=term, df=df
             )
 
-        self._last_std_error = std_error
-
         if price < 0:
             raise PricingError(f"Negative price computed: {price}")
 
@@ -203,6 +201,13 @@ class DigitalOptionMCEngine(BaseEngine):
             raise PricingError(
                 f"Price ({price:.6f}) exceeds discounted payout ({max_price:.6f})"
             )
+
+        # One contract is contract_multiplier units of the per-unit payout (as EuropeanMCEngine
+        # and the analytical digital engine; the expiry branch above via get_payoff).
+        contract_multiplier = product.contract_multiplier
+        price *= contract_multiplier
+        std_error *= contract_multiplier
+        self._last_std_error = std_error
 
         return price + pending_receivable_pv(lifecycle_state, pricing_env)
 
