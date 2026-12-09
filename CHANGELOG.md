@@ -7,6 +7,23 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### The 1D PDE grid sizes its point count from the drift when transport dominates
+
+#### Changed
+
+- When an accuracy preset owns the point count, the grid binder computes the transport metric
+  Θ = |r − q − σ²/2| · span² / σ² (span in log spot). Above `TRANSPORT_THETA_STAR` = 48 the count becomes
+  ⌈points · √(Θ / 48)⌉, capped at `max_points`.
+  - Low vol with strong carry used to miss domain-wide: 2Y down snowball σ 2 % q 30 % at standard, −0.383 per
+    100 against QUAD V2. Now it misses by −0.018 (2000 points, ×2.9 time).
+  - At or below the threshold the layout is bit for bit the preset's: the bitwise book and every certified study
+    are unchanged.
+  - An explicit `GridConfig(points=...)` is never resized. `bind_shared_surface_layout` inherits its members'
+    preset ownership.
+  - `SpatialLayout.transport_theta` and `transport_requested_points` record the metric, and the count the rule
+    asked for even when `max_points` capped it. `GridBinder(transport_sizing=...)` overrides the ownership.
+  - Evidence: `docs/research/pde-transport-points/`.
+
 ### The PDE certifications certify the risk module's bump delta and gamma
 
 #### Changed

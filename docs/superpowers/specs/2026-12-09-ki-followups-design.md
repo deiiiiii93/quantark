@@ -60,6 +60,16 @@ Outcome (2026-12-09): the gate failed at diagnosis, before any change; item 3 is
   (inflow: no layer). Transport dominates: |mu| T ~ 0.56 against sigma sqrt(T) ~ 0.03.
 - Option B (exponential fitting) was measured too, and does not help: docs/research/ki-boundary-layer-fitting/.
 
+Follow-up (2026-12-09, owner: "B now"; then "A, A"): a transport-sized point count, demonstrated first as a
+runtime patch (docs/research/pde-transport-points/).
+- Rule. Theta = |r - q - sigma^2/2| * span^2 / sigma^2 on the preset layout. Above 48, the preset's points scale
+  by sqrt(Theta / 48), capped at max_points; the request is recorded on the SpatialLayout. An explicit
+  GridConfig(points=...) never moves, and a shared book inherits its members' preset ownership.
+- AC3.1: 2Y down sigma 2 % q 30 % at standard moves from -0.383 to -0.0182 (2000, capped);
+  test/pde_grid/test_transport_sizing.py.
+- AC3.2: every cell at Theta <= 48 is bitwise, and so is the pde_bitwise book (no row crosses).
+- AC3.3: no certified study crosses.
+
 ## Item 4 — closed
 
 gttrf/gttrs factor reuse in the PYTHON march: measured 1.02-1.11x flat vol, 0.94x local vol; closed by the owner.
