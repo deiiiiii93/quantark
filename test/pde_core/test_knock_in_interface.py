@@ -107,6 +107,31 @@ def test_the_knocked_in_column_is_the_plain_step_bitwise():
     assert np.array_equal(plain[:, 1], with_interface[:, 1])
 
 
+def test_the_alive_systems_are_kept_as_long_as_the_factorizations_and_rebuild_bitwise(monkeypatch):
+    """A local-vol march has a step set per step: the interface keeps as many alive systems as the banded
+    factorization cache (an evicted factorization comes back as a new array, so an older system could never hit),
+    and a system rebuilt after eviction gives the same step, bit for bit."""
+    from quantark.asset.equity.engine.pde.core import knock_in_interface as module
+
+    monkeypatch.setattr(module, "BANDED_CACHE_MAX_ENTRIES", 3)
+    x = _mesh()
+    cache = FactorizationCache(banded_max_entries=3)
+    sets = []
+    for i in range(6):
+        l, c, u = scalar_stencil(R, Q, SIGMA * (1.0 + 0.05 * i), np.diff(x), len(x))
+        sets.append(StepSet(index=i, l=l, c=c, u=u, operator=lambda l=l, c=c, u=u: operator_matrix(l, c, u, len(x)),
+                            factorizations=cache, zero_diffusion=False))
+    interface = KnockInInterface(x=x, s=np.exp(x), barrier=float(np.exp(x[12] + 0.002)), reverse=False,
+                                 pairs=(("alive", "ki"),))
+    group = ColumnGroup("value", ("alive", "ki"), Backend.BANDED, VALUE, interface=interface)
+    v = np.column_stack([np.cos(x), np.sin(x)])
+    rows = (np.array([v[0, 0], v[0, 1]]), np.array([v[-1, 0], v[-1, 1]]))
+    first = [banded_advance(GroupState(group, v, 3), s, DT, THETA, rows) for s in sets]
+    assert len(interface._systems) == 3
+    assert np.array_equal(banded_advance(GroupState(group, v, 3), sets[0], DT, THETA, rows), first[0])
+    assert len(interface._systems) == 3
+
+
 def test_inactive_steps_take_the_plain_rows():
     """``last_active`` (the KO-reset seed): a step producing a later column takes the plain rows, bitwise."""
     x = _mesh()

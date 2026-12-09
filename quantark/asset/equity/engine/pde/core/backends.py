@@ -202,8 +202,15 @@ def banded_advance(state: GroupState, s, dt, theta, boundaries):
         return _banded_plain(state, s, dt, theta, boundaries)
     if state.group.one_dimensional_rhs:
         raise PricingError("a continuous knock-in interface needs its alive and knocked-in surfaces in one group")
-    out = _banded_plain(state, s, dt, theta, boundaries)
-    return interface.solve(out, state.group, state.v_next, s, dt, theta, boundaries[0], boundaries[1],
+    # the step's own solve only for the knocked-in columns: the alive ones are the interface's (the right-hand side
+    # and gtsv are per column, so a column's bits do not depend on which others share the call)
+    v = state.v_next
+    _, ik = interface.columns(state.group, v.shape[1])
+    lo, up = np.asarray(boundaries[0], dtype=float), np.asarray(boundaries[1], dtype=float)
+    knocked_in = GroupState(state.group, np.ascontiguousarray(v[:, ik]), state.j)
+    out = np.empty((v.shape[0] - 2, v.shape[1]))
+    out[:, ik] = _banded_plain(knocked_in, s, dt, theta, (lo[ik], up[ik]))
+    return interface.solve(out, state.group, v, s, dt, theta, lo, up,
                            factor(_BANDED, s, dt, theta), _tridiagonal_solve, _inject)
 
 

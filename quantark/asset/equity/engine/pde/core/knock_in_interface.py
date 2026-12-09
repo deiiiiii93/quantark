@@ -17,9 +17,12 @@ The row's drift, diffusion and discount are backed out of the node's own stencil
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from typing import Optional
 
 import numpy as np
+
+from .backends import BANDED_CACHE_MAX_ENTRIES
 
 __all__ = ["KnockInInterface"]
 
@@ -58,7 +61,10 @@ class KnockInInterface:
         else:
             self.mode = "inert" if g <= 0 else ("breached" if g >= n - 1 else "interface")
         self.g = g
-        self._systems = {}
+        # alive systems per (set, dt, theta), as many as the factorization cache keeps: an entry is valid only for
+        # the very ``banded`` it was built on, and an evicted factorization comes back as a new array
+        self._systems = OrderedDict()
+        self._columns = {}
         if self.mode != "interface":
             return
         h_m, h_p = x[g] - x[g - 1], x[g + 1] - x[g]
@@ -76,15 +82,20 @@ class KnockInInterface:
         return last is None or j <= last
 
     def columns(self, group, n_cols: int):
-        """The (alive, knocked-in) column indices of the group's right-hand side, pair by pair."""
-        names = tuple(group.surfaces)
-        width = n_cols // len(names)
-        alive, ki = [], []
-        for a, k in self.pairs:
-            ia, ik = names.index(a), names.index(k)
-            alive.extend(range(ia * width, (ia + 1) * width))
-            ki.extend(range(ik * width, (ik + 1) * width))
-        return np.asarray(alive, dtype=np.intp), np.asarray(ki, dtype=np.intp)
+        """The (alive, knocked-in) columns of the group's right-hand side, pair by pair: a slice when they are one
+        contiguous run (a single pair), else an index array. Cached per (surfaces, width)."""
+        key = (tuple(group.surfaces), n_cols)
+        hit = self._columns.get(key)
+        if hit is None:
+            names = key[0]
+            width = n_cols // len(names)
+            alive, ki = [], []
+            for a, k in self.pairs:
+                ia, ik = names.index(a), names.index(k)
+                alive.extend(range(ia * width, (ia + 1) * width))
+                ki.extend(range(ik * width, (ik + 1) * width))
+            hit = self._columns[key] = (_as_slice(alive), _as_slice(ki))
+        return hit
 
     def row(self, s):
         """The interface row's (l2, c2, u2) for step set ``s``: its barrier-side neighbour is the barrier."""
@@ -107,10 +118,17 @@ class KnockInInterface:
     def system(self, s, banded, dt, theta):
         """The alive surface's banded matrix: ``banded`` (the step's own) with the identity rows and the interface
         row. Cached per step set and (dt, theta), for this exact ``banded``."""
+        hit = self._system_entry(s, banded, dt, theta)
+        return hit[1], hit[2]
+
+    def _system_entry(self, s, banded, dt, theta):
+        """``(banded, ab, (l2, c2, u2), coefficients)``: the cached system and the interface row's scalar factors
+        in the form ``solve`` multiplies them (each one the same left-to-right product it replaces)."""
         key = (s.index, dt, theta)
         hit = self._systems.get(key)
         if hit is not None and hit[0] is banded:
-            return hit[1], hit[2]
+            self._systems.move_to_end(key)
+            return hit
         lcu = self.row(s)
         l2, c2, u2 = lcu
         ab = banded.copy()
@@ -136,8 +154,18 @@ class KnockInInterface:
         ab[0, upper[upper < m]] = 0.0
         lower = breached - 1
         ab[2, lower[lower >= 0]] = 0.0
-        self._systems[key] = (banded, ab, lcu)
-        return ab, lcu
+        # the interface row: own-node factor, far-side neighbour, barrier value, and (when the far neighbour is the
+        # mesh edge) the edge row's new-level term
+        if self.reverse:
+            far, bar, edge = (1.0 - theta) * dt * l2, dt * u2, theta * dt * l2
+        else:
+            far, bar, edge = (1.0 - theta) * dt * u2, dt * l2, theta * dt * u2
+        coefficients = (1.0 + (1.0 - theta) * dt * c2, far, bar, edge, 1.0 - theta, 1.0 - self.w)
+        hit = self._systems[key] = (banded, ab, lcu, coefficients)
+        self._systems.move_to_end(key)
+        while len(self._systems) > BANDED_CACHE_MAX_ENTRIES:
+            self._systems.popitem(last=False)
+        return hit
 
     def solve(self, out, group, v, s, dt, theta, lo, up, factorization, tridiagonal_solve, inject):
         """Overwrite ``out``'s alive columns (interior rows) with the interface solve; ``out``'s knocked-in columns
@@ -147,42 +175,47 @@ class KnockInInterface:
             out[:, ia] = out[:, ik]
             return out
         banded, lower1, main1, upper1 = factorization
-        ab, (l2, c2, u2) = self.system(s, banded, dt, theta)
+        _, ab, _, (own, far, bar, edge, one_minus_theta, one_minus_w) = self._system_entry(s, banded, dt, theta)
         n = self.n
         g = self.g
         i = g - 1
-        lo, up = np.asarray(lo, dtype=float), np.asarray(up, dtype=float)
+        lo, up = _float_array(lo), _float_array(up)
         # the plain rows, as the step's own right-hand side
         vn = v[1:-1, ia]
         rhs = np.multiply(main1[:, None], vn)
         rhs[1:, :] += lower1[:, None] * vn[:-1, :]
         rhs[:-1, :] += upper1[:, None] * vn[1:, :]
         inject(rhs, s.l[1], s.u[-2], v[0, ia], v[-1, ia], lo[ia], up[ia], dt, theta)
-        # V1 at the barrier, old and new levels
+        # V1 at the barrier, old and new levels (a bracketing node on the mesh edge reads the new boundary row)
         k0, w = self.bracket, self.w
-        v1_old = (1.0 - w) * v[k0, ik] + w * v[k0 + 1, ik]
-
-        def v1_new_at(node):
-            if node == 0:
-                return lo[ik]
-            if node == n - 1:
-                return up[ik]
-            return out[node - 1, ik]
-
-        v1_new = (1.0 - w) * v1_new_at(k0) + w * v1_new_at(k0 + 1)
-        v0 = v[:, ia]
-        vb = (1.0 - theta) * v1_old + theta * v1_new
+        k1 = k0 + 1
+        v1_old = one_minus_w * v[k0, ik] + w * v[k1, ik]
+        new0 = lo[ik] if k0 == 0 else (up[ik] if k0 == n - 1 else out[k0 - 1, ik])
+        new1 = lo[ik] if k1 == 0 else (up[ik] if k1 == n - 1 else out[k1 - 1, ik])
+        vb = one_minus_theta * v1_old + theta * (one_minus_w * new0 + w * new1)
         if self.reverse:
-            row = (1.0 + (1.0 - theta) * dt * c2) * v0[g] + (1.0 - theta) * dt * l2 * v0[g - 1] + dt * u2 * vb
+            row = own * v[g, ia] + far * v[g - 1, ia] + bar * vb
             if g - 1 == 0:
-                row += theta * dt * l2 * lo[ia]
+                row += edge * lo[ia]
             rhs[i] = row
             rhs[i + 1:] = out[i + 1:, ik]
         else:
-            row = (1.0 + (1.0 - theta) * dt * c2) * v0[g] + (1.0 - theta) * dt * u2 * v0[g + 1] + dt * l2 * vb
+            row = own * v[g, ia] + far * v[g + 1, ia] + bar * vb
             if g + 1 == n - 1:
-                row += theta * dt * u2 * up[ia]
+                row += edge * up[ia]
             rhs[i] = row
             rhs[:i] = out[:i, ik]
         out[:, ia] = tridiagonal_solve(ab, rhs)
         return out
+
+
+def _as_slice(indices):
+    """``slice(a, b)`` for the contiguous run ``a, a + 1, ..., b - 1``, else the indices as an array: a slice reads
+    a view where an index array copies, and both give the same values."""
+    if indices and indices == list(range(indices[0], indices[0] + len(indices))):
+        return slice(indices[0], indices[0] + len(indices))
+    return np.asarray(indices, dtype=np.intp)
+
+
+def _float_array(a):
+    return a if isinstance(a, np.ndarray) and a.dtype == np.float64 else np.asarray(a, dtype=float)
