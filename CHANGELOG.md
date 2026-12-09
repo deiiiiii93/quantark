@@ -30,6 +30,46 @@ During 0.x the public API may still change between minor versions.
   Identities (execution cache, scenario grid, backtest engine fingerprint, `problem_identity`) record the resolved
   backend only when it is NUMBA.
 
+### PDE 1D continuous knock-in as an implicit interface
+
+#### Changed
+
+- **Breaking:** the 1D PDE routes with a continuously monitored knock-in (Snowball, Phoenix, KO-reset and their
+  local-vol solvers) raise `PricingError` for a custom `PDEParams.operator`. The interface rows are derived from the
+  built-in central-difference stencil, so a stencil of unknown form cannot be used. Discretely monitored products
+  accept a custom operator as before.
+- Continuous knock-in on a mesh with fewer than 3 interior nodes raises `ValidationError` (the interface is solved on
+  the banded backend).
+- Under continuous knock-in, Phoenix marches every (alive, knocked-in) surface pair in one banded group: the memory
+  states, and `w0`/`w1` under EXPIRY coupons. Discrete-knock-in Phoenix keeps its layout.
+
+#### Fixed
+
+- Continuous knock-in on the 1D routes was a nodal copy after each step plus the FIRST_PASSAGE closed-form
+  correction. The correction reads one node's slope near the barrier and assumes the barrier sits on a node, but
+  meshes are not barrier-snapped. Its error was in P(knock-in) and varied erratically with the point count: on a 2Y
+  note at σ 5 %, q 30 % it swung between +0.02 and +0.18 per 100 notional across 400–1200 points, and it was
+  1e-3–7e-3 per 100 at ordinary parameters.
+- The alive surface is now solved inside each implicit step with a Dirichlet interface at the barrier: identity rows
+  on the breached nodes, and a Shortley–Weller row at the first live node carrying the knocked-in value at the
+  barrier.
+  - Against QUAD V2 (order 10), errors converge with the point count and do not depend on the step count.
+  - The σ 5 % / q 30 % note's P(knock-in) error at 400/800/1600 points went from −1.6e-3, −5.7e-4, −6.0e-4 to
+    −4.6e-4, −2.1e-4, −5.5e-5.
+  - Phoenix and KO-reset prices are 5–20× closer to the reference.
+- The forward adjoint pass transposes the interface step. Its first knock-in mass is reported as `ki_step` and
+  `ki_step_late`, discounted to each end of the step. `pv == price()` still holds bitwise.
+- Prices of continuously monitored 1D notes move by the correction's former error, typically 1e-3–5e-3 per 100
+  notional; pins and certificates are re-banked. Discrete-knock-in products and the 2D Heston/SLV prices are bitwise
+  unchanged. The 2D routes' `flat_vol_surrogate` statistics come from the 1D march, so their knock-in fields move with
+  it. Their provenance already names the flat-vol 1D model.
+
+#### Removed
+
+- The 1D first-passage builders `SnowballPDESolver._prepare_continuous_ki_correction` and
+  `_first_passage_step_coefficients`, `LocalVolBarrierCrossingMixin`, and `MarketSamples.first_passage` had no callers
+  after this change and are removed. The 2D ADI FIRST_PASSAGE correction is unchanged.
+
 ### PDE 1D at low volatility and high carry
 
 #### Fixed
