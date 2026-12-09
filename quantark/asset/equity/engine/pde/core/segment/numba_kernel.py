@@ -10,8 +10,11 @@ where the package is read-only).
 Per step ``j`` and group ``g`` the kernel solves the Crank-Nicolson system ``core.backends.banded_factor`` builds for
 stencil ``set_idx[j]``, ``dt[j]``, ``theta[g, j]`` -- for a SPARSE_LU group too (D8: the same system, solved on its
 banded form) -- with the right-hand side ``banded_advance`` builds (the explicit half ``main1 v + lower1 v[i-1] +
-upper1 v[i+1]`` in that operand order, then ``_inject`` on the first and last interior rows), then applies the step's
-post-solve ops (D6) in order.
+upper1 v[i+1]`` in that operand order, then ``_inject`` on the first and last interior rows), then -- where the
+group carries an active continuous knock-in interface -- re-solves its alive columns as ``KnockInInterface.solve``
+does (the same right-hand side, interface row and breached rows, each scalar the product it stands for, on the alive
+system ``KnockInInterface.system`` builds, eliminated by the same ``dgtsv`` port and kept in its own exact-key slots),
+then applies the step's post-solve ops (D6) in order.
 
 The solve is a port of reference LAPACK ``dgtsv`` (Gaussian elimination with partial pivoting by row interchange,
 its exact order of operations), split into the elimination of the matrix (cached) and its replay on the right-hand
@@ -327,9 +330,119 @@ def _build_rhs(lw1, mn1, up1, v, lo, up, l1, u2, dt, theta, r, n, m):
 
 
 @njit(cache=True, fastmath=False)
+def _interface_slot(islots, clock, qi, key, dtj, th, coef_l, coef_c, coef_u, st, n, i, reverse, l2, c2, u2, fused):
+    """The slot holding the elimination of interface ``qi``'s alive system at ``(key, dtj, th)`` (exact), built on
+    a miss into an empty or the least recently used slot; -1 on a zero pivot. Slot: ``[stamp, qi, key, dt, theta,
+    fact, piv, d, du, dl]``.
+
+    The system is ``KnockInInterface.system``'s: the step's own banded entries (``_factor_slot``'s products), the
+    interface row ``i`` (``1 - (theta dt) c2``; ``(-theta dt) u2`` on its far side, reverse ``(-theta dt) l2``; no
+    coupling across the barrier) and identity rows on the breached side with their couplings zeroed."""
+    ln = 5 + 5 * n
+    count = islots.shape[0] // ln
+    fq = float(qi)
+    fkey = float(key)
+    for r in range(count):
+        o = r * ln
+        if (islots[o] > 0.0 and islots[o + 1] == fq and islots[o + 2] == fkey and islots[o + 3] == dtj
+                and islots[o + 4] == th):
+            clock[0] += 1.0
+            islots[o] = clock[0]
+            return r
+    q = 0
+    for r in range(1, count):
+        if islots[r * ln] < islots[q * ln]:
+            q = r
+    o = q * ln
+    islots[o] = 0.0
+    b = o + 5
+    fact = islots[b:b + n]
+    piv = islots[b + n:b + 2 * n]
+    d = islots[b + 2 * n:b + 3 * n]
+    du = islots[b + 3 * n:b + 4 * n]
+    dl = islots[b + 4 * n:b + 5 * n]
+    ntd = -th * dtj
+    td = th * dtj
+    for r in range(n):
+        d[r] = 1.0 - td * coef_c[st, r + 1]
+    for r in range(n - 1):
+        dl[r] = ntd * coef_l[st, r + 2]
+        du[r] = ntd * coef_u[st, r + 1]
+    d[i] = 1.0 - td * c2
+    if reverse:
+        if i >= 1:
+            dl[i - 1] = ntd * l2
+        for r in range(i, n - 1):          # the interface row's coupling across the barrier, the breached rows'
+            du[r] = 0.0
+            dl[r] = 0.0
+        for r in range(i + 1, n):
+            d[r] = 1.0
+    else:
+        if i + 1 < n:
+            du[i] = ntd * u2
+        for r in range(0, i):
+            du[r] = 0.0
+            dl[r] = 0.0
+            d[r] = 1.0
+    if _gtsv_factor(dl, d, du, fact, piv, n, fused) != 0:
+        return -1
+    islots[o + 1] = fq
+    islots[o + 2] = fkey
+    islots[o + 3] = dtj
+    islots[o + 4] = th
+    clock[0] += 1.0
+    islots[o] = clock[0]
+    return q
+
+
+@njit(cache=True, fastmath=False)
+def _interface_column(a, kc, j, nx, n, gnode, k0, w, reverse, l2, c2, u2, lw1, mn1, up1, l1, ub, dtj, th, f, islots,
+                      vcol, lo1, up1b, r, fused):
+    """``KnockInInterface.solve`` for one (alive ``a``, knocked-in ``kc``) pair at step ``j`` (interface mode):
+    the alive column's right-hand side as the step's own (``_build_rhs``), the interface row and the breached rows
+    overwritten, then the alive system's solve from slot offset ``f``. ``kc``'s column ``j`` holds its new values
+    (boundary rows included): ``V1``'s new level."""
+    for row in range(nx):
+        vcol[row] = a[row, j + 1]
+    lo1[0] = a[0, j]
+    up1b[0] = a[nx - 1, j]
+    _build_rhs(lw1, mn1, up1, vcol, lo1, up1b, l1, ub, dtj, th, r, n, 1)
+    td = th * dtj
+    wd = (1.0 - th) * dtj
+    omt = 1.0 - th
+    omw = 1.0 - w
+    k1 = k0 + 1
+    v1_old = omw * kc[k0, j + 1] + w * kc[k1, j + 1]
+    vb = omt * v1_old + th * (omw * kc[k0, j] + w * kc[k1, j])
+    own = 1.0 + wd * c2
+    i = gnode - 1
+    if reverse:
+        row = own * a[gnode, j + 1] + (wd * l2) * a[gnode - 1, j + 1] + (dtj * u2) * vb
+        if gnode - 1 == 0:
+            row = row + (td * l2) * a[0, j]
+        r[i] = row
+        for rr in range(i + 1, n):
+            r[rr] = kc[rr + 1, j]
+    else:
+        row = own * a[gnode, j + 1] + (wd * u2) * a[gnode + 1, j + 1] + (dtj * l2) * vb
+        if gnode + 1 == nx - 1:
+            row = row + (td * u2) * a[nx - 1, j]
+        r[i] = row
+        for rr in range(0, i):
+            r[rr] = kc[rr + 1, j]
+    _gtsv_apply(islots[f:f + n], islots[f + n:f + 2 * n], islots[f + 2 * n:f + 3 * n], islots[f + 3 * n:f + 4 * n],
+                islots[f + 4 * n:f + 5 * n], r, n, 1, fused)
+    for rr in range(n):
+        a[rr + 1, j] = r[rr]
+
+
+@njit(cache=True, fastmath=False)
 def _march(surf_ptrs, nx, nt, group_offsets, group_members, coef_l, coef_c, coef_u, set_idx, set_key, dt, theta,
-           op_offsets, op_kind, op_dst, op_src, op_lo, op_hi, op_row, op_val, ops_rows, scratch, fused, j_hi, j_lo):
-    """Steps ``j_hi, j_hi - 1, ..., j_lo`` in place: per step every group's solve, then the step's ops."""
+           op_offsets, op_kind, op_dst, op_src, op_lo, op_hi, op_row, op_val, ops_rows, ki_group, ki_mode, ki_g,
+           ki_bracket, ki_w, ki_reverse, ki_row, ki_active, ki_pair_offsets, ki_alive, ki_ki, scratch, iscratch, fused,
+           j_hi, j_lo):
+    """Steps ``j_hi, j_hi - 1, ..., j_lo`` in place: per step every group's solve (and its knock-in interface),
+    then the step's ops."""
     n = nx - 2
     n_groups = group_offsets.shape[0] - 1
     mmax = 1
@@ -342,6 +455,10 @@ def _march(surf_ptrs, nx, nt, group_offsets, group_members, coef_l, coef_c, coef
     xbuf = np.empty(n * mmax)
     lo = np.empty(mmax)
     up = np.empty(mmax)
+    vcol = np.empty(nx)                    # the interface step's alive column, rhs and boundary rows
+    rcol = np.empty(n)
+    lo1 = np.empty(1)
+    up1b = np.empty(1)
     for j in range(j_hi, j_lo - 1, -1):
         st = set_idx[j]
         dtj = dt[j]
@@ -369,6 +486,32 @@ def _march(surf_ptrs, nx, nt, group_offsets, group_members, coef_l, coef_c, coef
                 v = _surface(surf_ptrs, group_members[k0 + k], nx, nt)
                 for i in range(n):
                     v[i + 1, j] = xbuf[i * m + k]
+            qi = ki_group[g]
+            if qi < 0 or ki_active[qi, j] == 0:
+                continue
+            # the knock-in interface (core.knock_in_interface): every column above is the step's own solve; the
+            # alive columns are now re-solved on the live side (breached: they are their partners)
+            mode = ki_mode[qi]
+            fi = 0
+            if mode == 1:
+                p = _interface_slot(iscratch[1:], iscratch[0:1], qi, set_key[st], dtj, th, coef_l, coef_c, coef_u,
+                                    st, n, ki_g[qi] - 1, ki_reverse[qi] != 0, ki_row[qi, st, 0], ki_row[qi, st, 1],
+                                    ki_row[qi, st, 2], fused)
+                if p < 0:
+                    return -(g + 1)
+                fi = p * (5 + 5 * n) + 5
+            for p in range(ki_pair_offsets[qi], ki_pair_offsets[qi + 1]):
+                a = _surface(surf_ptrs, group_members[k0 + ki_alive[p]], nx, nt)
+                kc = _surface(surf_ptrs, group_members[k0 + ki_ki[p]], nx, nt)
+                if mode == 2:
+                    for i in range(1, nx - 1):
+                        a[i, j] = kc[i, j]
+                    continue
+                _interface_column(a, kc, j, nx, n, ki_g[qi], ki_bracket[qi], ki_w[qi], ki_reverse[qi] != 0,
+                                  ki_row[qi, st, 0], ki_row[qi, st, 1], ki_row[qi, st, 2],
+                                  slots[f + 5 * n:f + 6 * n], slots[f + 6 * n:f + 7 * n], slots[f + 7 * n:f + 8 * n],
+                                  coef_l[st, 1], coef_u[st, nx - 2], dtj, th, fi, iscratch[1:], vcol, lo1, up1b,
+                                  rcol, fused)
         for q in range(op_offsets[j], op_offsets[j + 1]):
             kind = op_kind[q]
             a = _surface(surf_ptrs, op_dst[q], nx, nt)
@@ -442,6 +585,42 @@ def _valid(inp) -> bool:
         fp = kinds == _FP_CORRECT
         if fp.any() and (inp.op_lo[fp].min() < 0 or inp.op_lo[fp].max() >= nx):
             return False
+    return _valid_interfaces(inp, _interface_inputs(inp), G, K, T)
+
+
+def _valid_interfaces(inp, ki, G, K, T) -> bool:
+    """The ``ki_*`` part of the array contract: one interface per group, its pair columns inside the group, an
+    interface node and bracket inside the mesh."""
+    for name, dtype in _KI_DTYPES.items():
+        a = ki[name]
+        if not (isinstance(a, np.ndarray) and a.dtype == dtype and a.flags.c_contiguous):
+            return False
+    mode = ki["ki_mode"]
+    Q = mode.shape[0]
+    group, offsets = ki["ki_group"], ki["ki_pair_offsets"]
+    if not (group.shape == (G,) and np.all((group >= -1) & (group < Q))
+            and all(ki[n].shape == (Q,) for n in ("ki_g", "ki_bracket", "ki_w", "ki_reverse"))
+            and ki["ki_row"].shape == (Q, K, 3) and ki["ki_active"].shape == (Q, T) and offsets.shape == (Q + 1,)
+            and offsets[0] == 0 and np.all(np.diff(offsets) >= 0) and offsets[-1] == ki["ki_alive"].size
+            and ki["ki_ki"].shape == ki["ki_alive"].shape):
+        return False
+    owner = np.full(Q, -1, dtype=np.int64)
+    for g in range(G):
+        if group[g] >= 0:
+            if owner[group[g]] >= 0:
+                return False
+            owner[group[g]] = g
+    nx = int(inp.n_x)
+    for q in range(Q):
+        g = owner[q]
+        if g < 0 or mode[q] not in (1, 2):
+            return False
+        width = inp.group_offsets[g + 1] - inp.group_offsets[g]
+        cols = np.concatenate((ki["ki_alive"][offsets[q]:offsets[q + 1]], ki["ki_ki"][offsets[q]:offsets[q + 1]]))
+        if cols.size and (cols.min() < 0 or cols.max() >= width):
+            return False
+        if mode[q] == 1 and not (1 <= ki["ki_g"][q] <= nx - 2 and 0 <= ki["ki_bracket"][q] <= nx - 2):
+            return False
     return True
 
 
@@ -457,16 +636,40 @@ def march_segment_numba(inp, j_hi: int, j_lo: int) -> int:
             return STATUS_BAD_INPUTS
         # read-only views of every input array: one compiled signature whichever arrays a march hands over (the
         # layout's dt is read-only), and the kernel never writes them (the surfaces are reached through surf_ptrs)
-        args = tuple(_readonly(getattr(inp, name)) for name in _ARRAYS) + (
-            np.zeros(1 + FACTOR_SLOTS * (4 + 8 * (inp.n_x - 2))), lapack_variant() == "fused")
+        ki = _interface_inputs(inp)
+        Q = ki["ki_mode"].shape[0]
+        args = (tuple(_readonly(getattr(inp, name)) for name in _ARRAYS)
+                + tuple(_readonly(ki[name]) for name in _KI_ARRAYS)
+                + (np.zeros(1 + FACTOR_SLOTS * (4 + 8 * (inp.n_x - 2))),
+                   np.zeros(1 + FACTOR_SLOTS * max(Q, 1) * (5 + 5 * (inp.n_x - 2))), lapack_variant() == "fused"))
         _SCRATCH[inp] = args
     if not (0 <= j_lo <= j_hi < inp.n_t - 1):
         return STATUS_BAD_INPUTS
     (surf_ptrs, group_offsets, group_members, coef_l, coef_c, coef_u, set_idx, set_key, dt, theta, op_offsets,
-     op_kind, op_dst, op_src, op_lo, op_hi, op_row, op_val, ops_rows, scratch, fused) = args
+     op_kind, op_dst, op_src, op_lo, op_hi, op_row, op_val, ops_rows, ki_group, ki_mode, ki_g, ki_bracket, ki_w,
+     ki_reverse, ki_row, ki_active, ki_pair_offsets, ki_alive, ki_ki, scratch, iscratch, fused) = args
     return int(_march(surf_ptrs, inp.n_x, inp.n_t, group_offsets, group_members, coef_l, coef_c, coef_u, set_idx,
                       set_key, dt, theta, op_offsets, op_kind, op_dst, op_src, op_lo, op_hi, op_row, op_val,
-                      ops_rows, scratch, fused, j_hi, j_lo))
+                      ops_rows, ki_group, ki_mode, ki_g, ki_bracket, ki_w, ki_reverse, ki_row, ki_active,
+                      ki_pair_offsets, ki_alive, ki_ki, scratch, iscratch, fused, j_hi, j_lo))
+
+
+_KI_ARRAYS = ("ki_group", "ki_mode", "ki_g", "ki_bracket", "ki_w", "ki_reverse", "ki_row", "ki_active",
+              "ki_pair_offsets", "ki_alive", "ki_ki")
+_KI_DTYPES = dict(ki_group=np.int64, ki_mode=np.int64, ki_g=np.int64, ki_bracket=np.int64, ki_w=np.float64,
+                  ki_reverse=np.uint8, ki_row=np.float64, ki_active=np.uint8, ki_pair_offsets=np.int64,
+                  ki_alive=np.int64, ki_ki=np.int64)
+
+
+def _interface_inputs(inp) -> dict:
+    """The ``ki_*`` arrays of ``inp`` (``segment.plan.interface_arrays``), or the empty set where it has none."""
+    if inp.ki_group is not None:
+        return {name: getattr(inp, name) for name in _KI_ARRAYS}
+    G, K, T = len(inp.group_offsets) - 1, inp.coef_l.shape[0], inp.n_t - 1
+    empty = {name: np.zeros(0, dtype=dtype) for name, dtype in _KI_DTYPES.items()}
+    empty.update(ki_group=np.full(G, -1, dtype=np.int64), ki_row=np.zeros((0, K, 3)),
+                 ki_active=np.zeros((0, T), dtype=np.uint8), ki_pair_offsets=np.zeros(1, dtype=np.int64))
+    return empty
 
 
 _ARRAYS = ("surf_ptrs", "group_offsets", "group_members", "coef_l", "coef_c", "coef_u", "set_idx", "set_key", "dt",

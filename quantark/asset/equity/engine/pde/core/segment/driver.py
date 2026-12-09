@@ -79,9 +79,9 @@ def request_unsupported(prepared) -> Optional[str]:
     for group in prepared.groups:
         if group.rolling:
             return f"group {group.name!r} is rolling"
-        if group.interface is not None:
-            # the alive surface is solved on its own system inside the step (core.knock_in_interface): no kernel op
-            return f"group {group.name!r} carries a continuous knock-in interface"
+        if group.interface is not None and (group.backend is not Backend.BANDED or group.one_dimensional_rhs):
+            # the kernels solve an interface on a banded group of (alive, ki) columns; the Python step raises here
+            return f"group {group.name!r}: a continuous knock-in interface off a banded (alive, ki) group"
     return None
 
 
@@ -235,7 +235,7 @@ class _PythonStep:
                 for c, a in enumerate(arrays):
                     v_next[:, c] = a[:, j + 1]
                     lower[c], upper[c] = a[0, j], a[-1, j]
-            out = advance(GroupState(group, v_next), s, dt, float(inp.theta[g, j]), (lower, upper))
+            out = advance(GroupState(group, v_next, j), s, dt, float(inp.theta[g, j]), (lower, upper))
             if type(out) is not np.ndarray or out.shape != shape or not np.isfinite(out).all():
                 validate_advanced(out, group, n_int, prepared.stepper)
             if len(surfaces) == 1:

@@ -53,10 +53,21 @@ int64``), applied in that order after every group's solve; ``op_kind, op_dst, op
   driver's finiteness check).
 - ``SET_RANGE``: ``a[lo:hi, j] = val`` (a continuous barrier's breach value).
 
-Only steps the driver hands to the kernel (plain steps) carry ops; every other step has none. The fields after
-``ops_rows`` (``step_sets``, ``groups``) are Python objects for the NumPy reference kernel only (it runs the march's
-own ``banded_advance`` and factorization cache, so it is bitwise the Python march); a native kernel never reads
-them.
+Only steps the driver hands to the kernel (plain steps) carry ops; every other step has none.
+
+Continuous knock-in interfaces (``interface_arrays``; spec 2026-12-09 numba-knock-in-interface), ``Q`` of them, one
+per group at most (``None`` throughout: no group has one): ``ki_group (G,) int64`` (the group's interface, -1 none);
+per interface ``ki_mode (Q,) int64`` (``KI_INTERFACE`` 1, ``KI_BREACHED`` 2), ``ki_g`` (the first live node, full-mesh
+index), ``ki_bracket`` (``V1(b)``'s lower bracketing node), ``ki_w (Q,) float64`` (its weight), ``ki_reverse (Q,)
+uint8``, ``ki_row (Q, K, 3) float64`` (the interface row's ``(l2, c2, u2)`` per stencil row: ``KnockInInterface.row``),
+``ki_active (Q, T) uint8`` (``interface.active(j)``), and its (alive, knocked-in) column pairs ``ki_alive[p],
+ki_ki[p]`` (group column indices) for ``p`` in ``ki_pair_offsets[q] .. ki_pair_offsets[q + 1] - 1``. On an active
+step, after the group's solve, every alive column is re-solved as ``KnockInInterface.solve`` does (breached: it is
+its partner's interior), before any op.
+
+The fields after these (``step_sets``, ``groups``) are Python objects for the NumPy reference kernel only (it runs
+the march's own ``banded_advance`` and factorization cache, so it is bitwise the Python march); a native kernel never
+reads them.
 
 Factorizations: the reference kernel shares the march's ``FactorizationCache`` (keyed on ``round(dt, 12)``, the first
 build of a key wins, a session's seeded factors honoured). A native kernel keeps its own slots keyed EXACTLY on
@@ -254,6 +265,18 @@ class SegmentInputs:
     op_row: np.ndarray
     op_val: np.ndarray
     ops_rows: np.ndarray
+    # the continuous knock-in interfaces (``interface_arrays``; ``None``: no group has one)
+    ki_group: Optional[np.ndarray] = None
+    ki_mode: Optional[np.ndarray] = None
+    ki_g: Optional[np.ndarray] = None
+    ki_bracket: Optional[np.ndarray] = None
+    ki_w: Optional[np.ndarray] = None
+    ki_reverse: Optional[np.ndarray] = None
+    ki_row: Optional[np.ndarray] = None
+    ki_active: Optional[np.ndarray] = None
+    ki_pair_offsets: Optional[np.ndarray] = None
+    ki_alive: Optional[np.ndarray] = None
+    ki_ki: Optional[np.ndarray] = None
     # Python-only: the NumPy reference kernel's march objects (never read by a native kernel)
     step_sets: tuple = field(default=(), repr=False)
     groups: tuple = field(default=(), repr=False)
@@ -286,6 +309,7 @@ def build_inputs(prepared, states: dict, ops: OpTable) -> SegmentInputs:
         for j in range(T):
             theta[g, j] = 1.0 if (zd and coeffs.is_zero_diffusion(set_of[j])) else thetas[j]
     stencil = lambda attr: np.ascontiguousarray([getattr(sets[k], attr) for k in keys], dtype=np.float64)
+    ki = interface_arrays(groups, [sets[k] for k in keys], T)
     return SegmentInputs(
         n_x=n_x, n_t=n_t, surfaces=surfaces,
         surf_ptrs=np.array([a.ctypes.data for a in surfaces], dtype=np.uint64),
@@ -296,6 +320,48 @@ def build_inputs(prepared, states: dict, ops: OpTable) -> SegmentInputs:
         set_idx=np.array([row_of[k] for k in set_of], dtype=np.int64),
         set_key=np.array(keys, dtype=np.int64),
         dt=np.ascontiguousarray(layout.time.dt[:T], dtype=np.float64), theta=theta,
-        **ops.arrays(),
+        **ops.arrays(), **ki,
         step_sets=tuple(sets[k] for k in set_of), groups=groups,
     )
+
+
+#: ``ki_mode`` values (an inert interface is no interface)
+KI_INTERFACE, KI_BREACHED = 1, 2
+
+
+def interface_arrays(groups, row_sets, n_steps: int) -> dict:
+    """The ``ki_*`` fields of ``SegmentInputs``: each group's continuous knock-in interface (``KnockInInterface``)
+    as the kernel reads it. ``row_sets``: the step set of each stencil row (``coef_*`` order); ``n_steps``: ``T``.
+
+    Read after the terminal conditions: ``ki_active`` evaluates ``interface.active(j)`` (the KO-reset seed)."""
+    G, K = len(groups), len(row_sets)
+    group_of = np.full(G, -1, dtype=np.int64)
+    mode, gnode, bracket, w, reverse, rows, active = [], [], [], [], [], [], []
+    pair_offsets, alive, ki = [0], [], []
+    for gi, group in enumerate(groups):
+        face = group.interface
+        if face is None or face.mode == "inert":
+            continue
+        group_of[gi] = len(mode)
+        names = tuple(group.surfaces)
+        for a, k in face.pairs:
+            alive.append(names.index(a))
+            ki.append(names.index(k))
+        pair_offsets.append(len(alive))
+        breached = face.mode == "breached"
+        mode.append(KI_BREACHED if breached else KI_INTERFACE)
+        gnode.append(face.g)
+        bracket.append(-1 if breached else face.bracket)
+        w.append(0.0 if breached else face.w)
+        reverse.append(face.reverse)
+        rows.append(np.zeros((K, 3)) if breached else np.array([face.row(s) for s in row_sets], dtype=np.float64))
+        active.append([face.active(j) for j in range(n_steps)])
+    Q = len(mode)
+    return dict(
+        ki_group=group_of, ki_mode=np.array(mode, dtype=np.int64), ki_g=np.array(gnode, dtype=np.int64),
+        ki_bracket=np.array(bracket, dtype=np.int64), ki_w=np.array(w, dtype=np.float64),
+        ki_reverse=np.array(reverse, dtype=np.uint8),
+        ki_row=np.ascontiguousarray(np.stack(rows) if Q else np.zeros((0, K, 3)), dtype=np.float64),
+        ki_active=np.ascontiguousarray(np.array(active, dtype=np.uint8).reshape(Q, n_steps)),
+        ki_pair_offsets=np.array(pair_offsets, dtype=np.int64), ki_alive=np.array(alive, dtype=np.int64),
+        ki_ki=np.array(ki, dtype=np.int64))

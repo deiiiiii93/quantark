@@ -37,6 +37,7 @@ else:
 from quantark.asset.equity.engine.pde.core import prepare as prepare_mod
 from quantark.asset.equity.engine.pde.core.backends import _GTSV, FactorizationCache
 from quantark.asset.equity.engine.pde.core.groups import VALUE, Backend, ColumnGroup
+from quantark.asset.equity.engine.pde.core.knock_in_interface import KnockInInterface
 from quantark.asset.equity.engine.pde.core.march import _march_python
 from quantark.asset.equity.engine.pde.core.segment import numba_kernel
 from quantark.asset.equity.engine.pde.core.segment import plan as plan_mod
@@ -51,7 +52,6 @@ from quantark.util.enum.engine_enums import PDEMarchBackend
 from quantark.util.exceptions import NumericalError
 from quantark.util.numerical import compare_arrays, is_close
 
-from pde_core.test_segment_march_autocall import INTERFACE_ROUTES
 from pde_core.test_segment_march_autocall import ROUTES as AUTOCALL_ROUTES
 from pde_core.test_segment_march_autocall import flat_env, snowball
 from pde_core.test_segment_march_vanilla_barrier import ROUTES as VANILLA_ROUTES
@@ -110,12 +110,14 @@ def test_gtsv_operands_are_not_overwritten():
 # --- synthetic inputs ------------------------------------------------------------------------------------------------
 
 def _synthetic(*, seed=0, n_x=12, n_t=7, groups=((("a", "b"), Backend.BANDED, False), (("c",), Backend.SPARSE_LU, True)),
-               n_sets=2, dt=None, theta=None, stencil=None, ops=(), cache=None):
+               n_sets=2, dt=None, theta=None, stencil=None, ops=(), cache=None, interfaces=None, zero_diffusion=()):
     """``(surfaces, inputs)`` of a march with the given groups on random columns, ready for either kernel.
 
     ``stencil(k) -> (l, c, u)`` overrides the random coefficient set ``k``; ``ops`` are ``(j, kwargs)`` with a
     ``row`` given as an array; ``cache`` is the reference kernel's factorization cache (default: the march's own
-    kind, shared by every set)."""
+    kind, shared by every set). ``interfaces``: ``{group index: KnockInInterface kwargs}`` on a random log-spot mesh,
+    the barrier given as ``at=(i, frac)`` (``x[i] + frac (x[i + 1] - x[i])``); ``zero_diffusion``: the sets flagged
+    zero-diffusion (the interface row's upwind form)."""
     rng = np.random.default_rng(seed)
     names = sorted({n for members, _, _ in groups for n in members} or {"a", "b"})
     states = {n: np.ascontiguousarray(rng.normal(5.0, 3.0, size=(n_x, n_t))) for n in names}
@@ -128,10 +130,21 @@ def _synthetic(*, seed=0, n_x=12, n_t=7, groups=((("a", "b"), Backend.BANDED, Fa
         else:                                   # large off-diagonals on odd sets: row interchanges in dgtsv
             spread = 12.0 if k % 2 else 1.0
             l, c, u = rng.normal(0.0, spread, n_x), rng.normal(-2.0, 1.0, n_x), rng.normal(0.0, spread, n_x)
-        sets.append(SimpleNamespace(index=10 + k, l=l, c=c, u=u, factorizations=cache))
+        sets.append(SimpleNamespace(index=10 + k, l=l, c=c, u=u, factorizations=cache,
+                                    zero_diffusion=k in zero_diffusion))
     set_of = [j % n_sets for j in range(T)]
     dt = np.asarray(rng.uniform(0.01, 0.6, T) if dt is None else dt, dtype=np.float64)
-    column_groups = tuple(ColumnGroup(f"g{g}", tuple(members), backend, VALUE, one_dimensional_rhs=one_d)
+    faces = {}
+    if interfaces:
+        steps = np.random.default_rng(seed + 7919).uniform(0.5, 1.5, n_x - 1)   # its own stream: the states keep theirs
+        x = np.log(60.0) + 0.9 * np.concatenate(([0.0], np.cumsum(steps))) / steps.sum()
+        for g, spec in interfaces.items():
+            spec = dict(spec)
+            i, frac = spec.pop("at")
+            faces[g] = KnockInInterface(x=x, s=np.exp(x), barrier=float(np.exp(x[i] + frac * (x[i + 1] - x[i]))),
+                                        **spec)
+    column_groups = tuple(ColumnGroup(f"g{g}", tuple(members), backend, VALUE, one_dimensional_rhs=one_d,
+                                      interface=faces.get(g))
                           for g, (members, backend, one_d) in enumerate(groups))
     theta = np.asarray(np.full((len(groups), T), 0.5) if theta is None else theta, dtype=np.float64)
     table = OpTable(T, n_x)
@@ -154,7 +167,8 @@ def _synthetic(*, seed=0, n_x=12, n_t=7, groups=((("a", "b"), Backend.BANDED, Fa
         group_lu=np.array([g.backend is Backend.SPARSE_LU for g in column_groups], dtype=np.uint8),
         coef_l=np.stack([s.l for s in sets]), coef_c=np.stack([s.c for s in sets]), coef_u=np.stack([s.u for s in sets]),
         set_idx=np.array(set_of, dtype=np.int64), set_key=np.array([s.index for s in sets], dtype=np.int64),
-        dt=dt, theta=theta, step_sets=tuple(sets[k] for k in set_of), groups=column_groups, **table.arrays())
+        dt=dt, theta=theta, step_sets=tuple(sets[k] for k in set_of), groups=column_groups, **table.arrays(),
+        **(plan_mod.interface_arrays(column_groups, sets, T) if faces else {}))
     return states, inp
 
 
@@ -232,6 +246,100 @@ def test_factorization_slots_persist_across_calls_of_one_march():
     assert march_segment_numba(two, 7, 4) == 0 and march_segment_numba(two, 3, 1) == 0
     for name in one_states:
         assert _same_bits(one_states[name], two_states[name])
+
+
+# --- the continuous knock-in interface (spec 2026-12-09 numba-knock-in-interface, AC3) ------------------------------
+
+#: a four-column group whose pairs are not contiguous (alive a, d; knocked-in c, b), beside a plain one-column group
+_KI_GROUPS = ((("a", "b", "c", "d"), Backend.BANDED, False), (("e",), Backend.BANDED, False))
+_KI_PAIRS = (("a", "c"), ("d", "b"))
+#: on the 12-node mesh: forward (s <= B breached) / reverse (s >= B breached)
+_KI_GEOMETRIES = {
+    "inner": (5, 0.7),          # interface node mid-mesh
+    "on_node": (5, 0.0),        # the barrier on a node: it is knocked in
+    "low_edge": (0, 0.5),       # forward: V1(b) brackets the lower boundary row; reverse: breached everywhere
+    "near_low": (1, 0.3),       # reverse: the far neighbour is the lower boundary row
+    "near_high": (9, 0.5),      # forward: the far neighbour is the upper boundary row
+    "high_edge": (10, 0.4),     # reverse: V1(b) brackets the upper boundary row; forward: breached everywhere
+}
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["down", "up"])
+@pytest.mark.parametrize("geometry", list(_KI_GEOMETRIES))
+def test_the_interface_step_matches_the_reference(geometry, reverse):
+    """Every mode (interface, breached) and every mesh-edge case of ``KnockInInterface.solve``, two coefficient sets
+    (one with row interchanges), against the reference kernel (the march's own ``banded_advance``)."""
+    face = dict(at=_KI_GEOMETRIES[geometry], reverse=reverse, pairs=_KI_PAIRS)
+    ref, nb, code = _both(n_x=12, n_t=7, groups=_KI_GROUPS, interfaces={0: face})
+    assert code == 0
+    _assert_kernels_agree(ref, nb)
+    _, inp = _synthetic(n_x=12, n_t=7, groups=_KI_GROUPS, interfaces={0: face})
+    mode = inp.groups[0].interface.mode
+    assert mode == ("breached" if (geometry, reverse) in {("high_edge", False), ("low_edge", True)} else "interface")
+
+
+def test_the_interface_changes_the_alive_columns():
+    """The interface step is not the plain step: without it the alive columns differ (the kernel did the work)."""
+    face = dict(at=(5, 0.7), reverse=False, pairs=_KI_PAIRS)
+    with_face, inp = _synthetic(n_x=12, n_t=7, groups=_KI_GROUPS, interfaces={0: face})
+    plain, plain_inp = _synthetic(n_x=12, n_t=7, groups=_KI_GROUPS)
+    assert march_segment_numba(inp, 5, 1) == 0 and march_segment_numba(plain_inp, 5, 1) == 0
+    for name in ("b", "c", "e"):
+        assert _same_bits(with_face[name], plain[name]), name
+    for name in ("a", "d"):
+        assert not _same_bits(with_face[name][1:-1, 1:6], plain[name][1:-1, 1:6]), name
+
+
+@pytest.mark.parametrize("last_active", [3, lambda: 2], ids=["int", "callable"])
+def test_the_interface_runs_only_on_its_active_steps(last_active):
+    """The KO-reset coupling: steps producing columns past ``last_active`` are plain steps."""
+    face = dict(at=(5, 0.7), reverse=False, pairs=_KI_PAIRS, last_active=last_active)
+    ref, nb, code = _both(n_x=12, n_t=7, groups=_KI_GROUPS, interfaces={0: face})
+    assert code == 0
+    _assert_kernels_agree(ref, nb)
+    _, inp = _synthetic(n_x=12, n_t=7, groups=_KI_GROUPS, interfaces={0: face})
+    last = last_active() if callable(last_active) else last_active
+    assert inp.ki_active[0].tolist() == [int(j <= last) for j in range(6)]
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["down", "up"])
+def test_the_interface_on_a_zero_diffusion_set_matches_the_reference(reverse):
+    """A zero-diffusion set (theta = 1, the interface row's upwind form) next to a diffusive one."""
+    theta = np.full((2, 6), 0.5)
+    theta[:, 1::2] = 1.0                                 # set 1 (odd steps) is the zero-diffusion set
+    face = dict(at=(5, 0.7), reverse=reverse, pairs=_KI_PAIRS)
+    ref, nb, code = _both(n_x=12, n_t=7, groups=_KI_GROUPS, interfaces={0: face}, theta=theta, zero_diffusion=(1,))
+    assert code == 0
+    _assert_kernels_agree(ref, nb)
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_random_interface_marches_match_the_reference(seed):
+    """Larger meshes, three sets, two groups each with its own interface (one per direction)."""
+    groups = ((("a", "b"), Backend.BANDED, False), (("c", "d", "e", "f"), Backend.BANDED, False))
+    faces = {0: dict(at=(17, 0.25), reverse=False, pairs=(("a", "b"),)),
+             1: dict(at=(23, 0.6), reverse=True, pairs=(("f", "c"), ("e", "d")))}
+    ref, nb, code = _both(seed=seed, n_x=40, n_t=12, n_sets=3, groups=groups, interfaces=faces)
+    assert code == 0
+    _assert_kernels_agree(ref, nb)
+
+
+def test_interface_slots_persist_across_calls_of_one_march():
+    face = dict(at=(5, 0.7), reverse=True, pairs=_KI_PAIRS)
+    one_states, one = _synthetic(n_t=9, groups=_KI_GROUPS, interfaces={0: face})
+    two_states, two = _synthetic(n_t=9, groups=_KI_GROUPS, interfaces={0: face})
+    assert march_segment_numba(one, 7, 1) == 0
+    assert march_segment_numba(two, 7, 4) == 0 and march_segment_numba(two, 3, 1) == 0
+    for name in one_states:
+        assert _same_bits(one_states[name], two_states[name])
+
+
+@pytest.mark.parametrize("field,value", [("ki_alive", 4), ("ki_g", 11), ("ki_bracket", 11)])
+def test_interface_inputs_outside_the_contract_are_refused(field, value):
+    _, inp = _synthetic(n_x=12, groups=_KI_GROUPS, interfaces={0: dict(at=(5, 0.7), reverse=False, pairs=_KI_PAIRS)})
+    bad = getattr(inp, field).copy()
+    bad[0] = value
+    assert march_segment_numba(dataclasses.replace(inp, **{field: bad}), 4, 1) == numba_kernel.STATUS_BAD_INPUTS
 
 
 # --- ops (D6) ---------------------------------------------------------------------------------------------------------
@@ -376,10 +484,9 @@ def test_numba_backend_runs_the_numba_kernel(monkeypatch):
         calls.append((j_hi, j_lo))
         return real(inp, j_hi, j_lo)
     monkeypatch.setattr(numba_kernel, "march_segment_numba", spy)
-    # discretely monitored: a continuous knock-in marches in Python (test_segment_march_autocall.INTERFACE_ROUTES)
-    base = SnowballPDESolver(params=PDEParams(accuracy="fast")).price(snowball(ki="daily"), flat_env())
+    base = SnowballPDESolver(params=PDEParams(accuracy="fast")).price(snowball(), flat_env())
     solver = SnowballPDESolver(params=PDEParams(accuracy="fast", march_backend="numba"))
-    got = solver.price(snowball(ki="daily"), flat_env())
+    got = solver.price(snowball(), flat_env())
     info = solver.last_march_info
     assert info.backend is PDEMarchBackend.NUMBA and info.native_steps > 0
     assert calls and sum(hi - lo + 1 for hi, lo in calls) == info.native_steps
@@ -460,9 +567,10 @@ def _within_gate(got, base, scale):
     assert not bad, bad
 
 
-# the continuous knock-in routes run no kernel (INTERFACE_ROUTES): their NUMBA march is the Python march
-ROUTE_CELLS = ([(name, "fast") for name in _ROUTES if name not in INTERFACE_ROUTES]
-               + [(name, "standard") for name in ("snowball_daily", "phoenix_daily", "dcn", "american_put",
+ROUTE_CELLS = ([(name, "fast") for name in _ROUTES]
+               + [(name, "standard") for name in ("snowball_cont", "phoenix_cont", "ko_reset_staged_cont",
+                                                  "lv_snowball_cont", "snowball_daily", "phoenix_daily", "dcn",
+                                                  "american_put",
                                                   "barrier_down_in_cont_rebate", "lv_barrier_up_out_cont_rebate")])
 
 

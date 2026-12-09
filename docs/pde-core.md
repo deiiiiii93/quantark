@@ -550,6 +550,14 @@ NUMBA prices and engine Greeks match PYTHON within the pricing gate
 - Bump Greeks are finite differences of prices, so they inherit that difference amplified
   by the bump.
 
+A continuously monitored knock-in (Snowball, Phoenix, KO-reset and their local-vol routes) is
+a knock-in interface solved inside each step (`core/knock_in_interface.py`). The kernel solves
+it too: after the group's own solve it re-solves the alive columns on the live side, with the
+same right-hand side, interface row and identity rows as `KnockInInterface.solve`, on the same
+alive system, by the same `dgtsv` arithmetic. It falls under the bitwise rule above (the
+local-vol routes are bit for bit PYTHON; the flat-volatility routes are within the gate, as
+their key-merged step sizes are).
+
 Where the kernel does not run:
 
 - **Steps it cannot run in the compiled kernel** go to the Python step: discrete event
@@ -559,10 +567,8 @@ Where the kernel does not run:
   - statistics-only requests;
   - custom steppers;
   - tiny grids;
-  - a continuously monitored knock-in (Snowball, Phoenix, KO-reset and their local-vol
-    routes): the barrier is a knock-in interface solved inside each step
-    (`core/knock_in_interface.py`), which the kernel does not express, so these notes
-    price bit for bit as under PYTHON;
+  - a life-surface request with a continuously monitored knock-in (its branch capture
+    precedes the knock-in stage);
   - rolling value groups;
   - a value-surface request on a route whose plan cannot capture the pre-event columns
     (the continuously monitored barrier family);

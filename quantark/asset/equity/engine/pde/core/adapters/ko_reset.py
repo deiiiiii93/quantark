@@ -149,14 +149,29 @@ class KOResetAdapter(SnowballAdapter):
             return refused
         if prepared.events is not None:
             return Unsupported(f"{type(self).__name__}: an event table (the plan covers the inline path)")
+        if prepared.product.has_ki_barrier and self.solver._ki_continuous and prepared.request.life_surface:
+            return Unsupported("life surface with a continuous knock-in stage: its branch capture precedes the stage")
         return SegmentPlan(name=type(self).__name__, bind=self._bind_ko_reset_segments,
                            branch_surfaces=("alive", "ki"), value_surface=True)
 
     def _bind_ko_reset_segments(self, prepared, states):
-        from ..segment.plan import BoundPlan, plain_steps
-        # a continuous knock-in is an interface of the step (core.knock_in_interface): such a group never reaches a
-        # plan (segment.driver.request_unsupported marches it in Python), so the plain steps carry no knock-in ops
+        from ..segment.plan import BoundPlan, index_runs, plain_steps
+        from .snowball import continuous_ki_ops
+        solver, product = self.solver, prepared.product
         plain, ops, reasons = plain_steps(prepared, lambda j: self._discrete_stage_at(prepared, j))
+        if product.has_ki_barrier and solver._ki_continuous:
+            seed = solver._v0_seed_idx            # set by terminal(): the march couples while the first contract lives
+            active = [j for j in range(len(plain) - 1, 0, -1) if seed is None or j <= seed]
+            names = tuple(states)
+            s, reverse, runs = prepared.layout.spatial.s, bool(product.is_reverse), {}
+
+            def runs_at(b):
+                if b not in runs:
+                    runs[b] = index_runs(np.flatnonzero(solver._event_nodal_mask(s, b, reverse, False)))
+                return runs[b]
+
+            continuous_ki_ops(prepared, plain, ops, reasons, ((names.index("alive"), names.index("ki")),), active,
+                              solver._resolve_ki_barrier_at_tidx, runs_at)
         return BoundPlan(plain=plain, ops=ops, reasons=reasons)
 
     def _continuous_stage_on_pre(self, prepared, pre, j) -> None:

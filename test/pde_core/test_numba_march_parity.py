@@ -38,7 +38,6 @@ from quantark.asset.equity.engine.pde.core.adapters.snowball import SnowballAdap
 from quantark.asset.equity.engine.pde.core.march_backend import ENV_VAR, default_march_backend
 from quantark.asset.equity.engine.pde.grid.config import GridConfig
 from quantark.asset.equity.engine.pde.phoenix_pde_solver import PhoenixPDESolver
-from quantark.asset.equity.engine.pde.phoenix_vol_pde_solvers import LocalVolPhoenixPDESolver
 from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver
 from quantark.asset.equity.engine.pde.snowball_vol_pde_solvers import LocalVolSnowballPDESolver
 from quantark.asset.equity.engine.pde.dcn_pde_solver import DCNPDEEngine
@@ -49,7 +48,6 @@ from quantark.util.enum.engine_enums import PDEMarchBackend
 from quantark.util.numerical import compare_arrays, is_close
 
 from pde_core.components_fixtures import BackwardEuler
-from pde_core.test_segment_march_autocall import INTERFACE_REASON, INTERFACE_ROUTES
 from pde_core.test_segment_march_autocall import ROUTES as AUTOCALL_ROUTES
 from pde_core.test_segment_march_autocall import (DCN_VALUATION, VALUATION, dcn, dcn_env, flat_env, phoenix,
                                                   skew_env, snowball)
@@ -181,10 +179,7 @@ def test_numba_matches_python_on_every_route(name, accuracy):
     got, info = _measure(cls, product, env, _params(accuracy, "numba"))
     assert {"price", "engine_delta", "engine_gamma", *(f"bump_{g}" for g in BUMP_GREEKS)} <= set(got)
     assert info is not None and info.backend is PDEMarchBackend.NUMBA
-    if name in INTERFACE_ROUTES:                              # the knock-in interface marches in Python
-        assert info.native_steps == 0 and info.python_reasons == (INTERFACE_REASON,), info
-    else:
-        assert info.native_steps > 0, info
+    assert info.native_steps > 0, info
     _within_bump_gate(got, base, scale, env().spot, GreeksCalculator()._bump_config)
 
 
@@ -224,10 +219,7 @@ def test_process_default_prices_a_book_within_the_gate():
         got, infos = _price_book()
     for pid in base:
         assert infos[pid] is not None and infos[pid].backend is PDEMarchBackend.NUMBA, pid
-        if pid in ("snowball", "phoenix", "lv_snowball"):     # continuous knock-in: the interface marches in Python
-            assert infos[pid].native_steps == 0 and infos[pid].python_reasons == (INTERFACE_REASON,), pid
-        else:
-            assert infos[pid].native_steps > 0, (pid, infos[pid])
+        assert infos[pid].native_steps > 0, (pid, infos[pid])
         scale = 2.0 * (_scale(dcn()) if pid == "dcn" else SPOT_SCALE)
         _within_gate(got[pid], base[pid], scale)
     assert ENV_VAR not in os.environ                           # the context manager restored the unset variable
@@ -239,7 +231,7 @@ from pde_core.test_segment_march_autocall import flat_env, snowball
 from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver
 from quantark.asset.equity.param import PDEParams
 solver = SnowballPDESolver(params=PDEParams(accuracy="fast"))
-price = solver.price(snowball(ki="daily"), flat_env())
+price = solver.price(snowball(), flat_env())
 info = solver.last_march_info if hasattr(solver, "last_march_info") else None
 print(repr(float(price)), info.native_steps if info else 0)
 """
@@ -258,9 +250,8 @@ def _worker_price(env_value):
 
 
 def test_the_process_default_reaches_a_spawned_process():
-    # discretely monitored: a continuous knock-in would march in Python on both sides (INTERFACE_ROUTES)
-    in_process = SnowballPDESolver(params=_params("fast", "numba")).price(snowball(ki="daily"), flat_env())
-    python = SnowballPDESolver(params=_params("fast", "python")).price(snowball(ki="daily"), flat_env())
+    in_process = SnowballPDESolver(params=_params("fast", "numba")).price(snowball(), flat_env())
+    python = SnowballPDESolver(params=_params("fast", "python")).price(snowball(), flat_env())
     assert in_process != python                                # the two marches differ at the ULP level at least
     price, native = _worker_price("numba")
     assert native > 0 and price == in_process                  # same code, same machine: bitwise
@@ -342,11 +333,8 @@ UNSUPPORTED = {
     "phoenix_event_statistics": (PhoenixPDESolver, {}, _event_stats, phoenix, flat_env, "event statistics"),
     "custom_stepper": (SnowballPDESolver, {"stepper": BackwardEuler()}, _price_and_greeks, snowball, flat_env,
                        "custom stepper"),
-    "life_surface_continuous_ki": (SnowballPDESolver, {}, _life_surface, snowball, flat_env, "knock-in interface"),
-    "continuous_knock_in": (SnowballPDESolver, {}, _price_and_greeks, snowball, flat_env, "knock-in interface"),
-    "lv_phoenix_continuous_knock_in": (LocalVolPhoenixPDESolver, {}, _price_and_greeks, phoenix, skew_env,
-                                       "knock-in interface"),
-    # discretely monitored below: a continuous knock-in would stop at the interface (or, on 4 points, refuse the grid)
+    "life_surface_continuous_ki": (SnowballPDESolver, {}, _life_surface, snowball, flat_env, "life surface"),
+    # discretely monitored below: on 4 points a continuous knock-in refuses the grid (its interface needs 3 nodes)
     "tiny_grid": (SnowballPDESolver, {"grid": GridConfig(points=4, eps_crit=1.0)}, _price_and_greeks, _daily_snowball,
                   flat_env, "tiny grid"),
     "unported_adapter": (_StubSolver, {}, _price_and_greeks, _daily_snowball, flat_env, "_StubAdapter"),

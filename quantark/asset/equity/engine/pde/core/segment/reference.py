@@ -44,7 +44,7 @@ def march_segment_reference(inp: SegmentInputs, j_hi: int, j_lo: int) -> int:
                     v_next[:, c] = a[:, j + 1]
                     lower[c], upper[c] = a[0, j], a[-1, j]
             try:
-                out = banded_advance(GroupState(group, v_next), s, dt, float(inp.theta[g, j]), (lower, upper))
+                out = banded_advance(GroupState(group, v_next, j), s, dt, float(inp.theta[g, j]), (lower, upper))
             except LinAlgError:
                 if inp.group_lu[g]:
                     raise NumericalError(SPARSE_LU_SINGULAR) from None

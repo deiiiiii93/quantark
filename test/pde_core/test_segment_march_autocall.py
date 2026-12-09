@@ -160,13 +160,12 @@ ROUTES = {
 CELLS = [(name, "fast") for name in ROUTES] + [(name, "standard") for name in
                                                 ("snowball_cont", "phoenix_expiry", "ko_reset_staged_cont")]
 
-#: The routes whose knock-in is monitored continuously. Their value group solves the barrier as a knock-in interface
-#: of the step (spec 2026-12-08 pde-1d-continuous-ki-interface), which no segment op expresses: under NUMBA they march
-#: in Python, bitwise the PYTHON march, and say so.
+#: The routes whose knock-in is monitored continuously: their value group solves the barrier as a knock-in interface
+#: of the step (spec 2026-12-08 pde-1d-continuous-ki-interface), which the kernels' interface step reproduces (spec
+#: 2026-12-09 numba-knock-in-interface).
 INTERFACE_ROUTES = frozenset({"snowball_cont", "snowball_reverse", "phoenix_cont", "phoenix_expiry",
                               "phoenix_no_memory", "ko_reset_staged_cont", "lv_snowball_cont", "lv_phoenix_cont",
                               "lv_ko_reset_staged_cont"})
-INTERFACE_REASON = "group 'value' carries a continuous knock-in interface"
 
 
 @pytest.fixture
@@ -226,9 +225,6 @@ def test_reference_segment_march_is_bitwise_python(name, accuracy, monkeypatch):
     got, info = _price_and_greeks(make(accuracy), product(), env())
     assert got == base
     assert info is not None and info.backend is PDEMarchBackend.NUMBA
-    if name in INTERFACE_ROUTES:
-        assert info.native_steps == 0 and info.python_reasons == (INTERFACE_REASON,), info
-        return
     assert info.native_steps > 0, info
     assert info.python_steps >= 1                       # the valuation column always runs the Python step
     assert info.native_step_share == info.native_steps / (info.native_steps + info.python_steps)
@@ -322,7 +318,7 @@ def test_life_surface_with_continuous_knock_in_marches_in_python():
     request = OutputRequest(Operation.LIFE_SURFACE, life_surface=True)
     r_py, r_seg, solver = _march_both(lambda: SnowballPDESolver(params=_p("fast")), snowball(), flat_env(), request)
     _same_result(r_py, r_seg)
-    _unsupported(solver.last_march_info, "knock-in interface")
+    _unsupported(solver.last_march_info, "life surface")
 
 
 def test_life_surface_without_a_continuous_stage_is_segmented_bitwise():
@@ -333,7 +329,8 @@ def test_life_surface_without_a_continuous_stage_is_segmented_bitwise():
     assert "branch" in r_seg.captures and solver.last_march_info.native_steps > 0
 
 
-@pytest.mark.parametrize("name", ["snowball_daily", "phoenix_expiry_daily", "ko_reset_staged_daily", "dcn"])
+@pytest.mark.parametrize("name", ["snowball_cont", "phoenix_expiry", "ko_reset_staged_cont", "snowball_daily",
+                                  "phoenix_expiry_daily", "ko_reset_staged_daily", "dcn"])
 def test_value_surface_is_segmented_bitwise(name):
     make, product, env = ROUTES[name]
     p = product()
