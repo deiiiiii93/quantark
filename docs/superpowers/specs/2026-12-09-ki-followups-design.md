@@ -44,6 +44,14 @@ Gate (runtime-patched demo first, on the measured matrix): standard accuracy wit
 layer cells; every ordinary cell bitwise; the point increase reported. Gate fails: item 3 stops and returns to the
 owner (options B exponential fitting / C refuse). No silent fallback.
 
+Outcome (2026-12-09): the gate failed at diagnosis, before any change; item 3 is returned to the owner.
+- Refining only near the barrier (0..5 delta at h = delta/2) moves 2Y down sigma 2 % q 30 % from -0.383 to -0.375.
+  A far window (0.2..1.0 from the barrier, h = 1e-3) moves it to -0.171.
+- Time steps 4 / 16 / 64 per day: -0.383 / -0.383 / -0.382. 1600 points: -0.028.
+- The error is domain-wide, spatial and second order, not a barrier layer. The drift points INTO the barrier
+  (inflow: no layer). Transport dominates: |mu| T ~ 0.56 against sigma sqrt(T) ~ 0.03.
+- Option B (exponential fitting) was measured too, and does not help: docs/research/ki-boundary-layer-fitting/.
+
 ## Item 4 — closed
 
 gttrf/gttrs factor reuse in the PYTHON march: measured 1.02-1.11x flat vol, 0.94x local vol; closed by the owner.

@@ -7,6 +7,25 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### The PDE certifications certify the risk module's bump delta and gamma
+
+#### Changed
+
+- The snowball, phoenix, KO-reset and local-vol PDE certification arms report delta and gamma from
+  `GreeksCalculator(greeks_mode=BUMP)`: a central difference at S(1 ± `spot_bump`) on the base solve's frozen
+  layout. The MC benchmark and the QUAD arms certify the same stencil. Before, the PDE arms reported the solver's
+  local readout, which differs by about (h²/6) V''' at the same price (Snowball `near_expiry` delta −0.0038 vs QUAD,
+  now −0.0005). PV is unchanged.
+  - A study refuses a PDE arm whose `bump_config.spot_bump` differs from `sampling.bump`, or which declares a
+    separate `gamma_spot_bump`.
+  - Re-banked: snowball-flat-bsm, phoenix-flat-bsm, ko-reset-flat-bsm, snowball-localvol-1d `2026-12-09-2`, every
+    cell PASS.
+
+#### Fixed
+
+- `PDEParams.from_config` turns a nested `bump_config` mapping into a `BumpConfig`; it was left a dict, and every
+  bumped greek failed on it.
+
 ### Opt-in numba march for the 1D PDE solvers
 
 #### Added
