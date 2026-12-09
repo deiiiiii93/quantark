@@ -30,6 +30,27 @@ During 0.x the public API may still change between minor versions.
     the config's `points` as an explicit count, which would coarsen a transport-sized grid.
   - Evidence: `docs/research/pde-transport-points/`.
 
+### Engine fixes from the external pricer cross-check
+
+#### Fixed
+
+- The analytical barrier family (single barrier, one-touch / no-touch, double barrier, single and double sharkfin)
+  priced a continuous barrier on a term rate or dividend curve with flat r(T) / q(T) at maturity. They now price it
+  segment by segment over the curves' piecewise-constant forwards (`engine/analytical/term_segments.py`): closed form
+  inside a segment, backward integration over log-spot at each knot. On a 1Y stress dividend curve the gap to the
+  term-aware PDE was −819.6 bp (one-touch), +18.5 bp (up-and-out call), −35.8 bp (down-and-out put); it is now
+  ≤ 0.02 bp. A curve that declares no forward law follows `EngineParams.continuous_term_structure` as the
+  continuous-KI PDE / QUAD routes do: `"piecewise_constant"` (default) holds each forward at its interval average,
+  `"exact"` refuses. Flat curves are bitwise unchanged.
+- `RangeAccrualAnalyticalEngine` used r(T) and q(T) at maturity for every fixing; each fixing now uses its own
+  r(t_i), q(t_i) in price, delta and gamma (−7.5 bp on a stress dividend curve before). Flat curves bitwise.
+- `BarrierOptionMCEngine` and `DigitalOptionMCEngine` ignored `contract_multiplier` (price and standard error).
+  `barrier_expiry_value` now scales the rebate and knock-out cash as well as the vanilla leg. Multiplier 1 bitwise.
+- `DiscreteQuadEngine` sized its lattice at 2 cells per one-step std vol·√dt, +1.4 to +2.2 bp off on 1Y–2Y daily
+  touches. New `QuadParams.discrete_min_stddev_cells` (default 4.0; 0 disables) gives a max error of 0.13 bp at about
+  2× runtime. Refinement past `max_adaptive_grid_points` raises `NumericalError`. The snowball-family QUAD engines
+  do not read it, and it stays out of the certificate identity.
+
 ### The PDE certifications certify the risk module's bump delta and gamma
 
 #### Changed
