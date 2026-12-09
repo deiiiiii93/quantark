@@ -79,3 +79,16 @@ Tests: `env PYTHONPATH=$PWD:$PWD/test /Users/fuxinyao/quant-ark/.venv/bin/python
   1.21-1.37, lv_snowball 0.98-0.99; untouched families 0.92-1.04 (noise band)
 - Ruling: land above the 1.05x gate with the ratio documented -- owner chose "tune, then land"; the residual is
   the second LAPACK solve the method needs -- cost if wrong: a follow-up perf run (gttrf/gttrs reuse)
+- land prep: main moved db846432 -> ec64dd5c (the adopt-numba segment march, 12+ commits). 7 source files overlap
+  (adapters base/snowball/phoenix/ko_reset, march.py, ko_reset_vol_pde_solvers.py, engine_params.py). Its autocall
+  segment plans encode the removed mechanics as kernel ops (COPY_RANGE continuous-KI copy, FP_CORRECT v0 += G*lam)
+- Ruling: after the rebase, a group with an active knock-in interface makes the segment plan Unsupported (the
+  segment design's own outcome: the steps march in Python) -- NUMBA continuous-KI 1D prices are then the PYTHON
+  march's bits; a native interface op is a follow-up -- cost if wrong: NUMBA gives no speedup on continuous-KI 1D
+  notes until then
+- final review (opus): FIX -- 1 Important: a custom stepper with its own solve silently lost the interface
+  (+0.0349 per 100, reproduced). Fixed 80c34d04: banded_advance records the solved step, the march raises
+  PricingError on a non-built-in step that bypassed it; delegating steppers bitwise. Reviewer verified the
+  transpose numerically (~1e-16), the speedup on non-contiguous multi-pair groups, cache identity guards
+- Ruling: refuse by proof-of-passage, not by stepper type (option A would refuse correct wrappers) or by row values
+  (option B infers) -- cost if wrong: none for built-in users; custom-solve steppers must drop continuous KI
