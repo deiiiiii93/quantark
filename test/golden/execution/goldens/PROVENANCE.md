@@ -124,3 +124,26 @@ HestonSnowballPDESolver's price leaf is the recorded pre-existing failure and wa
 | case | field | before | after | cause |
 |---|---|---|---|---|
 | KOResetSnowballPDESolver | `price_with_events.event_distribution.survival_probability` | 37 nodes (the pre/post tie at each first-schedule date twice); 0.15027517 / 0.14556133 at t = 1.0 (F5 drop at the first schedule's maturity) | 25 nodes (one per time, the post-tie value, unchanged); 0.22587627 at t = 1.0 (the post-tie 0.14556133 plus the matured mass 0.08031487, alive at its determination) | D29 |
+
+## 2026-12-09: PDE 1D continuous knock-in as an implicit interface
+
+Spec: `docs/superpowers/specs/2026-12-08-pde-1d-continuous-ki-interface-design.md`.
+Regenerated: `pde_phase4_goldens.json` only (`freeze_goldens.py phase4`). `phase0_goldens.json` and
+`legacy_dask_phase6_goldens.json` are unchanged.
+
+The 1D routes solve a continuous knock-in as an interface of the implicit step and no longer apply the
+FIRST_PASSAGE correction. The continuously monitored cases moved by the correction's former error.
+
+| case | before | after |
+|---|---|---|
+| SnowballPDESolver (continuous KI) | 968776.3703453565 | 968812.3696996855 (+36.0) |
+| SnowballPDESolver::refined | 968599.1436502667 | 968598.7996680809 (−0.34) |
+| LocalVolSnowballPDESolver | 977324.1585073968 | 977339.4251949142 (+15.3) |
+| PhoenixPDESolver (continuous KI) | 97.77205029250588 | 97.77548989470478 (+3.4e-3) |
+| HestonSnowballPDESolver | price unchanged | |
+| KOResetSnowballPDESolver (discrete KI), EuropeanPDESolver (both) | unchanged | |
+
+- Event distributions move with the prices: MATURITY_NO_KO moves by +2.6e-4 (Snowball) and +2.5e-4 (Phoenix).
+- The refined Snowball moves by only +2.7e-5, because the correction's error shrinks with refinement.
+- The Heston case's price is untouched (the 2D ADI march keeps FIRST_PASSAGE). Its event distribution comes from the
+  flat-vol 1D surrogate march, so it moves with it (MATURITY_NO_KO +1.7e-4, per the spec's owner ruling R1).
