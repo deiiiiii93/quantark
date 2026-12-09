@@ -54,6 +54,7 @@ from quantark.util.numerical import (
 
 from .double_barrier_option_engine import DoubleBarrierOptionAnalyticalEngine
 from .double_no_touch import double_no_touch
+from .term_segments import CarrySegments, SegmentLeg, carry_segments, double_hit_value, segment_values
 from .first_observation import (
     first_future_observation,
     has_future_observation,
@@ -225,8 +226,14 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
         )
 
         option_leg = self._price_no_rebate_knock_out(product, pricing_env)
+        # the forwards change inside the life: the continuous survival and hit-paid legs are carried over the knots
+        segments = (
+            carry_segments(pricing_env, maturity, self.params)
+            if product.observation_type == ObservationType.CONTINUOUS
+            else None
+        )
         survival_prob = self._survival_probability(
-            product, maturity, rate, div, vol, pricing_env, upper, lower
+            product, maturity, rate, div, vol, pricing_env, upper, lower, segments=segments
         )
         knock_out_cash = self._price_knock_out_cash_leg(
             product=product,
@@ -239,6 +246,7 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
             hit_lag=hit_lag,
             upper=upper,
             lower=lower,
+            segments=segments,
         )
         no_hit_cash = (
             product.no_hit_rebate
@@ -491,10 +499,12 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
         pricing_env: PricingEnvironment,
         upper: Optional[float] = None,
         lower: Optional[float] = None,
+        segments: Optional[CarrySegments] = None,
     ) -> float:
         """Probability that neither double sharkfin barrier is hit (spec 3C §5.8: the no-touch probability
         carries its own error bound and is not clipped; a ``NumericalError`` from it propagates). DISCRETE: on the
-        corridor ``upper`` / ``lower`` the remaining records share (W18c; default the product's)."""
+        corridor ``upper`` / ``lower`` the remaining records share (W18c; default the product's). CONTINUOUS with
+        ``segments`` (the forwards change inside the life): carried over the knots (``term_segments``)."""
         if upper is None or lower is None:
             upper, lower = product.upper_barrier, product.lower_barrier
         if product.observation_type == ObservationType.EXPIRY:
@@ -509,6 +519,12 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
             )
             return min(max(float(prob), 0.0), 1.0)
         if product.observation_type == ObservationType.CONTINUOUS:
+            if segments is not None:
+                lower_barrier, upper_barrier = product.lower_barrier, product.upper_barrier
+                no_touch = self._segment_no_touch(vol, lower_barrier, upper_barrier)
+                survived = segment_values(pricing_env.spot, segments, vol, lower_barrier, upper_barrier,
+                                          [SegmentLeg(terminal=no_touch, discounted=False)], no_touch)[0]
+                return min(max(float(survived), 0.0), 1.0)
             return double_no_touch(pricing_env.spot, maturity, rate, div, vol,
                                    product.lower_barrier, product.upper_barrier)
         if product.observation_type == ObservationType.DISCRETE:
@@ -532,9 +548,11 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
         hit_lag: float = 0.0,
         upper: Optional[float] = None,
         lower: Optional[float] = None,
+        segments: Optional[CarrySegments] = None,
     ) -> float:
         """Value the fixed cash leg paid when either barrier is hit (DISCRETE: on the corridor ``upper`` /
-        ``lower`` the remaining records share, W18c).
+        ``lower`` the remaining records share, W18c; CONTINUOUS with ``segments``: the discounted first exit carried
+        over the knots, ``term_segments``).
 
         ``hit_lag`` is the constant year-fraction settlement delay of the
         continuous hit-paid leg (0.0 = pays at the hit; the unlagged path is
@@ -563,6 +581,20 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
                 upper=upper,
                 lower=lower,
             )
+        elif segments is not None:
+            lower_barrier, upper_barrier = product.lower_barrier, product.upper_barrier
+
+            def exit_value(spots: np.ndarray, r: float, q: float, dt: float) -> np.ndarray:
+                return double_hit_value(spots, r, q, vol, dt, lower_barrier, upper_barrier)
+
+            hit_discount_factor = float(segment_values(
+                pricing_env.spot, segments, vol, lower_barrier, upper_barrier,
+                [SegmentLeg(terminal=exit_value, edge=1.0, hit=exit_value)],
+                self._segment_no_touch(vol, lower_barrier, upper_barrier),
+            )[0])
+            if hit_lag != 0.0:
+                # E[e^{-r(tau+L)} 1{tau<=T}] = e^{-rL} E[e^{-r tau} 1{tau<=T}] (the lag needs a flat rate curve)
+                hit_discount_factor *= safe_exp(-rate * hit_lag)
         else:
             hit_discount_factor = self._continuous_hit_discount_factor(
                 spot=pricing_env.spot,
@@ -579,6 +611,14 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
                 hit_discount_factor *= safe_exp(-rate * hit_lag)
 
         return cash * max(float(hit_discount_factor), 0.0)
+
+    @staticmethod
+    def _segment_no_touch(vol: float, lower_barrier: float, upper_barrier: float):
+        """``(spots, r, q, dt) -> P(no exit of the corridor within dt)``: ``double_no_touch``, one segment."""
+        def no_touch(spots: np.ndarray, rate: float, div: float, dt: float) -> np.ndarray:
+            return double_no_touch(spots, dt, rate, div, vol, lower_barrier, upper_barrier)
+
+        return no_touch
 
     def _discrete_hit_discount_factor(
         self,

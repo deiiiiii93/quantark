@@ -58,6 +58,7 @@ from .first_observation import (
     through_first_observation,
 )
 from .one_touch_analytical_engine import OneTouchAnalyticalEngine
+from .term_segments import CarrySegments, SegmentLeg, carry_segments, segment_values
 
 
 class BarrierAnalyticalEngine(BaseEngine):
@@ -75,6 +76,9 @@ class BarrierAnalyticalEngine(BaseEngine):
           only what is observed now decides: a discrete schedule's records at the
           valuation instant, each at its own level and cash.
         - Rebates for continuous/discrete monitoring are valued via OneTouchAnalyticalEngine.
+        - Continuous monitoring on a term rate / carry curve whose forwards change inside the life: the knock-out is
+          carried over the curve knots, each segment the closed form (``term_segments``, spec 2026-12-09); with no
+          change inside the life the closed form runs unchanged. Discrete (BGK) monitoring reads ``r(T)``, ``q(T)``.
     """
 
     engine_type = EngineType.ANALYTICAL
@@ -255,6 +259,7 @@ class BarrierAnalyticalEngine(BaseEngine):
                 vol=vol,
                 maturity=maturity,
                 participation=participation,
+                segments=carry_segments(pricing_env, maturity, self.params),
             ) + pending_pv
 
         raise PricingError(f"Unsupported observation type: {obs_type}")
@@ -473,21 +478,27 @@ class BarrierAnalyticalEngine(BaseEngine):
         maturity: float,
         participation: float,
         rebate: Optional[float] = None,
+        segments: Optional[CarrySegments] = None,
     ) -> float:
         """The closed form on ``barrier``; ``rebate``: the cash of the rebate leg (default ``product.rebate``; a
-        DISCRETE knock-out's remaining records' payoff, W18c)."""
+        DISCRETE knock-out's remaining records' payoff, W18c). ``segments``: the forwards change inside the life
+        (continuous monitoring, ``term_segments``) -- the knock-out is carried over the knots, each segment this
+        closed form; the knock-in's vanilla and the rebate leg (one-touch engine) are term-exact on their own."""
         b = rate - div
-        ko_price = self._price_knock_out_closed_form(
-            spot=pricing_env.spot,
-            strike=product.strike,
-            barrier=barrier,
-            maturity=maturity,
-            rate=rate,
-            carry=b,
-            vol=vol,
-            is_call=product.is_call(),
-            is_up=product.is_up_barrier,
-        )
+        if segments is not None:
+            ko_price = self._knock_out_on_segments(product, pricing_env.spot, barrier, vol, segments)
+        else:
+            ko_price = self._price_knock_out_closed_form(
+                spot=pricing_env.spot,
+                strike=product.strike,
+                barrier=barrier,
+                maturity=maturity,
+                rate=rate,
+                carry=b,
+                vol=vol,
+                is_call=product.is_call(),
+                is_up=product.is_up_barrier,
+            )
 
         rebate_val = self._price_rebate_leg(product, pricing_env, rebate=rebate)
         terminal_delay = resolve_terminal_timing(
@@ -512,6 +523,21 @@ class BarrierAnalyticalEngine(BaseEngine):
         ki_price = max(vanilla_price - max(ko_price, 0.0), 0.0)
         value = participation * ki_price * terminal_delay + rebate_val
         return value * product.contract_multiplier
+
+    def _knock_out_on_segments(
+        self, product: BarrierOption, spot: float, barrier: float, vol: float, segments: CarrySegments
+    ) -> float:
+        """The continuously monitored knock-out (no rebate) when the forwards change at ``segments``' knots."""
+        strike, is_call, is_up = product.strike, product.is_call(), product.is_up_barrier
+
+        def knock_out(spots: np.ndarray, rate: float, div: float, dt: float) -> np.ndarray:
+            return self._price_knock_out_closed_form(spot=spots, strike=strike, barrier=barrier, maturity=dt,
+                                                     rate=rate, carry=rate - div, vol=vol, is_call=is_call,
+                                                     is_up=is_up)
+
+        lower, upper = (None, barrier) if is_up else (barrier, None)
+        survival = self._one_touch_engine.segment_survival(barrier, is_up, vol)
+        return float(segment_values(spot, segments, vol, lower, upper, [SegmentLeg(terminal=knock_out)], survival)[0])
 
     def _price_knock_out_closed_form(
         self,

@@ -59,6 +59,7 @@ from quantark.util.numerical import (
 
 from .black_scholes_engine import BlackScholesEngine
 from .double_no_touch import double_no_touch
+from .term_segments import CarrySegments, SegmentLeg, carry_segments, segment_values
 from .first_observation import (
     first_future_observation,
     has_future_observation,
@@ -76,7 +77,9 @@ class DoubleBarrierOptionAnalyticalEngine(BaseEngine):
     Closed-form pricing engine for double-barrier options.
 
     Uses the Ikeda & Kuintomo (1992) infinite-series solution for
-    continuous monitoring. Discrete monitoring is approximated via
+    continuous monitoring; on a term rate / carry curve whose forwards change inside the life the knock-out and the
+    no-touch probability are carried over the curve knots, each segment the closed form (``term_segments``, spec
+    2026-12-09). Discrete monitoring is approximated via
     Broadie-Glasserman-Kou barrier shift. Expiry observation prices
     the truncated-domain vanilla payoff.
 
@@ -229,7 +232,8 @@ class DoubleBarrierOptionAnalyticalEngine(BaseEngine):
             return self._price_discrete(product, pricing_env, S, K, T, r, q, sigma, L, U, multiplier, rebate)
 
         if obs_type == ObservationType.CONTINUOUS:
-            return self._price_continuous(product, pricing_env, S, K, T, r, q, sigma, L, U, multiplier)
+            return self._price_continuous(product, pricing_env, S, K, T, r, q, sigma, L, U, multiplier,
+                                          segments=carry_segments(pricing_env, T, self.params))
 
         raise PricingError(f"Unsupported observation type: {obs_type}")
 
@@ -399,35 +403,44 @@ class DoubleBarrierOptionAnalyticalEngine(BaseEngine):
         delta2: float = 0.0,
         vanilla_price: Optional[float] = None,
         rebate: Optional[float] = None,
+        segments: Optional[CarrySegments] = None,
     ) -> float:
         """Price using Ikeda & Kuintomo continuous formula (``vanilla_price``: the knock-in parity's vanilla,
         read from ``pricing_env`` when not given; ``rebate``: default ``product.rebate``, a DISCRETE knock-out's
         remaining records' payoff, W18c). ``S`` a float, or an array of spots with ``vanilla_price`` given (the same
-        operations elementwise)."""
+        operations elementwise). ``segments``: the forwards change inside the life (continuous monitoring, scalar
+        ``S``; ``term_segments``) -- the knock-out and the no-touch probability are carried over the knots, each
+        segment these closed forms."""
         array = isinstance(S, np.ndarray)
         floor = (lambda x: np.maximum(x, 0.0)) if array else (lambda x: max(x, 0.0))
         if rebate is None:
             rebate = product.rebate
         b = r - q
-        ko_price = self._price_knock_out_ikeda_kuintomo(
-            S=S,
-            K=K,
-            L=L,
-            U=U,
-            T=T,
-            r=r,
-            b=b,
-            sigma=sigma,
-            is_call=product.is_call(),
-            delta1=delta1,
-            delta2=delta2,
-        )
+        p_inside = None
+        if segments is not None:
+            ko_price, p_inside = self._continuous_on_segments(product, S, K, sigma, L, U, segments,
+                                                              survival=not is_zero(rebate))
+        else:
+            ko_price = self._price_knock_out_ikeda_kuintomo(
+                S=S,
+                K=K,
+                L=L,
+                U=U,
+                T=T,
+                r=r,
+                b=b,
+                sigma=sigma,
+                is_call=product.is_call(),
+                delta1=delta1,
+                delta2=delta2,
+            )
 
         if product.is_knock_out:
             price = floor(ko_price)
             if not is_zero(rebate):
                 # the rebate is paid only if a barrier is hit (spec 3C decision 28)
-                p_inside = double_no_touch(S, T, r, q, sigma, L, U)
+                if p_inside is None:
+                    p_inside = double_no_touch(S, T, r, q, sigma, L, U)
                 price += rebate * float(safe_exp(-r * T)) * (1.0 - p_inside)
             return price * multiplier
 
@@ -437,8 +450,38 @@ class DoubleBarrierOptionAnalyticalEngine(BaseEngine):
         price = floor(vanilla_price - floor(ko_price))
         if not is_zero(rebate):
             # a knock-in's rebate is paid if the corridor is never left
-            price += rebate * float(safe_exp(-r * T)) * double_no_touch(S, T, r, q, sigma, L, U)
+            if p_inside is None:
+                p_inside = double_no_touch(S, T, r, q, sigma, L, U)
+            price += rebate * float(safe_exp(-r * T)) * p_inside
         return price * multiplier if array else float(price * multiplier)
+
+    def _continuous_on_segments(
+        self,
+        product: DoubleBarrierOption,
+        S: float,
+        K: float,
+        sigma: float,
+        L: float,
+        U: float,
+        segments: CarrySegments,
+        survival: bool,
+    ):
+        """``(knock-out without rebate, no-touch probability or None)`` when the forwards change at ``segments``'
+        knots: Ikeda-Kunitomo and ``double_no_touch`` per segment, carried over the knots."""
+        is_call = product.is_call()
+
+        def knock_out(spots: np.ndarray, rate: float, div: float, dt: float) -> np.ndarray:
+            return self._price_knock_out_ikeda_kuintomo(S=spots, K=K, L=L, U=U, T=dt, r=rate, b=rate - div,
+                                                        sigma=sigma, is_call=is_call)
+
+        def no_touch(spots: np.ndarray, rate: float, div: float, dt: float) -> np.ndarray:
+            return double_no_touch(spots, dt, rate, div, sigma, L, U)
+
+        legs = [SegmentLeg(terminal=knock_out)]
+        if survival:
+            legs.append(SegmentLeg(terminal=no_touch, discounted=False))
+        values = segment_values(S, segments, sigma, L, U, legs, no_touch)
+        return float(values[0]), (min(max(float(values[1]), 0.0), 1.0) if survival else None)
 
     def _price_discrete(
         self,

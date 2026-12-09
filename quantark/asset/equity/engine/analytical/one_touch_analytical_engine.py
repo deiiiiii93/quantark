@@ -41,6 +41,7 @@ from quantark.util.exceptions import PricingError, ValidationError
 from quantark.util.numerical import pow_elementwise
 
 from .digital_option_engine import DigitalOptionAnalyticalEngine
+from .term_segments import CarrySegments, SegmentLeg, carry_segments, segment_values
 from .first_observation import (
     first_future_observation,
     has_future_observation,
@@ -55,7 +56,8 @@ class OneTouchAnalyticalEngine(BaseEngine):
     Closed-form pricing engine for one-touch and no-touch options.
 
     Supports:
-        - Continuous monitoring
+        - Continuous monitoring; on a term rate / carry curve whose forwards change inside the life the touch is
+          carried over the curve knots, each segment this closed form (``term_segments``, spec 2026-12-09)
         - Discrete monitoring via Broadie-Glasserman-Kou barrier shift (regular grids), valued through the next
           observation when none decides now (inside or beyond the barrier), the shifted formula only after it
         - Expiry-only monitoring via digital-option fallback
@@ -212,6 +214,12 @@ class OneTouchAnalyticalEngine(BaseEngine):
             )
         elif obs_type == ObservationType.CONTINUOUS:
             barrier = product.barrier
+            segments = carry_segments(pricing_env, maturity, self.params)
+            if segments is not None:
+                # the forwards change inside the life: backward induction over the knots (spec 2026-12-09)
+                return self._price_on_segments(
+                    product, segments, spot, vol, rate, maturity, forward_cash, pay_at_hit, hit_lag, terminal_timing,
+                ) + pending_pv
         else:
             raise PricingError(f"Unsupported observation type: {obs_type}")
 
@@ -359,6 +367,58 @@ class OneTouchAnalyticalEngine(BaseEngine):
             remaining_time=tau,
             hit_is_constant=True,
         )
+
+    def _price_on_segments(
+        self,
+        product: OneTouchOption,
+        segments: CarrySegments,
+        spot: float,
+        vol: float,
+        rate: float,
+        maturity: float,
+        rebate: float,
+        pay_at_hit: bool,
+        hit_lag: float,
+        terminal_timing,
+    ) -> float:
+        """Continuous monitoring when the forward rate or carry changes inside the life (``segments``): the touch's
+        discounted first-passage value or its survival probability, carried over the knots (``term_segments``).
+
+        A hit-paid lag keeps the ``exp(-r L)`` factor: ``constant_hit_lag_year_fraction`` admits a lag only on a
+        flat rate curve, where it is exact; the carry may still be a term curve."""
+        barrier, is_up = product.barrier, product.is_up_barrier
+        lower, upper = (None, barrier) if is_up else (barrier, None)
+        survival = self.segment_survival(barrier, is_up, vol)
+        if product.is_one_touch and pay_at_hit:
+            hit = self.segment_hit(barrier, is_up, vol)
+            value = rebate * float(segment_values(spot, segments, vol, lower, upper,
+                                                  [SegmentLeg(terminal=hit, edge=1.0, hit=hit)], survival)[0])
+            if hit_lag != 0.0:
+                value *= math.exp(-rate * hit_lag)
+            return value
+        survived = float(segment_values(spot, segments, vol, lower, upper,
+                                        [SegmentLeg(terminal=survival, discounted=False)], survival)[0])
+        survived = min(max(survived, 0.0), 1.0)
+        if product.is_one_touch:
+            return rebate * math.exp(-rate * maturity) * (1.0 - survived) * terminal_timing.delay_df
+        return rebate * terminal_timing.payment_df * survived
+
+    def segment_survival(self, barrier: float, is_up: bool, vol: float):
+        """``(spots, r, q, dt) -> P(no touch of barrier within dt)``: this engine's closed form, one segment."""
+        def survival(spots: np.ndarray, rate: float, div: float, dt: float) -> np.ndarray:
+            touched = self._expiry_touch_term(spot=spots, barrier=barrier, maturity=dt, rate=rate, div=div, vol=vol,
+                                              is_up=is_up)
+            return np.clip(1.0 - touched, 0.0, 1.0)
+
+        return survival
+
+    def segment_hit(self, barrier: float, is_up: bool, vol: float):
+        """``(spots, r, q, dt) -> E[exp(-r tau) 1{tau <= dt}]``: this engine's pay-at-hit closed form, one segment."""
+        def hit(spots: np.ndarray, rate: float, div: float, dt: float) -> np.ndarray:
+            return self._instant_touch_term(spot=spots, barrier=barrier, maturity=dt, rate=rate, div=div, vol=vol,
+                                            is_up=is_up)
+
+        return hit
 
     def _price_expiry(
         self, product: OneTouchOption, pricing_env: PricingEnvironment
