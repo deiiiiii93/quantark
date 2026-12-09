@@ -155,12 +155,16 @@ def test_numba_request_reaches_the_segment_entry_and_records_its_march(monkeypat
     from quantark.asset.equity.engine.pde.core import march as march_mod
     from quantark.asset.equity.engine.pde.core.segment import driver
 
+    from quantark.asset.equity.engine.pde.core.segment.reference import march_segment_reference
+
     seen = []
     real = driver.march_segmented
 
     def spy(prepared, **kw):
+        # the dispatch is what is under test: march with the NumPy reference kernel, so this runs without numba
+        # (numba_present only fakes the availability check; the main CI jobs install no numba)
         seen.append(prepared.march_backend)
-        return real(prepared, **kw)
+        return real(prepared, kernel=kw.get("kernel") or march_segment_reference)
     monkeypatch.setattr(driver, "march_segmented", spy)
     base = SnowballPDESolver(params=PDEParams(accuracy="fast")).price(_snowball(), _env())
     solver = SnowballPDESolver(params=PDEParams(accuracy="fast", march_backend="numba"))
@@ -289,6 +293,24 @@ def test_numba_params_inside_vol_model_options_move_the_backtest_fingerprint(num
             pricing_engine_type=EngineType.QUADRATURE, vol_model_engine_options={"pde_params": params}), None, None)
     assert fp(PDEParams(march_backend="numba")) != fp(PDEParams())
     assert fp(PDEParams(march_backend="python")) == fp(PDEParams())
+
+
+def test_a_local_vol_pde_replay_takes_the_process_default_marker(numba_present):
+    # a vol-model PDE (local vol) marches the 1D core whatever pricing_engine_type says (final review)
+    from quantark.backtest.replay import AutocallableEngineConfig
+    from quantark.backtest.simulation.pricing.repricing import engine_fingerprint
+    from quantark.util.enum.engine_enums import EngineType
+
+    cfg = AutocallableEngineConfig(pricing_engine_type=EngineType.QUADRATURE, vol_model="localvol", vol_source="surface",
+                                   vol_model_solver="pde")
+    base = engine_fingerprint(cfg, None, None)
+    with mb.default_march_backend("numba"):
+        assert engine_fingerprint(cfg, None, None) != base
+    mc = AutocallableEngineConfig(pricing_engine_type=EngineType.QUADRATURE, vol_model="localvol", vol_source="surface",
+                                  vol_model_solver="mc")
+    mc_base = engine_fingerprint(mc, None, None)
+    with mb.default_march_backend("numba"):
+        assert engine_fingerprint(mc, None, None) == mc_base       # no PDE march: no marker
 
 
 def test_two_d_evidence_never_shows_the_process_default(numba_present):

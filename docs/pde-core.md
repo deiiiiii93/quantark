@@ -540,9 +540,13 @@ NUMBA prices and engine Greeks match PYTHON within the pricing gate
 - The kernel factors each step's system exactly, keyed on `(coefficient set, dt, θ)`.
   The Python march shares one factorization across intervals whose `dt` round to the same
   12 places (see `cache_enabled` below).
-- The flat-volatility routes solve with sparse LU in Python; the kernel solves the same
-  Crank-Nicolson system by tridiagonal elimination.
-- The local-vol routes match bit for bit on the platforms checked.
+- The flat-volatility vanilla / barrier / touch routes solve with sparse LU in Python; the
+  kernel solves the same Crank-Nicolson system by tridiagonal elimination. (The autocall
+  and DCN routes are banded either way.)
+- The kernel reproduces the linked LAPACK's `dgtsv` arithmetic when a per-process probe
+  (`numba_kernel.lapack_variant()`) matches it. Where it matches and no two different step
+  sizes share a 12-place factorization key, a march is bit for bit PYTHON; the local-vol
+  routes are, on the platforms checked.
 - Bump Greeks are finite differences of prices, so they inherit that difference amplified
   by the bump.
 
@@ -556,6 +560,9 @@ Where the kernel does not run:
   - custom steppers;
   - tiny grids;
   - a life surface with continuous knock-in;
+  - rolling value groups;
+  - a value-surface request on a route whose plan cannot capture the pre-event columns
+    (the continuously monitored barrier family);
   - any adapter or solver subclass the segment plans do not list exactly.
 - **DCN event statistics** follow the price's march (their `pv` equals `price()` bit for
   bit under either backend), so under NUMBA they are within the gate of PYTHON.
@@ -571,7 +578,7 @@ PDEParams(march_backend="numba")                      # this solver only
 
 from quantark.asset.equity.engine.pde.core.march_backend import default_march_backend
 with default_march_backend("numba"):                  # every PDEParams left unset
-    book_value = portfolio.value()
+    book_value = portfolio.get_portfolio_value()
 ```
 
 - **The process default** is the environment variable `QUANTARK_PDE_MARCH_BACKEND`

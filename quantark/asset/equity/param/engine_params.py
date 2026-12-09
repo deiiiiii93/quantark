@@ -484,8 +484,10 @@ class PDEParams(EngineParams):
       shell, and inherited by worker processes. PYTHON is the shared core's own
       march, bitwise as ever. NUMBA (opt-in; ``pip install "quantark[accel]"``)
       advances runs of plain steps in one compiled kernel: prices and engine
-      greeks match PYTHON within ``rel 1e-9``, not bit for bit (bitwise on the
-      local-vol routes). Steps it cannot run (discrete event stages, j = 0,
+      greeks match PYTHON within ``rel 1e-9``, not bit for bit in general (bit
+      for bit where the kernel matches the linked LAPACK and no two step sizes
+      share a factorization key: the local-vol routes, on the platforms
+      checked; ``docs/pde-core.md``). Steps it cannot run (discrete event stages, j = 0,
       event statistics, custom steppers, unported adapters) run in Python;
       ``solver.last_march_info`` says how many and why. The environment
       variable is process-wide: threaded code should pass the field explicitly.

@@ -16,8 +16,8 @@ During 0.x the public API may still change between minor versions.
     - every autocall route, BSM and local vol: snowball, phoenix, KO-reset;
     - DCN;
     - european, american, the barrier / double barrier / touch family, and their local-vol routes.
-  - Prices and engine Greeks match PYTHON within `rel 1e-9`; the local-vol routes match bit for bit.
-  - Discrete event stages and event statistics run in Python. `solver.last_march_info` reports the native step share and every reason a step ran in Python.
+  - Prices and engine Greeks match PYTHON within `rel 1e-9`. A march is bit for bit PYTHON where the kernel matches the linked LAPACK's `dgtsv` arithmetic and no two step sizes share a factorization key (the local-vol routes, on the platforms checked).
+  - Discrete event stages and event statistics run in Python. The exception is DCN event statistics, which follow the price's march so their `pv` equals `price()` bit for bit. `solver.last_march_info` reports the native step share and every reason a step ran in Python.
   - Requires the `accel` extra (`pip install "quantark[accel]"`).
 - Process default: the environment variable `QUANTARK_PDE_MARCH_BACKEND` (`python` | `numba`).
   - Worker processes inherit it.

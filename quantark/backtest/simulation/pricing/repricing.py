@@ -63,9 +63,14 @@ def _numba_march_marker(engine_config: Any) -> bytes:
     pde_params = getattr(engine_config, "pde_params", None)
     candidates = [v for v in (getattr(engine_config, "vol_model_engine_options", None) or {}).values()
                   if isinstance(v, PDEParams)]
+    # a 1D PDE march: a PDE engine, or a vol-model PDE solver (local vol marches the 1D core whatever the
+    # pricing engine type; a 2D Heston / SLV PDE only splits the cache, never a number)
+    marches_pde = ("pde" in str(getattr(engine_config, "pricing_engine_type", "")).lower()
+                   or (getattr(engine_config, "vol_model", "bsm") != "bsm"
+                       and getattr(engine_config, "vol_model_solver", None) == "pde"))
     if isinstance(pde_params, PDEParams):
         candidates.append(pde_params)
-    elif "pde" in str(getattr(engine_config, "pricing_engine_type", "")).lower():
+    elif marches_pde:
         candidates.append(None)                           # the process default
     numba = any(resolve(p) is PDEMarchBackend.NUMBA for p in candidates)
     return b"march_backend=numba" if numba else b""
