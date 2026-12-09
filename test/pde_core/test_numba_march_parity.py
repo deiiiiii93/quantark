@@ -133,21 +133,44 @@ def _within_gate(got, base, scale):
     assert not bad, bad
 
 
+def bump_tolerance(greek, price, scale, spot, bump_config):
+    """Bump greeks gated by the D5 price gate propagated through the FD formula (controller ruling, T5).
+
+    A bump greek is ``g = sum_i c_i P_i`` of D5-close prices, so ``|g_numba - g_python|`` may be as large as
+    ``sum_i |c_i| (REL_TOL |P_i| + ABS_TOL_PER_SCALE scale)``. The ``c_i`` are the conventions of
+    ``GreeksCalculator`` (``greeks/numerical.py``, ``bump_envs.calculate_sensitivity``) with the bump sizes of its
+    ``BumpConfig``: delta central ``(P+ - P-) / (2 S b)``; gamma ``(P+ - 2 P + P-) / (S b)^2``; vega one-sided
+    ``P(vol + b) - P`` (per vol point); theta ``P(t + dt) - P``; rho one-sided, rescaled to per 1% ``0.01 / b``.
+    ``|P_i|`` is the base price (the bumped prices are within a bump of it, far inside the 1e-9 slack)."""
+    gate = REL_TOL * abs(price) + ABS_TOL_PER_SCALE * scale
+    sum_abs_c = {"delta": 1.0 / (spot * bump_config.spot_bump),
+                 "gamma": 4.0 / (spot * bump_config.spot_bump) ** 2,
+                 "vega": 2.0, "theta": 2.0,
+                 "rho": 2.0 * 0.01 / bump_config.rate_bump}[greek]
+    return sum_abs_c * gate
+
+
+def _within_bump_gate(got, base, scale, spot, bump_config):
+    """Price and engine greeks: the plain D5 gate; bump greeks: ``bump_tolerance``. Returns the worst
+    ``|dg| / tolerance`` of the bump greeks (headroom: below 1 passes)."""
+    assert set(got) == set(base)
+    plain = {k: v for k, v in base.items() if not k.startswith("bump_")}
+    _within_gate({k: got[k] for k in plain}, plain, scale)
+    worst, bad = 0.0, {}
+    for k in base:
+        if k.startswith("bump_"):
+            tol = bump_tolerance(k[5:], base["price"], scale, spot, bump_config)
+            ratio = abs(got[k] - base[k]) / tol
+            worst = max(worst, ratio)
+            if not ratio <= 1.0:
+                bad[k] = (got[k], base[k], abs(got[k] - base[k]), tol)
+    assert not bad, bad
+    return worst
+
+
 # --- AC3: every route x variant x accuracy through price and greeks -----------------------------------------------
 
-#: OPEN (T5 concern, controller ruling needed; the gate is NOT loosened): a bump greek is a difference of two prices
-#: (rho of a double one-touch: 0.0439 from prices of 8.33 a basis point apart), so the ~7e-13 relative price
-#: difference of the two marches reaches 1.35e-8 relative on ``bump_rho`` here (abs 5.9e-10 > 1e-10 gate)
-KNOWN_BUMP_AMPLIFICATION = {("double_one_touch_cont", "standard")}
-
-
-def _cell(name, accuracy):
-    marks = [pytest.mark.xfail(strict=True, reason="bump_rho amplifies the D5-level price difference: 1.35e-8 rel")] \
-        if (name, accuracy) in KNOWN_BUMP_AMPLIFICATION else []
-    return pytest.param(name, accuracy, id=f"{name}-{accuracy}", marks=marks)
-
-
-@pytest.mark.parametrize("name,accuracy", [_cell(n, a) for n, a in CELLS])
+@pytest.mark.parametrize("name,accuracy", CELLS, ids=[f"{n}-{a}" for n, a in CELLS])
 def test_numba_matches_python_on_every_route(name, accuracy):
     cls, product, env = ROUTES[name]
     scale = _scale(product())
@@ -157,7 +180,7 @@ def test_numba_matches_python_on_every_route(name, accuracy):
     assert {"price", "engine_delta", "engine_gamma", *(f"bump_{g}" for g in BUMP_GREEKS)} <= set(got)
     assert info is not None and info.backend is PDEMarchBackend.NUMBA
     assert info.native_steps > 0, info
-    _within_gate(got, base, scale)
+    _within_bump_gate(got, base, scale, env().spot, GreeksCalculator()._bump_config)
 
 
 # --- A15: the process default --------------------------------------------------------------------------------------
@@ -325,12 +348,13 @@ def test_unsupported_requests_price_as_python_and_say_why(case):
 
 
 def test_dcn_event_statistics_follow_the_price_march_within_the_gate():
-    """OPEN (T5 concern): ``dcn_1d_statistics`` runs ONE price march and the forward adjoint over it, so with NUMBA
-    the march is native (not the Python march spec A8 names): the statistics are D5-close, not bitwise."""
+    """Ruled: DCN statistics follow the price's march backend (``pv == price()`` bitwise); D5-close to PYTHON.
+    ``dcn_1d_statistics`` runs ONE price march and the forward adjoint over it."""
     base = DCNPDEEngine(params=PDEParams(accuracy="fast")).calculate_event_stats(dcn(), dcn_env())
     solver = DCNPDEEngine(params=PDEParams(accuracy="fast", march_backend="numba"))
     got = solver.calculate_event_stats(dcn(), dcn_env())
     scale = _scale(dcn())
+    assert got.pv == solver.price(dcn(), dcn_env())              # the DCN contract: pv is price(), bitwise
     for name in ("pv", "expected_lifetime", "total_discounted_cash", "total_cash_to_pay"):
         assert is_close(getattr(got, name), getattr(base, name), rel_tol=REL_TOL, abs_tol=ABS_TOL_PER_SCALE * scale), name
     assert np.allclose(got.observations.probability, base.observations.probability, rtol=REL_TOL, atol=1e-12)
