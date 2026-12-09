@@ -182,7 +182,9 @@ def test_duplicate_record_prices_as_the_product_without_it(name, dup_rate):
 
 
 # Pinned BEFORE the T2 change (worktree 6ad50f8d): the products without a shared instant stay bitwise.
-SINGLETON_PINS = {"pde": "-0x1.3db0bae502f1ap-3", "lv_pde": "-0x1.3db0bae50769bp-3",
+# The 1D continuous knock-in interface (2026-12-08) moved the two 1D pins -0.1551222421 -> -0.1500433458 (+5.08e-3,
+# the first-passage correction's error); the 2D (Heston) price keeps its pin.
+SINGLETON_PINS = {"pde": "-0x1.3349ecf863f37p-3", "lv_pde": "-0x1.3349ecf86868ap-3",
                   "heston_pde": "-0x1.46767ce12deaep-2"}
 
 

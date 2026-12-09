@@ -2,6 +2,7 @@
 from datetime import datetime
 
 import numpy as np
+import pytest
 
 from quantark.asset.equity.engine.pde import LocalVolSnowballPDESolver, SnowballPDESolver
 from quantark.asset.equity.engine.pde.core.components import CrankNicolson
@@ -94,7 +95,9 @@ def test_a_local_vol_bump_instance_carries_the_prebuilt_surface():
 def test_operators_with_equal_evidence_have_different_identities():
     from pde_core.components_fixtures import ShiftedOperator
 
-    p, env = make_snowball(SB), env_flat()
+    # a discretely monitored knock-in: a custom operator is refused under continuous monitoring (its interface
+    # rows are backed out of the built-in stencil, spec 2026-12-08 pde-1d-continuous-ki-interface R5)
+    p, env = make_snowball(dict(SB, ki_monitoring="discrete")), env_flat()
     a, b = ShiftedOperator(0.0), ShiftedOperator(1e-9)
     assert a.evidence() == b.evidence() == {}
     from quantark.asset.equity.engine.pde.core.identity import component_fingerprint
@@ -113,3 +116,11 @@ def test_a_readout_moves_the_problem_but_not_the_factorization():
     near = SnowballPDESolver(PDEParams(readout=NearestNodeReadout())).explain(p, env).identity
     assert std["problem"] != near["problem"]
     assert std["factorization"] == near["factorization"] is not None
+
+
+def test_a_custom_operator_is_refused_under_continuous_knock_in():
+    from pde_core.components_fixtures import ShiftedOperator
+    from quantark.util.exceptions import PricingError
+
+    with pytest.raises(PricingError, match="custom operator"):
+        SnowballPDESolver(PDEParams(operator=ShiftedOperator(0.0))).price(make_snowball(SB), env_flat())

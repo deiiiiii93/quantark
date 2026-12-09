@@ -196,33 +196,6 @@ def _skewed_env(s0=100.0, r=0.03, q=0.01):
     )
 
 
-def test_local_vol_crossing_coefficients_are_read_at_the_barrier():
-    """The crossing happens AT the barrier, so that is where the diffusion
-    must be sampled -- not at the reference strike the flat solvers use."""
-    from quantark.volmodels.localvol import build_dupire_local_vol
-
-    env = _skewed_env()
-    product = _continuous_ki_snowball()
-    surface = build_dupire_local_vol(
-        env.vol_surface, spot=env.spot, rate_curve=env.rate_curve,
-        div_yield=env.get_div_yield,
-    )
-    solver = LocalVolSnowballPDESolver(PDEParams(), local_vol_surface=surface)
-    solver._active_lv_surface = surface
-
-    barrier = 75.0
-    t_vec = np.linspace(0.0, 1.0, 13)
-    _, sig2 = solver._first_passage_step_coefficients(product, env, t_vec, barrier)
-
-    t_mid = 0.5 * (t_vec[:-1] + t_vec[1:])
-    expected = np.asarray(surface.local_vol(np.full(t_mid.shape, barrier), t_mid))
-    np.testing.assert_allclose(sig2, expected ** 2, rtol=0, atol=0)
-
-    # and it is genuinely a different number from the strike's local vol
-    at_strike = np.asarray(surface.local_vol(np.full(t_mid.shape, 100.0), t_mid))
-    assert np.all(expected > at_strike * 1.05)
-
-
 def test_local_vol_continuous_ki_is_grid_invariant_under_a_skew():
     """The correction exists to remove an O(sqrt(dt)) bias, so once it is in
     place the price must stop depending on how fine the grid is.  Uncorrected,

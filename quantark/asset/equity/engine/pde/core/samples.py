@@ -44,52 +44,6 @@ class MarketSamples:
     sigma_tau: Optional[float] = None
     provenance: Mapping[str, Optional[str]] = field(default_factory=dict)
 
-    def first_passage(self, product, barrier, pricing_env):
-        """Per-step ``(mu, sigma^2)`` governing the continuous-KI crossing.
-
-        SCALAR: the term vol at the strike, from the same forward coefficients
-        the operator uses (``SnowballPDESolver._first_passage_step_coefficients``).
-        Reused only when these samples were taken at the product's strike;
-        otherwise sampled again at it, as the legacy method did.
-        NODAL: the local vol AT THE BARRIER at each step's midpoint
-        (``LocalVolBarrierCrossingMixin._first_passage_step_coefficients``).
-        """
-        from quantark.priceenv.term_sampling import TermCoefficients
-
-        if self.kind is SampleKind.SCALAR:
-            if float(product.strike) == self.ref_strike:
-                fwd_rates, fwd_carry, step_vols = self.fwd_rates, self.fwd_carry, self.step_vols
-            else:
-                tc = TermCoefficients.from_env(
-                    pricing_env, self.t, ref_strike=float(product.strike)
-                )
-                fwd_rates, fwd_carry, step_vols = tc.fwd_rates, tc.fwd_carry, tc.step_vols
-            sig2 = step_vols * step_vols
-            return fwd_rates - fwd_carry - 0.5 * sig2, sig2
-
-        surface = self.lv_surface
-        if surface is None:
-            raise PricingError("Local-vol surface is not initialized for this solve")
-        t = np.asarray(self.t, dtype=float)
-        if float(product.strike) == self.ref_strike:
-            fwd_rates, fwd_carry = self.fwd_rates, self.fwd_carry
-        else:
-            tc = TermCoefficients.from_env(pricing_env, t, ref_strike=float(product.strike))
-            fwd_rates, fwd_carry = tc.fwd_rates, tc.fwd_carry
-        t_mid = 0.5 * (t[:-1] + t[1:])
-        sigma = np.asarray(
-            surface.local_vol(np.full(t_mid.shape, float(barrier)), t_mid),
-            dtype=float,
-        )
-        if not np.all(np.isfinite(sigma)) or np.any(sigma <= 0.0):
-            raise ValidationError(
-                "local-vol surface returned non-positive or non-finite vols "
-                "at the KI barrier"
-            )
-        sig2 = sigma * sigma
-        return fwd_rates - fwd_carry - 0.5 * sig2, sig2
-
-
 def sample_bsm(env, t_vec, *, ref_strike, r_tau=None, q_tau=None, sigma_tau=None,
                provenance=None) -> MarketSamples:
     """Forward rates, carries and a scalar vol per step (``_build_step_coefficients``)."""

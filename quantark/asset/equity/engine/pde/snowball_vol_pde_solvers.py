@@ -19,7 +19,6 @@ from quantark.asset.equity.engine.pde.local_vol_surface import LocalVolSurfaceMi
 from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver
 from quantark.asset.equity.engine.pde.vol_continuous_ki import (
     Heston2DBarrierCrossingMixin,
-    LocalVolBarrierCrossingMixin,
     SLVBarrierLeverageMixin,
 )
 from quantark.asset.equity.param import PDEParams
@@ -108,7 +107,7 @@ def price_folded_2d(solver, product, pricing_env, overlay, lifecycle_state=None)
         solver._fold = None
 
 
-class LocalVolSnowballPDESolver(LocalVolSurfaceMixin, LocalVolBarrierCrossingMixin, SnowballPDESolver):
+class LocalVolSnowballPDESolver(LocalVolSurfaceMixin, SnowballPDESolver):
 
     """Two-surface Snowball PDE with Dupire local volatility on the S grid."""
 

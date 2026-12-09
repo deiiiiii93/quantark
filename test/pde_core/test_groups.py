@@ -53,9 +53,20 @@ def test_snowball_group_declaration_equals_the_historical_solve_calls(cls, make,
 def test_snowball_with_two_interior_nodes_falls_back_to_two_lu_groups():
     # measured at 302fa2ed: points=4, eps_crit=1.0 prices (4 nodes, 2 interior); points=3 is rejected
     s = SnowballPDESolver(PDEParams(grid=GridConfig(points=4, eps_crit=1.0)))
-    p = prepare(s, snowball("continuous"), env_flat(), OutputRequest(Operation.PRICE))
+    p = prepare(s, snowball("discrete"), env_flat(), OutputRequest(Operation.PRICE))
     assert [(g.name, g.surfaces, g.backend, g.policy) for g in p.groups] == [
         ("alive", ("alive",), Backend.SPARSE_LU, VALUE), ("ki", ("ki",), Backend.SPARSE_LU, VALUE)]
+
+
+def test_continuous_knock_in_with_two_interior_nodes_is_refused():
+    # the knock-in interface is solved on the banded backend (spec 2026-12-08 pde-1d-continuous-ki-interface R6)
+    from quantark.util.exceptions import ValidationError
+    s = SnowballPDESolver(PDEParams(grid=GridConfig(points=4, eps_crit=1.0)))
+    with pytest.raises(ValidationError, match="at least 3 interior grid nodes"):
+        prepare(s, snowball("continuous"), env_flat(), OutputRequest(Operation.PRICE))
+    s = PhoenixPDESolver(PDEParams(grid=GridConfig(points=4, eps_crit=1.0)))
+    with pytest.raises(ValidationError, match="at least 3 interior grid nodes"):
+        prepare(s, make_phoenix(PHOENIX), env_flat(), OutputRequest(Operation.PRICE))
 
 
 # --- KO-reset (Task 7) ---------------------------------------------------------------
@@ -106,19 +117,31 @@ def test_phoenix_memory_expiry_groups_carry_the_termination_surfaces():
 def test_phoenix_memory_with_two_interior_nodes_keeps_per_column_lu_groups():
     # the SPARSE_LU small-grid path keeps today's per-column groups (D5)
     s = PhoenixPDESolver(PDEParams(grid=GridConfig(points=4, eps_crit=1.0)))
-    p = prepare(s, make_phoenix(PHOENIX), env_flat(), OutputRequest(Operation.PRICE))
+    p = prepare(s, make_phoenix(dict(PHOENIX, ki_monitoring="discrete")), env_flat(), OutputRequest(Operation.PRICE))
     assert [(g.name, g.surfaces, g.backend, g.policy) for g in p.groups] == _phoenix_groups(1, False, banded=False)
 
 
 def test_phoenix_non_memory_groups():
-    p = prepare(PhoenixPDESolver(PDEParams()), phoenix_plain(), env_flat(), OutputRequest(Operation.PRICE))
+    # discrete knock-in: one surface per group, as the legacy vector march solved them
+    p = prepare(PhoenixPDESolver(PDEParams()), make_phoenix(dict(PHOENIX, memory_coupon=False, ki_monitoring="discrete")),
+                env_flat(), OutputRequest(Operation.PRICE))
     assert [(g.name, g.surfaces, g.backend, g.policy) for g in p.groups] == _phoenix_groups(0, False)
+    # continuous knock-in: every (alive, knocked-in) pair in one group with the interface (2026-12-08 R6)
+    p = prepare(PhoenixPDESolver(PDEParams()), phoenix_plain(), env_flat(), OutputRequest(Operation.PRICE))
+    assert [(g.name, g.surfaces, g.backend, g.policy) for g in p.groups] == [
+        ("value", ("v0[0]", "v1[0]"), Backend.BANDED, VALUE)]
+    assert p.groups[0].interface.pairs == (("v0[0]", "v1[0]"),)
 
 
 def test_phoenix_expiry_coupons_add_the_termination_surfaces():
-    p = prepare(PhoenixPDESolver(PDEParams()), make_phoenix(dict(PHOENIX, memory_coupon=False, coupon_pay_type="expiry")),
+    spec = dict(PHOENIX, memory_coupon=False, coupon_pay_type="expiry")
+    p = prepare(PhoenixPDESolver(PDEParams()), make_phoenix(dict(spec, ki_monitoring="discrete")),
                 env_flat(), OutputRequest(Operation.PRICE))
     assert [(g.name, g.surfaces, g.backend, g.policy) for g in p.groups] == _phoenix_groups(0, True)
+    p = prepare(PhoenixPDESolver(PDEParams()), make_phoenix(spec), env_flat(), OutputRequest(Operation.PRICE))
+    assert [(g.name, g.surfaces, g.backend, g.policy) for g in p.groups] == [
+        ("value", ("v0[0]", "v1[0]", "w0", "w1"), Backend.BANDED, VALUE)]
+    assert p.groups[0].interface.pairs == (("v0[0]", "v1[0]"), ("w0", "w1"))
 
 
 # --- the statistics group (Task 9; the value policy since spec 3B stage 2 (a)) --------------

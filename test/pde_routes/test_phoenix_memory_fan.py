@@ -9,6 +9,10 @@ with a conservative L1 weight per Greek), so they are never held to the bare pri
 not bind on the knocked-in surface's knock-in edge cell, so that row now reads the payoff (price +0.00207, equal to the
 unprotected note's to the bit; probabilities, times and coupon fields unchanged; only that record's price fields
 moved, re-banked in commit 9d26df6a).
+
+``memory_continuous_ki`` and ``lv_memory_continuous_ki`` were re-banked 2026-12-08 for the 1D continuous knock-in
+interface (spec 2026-12-08 pde-1d-continuous-ki-interface): prices +1.68e-3 and +2.72e-3, P(knock-in settlement)
+-1.6e-4 and -2.4e-4 (the FIRST_PASSAGE correction's error); every other row unchanged.
 """
 from __future__ import annotations
 

@@ -387,12 +387,9 @@ class SnowballPDESolver(BasePDESolver):
     # Subclasses can override this to specify their supported product type
     _supported_product_type: type = SnowballOption
     _solver_name: str = "SnowballPDESolver"
-    #: FIRST_PASSAGE continuous-KI correction eligibility. The closed form
-    #: reduces the crossing to a per-step-constant GBM, so a solver is
-    #: eligible once it can report those coefficients AT THE BARRIER --
-    #: which every solver can, since the correction never looks further than
-    #: a few step-widths from it (see _first_passage_step_coefficients).
-    #: Kept as a hook for solvers whose barrier treatment must stay pinned.
+    #: FIRST_PASSAGE continuous-KI correction eligibility of the 2D ADI solvers
+    #: (``vol_continuous_ki``). The 1D march solves a continuous knock-in as its
+    #: implicit interface (``core.knock_in_interface``) and builds no correction.
     _first_passage_ki_supported: bool = True
     settlement_support = SettlementSupport.EVENT_AND_TERMINAL
     _adapter_class = SnowballAdapter
@@ -521,66 +518,6 @@ class SnowballPDESolver(BasePDESolver):
         )
         self._ki_edge_memo = None  # per-solve
         return knocked_in_at_valuation
-
-    def _prepare_continuous_ki_correction(
-        self,
-        product: BaseEquityProduct,
-        pricing_env: PricingEnvironment,
-        t_vec: np.ndarray,
-    ) -> None:
-        """Build the per-solve FIRST_PASSAGE state consumed by _apply_ki_jump,
-        the schedule's continuous stage, and the event-stats sweep.
-
-        The per-step (dt, mu, sigma^2) come from the same forward-coefficient
-        sampling the stepping operator uses, so the correction is exactly
-        consistent with the discretized dynamics. Stays ``None`` (inert) for
-        discrete KI, for products without a KI barrier, and under the NONE
-        legacy opt-out.
-        """
-        self._ki_fp = None
-        if not self._first_passage_ki_supported:
-            return
-        if not product.has_ki_barrier:
-            return
-        if not self._ki_continuous:
-            return
-        t = np.asarray(t_vec, dtype=float)
-        if t.size < 3:
-            return
-        barrier = float(self._ki_barrier)
-        mu, sig2 = self._first_passage_step_coefficients(
-            product, pricing_env, t, barrier
-        )
-        self._ki_fp = _ContinuousKIFirstPassage(
-            dt=np.diff(t),
-            mu=mu,
-            sig2=sig2,
-            is_reverse=bool(product.is_reverse),
-        )
-
-    def _first_passage_step_coefficients(
-        self,
-        product: BaseEquityProduct,
-        pricing_env: PricingEnvironment,
-        t_vec: np.ndarray,
-        barrier: float,
-    ):
-        """Per-step ``(mu, sigma^2)`` governing the barrier crossing.
-
-        Sampled from the same forward coefficients the stepping operator uses,
-        so the correction is exactly consistent with the discretized dynamics.
-        The closed form only ever looks in a band a few step-widths either side
-        of ``barrier``, so solvers whose diffusion varies in space or state
-        override this to report the dynamics THERE rather than disabling the
-        correction outright.
-        """
-        from quantark.priceenv.term_sampling import TermCoefficients
-
-        tc = TermCoefficients.from_env(
-            pricing_env, t_vec, ref_strike=float(product.strike)
-        )
-        sig2 = tc.step_vols * tc.step_vols
-        return tc.fwd_rates - tc.fwd_carry - 0.5 * sig2, sig2
 
     def _check_product_type(self, product: BaseEquityProduct) -> None:
         """

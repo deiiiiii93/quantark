@@ -1,7 +1,6 @@
 """Local-volatility and native Heston/SLV ADI KO-reset routes."""
 from .ko_reset_snowball_pde_solver import KOResetSnowballPDESolver
 from .local_vol_surface import LocalVolSurfaceMixin
-from .vol_continuous_ki import LocalVolBarrierCrossingMixin
 from .core.adapters.ko_reset import KOResetAdapter
 from .core.adapters.snowball import LocalVolAdapterMixin
 from .snowball_vol_pde_solvers import HestonSnowballPDESolver, HestonSLVSnowballPDESolver
@@ -15,8 +14,7 @@ class _LocalVolKOResetAdapter(LocalVolAdapterMixin, KOResetAdapter):
         return self._ko_reset_segment_plan(prepared, _LocalVolKOResetAdapter, LocalVolKOResetSnowballPDESolver)
 
 
-class LocalVolKOResetSnowballPDESolver(LocalVolSurfaceMixin, LocalVolBarrierCrossingMixin,
-                                      KOResetSnowballPDESolver):
+class LocalVolKOResetSnowballPDESolver(LocalVolSurfaceMixin, KOResetSnowballPDESolver):
     _adapter_class = _LocalVolKOResetAdapter
 
     def __init__(self, params=None, local_vol_surface=None):

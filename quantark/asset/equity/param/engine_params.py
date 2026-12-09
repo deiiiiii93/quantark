@@ -466,7 +466,10 @@ class PDEParams(EngineParams):
       every 1D route.
     - ``operator`` -- the spatial operator. ``None`` is the built-in
       ``CentralDifference()``; a custom operator must support the route's
-      samples. Constructed in code only (not from a config file).
+      samples. Constructed in code only (not from a config file). A
+      continuously monitored knock-in (Snowball, Phoenix, KO-reset and their
+      local-vol routes) solves its barrier interface from the built-in
+      stencil, so it refuses a custom operator (``PricingError``).
     - ``readout`` -- how price and delta/gamma are read off the solution.
       ``None`` is the built-in ``StandardReadout()``. Constructed in code only.
     - ``event_projection`` -- validating the event treatment. ``None`` is
@@ -494,7 +497,8 @@ class PDEParams(EngineParams):
       2D routes always march PYTHON.
     - ``bump_config`` (inherited) -- bump sizes for numerical Greeks.
 
-    Every 1D route honours every field. The 2D Heston / SLV Snowball and
+    Every 1D route honours every field (a custom ``operator`` excepted under a
+    continuously monitored knock-in, above). The 2D Heston / SLV Snowball and
     Phoenix solvers' limits are listed in ``route_applicability.ROUTE_RULES``
     (one row, ``"2D"``: they damp in whole steps); an explicit value they
     cannot honour raises ``ValidationError`` naming the field and the route.

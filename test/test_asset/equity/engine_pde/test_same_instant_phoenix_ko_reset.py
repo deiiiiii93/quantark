@@ -378,7 +378,9 @@ def test_phoenix_folding_onto_a_duplicate_only_instant_binds_the_effective_recor
 
 _PINS_PATH = os.path.join(os.path.dirname(__file__), "same_instant_phoenix_ko_reset_pins.json")
 with open(_PINS_PATH) as _f:
-    #: float.hex pins captured at 9fc56f6c BEFORE the T8 change (scratchpad t8_pins.py)
+    #: float.hex pins captured at 9fc56f6c BEFORE the T8 change (scratchpad t8_pins.py); the continuously monitored
+    #: 1D cases re-pinned 2026-12-08 for the knock-in interface (prices +1.8e-3 .. +3.1e-3 and -3.4e-3 at the jul3
+    #: valuation; the discrete, Heston and KO-reset (discrete knock-in) cases unchanged)
     PINS = json.load(_f)
 
 

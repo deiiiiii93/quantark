@@ -29,7 +29,6 @@ from quantark.util.enum.engine_enums import ADIScheme, EngineType
 from quantark.util.exceptions import PricingError, ValidationError
 from quantark.asset.equity.engine.pde.vol_continuous_ki import (
     Heston2DBarrierCrossingMixin,
-    LocalVolBarrierCrossingMixin,
     SLVBarrierLeverageMixin,
 )
 from quantark.asset.equity.engine.pde.snowball_vol_pde_solvers import (
@@ -43,7 +42,7 @@ from quantark.volmodels.localvol import LocalVolSurface
 from quantark.volmodels.slv.leverage import LeverageSurface
 
 
-class LocalVolPhoenixPDESolver(LocalVolSurfaceMixin, LocalVolBarrierCrossingMixin, PhoenixPDESolver):
+class LocalVolPhoenixPDESolver(LocalVolSurfaceMixin, PhoenixPDESolver):
 
     """Two-surface Phoenix PDE with Dupire local volatility on the S grid."""
 

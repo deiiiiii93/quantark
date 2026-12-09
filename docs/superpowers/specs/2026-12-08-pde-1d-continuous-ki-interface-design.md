@@ -64,7 +64,9 @@ Prototype (runtime-patched, price only; demo in the session scratchpad): sigma 5
   `mu = u h_p - l h_m`, `2D = l h_m (h_m + h_p) + mu h_p`; exact for the scalar and nodal central stencils). On a
   zero-diffusion set (upwind rows, theta 1) `D = 0` and the row is first-order upwind with the barrier as its upwind
   neighbour when the drift points at it. A custom `params.operator` under continuous KI is refused
-  (`PricingError`: its stencil form is unknown).
+  (`PricingError`: its stencil form is unknown). Owner, 2026-12-08: "raise continuous ki doesn't support custom
+  operator". It priced before this change, so the changelog lists it under Changed (breaking); no in-repo caller
+  combines the two (searched quantark, example, docs); the PDEParams docstring states the exception.
 - **R6 Group order.** Every continuous-KI route advances each alive surface in the same group as its ki partner
   (Phoenix: one multi-column group for v0/v1 pairs and w0/w1 under continuous KI; the per-surface Phoenix layout
   stays for discrete KI). Continuous KI on a grid with fewer than 3 interior nodes is refused (`ValidationError`).

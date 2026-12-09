@@ -1,16 +1,12 @@
-"""Barrier-local continuous-KI crossing coefficients for the vol-model PDEs.
+"""Barrier-local continuous-KI crossing coefficients for the 2D vol-model PDEs.
 
-The FIRST_PASSAGE correction (see
-``SnowballPDESolver._prepare_continuous_ki_correction``) reduces the intra-step
-barrier crossing to a per-step-constant GBM. That reduction is BARRIER-LOCAL --
-the closed form never looks further than a few step-widths either side of the
-barrier -- so a solver qualifies as soon as it can report the diffusion and
-drift THERE. It does not need globally constant coefficients, which is what the
-vol-model solvers were once gated off the correction for.
+The FIRST_PASSAGE correction (``_ContinuousKIFirstPassage``) reduces the intra-step barrier crossing to a
+per-step-constant GBM. That reduction is BARRIER-LOCAL -- the closed form never looks further than a few step-widths
+either side of the barrier -- so a solver qualifies as soon as it can report the diffusion and drift THERE.
 
-The mixins here report those coefficients for the two vol-model families. They
-are shared by the Snowball and Phoenix solvers, which run the same two-surface
-knock-in dynamic programming on different payoffs.
+The mixins here report those coefficients for the 2D ADI solvers (Heston, SLV), shared by their Snowball and Phoenix
+routes. The 1D routes (flat, term and local vol) solve a continuous knock-in as the march's implicit interface
+(``core.knock_in_interface``) instead.
 """
 
 from __future__ import annotations
@@ -22,43 +18,6 @@ import numpy as np
 from quantark.asset.equity.engine.pde.snowball_pde_solver import (
     _ContinuousKIFirstPassage,
 )
-from quantark.util.exceptions import PricingError, ValidationError
-
-
-class LocalVolBarrierCrossingMixin:
-    """Local vol AT THE BARRIER, sampled at each step's midpoint."""
-
-    def _first_passage_step_coefficients(self, product, pricing_env, t_vec, barrier):
-        """``sigma_loc(barrier, t)`` rather than the term vol at the strike.
-
-        The crossing happens at the barrier, so that is where the diffusion
-        governing it must be read. The midpoint convention matches
-        ``_build_step_coefficients`` exactly, so the correction and the
-        stepping operator sample the same surface at the same times. A flat
-        surface makes local vol constant and this reduces to the base sampling.
-        """
-        surface = self._active_lv_surface
-        if surface is None:
-            raise PricingError("Local-vol surface is not initialized for this solve")
-
-        from quantark.priceenv.term_sampling import TermCoefficients
-
-        t = np.asarray(t_vec, dtype=float)
-        tc = TermCoefficients.from_env(
-            pricing_env, t, ref_strike=float(product.strike)
-        )
-        t_mid = 0.5 * (t[:-1] + t[1:])
-        sigma = np.asarray(
-            surface.local_vol(np.full(t_mid.shape, float(barrier)), t_mid),
-            dtype=float,
-        )
-        if not np.all(np.isfinite(sigma)) or np.any(sigma <= 0.0):
-            raise ValidationError(
-                "local-vol surface returned non-positive or non-finite vols "
-                "at the KI barrier"
-            )
-        sig2 = sigma * sigma
-        return tc.fwd_rates - tc.fwd_carry - 0.5 * sig2, sig2
 
 
 class Heston2DBarrierCrossingMixin:
