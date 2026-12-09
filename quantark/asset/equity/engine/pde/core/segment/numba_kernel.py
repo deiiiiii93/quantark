@@ -11,10 +11,11 @@ Per step ``j`` and group ``g`` the kernel solves the Crank-Nicolson system ``cor
 stencil ``set_idx[j]``, ``dt[j]``, ``theta[g, j]`` -- for a SPARSE_LU group too (D8: the same system, solved on its
 banded form) -- with the right-hand side ``banded_advance`` builds (the explicit half ``main1 v + lower1 v[i-1] +
 upper1 v[i+1]`` in that operand order, then ``_inject`` on the first and last interior rows), then -- where the
-group carries an active continuous knock-in interface -- re-solves its alive columns as ``KnockInInterface.solve``
+group carries an active continuous knock-in interface -- solves its alive columns as ``KnockInInterface.solve``
 does (the same right-hand side, interface row and breached rows, each scalar the product it stands for, on the alive
 system ``KnockInInterface.system`` builds, eliminated by the same ``dgtsv`` port and kept in its own exact-key slots),
-then applies the step's post-solve ops (D6) in order.
+then applies the step's post-solve ops (D6) in order. As ``banded_advance``, the step's own solve then skips the
+alive columns.
 
 The solve is a port of reference LAPACK ``dgtsv`` (Gaussian elimination with partial pivoting by row interchange,
 its exact order of operations), split into the elimination of the matrix (cached) and its replay on the right-hand
@@ -455,6 +456,7 @@ def _march(surf_ptrs, nx, nt, group_offsets, group_members, coef_l, coef_c, coef
     xbuf = np.empty(n * mmax)
     lo = np.empty(mmax)
     up = np.empty(mmax)
+    cols = np.empty(mmax, dtype=np.int64)  # the group columns the step's own solve advances
     vcol = np.empty(nx)                    # the interface step's alive column, rhs and boundary rows
     rcol = np.empty(n)
     lo1 = np.empty(1)
@@ -472,25 +474,39 @@ def _march(surf_ptrs, nx, nt, group_offsets, group_members, coef_l, coef_c, coef
             if q < 0:
                 return -(g + 1)
             f = q * ln + 4
-            for k in range(m):
-                v = _surface(surf_ptrs, group_members[k0 + k], nx, nt)
-                for r in range(nx):
-                    vbuf[r * m + k] = v[r, j + 1]
-                lo[k] = v[0, j]
-                up[k] = v[nx - 1, j]
-            _build_rhs(slots[f + 5 * n:f + 6 * n], slots[f + 6 * n:f + 7 * n], slots[f + 7 * n:f + 8 * n], vbuf,
-                       lo, up, coef_l[st, 1], coef_u[st, nx - 2], dtj, th, xbuf, n, m)
-            _gtsv_apply(slots[f:f + n], slots[f + n:f + 2 * n], slots[f + 2 * n:f + 3 * n],
-                        slots[f + 3 * n:f + 4 * n], slots[f + 4 * n:f + 5 * n], xbuf, n, m, fused)
-            for k in range(m):
-                v = _surface(surf_ptrs, group_members[k0 + k], nx, nt)
-                for i in range(n):
-                    v[i + 1, j] = xbuf[i * m + k]
+            # an active interface re-solves its alive columns below (every interior row): the step's own solve
+            # advances the others only, as banded_advance does (each column's arithmetic is its own, so the bits of a
+            # column do not depend on which others share the solve)
             qi = ki_group[g]
-            if qi < 0 or ki_active[qi, j] == 0:
+            face = qi >= 0 and ki_active[qi, j] != 0
+            mm = 0
+            for k in range(m):
+                alive = False
+                if face:
+                    for p in range(ki_pair_offsets[qi], ki_pair_offsets[qi + 1]):
+                        if ki_alive[p] == k:
+                            alive = True
+                if not alive:
+                    cols[mm] = k
+                    mm += 1
+            for c in range(mm):
+                v = _surface(surf_ptrs, group_members[k0 + cols[c]], nx, nt)
+                for r in range(nx):
+                    vbuf[r * mm + c] = v[r, j + 1]
+                lo[c] = v[0, j]
+                up[c] = v[nx - 1, j]
+            _build_rhs(slots[f + 5 * n:f + 6 * n], slots[f + 6 * n:f + 7 * n], slots[f + 7 * n:f + 8 * n], vbuf,
+                       lo, up, coef_l[st, 1], coef_u[st, nx - 2], dtj, th, xbuf, n, mm)
+            _gtsv_apply(slots[f:f + n], slots[f + n:f + 2 * n], slots[f + 2 * n:f + 3 * n],
+                        slots[f + 3 * n:f + 4 * n], slots[f + 4 * n:f + 5 * n], xbuf, n, mm, fused)
+            for c in range(mm):
+                v = _surface(surf_ptrs, group_members[k0 + cols[c]], nx, nt)
+                for i in range(n):
+                    v[i + 1, j] = xbuf[i * mm + c]
+            if not face:
                 continue
-            # the knock-in interface (core.knock_in_interface): every column above is the step's own solve; the
-            # alive columns are now re-solved on the live side (breached: they are their partners)
+            # the knock-in interface (core.knock_in_interface): the knocked-in columns above are the step's own solve;
+            # the alive columns are solved on the live side (breached: they are their partners)
             mode = ki_mode[qi]
             fi = 0
             if mode == 1:
