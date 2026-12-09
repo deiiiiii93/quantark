@@ -92,3 +92,14 @@ Tests: `env PYTHONPATH=$PWD:$PWD/test /Users/fuxinyao/quant-ark/.venv/bin/python
   transpose numerically (~1e-16), the speedup on non-contiguous multi-pair groups, cache identity guards
 - Ruling: refuse by proof-of-passage, not by stepper type (option A would refuse correct wrappers) or by row values
   (option B infers) -- cost if wrong: none for built-in users; custom-solve steppers must drop continuous KI
+- rebase onto main ec64dd5c: conflicts CHANGELOG (both sections kept) and march.py imports; T1-T5 source applied
+  clean. Integration dad699e6: request_unsupported refuses a knock-in interface group (unguarded, NUMBA priced
+  continuous-KI notes with the nodal copy alone: 32 parity cells off the gate); dead continuous_ki_ops removed;
+  main's segment tests adapted (INTERFACE_ROUTES march in Python bitwise; mechanics tests on daily-KI twins)
+- rebased book bitwise vs pre-rebase (713/713); full suite at dad699e6: 33776 passed, 1887 skipped, 3 xfailed
+  (full-suite dad699e6)
+- open: a native knock-in interface op for the NUMBA kernel (continuous-KI notes get no NUMBA speedup until then);
+  the kernel's COPY_RANGE / FP_CORRECT / ADD_ZERO op kinds have no plan using them
+- open: 20 stale pde_bitwise manifest entries (registry drift, pre-existing); Snowball near_expiry / Phoenix low_vol
+  delta readout gaps; 2D ADI continuous KI still FIRST_PASSAGE (deferred); Peclet floor (separate decision);
+  timing 1.13-1.39x on continuous-KI families (gttrf/gttrs reuse follow-up)
