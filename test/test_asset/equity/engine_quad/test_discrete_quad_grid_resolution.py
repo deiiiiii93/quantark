@@ -77,7 +77,7 @@ def test_grid_floor_is_cells_per_one_step_std_and_odd():
 
 def test_floor_uses_each_step_own_vol():
     """Per-interval vols: the binding step is min(vol_i sqrt(dt_i)), not max vol x min dt."""
-    engine = DiscreteQuadEngine(QuadParams(max_adaptive_grid_points=20001))
+    engine = DiscreteQuadEngine()
     times = np.array([0.5, 0.5 + 1 / 365, 1.0])
     vols = np.array([0.30, 0.10, 0.30])
     n = engine._select_grid_points(times, 1.0, vols)
@@ -94,18 +94,36 @@ def test_short_daily_schedule_untouched():
         QuadParams(grid_points=1001, discrete_min_stddev_cells=0.0)).price(product, env)
 
 
-def test_refinement_past_the_cap_is_a_loud_numerical_error():
-    """Low vol, daily, 1Y: resolving s = 0.02 sqrt(1/365) needs more than max_adaptive_grid_points."""
+def test_low_vol_daily_prices_within_the_default_cap():
+    """Low vol, daily, 1Y: s = 0.02 sqrt(1/365) needs ~9.2k points, above the snowball engines'
+    max_adaptive_grid_points (5001) but within discrete_max_grid_points (50001): it prices, and the
+    shared cap plays no part."""
     env = _env(vol=0.02)
     product = _daily_one_touch("up", 103.0, 365)
-    with pytest.raises(NumericalError, match="max_adaptive_grid_points"):
-        DiscreteQuadEngine().price(product, env)
-    # an explicit cap or an explicit grid that resolves the step prices it
-    big = DiscreteQuadEngine(QuadParams(max_adaptive_grid_points=40001)).price(product, env)
     times = np.array([i / 365 for i in range(1, 366)])
-    need = DiscreteQuadEngine(QuadParams(max_adaptive_grid_points=40001))._select_grid_points(times, 1.0, 0.02)
+    engine = DiscreteQuadEngine()
+    need = engine._select_grid_points(times, 1.0, 0.02)
+    assert QuadParams().max_adaptive_grid_points < need <= engine.params.discrete_max_grid_points
     explicit = DiscreteQuadEngine(QuadParams(grid_points=need)).price(product, env)
-    assert explicit == big
+    assert engine.price(product, env) == explicit
+    assert DiscreteQuadEngine(QuadParams(max_adaptive_grid_points=101)).price(product, env) == explicit
+
+
+def test_refinement_past_the_cap_is_a_loud_numerical_error():
+    """Past discrete_max_grid_points the engine refuses rather than price an unresolved lattice;
+    a lower cap reproduces it on the 1Y 2 % case, and an explicit grid_points is always honoured."""
+    env = _env(vol=0.02)
+    product = _daily_one_touch("up", 103.0, 365)
+    with pytest.raises(NumericalError, match="discrete_max_grid_points"):
+        DiscreteQuadEngine(QuadParams(discrete_max_grid_points=5001)).price(product, env)
+    assert math.isfinite(DiscreteQuadEngine(
+        QuadParams(grid_points=12001, discrete_max_grid_points=5001)).price(product, env))
+
+
+def test_discrete_max_grid_points_is_validated():
+    from quantark.util.exceptions import ValidationError
+    with pytest.raises(ValidationError, match="discrete_max_grid_points"):
+        QuadParams(discrete_max_grid_points=100)
 
 
 def test_barrier_option_daily_converged_at_default_grid():

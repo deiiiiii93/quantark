@@ -168,7 +168,7 @@ class DiscreteQuadEngine(BaseEngine):
         the steps that carry variance (zero-variance plateaus take an exact shift), on the domain
         ``QuadratureCore`` builds (``QuadratureMath``: 10 std devs at the largest vol plus the drift
         allowance, over the last observation). The smallest odd count meeting the floor is used,
-        never fewer than ``grid_points``; past ``max_adaptive_grid_points`` it raises rather than
+        never fewer than ``grid_points``; past ``discrete_max_grid_points`` it raises rather than
         price an unresolved lattice (an explicitly requested ``grid_points`` is always honoured).
         """
         requested = int(self.params.grid_points)
@@ -199,12 +199,12 @@ class DiscreteQuadEngine(BaseEngine):
             required += 1
         if requested >= required:
             return requested
-        cap = int(self.params.max_adaptive_grid_points)
+        cap = int(self.params.discrete_max_grid_points)
         if required > cap:
             raise NumericalError(
                 f"DiscreteQuadEngine: resolving the shortest diffusion step (vol*sqrt(dt) = {s_min:.3g}) at "
                 f"discrete_min_stddev_cells={min_cells:g} needs {required} grid points, above "
-                f"max_adaptive_grid_points={cap}. Raise max_adaptive_grid_points, request grid_points >= "
+                f"discrete_max_grid_points={cap}. Raise discrete_max_grid_points, request grid_points >= "
                 f"{required} explicitly, or lower discrete_min_stddev_cells (the truncation error is "
                 f"O((h / (vol*sqrt(dt)))^4))."
             )

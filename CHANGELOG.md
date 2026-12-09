@@ -48,8 +48,10 @@ During 0.x the public API may still change between minor versions.
   `barrier_expiry_value` now scales the rebate and knock-out cash as well as the vanilla leg. Multiplier 1 bitwise.
 - `DiscreteQuadEngine` sized its lattice at 2 cells per one-step std vol·√dt, +1.4 to +2.2 bp off on 1Y–2Y daily
   touches. New `QuadParams.discrete_min_stddev_cells` (default 4.0; 0 disables) gives a max error of 0.13 bp at about
-  2× runtime. Refinement past `max_adaptive_grid_points` raises `NumericalError`. The snowball-family QUAD engines
-  do not read it, and it stays out of the certificate identity.
+  2× runtime. The floor has its own cap, `QuadParams.discrete_max_grid_points` (default 50001; the step is an FFT
+  convolution, 5.6 s and < 0.5 GB at 50001 on a 1Y daily touch), so a 2 % vol 1Y daily (9173 points) or a 1 % vol
+  3Y daily (48503) schedule prices. Past it the engine raises `NumericalError`. The snowball-family QUAD engines read
+  neither field, and both stay out of the certificate identity.
 
 ### The PDE certifications certify the risk module's bump delta and gamma
 
