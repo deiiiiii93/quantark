@@ -274,15 +274,22 @@ def load_study_text(text: str) -> CertificationStudy:
         spec = _require_mapping(entry, path)
         builder_name = _require(spec, "builder", f"{path}.builder")
         params = dict(_require_mapping(spec.get("params", {}), f"{path}.params"))
-        candidates.append(
-            get_builder(str(builder_name), kind="candidate")(
-                environment_params=environment_params,
-                product_params=product_params,
-                quantities=quantities,
-                params=params,
-                **arm_extra,
-            )
+        candidate = get_builder(str(builder_name), kind="candidate")(
+            environment_params=environment_params,
+            product_params=product_params,
+            quantities=quantities,
+            params=params,
+            **arm_extra,
         )
+        # an arm that takes its Greeks by a bump certifies them against the reference's bump: one stencil
+        # (read the property directly: getattr's default would swallow an error the property raises)
+        greeks_bump = candidate.greeks_bump if hasattr(type(candidate), "greeks_bump") else None
+        if greeks_bump is not None and greeks_bump != sampling.bump:
+            raise ValidationError(
+                f"{path} ({builder_name}) takes delta and gamma at a relative spot bump of {greeks_bump}, "
+                f"but sampling.bump is {sampling.bump}: the reference's central difference is the quantity "
+                "certified, so the two must be equal")
+        candidates.append(candidate)
 
     return CertificationStudy(
         name=name,

@@ -51,7 +51,10 @@ from quantark.util.exceptions import ValidationError
 from quantark.volmodels.localvol import LocalVolSurface, build_dupire_local_vol
 
 from quantark.modelvalidation.builders.pde_declared import (
+    PDE_GREEKS_RECORD,
     declared_pde_params,
+    pde_bump_greeks,
+    pde_greeks_bump,
     environment_day_count,
     refuse_case_day_count,
 )
@@ -312,6 +315,11 @@ class LocalVolPDECandidate(_LocalVolArm):
         super().__init__(environment_params=environment_params, product_params=product_params,
                          quantities=quantities, params=params)
 
+    @property
+    def greeks_bump(self) -> float:
+        """The relative spot bump of this arm's delta and gamma (the study ties it to ``sampling.bump``)."""
+        return pde_greeks_bump(self._pde_params)
+
     def name(self) -> str:
         return "equity.snowball.localvol_pde"
 
@@ -327,6 +335,7 @@ class LocalVolPDECandidate(_LocalVolArm):
             "engine": "LocalVolSnowballPDESolver",
             "grid": resolved_grid_evidence(self._pde_params,
                                    day_count=environment_day_count(self.environment_params)),
+            "greeks": PDE_GREEKS_RECORD,
         }
 
     def _engine(self, accuracy: str, local_vol_surface=None) -> LocalVolSnowballPDESolver:
@@ -340,14 +349,7 @@ class LocalVolPDECandidate(_LocalVolArm):
         environment, product_spec = self._specs(case)
         surface = self._surface(environment)
         solver = self._engine(accuracy, local_vol_surface=surface.local_vol)
-        result = solver.calculate_greeks(
-            make_snowball(product_spec), make_localvol_environment(environment)
-        )
-        return {
-            "pv": result["price"],
-            "delta": result["delta"],
-            "gamma": result["gamma"],
-        }
+        return pde_bump_greeks(solver, make_snowball(product_spec), make_localvol_environment(environment), solver.params)
 
     def evaluate_target(self, case) -> CandidateResult:
         """The shipped target output without the convergence ladder.

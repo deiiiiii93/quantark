@@ -680,6 +680,10 @@ class PDEParams(EngineParams):
             if isinstance(grid.get("bounds"), list):
                 grid["bounds"] = tuple(grid["bounds"])
             data["grid"] = GridConfig(**grid)
+        bump_config = data.get("bump_config")
+        if isinstance(bump_config, Mapping):
+            # a nested mapping of BumpConfig fields; left a dict, every bumped greek would fail on it
+            data["bump_config"] = BumpConfig(**bump_config)
         return cls(**data)
 
     def resolved_grid(self):

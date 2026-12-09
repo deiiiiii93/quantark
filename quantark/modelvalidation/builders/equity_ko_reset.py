@@ -49,7 +49,10 @@ from quantark.modelvalidation.builders.equity_snowball import (
 )
 from quantark.modelvalidation.candidate import CandidateResult, LadderRung
 from quantark.modelvalidation.builders.pde_declared import (
+    PDE_GREEKS_RECORD,
     declared_pde_params,
+    pde_bump_greeks,
+    pde_greeks_bump,
     environment_day_count,
     refuse_case_day_count,
 )
@@ -377,7 +380,7 @@ class KOResetMCReference(_KOResetArm):
 
 
 class KOResetPDECandidate(_KOResetArm):
-    """Two-surface PDE solver; delta and gamma come from the solver directly."""
+    """Two-surface PDE solver; delta and gamma are the risk module's central-difference bump."""
 
     def __init__(
         self,
@@ -391,6 +394,11 @@ class KOResetPDECandidate(_KOResetArm):
         super().__init__(environment_params=environment_params, product_params=product_params,
                          quantities=quantities, params=params)
 
+    @property
+    def greeks_bump(self) -> float:
+        """The relative spot bump of this arm's delta and gamma (the study ties it to ``sampling.bump``)."""
+        return pde_greeks_bump(self._pde_params)
+
     def name(self) -> str:
         return "equity.ko_reset_snowball.pde"
 
@@ -400,6 +408,7 @@ class KOResetPDECandidate(_KOResetArm):
             "engine": "KOResetSnowballPDESolver",
             "grid": resolved_grid_evidence(self._pde_params,
                                    day_count=environment_day_count(self.environment_params)),
+            "greeks": PDE_GREEKS_RECORD,
         }
 
     def _engine(self, accuracy: str) -> KOResetSnowballPDESolver:
@@ -409,14 +418,7 @@ class KOResetPDECandidate(_KOResetArm):
     def _greeks(self, case, accuracy: str) -> dict:
         environment, product_spec = self._specs(case)
         solver = self._engine(accuracy)
-        result = solver.calculate_greeks(
-            make_ko_reset(product_spec), make_environment(environment)
-        )
-        return {
-            "pv": result["price"],
-            "delta": result["delta"],
-            "gamma": result["gamma"],
-        }
+        return pde_bump_greeks(solver, make_ko_reset(product_spec), make_environment(environment), solver.params)
 
     def evaluate_target(self, case) -> CandidateResult:
         """The shipped target output without the convergence ladder.
