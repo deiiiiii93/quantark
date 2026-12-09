@@ -16,8 +16,9 @@ trial paths while preserving certified small-set layouts.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
-from typing import Tuple
+import math
+from dataclasses import dataclass, replace
+from typing import Optional, Tuple
 
 import numpy as np
 
@@ -34,11 +35,23 @@ _H_FLOOR = np.log(1.10)
 _CRIT_MARGIN_CELLS = 5.0
 #: Max acceptable max/min dx ratio (certified check_grid_quality default).
 _MAX_DX_RATIO = 100.0
+#: Transport threshold on Theta = |r - q - sigma^2/2| * span^2 / sigma^2 (span in log spot). Central
+#: differences displace a feature carried a distance |mu| T by ~ |mu| h^2 / sigma^2 per unit time, and
+#: Theta is that ratio at one cell per grid (T cancels), so a fixed point count cannot hold a fixed
+#: error once drift dominates. Measured boundary: Theta 38 and 42 cells keep the preset layout bitwise
+#: and gain little from more points; above it the error falls 5-200x (docs/research/pde-transport-points).
+TRANSPORT_THETA_STAR = 48.0
 
 
 @dataclass(frozen=True, eq=False)
 class SpatialLayout:
-    """Per-underlying spatial geometry; compared by identity (eq=False)."""
+    """Per-underlying spatial geometry; compared by identity (eq=False).
+
+    ``transport_theta`` is the transport metric of the preset-sized layout (``None`` when the binder
+    does not size by transport: an explicit ``GridConfig(points=...)``); ``transport_requested_points``
+    is the count the transport rule asked for, recorded even when ``max_points`` capped the delivery
+    (``None`` when the rule did not fire).
+    """
 
     s: np.ndarray
     x: np.ndarray
@@ -47,6 +60,33 @@ class SpatialLayout:
     achieved_eps: float
     active_critical_prices: Tuple[float, ...] = ()
     ignored_critical_prices: Tuple[float, ...] = ()
+    transport_theta: Optional[float] = None
+    transport_requested_points: Optional[int] = None
+
+
+def transport_theta(spatial: "SpatialLayout", market: MarketSnapshot) -> float:
+    """Theta = |r - q - sigma^2/2| * span^2 / sigma^2 over the layout's log-spot span."""
+    span = float(spatial.x[-1] - spatial.x[0])
+    mu = market.r_ref - market.q_ref - 0.5 * market.sigma_ref ** 2
+    return abs(mu) * span ** 2 / market.sigma_ref ** 2
+
+
+def build_space_transport_sized(
+    request: GridRequest, market: MarketSnapshot, config: GridConfig
+) -> "SpatialLayout":
+    """The preset-sized layout, resized when transport dominates (spec 2026-12-09 item 3).
+
+    Below ``TRANSPORT_THETA_STAR`` the delivered geometry is ``build_space``'s own; above it the point
+    count is ``ceil(points * sqrt(Theta / Theta*))``, capped at ``config.max_points`` (the configured
+    budget; the request is recorded on the layout).
+    """
+    base = build_space(request, market, config)
+    theta = transport_theta(base, market)
+    if theta <= TRANSPORT_THETA_STAR:
+        return replace(base, transport_theta=theta)
+    want = math.ceil(config.points * math.sqrt(theta / TRANSPORT_THETA_STAR))
+    sized = build_space(request, market, replace(config, points=min(want, config.max_points)))
+    return replace(sized, transport_theta=theta, transport_requested_points=want)
 
 
 # ---------------------------------------------------------------------------

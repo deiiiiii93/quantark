@@ -1549,7 +1549,8 @@ def bind_shared_surface_layout(members, *, points: Optional[int] = None) -> Tupl
     config = solver.grid_binder.config
     if points is not None:
         config = replace(config, points=int(points))
-    binder = GridBinder(getattr(solver.params, "accuracy", "standard"), config, cache_enabled=False)
+    binder = GridBinder(getattr(solver.params, "accuracy", "standard"), config, cache_enabled=False,
+                        transport_sizing=points is None and solver.grid_binder.transport_sizing)
     union = binder.bind_shared(requests, widest_market(requests, markets, binder.config))
     layouts = []
     for m, grid_request, market, layout in zip(members, requests, markets, union):

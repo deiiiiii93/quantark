@@ -21,7 +21,12 @@ from quantark.asset.equity.engine.pde.grid.config import (
     resolve_config,
 )
 from quantark.asset.equity.engine.pde.grid.request import GridRequest, MarketSnapshot
-from quantark.asset.equity.engine.pde.grid.space import SpatialLayout, _anchor_envelopes, build_space
+from quantark.asset.equity.engine.pde.grid.space import (
+    SpatialLayout,
+    _anchor_envelopes,
+    build_space,
+    build_space_transport_sized,
+)
 from quantark.asset.equity.engine.pde.grid.time import TimeLayout, build_time
 from quantark.util.exceptions import NumericalError, PricingError, ValidationError
 from quantark.util.numerical import is_close
@@ -211,8 +216,16 @@ class GridBinder:
         *,
         cache_enabled: bool = True,
         cache_max_entries: int = 128,
+        transport_sizing: Optional[bool] = None,
     ):
+        """``transport_sizing``: whether the point count is the preset's, which the transport rule may
+        raise (``build_space_transport_sized``). ``None`` derives it: the preset owns ``points`` unless
+        the override sets it. A binder built from an already-resolved config (a shared book) passes the
+        members' ownership explicitly."""
         self.config = resolve_config(accuracy, override)
+        self.transport_sizing = (
+            (override is None or override.points is None) if transport_sizing is None else bool(transport_sizing)
+        )
         self._cache_enabled = bool(cache_enabled)
         self._cache_max = int(cache_max_entries)
         self._cache: "OrderedDict[tuple, Layout]" = OrderedDict()
@@ -227,7 +240,7 @@ class GridBinder:
                 self._cache.move_to_end(key)
                 return hit
         self._validate_bounds_composition(request)
-        spatial = build_space(request, market, self.config)
+        spatial = self._build_space(request, market)
         time = build_time(request, self.config)
         layout = Layout(
             spatial=spatial, time=time, request=request, config_key=self.config.key
@@ -254,7 +267,7 @@ class GridBinder:
         if len(day_counts) != 1:
             raise ValidationError(
                 f"bind_shared requires one day_count across its requests, got {day_counts}")
-        spatial = build_space(union_request(requests), market, self.config)
+        spatial = self._build_space(union_request(requests), market)
         time_by_request: dict = {}
         layouts = []
         for r in requests:
@@ -271,6 +284,11 @@ class GridBinder:
                 )
             )
         return layouts
+
+    def _build_space(self, request: GridRequest, market: MarketSnapshot) -> SpatialLayout:
+        if self.transport_sizing:
+            return build_space_transport_sized(request, market, self.config)
+        return build_space(request, market, self.config)
 
     def rebind_time(self, layout: Layout, new_request: GridRequest) -> Layout:
         """Calendar-roll rebuild: new time layout, spatial kept by identity."""
