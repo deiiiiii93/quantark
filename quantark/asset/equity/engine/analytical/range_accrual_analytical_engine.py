@@ -7,9 +7,12 @@ linearity of expectation. Each observation contributes independently:
     E[accrual_ratio] = (1/W) * sum_i w_i * P(L_i <= S(t_i) <= U_i)
 
 where P(L <= S(t) <= U) = N(d2_L) - N(d2_U) with standard BSM d2 terms.
+Each fixing is a European digital at ITS OWN forward: the d2 drift of
+fixing i uses the zero rate r(t_i) and zero carry q(t_i) to t_i, never the
+maturity's (with flat curves the two coincide bit for bit).
 
 The price is:
-    Price = exp(-r*T) * S_0 * M * c * tau * E[accrual_ratio]
+    Price = DF(T_pay) * S_0 * M * c * tau * E[accrual_ratio]
 
 Historical observations are incorporated deterministically.
 """
@@ -63,7 +66,8 @@ class RangeAccrualAnalyticalEngine(BaseEngine):
         P_i = N(d2_L) - N(d2_U)   (standard mode)
         P_i = 1 - [N(d2_L) - N(d2_U)]  (reverse mode)
 
-    where d2(K, t) = [ln(S/K) + (r - q - sigma^2/2)*t] / (sigma*sqrt(t))
+    where d2(K, t_i) = [ln(S/K) + (r(t_i) - q(t_i) - sigma_i^2/2)*t_i] / (sigma_i*sqrt(t_i))
+    with r(t_i), q(t_i) the zero rate and zero carry to the fixing date.
 
     Supports:
     - Weighted observations (e.g., Friday=3 for weekend carry)
@@ -157,7 +161,7 @@ class RangeAccrualAnalyticalEngine(BaseEngine):
 
         # Compute expected future in-range weights analytically
         future_expected, per_obs_probs = self._compute_future_expected_weights(
-            product, pricing_env, S, r, q, future_obs
+            product, pricing_env, S, future_obs
         )
 
         # Expected accrual ratio
@@ -199,8 +203,6 @@ class RangeAccrualAnalyticalEngine(BaseEngine):
         product: RangeAccrualOption,
         pricing_env: PricingEnvironment,
         S: float,
-        r: float,
-        q: float,
         future_obs: List[Tuple[float, float, int]],
     ) -> Tuple[float, List[float]]:
         """
@@ -208,6 +210,7 @@ class RangeAccrualAnalyticalEngine(BaseEngine):
 
         For each future observation, computes:
             P_i = N(d2_L) - N(d2_U)  (or 1 - that for reverse mode)
+        with the drift of fixing i taken from r(t_i) and q(t_i).
 
         Uses vectorized NumPy for efficiency.
 
@@ -215,8 +218,6 @@ class RangeAccrualAnalyticalEngine(BaseEngine):
             product: Range Accrual option
             pricing_env: Pricing environment
             S: Current spot price
-            r: Risk-free rate
-            q: Dividend yield
             future_obs: List of (weight, time, obs_idx) for future observations
 
         Returns:
@@ -241,6 +242,7 @@ class RangeAccrualAnalyticalEngine(BaseEngine):
             lowers[i] = config.get_lower_barrier(obs_idx)
             uppers[i] = config.get_upper_barrier(obs_idx)
             sigmas[i] = pricing_env.get_vol(product.initial_price, t)
+        rates, carries = self._fixing_zero_rates(pricing_env, times)
 
         # Handle observations with near-zero time or near-zero vol deterministically
         probs = np.empty(n)
@@ -253,7 +255,7 @@ class RangeAccrualAnalyticalEngine(BaseEngine):
             fwd = np.where(
                 times[deg_mask] < self.MIN_MATURITY,
                 S,
-                S * np.exp((r - q) * times[deg_mask]),
+                S * np.exp((rates[deg_mask] - carries[deg_mask]) * times[deg_mask]),
             )
             in_range = (fwd >= lowers[deg_mask]) & (fwd <= uppers[deg_mask])
             probs[deg_mask] = in_range.astype(float)
@@ -267,7 +269,7 @@ class RangeAccrualAnalyticalEngine(BaseEngine):
             u_n = uppers[normal]
 
             sqrt_t = np.sqrt(t_n)
-            drift = (r - q - 0.5 * sig_n * sig_n) * t_n
+            drift = (rates[normal] - carries[normal] - 0.5 * sig_n * sig_n) * t_n
             denom = sig_n * sqrt_t
 
             # d2 for lower barrier: P(S(t) >= L)
@@ -289,6 +291,24 @@ class RangeAccrualAnalyticalEngine(BaseEngine):
         per_obs_probs = probs.tolist()
 
         return expected_weight, per_obs_probs
+
+    def _fixing_zero_rates(
+        self, pricing_env: PricingEnvironment, times: np.ndarray
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Zero rate r(t_i) and zero carry q(t_i) to each fixing time.
+
+        A fixing is a European digital at its own forward
+        F(t_i) = S exp((r(t_i) - q(t_i)) t_i), so the drift to t_i must come from the
+        curves sampled AT t_i. Fixings inside MIN_MATURITY are decided at the spot
+        and never read these entries (left at 0.0).
+        """
+        rates = np.zeros(len(times))
+        carries = np.zeros(len(times))
+        for i, t in enumerate(times):
+            if t >= self.MIN_MATURITY:
+                rates[i] = pricing_env.get_rate(float(t))
+                carries[i] = pricing_env.get_div_yield(float(t))
+        return rates, carries
 
     def _validate_inputs(
         self, S: float, T: float, r: float, q: float
@@ -344,8 +364,6 @@ class RangeAccrualAnalyticalEngine(BaseEngine):
 
         S = pricing_env.spot
         T = product.get_maturity(pricing_env)
-        r = pricing_env.get_rate(T)
-        q = pricing_env.get_div_yield(T)
 
         base_price = self.price(
             product,
@@ -386,10 +404,13 @@ class RangeAccrualAnalyticalEngine(BaseEngine):
 
             lower = config.get_lower_barrier(obs_idx)
             upper = config.get_upper_barrier(obs_idx)
+            # Each fixing at its own forward (see _fixing_zero_rates)
+            r_t = pricing_env.get_rate(t)
+            q_t = pricing_env.get_div_yield(t)
 
             sqrt_t = math.sqrt(t)
             sig_sqrt_t = sigma * sqrt_t
-            drift = (r - q - 0.5 * sigma * sigma) * t
+            drift = (r_t - q_t - 0.5 * sigma * sigma) * t
 
             d2_L = (safe_log(S / lower) + drift) / sig_sqrt_t
             d2_U = (safe_log(S / upper) + drift) / sig_sqrt_t

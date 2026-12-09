@@ -622,6 +622,162 @@ class TestGreeks:
             assert abs(analytical_gamma - numerical_gamma) < 1e-5
 
 
+def _term_carry_env():
+    """Term rate AND term carry: forward q 0 % to 6M then 20 %; log-linear zero rates 1 %..5 %."""
+    from quantark.param import CarryCurve, ZeroCurve
+    from quantark.param.extrapolation import CarryExtrapolation
+
+    r_flat = 0.02
+    carry = CarryCurve(
+        [(0.5, 0.5 * r_flat), (1.0, 0.5 * r_flat + 0.5 * (r_flat - 0.20))],
+        extrapolation=CarryExtrapolation.FLAT_FORWARD_CARRY,
+    )
+    return PricingEnvironment(
+        valuation_date=datetime(2026, 11, 5),
+        spot_quote=SpotQuote(spot=100.0),
+        vol_surface=FlatVolSurface(volatility=0.22),
+        rate_curve=ZeroCurve([(0.25, 0.01), (0.5, 0.02), (1.0, 0.05)]),
+        div_yield=carry,
+    )
+
+
+def _monthly_strip_option(reverse=False):
+    return RangeAccrualOption(
+        initial_price=100.0,
+        range_config=RangeAccrualConfig(
+            upper_barrier=105.0, lower_barrier=95.0, accrual_rate=0.10,
+            is_rate_annualized=True, is_reverse=reverse,
+        ),
+        maturity=1.0,
+        observation_times=[k / 12 for k in range(1, 13)],
+        contract_multiplier=0.01,
+    )
+
+
+def _strip_of_digitals(option, env):
+    """Independent reference: each fixing is a European digital at ITS OWN forward.
+
+    F(t_i) = S * exp(-ln DF(t_i) - q(t_i) t_i); paid at maturity with DF(T).
+    """
+    from scipy.stats import norm
+
+    cfg = option.range_config
+    S = env.spot
+    total = 0.0
+    for i, t in enumerate(option.observation_times):
+        sig = env.get_vol(option.initial_price, t)
+        log_fwd = math.log(S) - math.log(env.get_discount_factor(t)) - env.get_div_yield(t) * t
+        mu = log_fwd - 0.5 * sig * sig * t
+        sd = sig * math.sqrt(t)
+        p_in = (norm.cdf((math.log(cfg.get_upper_barrier(i)) - mu) / sd)
+                - norm.cdf((math.log(cfg.get_lower_barrier(i)) - mu) / sd))
+        total += (1.0 - p_in) if cfg.is_reverse else p_in
+    ratio = total / len(option.observation_times)
+    return (env.get_discount_factor(option.maturity) * option.initial_price
+            * option.contract_multiplier * cfg.accrual_rate * ratio * 1.0)
+
+
+class TestTermCarry:
+    """Each fixing is priced at its own forward (zero r and q to t_i), not the maturity's carry."""
+
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_price_matches_per_fixing_digital_strip(self, engine, reverse):
+        env = _term_carry_env()
+        opt = _monthly_strip_option(reverse)
+        price = engine.price(opt, env)
+        ref = _strip_of_digitals(opt, env)
+        # Before the fix the engine read q(T) for every fixing: -7.5 bp on this case.
+        assert price == pytest.approx(ref, rel=1e-12, abs=0.0)
+
+    def test_per_observation_probs_use_own_forward(self, engine):
+        env = _term_carry_env()
+        opt = _monthly_strip_option()
+        engine.price(opt, env)
+        probs = engine.get_last_result().per_observation_probs
+        # A 1M fixing must not see the 20 % carry that only starts after 6M.
+        from scipy.stats import norm
+
+        t = 1.0 / 12.0
+        sig = 0.22
+        mu = -math.log(env.get_discount_factor(t)) - env.get_div_yield(t) * t - 0.5 * sig * sig * t
+        sd = sig * math.sqrt(t)
+        p1 = norm.cdf((math.log(1.05) - mu) / sd) - norm.cdf((math.log(0.95) - mu) / sd)
+        assert probs[0] == pytest.approx(p1, rel=1e-12, abs=0.0)
+
+    def test_delta_gamma_match_bumped_strip_under_term_carry(self, engine):
+        """Analytical delta/gamma vs central differences of the independent strip.
+
+        Central-difference truncation is O(h^2): at h = 1e-4 S it is ~1e-6 relative
+        on delta and ~3e-7 on gamma for this case (measured), far inside the bounds.
+        Pre-fix the engine's delta was 4.1x the strip's.
+        """
+        from copy import deepcopy
+
+        env = _term_carry_env()
+        opt = _monthly_strip_option()
+        greeks = engine.calculate_greeks(opt, env)
+        h = 1e-4 * env.spot
+        up, dn = deepcopy(env), deepcopy(env)
+        up.spot_quote.spot += h
+        dn.spot_quote.spot -= h
+        p0 = _strip_of_digitals(opt, env)
+        pu, pd = _strip_of_digitals(opt, up), _strip_of_digitals(opt, dn)
+        fd_delta = (pu - pd) / (2 * h)
+        fd_gamma = (pu - 2 * p0 + pd) / (h * h)
+        assert greeks["delta"] == pytest.approx(fd_delta, rel=1e-5)
+        assert greeks["gamma"] == pytest.approx(fd_gamma, rel=1e-4)
+
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_flat_curves_bitwise_unchanged(self, pricing_env, engine, reverse):
+        """Flat r/q: per-fixing rates equal the maturity rates, so the arithmetic is the
+        pre-fix single-(r, q) formula operation for operation -- results are bitwise equal."""
+        import numpy as np
+        from scipy import stats
+
+        cfg = RangeAccrualConfig(upper_barrier=110.0, lower_barrier=90.0, accrual_rate=0.05,
+                                 is_rate_annualized=True, is_reverse=reverse)
+        opt = RangeAccrualOption(initial_price=100.0, range_config=cfg,
+                                 observation_times=[(i + 1) / 12 for i in range(12)],
+                                 maturity=1.0, contract_multiplier=10000.0)
+        price = engine.price(opt, pricing_env)
+        greeks = engine.calculate_greeks(opt, pricing_env)
+
+        # Pre-fix formula: r, q read once at T.
+        S, T = pricing_env.spot, 1.0
+        r, q = pricing_env.get_rate(T), pricing_env.get_div_yield(T)
+        t = np.array(opt.observation_times)
+        sig = np.array([pricing_env.get_vol(100.0, x) for x in opt.observation_times])
+        drift = (r - q - 0.5 * sig * sig) * t
+        denom = sig * np.sqrt(t)
+        probs = (stats.norm.cdf((np.log(S / np.full(12, 90.0)) + drift) / denom)
+                 - stats.norm.cdf((np.log(S / np.full(12, 110.0)) + drift) / denom))
+        if reverse:
+            probs = 1.0 - probs
+        np.clip(probs, 0.0, 1.0, out=probs)
+        ratio = float(np.dot(np.ones(12), probs)) / 12.0
+        df = pricing_env.get_discount_factor(T)
+        expected = df * 100.0 * 10000.0 * 0.05 * ratio * opt.get_year_fraction(pricing_env)
+        assert price == expected
+        assert greeks["price"] == expected
+
+        delta_sum = gamma_sum = 0.0
+        for x, s in zip(opt.observation_times, sig):
+            s = float(s)
+            sqrt_t = math.sqrt(x)
+            sst = s * sqrt_t
+            dr = (r - q - 0.5 * s * s) * x
+            dL = (math.log(S / 90.0) + dr) / sst
+            dU = (math.log(S / 110.0) + dr) / sst
+            nL, nU = float(stats.norm.pdf(dL)), float(stats.norm.pdf(dU))
+            sign = -1.0 if reverse else 1.0
+            delta_sum += 1.0 * ((nL - nU) / (S * sst)) * sign
+            gamma_sum += 1.0 * (-(dL * nL - dU * nU) / (S * S * (s * s * x))
+                                - (nL - nU) / (S * S * sst)) * sign
+        scale = df * 100.0 * 10000.0 * 0.05 * opt.get_year_fraction(pricing_env) / 12.0
+        assert greeks["delta"] == scale * delta_sum
+        assert greeks["gamma"] == scale * gamma_sum
+
+
 class TestErrorHandling:
     """Test error handling."""
 

@@ -439,3 +439,46 @@ class TestRangeAccrualMCEngineRepr:
         engine = RangeAccrualMCEngine(method=MonteCarloMethod.QUASI)
         assert "RangeAccrualMCEngine" in repr(engine)
         assert "QUASI" in repr(engine)
+
+
+class TestRangeAccrualMCEngineTermCarry:
+    """The MC drift is sampled per step from the curves (build_mc_term_inputs), so under
+    a term carry curve it must agree with the per-fixing digital strip (the analytical
+    engine), not with a maturity-carry strip that is 7.3 bp lower on this case."""
+
+    def test_mc_matches_per_fixing_strip_under_term_carry(self):
+        from quantark.asset.equity.engine.analytical import RangeAccrualAnalyticalEngine
+        from quantark.param import CarryCurve, ZeroCurve
+        from quantark.param.extrapolation import CarryExtrapolation
+
+        r_flat = 0.02
+        env = PricingEnvironment(
+            valuation_date=datetime(2026, 11, 5),
+            spot_quote=SpotQuote(spot=100.0),
+            vol_surface=FlatVolSurface(volatility=0.22),
+            rate_curve=ZeroCurve([(0.25, 0.01), (0.5, 0.02), (1.0, 0.05)]),
+            div_yield=CarryCurve(
+                [(0.5, 0.5 * r_flat), (1.0, 0.5 * r_flat + 0.5 * (r_flat - 0.20))],
+                extrapolation=CarryExtrapolation.FLAT_FORWARD_CARRY,
+            ),
+        )
+        opt = RangeAccrualOption(
+            initial_price=100.0,
+            range_config=RangeAccrualConfig(
+                upper_barrier=105.0, lower_barrier=95.0, accrual_rate=0.10,
+                is_rate_annualized=True,
+            ),
+            maturity=1.0,
+            observation_times=[k / 12 for k in range(1, 13)],
+            contract_multiplier=0.01,
+        )
+        exact = RangeAccrualAnalyticalEngine().price(opt, env)
+        engine = RangeAccrualMCEngine(
+            MCParams(num_paths=400_000, seed=11, use_antithetic=True),
+            method=MonteCarloMethod.PSEUDO,
+        )
+        mc = engine.price(opt, env)
+        se = engine.get_last_std_error()
+        assert abs(mc - exact) < 4.0 * se, (mc, exact, se)
+        # discriminating: the maturity-carry error (7.3 bp) is > 8 standard errors
+        assert 4.0 * se < 0.5 * 7.3e-4
