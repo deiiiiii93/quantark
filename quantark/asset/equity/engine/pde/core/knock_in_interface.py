@@ -65,6 +65,7 @@ class KnockInInterface:
         # the very ``banded`` it was built on, and an evicted factorization comes back as a new array
         self._systems = OrderedDict()
         self._columns = {}
+        self.solved_step = None     # the last step ``banded_advance`` solved through this interface
         if self.mode != "interface":
             return
         h_m, h_p = x[g] - x[g - 1], x[g + 1] - x[g]

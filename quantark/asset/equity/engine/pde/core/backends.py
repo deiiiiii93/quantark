@@ -202,6 +202,7 @@ def banded_advance(state: GroupState, s, dt, theta, boundaries):
         return _banded_plain(state, s, dt, theta, boundaries)
     if state.group.one_dimensional_rhs:
         raise PricingError("a continuous knock-in interface needs its alive and knocked-in surfaces in one group")
+    interface.solved_step = state.j      # the march's proof that a custom stepper's step went through the interface
     # the step's own solve only for the knocked-in columns: the alive ones are the interface's (the right-hand side
     # and gtsv are per column, so a column's bits do not depend on which others share the call)
     v = state.v_next

@@ -20,6 +20,12 @@ from datetime import datetime
 
 import numpy as np
 import pytest
+from scipy.linalg import solve_banded
+
+from quantark.asset.equity.engine.pde.core.backends import factor
+from quantark.asset.equity.engine.pde.core.components import CrankNicolson
+from quantark.asset.equity.engine.pde.core.groups import Backend
+from quantark.util.exceptions import PricingError
 
 from quantark.asset.equity.engine.mc import (
     HestonSnowballMCEngine,
@@ -129,6 +135,52 @@ def test_the_1d_routes_never_build_the_first_passage_state():
     for solver in _pde_solvers()[:2]:
         solver.price(product, env)
         assert solver._ki_fp is None, type(solver).__name__
+
+
+_DAMPING = dict(damping="full_step", terminal_damping_steps=2, event_damping_steps=2)
+
+
+class _DelegatingStepper(CrankNicolson):
+    """A custom stepper that advances through the built-in step (a wrapper, e.g. for instrumentation)."""
+
+    def step(self, state, s, dt, theta, boundaries):
+        return super().step(state, s, dt, theta, boundaries)
+
+
+class _OwnSolveStepper(CrankNicolson):
+    """A custom stepper with its own Crank-Nicolson solve: it never sees the knock-in interface."""
+
+    def step(self, state, s, dt, theta, boundaries):
+        banded, lower1, main1, upper1 = factor(Backend.BANDED, s, dt, theta)
+        v, (lo, up) = state.v_next, boundaries
+        out = np.empty((v.shape[0] - 2, v.shape[1]))
+        for k in range(v.shape[1]):
+            vn = v[1:-1, k]
+            rhs = main1 * vn
+            rhs[1:] += lower1 * vn[:-1]
+            rhs[:-1] += upper1 * vn[1:]
+            rhs[0] += dt * ((1.0 - theta) * s.l[1] * v[0, k] + theta * s.l[1] * lo[k])
+            rhs[-1] += dt * ((1.0 - theta) * s.u[-2] * v[-1, k] + theta * s.u[-2] * up[k])
+            out[:, k] = solve_banded((1, 1), banded, rhs)
+        return out
+
+
+@pytest.mark.parametrize("solver_cls", [SnowballPDESolver, LocalVolSnowballPDESolver])
+def test_a_custom_stepper_that_bypasses_the_knock_in_interface_is_refused(solver_cls):
+    """The interface is part of the 1D step (core.backends.banded_advance): a stepper with its own solve would
+    monitor the barrier at grid times only, so continuous knock-in refuses it. Discrete knock-in has no interface."""
+    env = _env()
+    with pytest.raises(PricingError, match="knock-in interface"):
+        solver_cls(PDEParams(stepper=_OwnSolveStepper(**_DAMPING))).price(_snowball(**CONTINUOUS_KI), env)
+    solver_cls(PDEParams(stepper=_OwnSolveStepper(**_DAMPING))).price(_snowball(**DISCRETE_KI), env)
+
+
+@pytest.mark.parametrize("solver_cls", [SnowballPDESolver, LocalVolSnowballPDESolver])
+def test_a_custom_stepper_that_advances_through_the_built_in_step_keeps_the_interface(solver_cls):
+    product, env = _snowball(**CONTINUOUS_KI), _env()
+    built_in = solver_cls(PDEParams(stepper=CrankNicolson(**_DAMPING))).price(product, env)
+    delegating = solver_cls(PDEParams(stepper=_DelegatingStepper(**_DAMPING))).price(product, env)
+    assert float.hex(delegating) == float.hex(built_in)
 
 
 @pytest.mark.parametrize(

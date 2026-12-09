@@ -38,6 +38,10 @@ During 0.x the public API may still change between minor versions.
   local-vol solvers) raise `PricingError` for a custom `PDEParams.operator`. The interface rows are derived from the
   built-in central-difference stencil, so a stencil of unknown form cannot be used. Discretely monitored products
   accept a custom operator as before.
+- **Breaking:** on the same routes, a custom `PDEParams.stepper` must advance a continuously monitored knock-in
+  through `CrankNicolson.step`, because the interface is part of that step. A stepper with its own solve raises
+  `PricingError` at its first step; before this change, it monitored the barrier at grid times only (+0.035 per 100
+  on a 1Y Snowball). Steppers that wrap the built-in step, and every discretely monitored product, are unaffected.
 - Continuous knock-in on a mesh with fewer than 3 interior nodes raises `ValidationError` (the interface is solved on
   the banded backend).
 - Under continuous knock-in, Phoenix marches every (alive, knocked-in) surface pair in one banded group: the memory

@@ -463,7 +463,9 @@ class PDEParams(EngineParams):
       not cure), ``event_theta`` (the weight on the damped steps after each
       interior event), ``terminal_damping_steps`` and ``event_damping_steps``
       (``None`` = the route's defaults, 0 disables). A custom stepper runs on
-      every 1D route.
+      every 1D route; under a continuously monitored knock-in its step must
+      advance through ``CrankNicolson.step`` (the barrier is a knock-in
+      interface of that step), else ``PricingError``.
     - ``operator`` -- the spatial operator. ``None`` is the built-in
       ``CentralDifference()``; a custom operator must support the route's
       samples. Constructed in code only (not from a config file). A

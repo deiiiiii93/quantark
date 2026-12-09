@@ -18,6 +18,7 @@ from .backends import FactorizationCache, banded_advance, factor, sparse_lu_adva
 from .components import CrankNicolson, validate_advanced
 from .groups import Backend, GroupState
 from quantark.util.enum.engine_enums import PDEMarchBackend
+from quantark.util.exceptions import PricingError
 
 __all__ = ["MarchResult", "march", "warm_factorizations"]
 
@@ -107,9 +108,21 @@ def _march_python(prepared) -> MarchResult:
                         v_next[:, c] = a[:, j + 1]
                         lower[c], upper[c] = a[0, j], a[-1, j]
                 n_cols = None
+            interface = None
             if not builtin:
                 v_next.setflags(write=False)   # a component gets a read-only view (§5.8); the built-in never writes
+                interface = group.interface
+                if interface is not None and interface.active(j):
+                    interface.solved_step = None
+                else:
+                    interface = None
             out = step(GroupState(group, v_next, j), s, dt, theta, (lower, upper))
+            if interface is not None and interface.solved_step != j:
+                # a step with its own solve would monitor the barrier at grid times only: never a silent price
+                raise PricingError(
+                    f"continuous knock-in solves its barrier as a knock-in interface of the built-in step: the custom "
+                    f"stepper {type(stepper).__name__} must advance through CrankNicolson.step (core.backends."
+                    f"banded_advance), or the product must monitor its knock-in discretely")
             # the validator's two checks inline; it runs (and raises, naming the
             # stepper) only when one of them fails, or for a rolling group
             if shape is None or type(out) is not np.ndarray or out.shape != shape \
