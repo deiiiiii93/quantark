@@ -661,8 +661,10 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
                     first_levels += [float(rec.barrier) for _, rec, _ in ko_group[1:]]
                 # and every effective knock-in level of the instant (the statistics split the knock-in there)
                 first_levels += list(ki_narrower)
+                first_levels += self._knocked_in_seed_levels(product, pricing_env, ki_record)
 
                 def first_event(y, out_y, in_y, _ko=first_ko, _value=first_ko_value, _ki=ki_record, _group=ko_group):
+                    in_y = self._seed_knocked_in(product, pricing_env, spot * np.exp(y), _ki, in_y)
                     weight = None
                     if _group is not None:
                         weight = self._group_union_weight(y, spot, 0.0, [rec for _, rec, _ in _group],
@@ -675,6 +677,7 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
                         ki_barrier_continuous=ki_barrier_continuous if ki_continuous else None,
                         ko_group=_group,
                     )
+            v_in = self._seed_knocked_in(product, pricing_env, spot_grid, ki_record, v_in)
             v_out, v_in = self._apply_observation(
                 product, grid, spot_grid, spot, smoothing_width, v_out, v_in,
                 ko_record=ko_record if ko_record is not None and ko_is_reachable else None,
@@ -1089,6 +1092,29 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
         statistics."""
         return self._maturity_payoff_arrays(product, pricing_env, spot_grid)
 
+    # --- a knocked-in state seeded at its knock-in records (overridden by the knock-in termination engine) ---
+
+    def _seed_knocked_in(self, product, pricing_env, spot_values, ki_record, v_in):
+        """The knocked-in surface entering the observation at a knock-in record ``ki_record`` (``None``: no knock-in
+        there) on ``spot_values``: ``v_in`` itself (the snowball's knocked-in continuation)."""
+        return v_in
+
+    def _knocked_in_seed_log(self, product, pricing_env, spot_values, ki_record) -> Optional[dict]:
+        """The statistics march's record of ``_seed_knocked_in`` (``adjoint.EventStep.seed_in``): ``None``, the
+        knocked-in surface is never seeded."""
+        return None
+
+    def _knocked_in_seed_levels(self, product, pricing_env, ki_record) -> list:
+        """Kinks of a seeded knocked-in surface at ``ki_record`` (breakpoints of the exact first step): none."""
+        return []
+
+    def _statistics_of_seeded_march(self, product) -> bool:
+        """Whether ``_compute_event_stats`` hands its forward pass to ``_seeded_march_statistics``: never here."""
+        return False
+
+    def _seeded_march_statistics(self, product, pricing_env, **parts) -> EventStatistics:
+        raise NotImplementedError("the snowball's knocked-in state is never seeded")
+
     def _compute_event_stats(
         self,
         product: BaseEquityProduct,
@@ -1305,7 +1331,8 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
                         ko_record.barrier if ko_is_reachable else None,
                         ki_record.barrier if ki_record is not None else None,
                         ki_barrier_continuous if ki_continuous else None,
-                    ) if level is not None] + group_levels + extra_levels + list(ki_narrower),
+                    ) if level is not None] + group_levels + extra_levels + list(ki_narrower)
+                    + self._knocked_in_seed_levels(product, pricing_env, ki_record),
                     touch=bridge, band=False,
                     terminal=product if len(times) == 1 else None, pricing_env=pricing_env,
                 )
@@ -1362,6 +1389,7 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
                     values_out=fs.expect_bridged(post_y[0], post_y[1])[..., 0],
                     values_in=fs.expect(post_y[1])[..., 0],
                     extension=first_extension,
+                    seed_in=self._knocked_in_seed_log(product, pricing_env, spot * np.exp(y), ki_record),
                 )
             step_extension = None if log.extension is None else self._statistics_step_extension(
                 product, grid, spot_grid, spot, smoothing_width,
@@ -1420,6 +1448,7 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
                 bridge=(log_ki_barrier, step.vol, step.dt, bool(product.is_reverse)) if ki_continuous else None,
                 extension=step_extension,
                 ki_parts=ki_parts,
+                seed_in=self._knocked_in_seed_log(product, pricing_env, spot_grid, ki_record),
             ))
 
             if step_index == 1 and transition_readout and first is None:
@@ -1495,6 +1524,11 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
                 pricing_env, terminal, observations, streams=streams, unavailable=unavailable, **coupon_fields
             )
         rule = es.knock_in_rule(product, knocked_out_now=False, knocked_in_now=bool(knocked_in_at_valuation))
+        if self._statistics_of_seeded_march(product):
+            # the knocked-in state is seeded at its records (``_seed_knocked_in``): the subclass reads the seeds
+            return self._seeded_march_statistics(
+                product, pricing_env, pv=pv, observations=observations, maturity=maturity_row, terminal=terminal,
+                log=log, forward=forward, horizon=float(maturity), ki_records=product_ki_records)
         return v1_statistics.statistics(
             product, pricing_env, family=self._statistics_family, pv=pv, observations=observations,
             coupons=coupons, maturity=maturity_row, ki_settlement=ki_settlement, rule=rule, want_knock_in=want_ki,

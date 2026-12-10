@@ -23,7 +23,9 @@ Masses (all discounted to the valuation; a probability divides by ``DF(t)``):
 * first knock-in at an event: the dual the event moves from the ``out`` state onto the ``in`` continuation -- a path
   knocked out at the same instant is in the knock-out source, never in the continuation, so the knock-out wins a
   tie exactly as the backward event decides it; under continuous knock-in also the bridge mass of each interval;
-* terminal: ``dual . terminal`` on each state (the maturity and knocked-in settlement columns, unit and cash).
+* terminal: ``dual . terminal`` on each state (the maturity and knocked-in settlement columns, unit and cash);
+* a seeded ``in`` state (``EventStep.seed_in``: the knock-in termination overwrites it with the settlement cash
+  before the event): ``dual_in . seed`` at the step, after which the ``in`` dual is zero (nothing beyond is read).
 
 Extension hook (Phoenix coupon columns, spec D7): ``MarchLog.extension`` may carry extra dual rows through the same
 march -- diffused (stacked with the main dual) and bridged exactly as the main dual, mapped at each event by the
@@ -94,6 +96,10 @@ class EventStep:
     #: a knock-in at the widest level of an env instant's records (0.16.0 zero-gap rule): the same event map at each
     #: narrower effective level, contract order (all but the widest); their first knock-in masses are cumulative
     ki_parts: Tuple = ()
+    #: the ``in`` state is SEEDED here before its event (the knock-in termination: its value on knocking in is the
+    #: settlement cash, whatever lies beyond): per name the seed on the nodes. The pass records ``dual_in . seed`` per
+    #: name (``ForwardResult.seeded_in``) and the ``in`` dual stops there. ``None``: not seeded
+    seed_in: Optional[Dict[str, np.ndarray]] = None
 
 
 @dataclass(eq=False)
@@ -115,6 +121,8 @@ class FirstStepLog:
     extension: Optional[object] = None
     #: ``EventStep.ki_parts`` of the first event, on the nodes
     ki_parts: Tuple = ()
+    #: ``EventStep.seed_in`` of the first event, on the nodes
+    seed_in: Optional[Dict[str, np.ndarray]] = None
 
 
 @dataclass(eq=False)
@@ -157,6 +165,8 @@ class ForwardResult:
     #: per step holding a same-instant knock-in split (``EventStep.ki_parts``): the cumulative first knock-in mass at
     #: each narrower effective level, contract order
     knock_in_parts: Dict[int, np.ndarray] = field(default_factory=dict)
+    #: per step whose ``in`` state is seeded (``EventStep.seed_in``): per name the seed's mass ``dual_in . seed``
+    seeded_in: Dict[int, Dict[str, float]] = field(default_factory=dict)
 
 
 def _part_masses(parts, n: int, time: float, alpha_out: np.ndarray) -> np.ndarray:
@@ -378,8 +388,13 @@ def _source_vectors(event: Callable, n: int, key) -> Tuple[np.ndarray, np.ndarra
     return np.asarray(w_out, dtype=float)[0], np.asarray(w_in, dtype=float)[0]
 
 
+def _seed_masses(seed: Dict[str, np.ndarray], dual_in: np.ndarray) -> Dict[str, float]:
+    """The masses of a seeded ``in`` state: ``dual_in . seed`` per name."""
+    return {name: float(dual_in @ np.asarray(value, dtype=float)) for name, value in seed.items()}
+
+
 def _first_step_forward(first: FirstStepLog, step: EventStep, log: MarchLog, n: int, k: int, first_ki, interval_ki,
-                        clean_ko, sources, starts, terminal, ext=None, ki_parts=None):
+                        clean_ko, sources, starts, terminal, ext=None, ki_parts=None, seeded=None):
     """The transpose of the exact first step: the readout's quadrature weights on the nodes, the touch of a
     continuous knock-in over the first interval, the event on the nodes (probed like any event map: pointwise, so
     diagonal), then the nodes' duals back onto the lattice (``lift_transpose``) -- or, for a state seeded at the
@@ -425,6 +440,11 @@ def _first_step_forward(first: FirstStepLog, step: EventStep, log: MarchLog, n: 
         y_in = moved + banded.transpose("in", "in", alpha_in)
         if ext is not None:
             x_out, x_in = ext.event(first.extension, banded, n_y, step.time, alpha_out, alpha_in, x_out, x_in)
+    if first.seed_in is not None:
+        if ext is not None:
+            raise PricingError("the QUAD V1 march extension has no seeded knocked-in state")
+        seeded[k] = _seed_masses(first.seed_in, y_in)
+        y_in = zero_y
     done_out = done_in = False
     zero = np.zeros(n, dtype=float)
     if ext is not None:
@@ -472,6 +492,7 @@ def forward_pass(log: MarchLog) -> ForwardResult:
     starts: List[Optional[np.ndarray]] = [None] * K
     terminal: Dict[str, float] = {}
     ki_parts: Dict[int, np.ndarray] = {}
+    seeded: Dict[int, Dict[str, float]] = {}
 
     first = log.first_step
     ext = None if log.extension is None else log.extension.start()
@@ -489,7 +510,7 @@ def forward_pass(log: MarchLog) -> ForwardResult:
         if k == 0 and first is not None:
             beta_out, beta_in, done_out, done_in, x_out, x_in = _first_step_forward(
                 first, step, log, n, k, first_ki, interval_ki, clean_ko, sources, starts, terminal, ext=ext,
-                ki_parts=ki_parts)
+                ki_parts=ki_parts, seeded=seeded)
             continue
         if k == 0 and log.transition is not None:
             alpha_out, alpha_in = beta_out, beta_in         # the readout row is already the dual of the slice
@@ -539,6 +560,12 @@ def forward_pass(log: MarchLog) -> ForwardResult:
             beta_in = moved + banded.transpose("in", "in", alpha_in)
             if ext is not None:
                 x_out, x_in = ext.event(step.extension, banded, n, step.time, alpha_out, alpha_in, x_out, x_in)
+        if step.seed_in is not None:
+            # the transpose of overwriting the ``in`` state: its dual prices the seed and goes no further back
+            if ext is not None:
+                raise PricingError("the QUAD V1 march extension has no seeded knocked-in state")
+            seeded[k] = _seed_masses(step.seed_in, beta_in)
+            beta_in = zero
         if step.seed_out:
             if ext is not None:
                 raise PricingError("the QUAD V1 march extension has no seeded note state")
@@ -558,4 +585,5 @@ def forward_pass(log: MarchLog) -> ForwardResult:
         raise PricingError("the QUAD V1 march log is not in strictly increasing time")
     return ForwardResult(times=times, first_knock_in=first_ki, interval_knock_in=interval_ki,
                          clean_knock_out=clean_ko, sources=sources, interval_start_dual=starts, terminal=terminal,
-                         extension=None if ext is None else ext.result(), knock_in_parts=ki_parts)
+                         extension=None if ext is None else ext.result(), knock_in_parts=ki_parts,
+                         seeded_in=seeded)
