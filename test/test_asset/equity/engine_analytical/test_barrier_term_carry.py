@@ -18,6 +18,7 @@ from datetime import datetime
 import numpy as np
 import pytest
 from scipy.integrate import quad
+from scipy.stats import norm
 
 from quantark.asset.equity.engine.analytical import (
     BarrierAnalyticalEngine,
@@ -30,7 +31,8 @@ from quantark.asset.equity.engine.analytical import (
 from quantark.asset.equity.engine.pde.barrier_pde_solver import BarrierPDESolver
 from quantark.asset.equity.engine.pde.double_barrier_pde_solver import DoubleBarrierPDESolver
 from quantark.asset.equity.engine.pde.one_touch_pde_solver import OneTouchPDESolver
-from quantark.asset.equity.param import EngineParams, PDEParams
+from quantark.asset.equity.engine.quad.v1.discrete import DiscreteQuadEngine
+from quantark.asset.equity.param import EngineParams, PDEParams, QuadParams
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator
 from quantark.asset.equity.product.option import (
     BarrierOption,
@@ -40,10 +42,13 @@ from quantark.asset.equity.product.option import (
     OneTouchOption,
     SingleSharkfinOption,
 )
+from quantark.asset.equity.product.option.double_one_touch_option import DoubleOneTouchOption
+from quantark.asset.equity.product.option.observation_schedule import ObservationRecord, ObservationSchedule
 from quantark.param import CarryCurve, CurveInterpolation, FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.param import ZeroCurve
 from quantark.param.extrapolation import CarryExtrapolation, RateExtrapolation
 from quantark.priceenv import PricingEnvironment
+from quantark.util.barrier_shift import apply_barrier_shift
 from quantark.util.enum import BarrierDirection, BarrierType, ObservationType, OptionType, TouchType
 from quantark.util.enum.option_enums import DoubleBarrierType
 from quantark.util.exceptions import PricingError
@@ -461,3 +466,337 @@ def test_piecewise_constant_mode_converges_to_the_pde_under_refinement():
     fine = BarrierAnalyticalEngine(EngineParams(continuous_steps_per_year=104)).price(product, env)
     assert abs(fine - pde) < abs(coarse - pde)
     assert fine == pytest.approx(pde, abs=3e-5 * S0)
+
+
+# ============================================================================ DISCRETE monitoring (BGK) on a term carry
+#
+# The BGK shift reads sigma sqrt(dt) only, so the discrete price is the SAME BGK approximation, now on the term carry:
+# the shifted level carried over the forwards' knots; through the first observation t1 the Gaussian step on the zero
+# rates at t1 (exact: no barrier before it) and the continuation on the forwards of (t1, T).
+
+DISC = ObservationType.DISCRETE
+WEEKLY = [k / 52 for k in range(1, 53)]
+DAILY = [k / 252 for k in range(1, 253)]
+
+
+def _single_schedule(times, level):
+    return ObservationSchedule(records=[ObservationRecord(observation_time=t, barrier=level) for t in times])
+
+
+def _double_schedule(times, upper, lower):
+    return ObservationSchedule(records=[ObservationRecord(observation_time=t, upper_barrier=upper,
+                                                          lower_barrier=lower) for t in times])
+
+
+def discrete_cases(times):
+    """name -> (engine, product, unit): the discrete legs of the five engines; ``unit`` turns a price gap into bp
+    (of spot for options and sharkfins, of the notional 1 for touches)."""
+    up, do, ui, di = BarrierType.UP_OUT, BarrierType.DOWN_OUT, BarrierType.UP_IN, BarrierType.DOWN_IN
+    call, put = OptionType.CALL, OptionType.PUT
+
+    def barrier(bt, ot, h, rebate=0.0, hit=False):
+        return BarrierOption(strike=100.0, option_type=ot, barrier=h, barrier_type=bt, maturity=T, rebate=rebate,
+                             pay_at_hit=hit, observation_type=DISC, observation_schedule=_single_schedule(times, h))
+
+    def touch(h, is_up, hit, kind=TouchType.ONE_TOUCH):
+        return OneTouchOption(barrier=h, barrier_direction=BarrierDirection.UP if is_up else BarrierDirection.DOWN,
+                              maturity=T, rebate=1.0, payment_at_hit=hit, touch_type=kind, observation_type=DISC,
+                              observation_schedule=_single_schedule(times, h))
+
+    def dbl(ot, kind=DoubleBarrierType.KNOCK_OUT, rebate=0.0):
+        return DoubleBarrierOption(strike=100.0, option_type=ot, upper_barrier=125.0, lower_barrier=80.0,
+                                   barrier_type=kind, maturity=T, rebate=rebate, observation_type=DISC,
+                                   observation_schedule=_double_schedule(times, 125.0, 80.0))
+
+    def ssf(hit):
+        return SingleSharkfinOption(strike=100.0, option_type=call, barrier=125.0, participation_rate=0.8,
+                                    knock_out_rebate=3.0, no_hit_rebate=0.5, pay_at_hit=hit, observation_type=DISC,
+                                    observation_schedule=_single_schedule(times, 125.0), maturity=T)
+
+    def dsf(hit):
+        return DoubleSharkfinOption(strike=100.0, option_type=call, upper_barrier=125.0, lower_barrier=80.0,
+                                    participation_rate=0.8, knock_out_rebate=2.0, no_hit_rebate=0.5, pay_at_hit=hit,
+                                    observation_type=DISC, observation_schedule=_double_schedule(times, 125.0, 80.0),
+                                    maturity=T)
+
+    b, o, d = BarrierAnalyticalEngine(), OneTouchAnalyticalEngine(), DoubleBarrierOptionAnalyticalEngine()
+    s, ds = SingleSharkfinOptionAnalyticalEngine(), DoubleSharkfinOptionAnalyticalEngine()
+    return {
+        "UO call 120": (b, barrier(up, call, 120.0), 1e2),
+        "UO call 120 rebate at hit": (b, barrier(up, call, 120.0, 3.0, True), 1e2),
+        "DO put 80 rebate at expiry": (b, barrier(do, put, 80.0, 2.0), 1e2),
+        "DI put 80 rebate": (b, barrier(di, put, 80.0, 2.0), 1e2),
+        "UI call 120": (b, barrier(ui, call, 120.0), 1e2),
+        "OT up 110 at hit": (o, touch(110.0, True, True), 1e4),
+        "OT down 90 at expiry": (o, touch(90.0, False, False), 1e4),
+        "NT down 90": (o, touch(90.0, False, False, TouchType.NO_TOUCH), 1e4),
+        "DKO call 80/125": (d, dbl(call), 1e2),
+        "DKO put 80/125 rebate": (d, dbl(put, rebate=1.0), 1e2),
+        "DKI put 80/125 rebate": (d, dbl(put, DoubleBarrierType.KNOCK_IN, 1.0), 1e2),
+        "single sharkfin at hit": (s, ssf(True), 1e2),
+        "single sharkfin at expiry": (s, ssf(False), 1e2),
+        "double sharkfin at hit": (ds, dsf(True), 1e2),
+        "double sharkfin at expiry": (ds, dsf(False), 1e2),
+    }
+
+
+# Captured from the engines BEFORE the discrete term-carry change (scratchpad disc/capture_pins.py on a `git archive`
+# of c97d894b): weekly records.
+DISCRETE_PINNED = {
+    'flat|UO call 120': 0.8989110336008292,
+    'flat|UO call 120 rebate at hit': 1.5624586726750678,
+    'flat|DO put 80 rebate at expiry': 3.0943234028263555,
+    'flat|DI put 80 rebate': 11.427066507925016,
+    'flat|UI call 120': 4.125956003457517,
+    'flat|OT up 110 at hit': 0.45613251596793486,
+    'flat|OT down 90 at expiry': 0.7075367610295492,
+    'flat|NT down 90': 0.27266191227720565,
+    'flat|DKO call 80/125': 1.424424588596759,
+    'flat|DKO put 80/125 rebate': 2.728749861542724,
+    'flat|DKI put 80/125 rebate': 10.812441375901887,
+    'flat|single sharkfin at hit': 2.059485628391537,
+    'flat|single sharkfin at expiry': 2.0554008464835523,
+    'flat|double sharkfin at hit': 2.496632552272294,
+    'flat|double sharkfin at expiry': 2.4864574573114964,
+    'carry knot AT T|UO call 120': 1.0110003617210699,
+    'carry knot AT T|UO call 120 rebate at hit': 1.782719770978893,
+    'carry knot AT T|DO put 80 rebate at expiry': 2.9451764563765916,
+    'carry knot AT T|DI put 80 rebate': 9.996201557902548,
+    'carry knot AT T|UI call 120': 5.189494965863905,
+    'carry knot AT T|OT up 110 at hit': 0.4980139559349035,
+    'carry knot AT T|OT down 90 at expiry': 0.6681632017938419,
+    'carry knot AT T|NT down 90': 0.31203547151291344,
+    'carry knot AT T|DKO call 80/125': 1.6234655559043198,
+    'carry knot AT T|DKO put 80/125 rebate': 2.6578111281069745,
+    'carry knot AT T|DKI put 80/125 rebate': 9.30336821286539,
+    'carry knot AT T|single sharkfin at hit': 2.2997488861171655,
+    'carry knot AT T|single sharkfin at expiry': 2.2948926729378742,
+    'carry knot AT T|double sharkfin at hit': 2.6286537712808222,
+    'carry knot AT T|double sharkfin at expiry': 2.6188646554224873,
+    'rate knots at 0 and T|UO call 120': 1.1701708590650626,
+    'rate knots at 0 and T|UO call 120 rebate at hit': 2.1383148309916122,
+    'rate knots at 0 and T|DO put 80 rebate at expiry': 2.6022359130651447,
+    'rate knots at 0 and T|DI put 80 rebate': 7.838848243442326,
+    'rate knots at 0 and T|UI call 120': 7.330022230345401,
+    'rate knots at 0 and T|OT up 110 at hit': 0.5671751815745513,
+    'rate knots at 0 and T|OT down 90 at expiry': 0.5928975771502977,
+    'rate knots at 0 and T|NT down 90': 0.37754795639821087,
+    'rate knots at 0 and T|DKO call 80/125': 1.9225291784725318,
+    'rate knots at 0 and T|DKO put 80/125 rebate': 2.4534094753855786,
+    'rate knots at 0 and T|DKI put 80/125 rebate': 7.017229147573394,
+    'rate knots at 0 and T|single sharkfin at hit': 2.6853280245747055,
+    'rate knots at 0 and T|single sharkfin at expiry': 2.6758468388558407,
+    'rate knots at 0 and T|double sharkfin at hit': 2.8336047417128047,
+    'rate knots at 0 and T|double sharkfin at expiry': 2.819566554921852,
+    'flat-valued carry with inner knots|UO call 120': 0.8989110336008292,
+    'flat-valued carry with inner knots|UO call 120 rebate at hit': 1.5624586726750678,
+    'flat-valued carry with inner knots|DO put 80 rebate at expiry': 3.0943234028263555,
+    'flat-valued carry with inner knots|DI put 80 rebate': 11.427066507925016,
+    'flat-valued carry with inner knots|UI call 120': 4.125956003457517,
+    'flat-valued carry with inner knots|OT up 110 at hit': 0.45613251596793486,
+    'flat-valued carry with inner knots|OT down 90 at expiry': 0.7075367610295492,
+    'flat-valued carry with inner knots|NT down 90': 0.27266191227720565,
+    'flat-valued carry with inner knots|DKO call 80/125': 1.424424588596759,
+    'flat-valued carry with inner knots|DKO put 80/125 rebate': 2.728749861542724,
+    'flat-valued carry with inner knots|DKI put 80/125 rebate': 10.812441375901887,
+    'flat-valued carry with inner knots|single sharkfin at hit': 2.059485628391537,
+    'flat-valued carry with inner knots|single sharkfin at expiry': 2.0554008464835523,
+    'flat-valued carry with inner knots|double sharkfin at hit': 2.496632552272294,
+    'flat-valued carry with inner knots|double sharkfin at expiry': 2.4864574573114964,
+}
+
+
+@pytest.mark.parametrize("env_name", list(no_change_envs()))
+@pytest.mark.parametrize("case", list(discrete_cases(WEEKLY)))
+def test_discrete_with_no_change_inside_the_life_prices_bitwise_as_before(env_name, case):
+    engine, product, _ = discrete_cases(WEEKLY)[case]
+    assert engine.price(product, no_change_envs()[env_name]) == DISCRETE_PINNED[f"{env_name}|{case}"]
+
+
+def test_forward_start_segments_count_from_the_first_observation():
+    from quantark.asset.equity.engine.analytical.term_segments import carry_segments, forward_carry
+
+    env = env_of(stress_curve())
+    seg = carry_segments(env, T, EngineParams(), start=0.1)
+    assert seg.times == pytest.approx((0.0, 0.4, 0.9))
+    assert seg.rates == pytest.approx((R0, R0))
+    assert seg.divs == pytest.approx((0.0, 0.2))
+    assert carry_segments(env, T, EngineParams(), start=0.6) is None       # no knot left in (0.6, 1)
+    assert forward_carry(env, 0.6, T) == pytest.approx((R0, 0.2))
+    assert forward_carry(env, 0.0, 0.3) == (env.get_rate(0.3), env.get_div_yield(0.3))
+
+
+def _stress_forward_env(t1, spot):
+    """The stress curve seen from t1 < 0.5: forward q 0 % to 0.5, 20 % after; r 2 %."""
+    k = 0.5 - t1
+    return env_of(CarryCurve([(k, k * R0), (T - t1, k * R0 + 0.5 * (R0 - 0.20))],
+                             extrapolation=CarryExtrapolation.FLAT_FORWARD_CARRY), spot=spot)
+
+
+def _bgk_on_term_reference(t1, r1, q1, engine, continuous, forward_env, hit_value, lower, upper):
+    """DF(t1) E[breach at t1 ? hit_value : the continuation at t1]: the Gaussian step to t1 on the zero rates (r1, q1)
+    at t1, the continuation the CONTINUOUS engine on the BGK-shifted level in a forward-start environment; scipy quad
+    over the normal variable."""
+    mean, sd = math.log(S0) + (r1 - q1 - 0.5 * SIG * SIG) * t1, SIG * math.sqrt(t1)
+    z_lo = (math.log(lower) - mean) / sd if lower else -12.0
+    z_hi = (math.log(upper) - mean) / sd if upper else 12.0
+    alive = quad(lambda z: norm.pdf(z) * engine.price(continuous, forward_env(t1, math.exp(mean + sd * z))),
+                 max(z_lo, -12.0), min(z_hi, 12.0), epsabs=1e-12, epsrel=1e-11, limit=200)[0]
+    breach = (norm.cdf(z_lo) if lower else 0.0) + (norm.sf(z_hi) if upper else 0.0)
+    return math.exp(-r1 * t1) * (alive + breach * hit_value)
+
+
+def _shifted(level, up, dt=1 / 52):
+    return apply_barrier_shift(barrier=level, is_up_barrier=up, volatility=SIG, observation_interval=dt)
+
+
+def _bgk_cases(dt=1 / 52, r_after=R0):
+    """name -> (continuous engine, continuous contract on the shifted level from t1 = dt, hit value at t1 in
+    t1-money, lower, upper first-record levels)."""
+    tau, fwd_df = T - dt, math.exp(-r_after * (T - dt))
+    return {
+        "UO call 120": (BarrierAnalyticalEngine(), _barrier(BarrierType.UP_OUT, OptionType.CALL, _shifted(120.0, True),
+                                                            maturity=tau), 0.0, None, 120.0),
+        "DO put 80 rebate at expiry": (BarrierAnalyticalEngine(), _barrier(
+            BarrierType.DOWN_OUT, OptionType.PUT, _shifted(80.0, False), 2.0, maturity=tau), 2.0 * fwd_df, 80.0, None),
+        "OT up 110 at hit": (OneTouchAnalyticalEngine(), _touch(_shifted(110.0, True), True, True, maturity=tau),
+                             1.0, None, 110.0),
+        "OT down 90 at expiry": (OneTouchAnalyticalEngine(), _touch(_shifted(90.0, False), False, False,
+                                                                    maturity=tau), fwd_df, 90.0, None),
+        "NT down 90": (OneTouchAnalyticalEngine(), _touch(_shifted(90.0, False), False, False, TouchType.NO_TOUCH,
+                                                          maturity=tau), 0.0, 90.0, None),
+        "DKO put 80/125 rebate": (DoubleBarrierOptionAnalyticalEngine(), DoubleBarrierOption(
+            strike=100.0, option_type=OptionType.PUT, upper_barrier=_shifted(125.0, True),
+            lower_barrier=_shifted(80.0, False), barrier_type=DoubleBarrierType.KNOCK_OUT, maturity=tau, rebate=1.0,
+            observation_type=CONT), fwd_df, 80.0, 125.0),
+    }
+
+
+@pytest.mark.parametrize("case", list(_bgk_cases()))
+def test_discrete_is_bgk_on_the_term_curve(case):
+    """Weekly records on the stress curve: the engine IS the BGK approximation on the term carry, to quadrature
+    accuracy, against an assembly sharing none of the discrete route's code (measured: 1e-11 bp)."""
+    engine, continuous, hit, lower, upper = _bgk_cases()[case]
+    ref = _bgk_on_term_reference(1 / 52, R0, 0.0, engine, continuous, _stress_forward_env, hit, lower, upper)
+    disc_engine, product, unit = discrete_cases(WEEKLY)[case]
+    assert unit * (disc_engine.price(product, env_of(stress_curve())) - ref) == pytest.approx(0.0, abs=1e-8)
+
+
+@pytest.mark.parametrize("case", ["UO call 120", "OT down 90 at expiry", "DKO put 80/125 rebate"])
+def test_a_knot_before_the_first_observation_moves_only_the_gaussian_step(case):
+    """A carry knot at 3 days, records weekly: the step to t1 crosses it (zero rates at t1), the continuation is the
+    flat closed form at the forwards of (t1, T)."""
+    knot, q_after = 3 / 365, 0.15
+    env = env_of(CarryCurve([(knot, knot * R0), (T, knot * R0 + (T - knot) * (R0 - q_after))],
+                            extrapolation=CarryExtrapolation.FLAT_FORWARD_CARRY))
+    t1 = 1 / 52
+    engine, continuous, hit, lower, upper = _bgk_cases()[case]
+    ref = _bgk_on_term_reference(t1, R0, q_after * (t1 - knot) / t1, engine, continuous,
+                                 lambda _, s: _segment_env(R0, q_after, s), hit, lower, upper)
+    disc_engine, product, unit = discrete_cases(WEEKLY)[case]
+    assert unit * (disc_engine.price(product, env) - ref) == pytest.approx(0.0, abs=1e-8)
+
+
+def _quad_reference(name, product, times, env):
+    """The term-aware DiscreteQuadEngine (per-interval forwards on the observation grid: exact for a Gaussian step);
+    a sharkfin as participation x knock-out + hit-cash touch + no-hit-cash no-touch."""
+    quad_engine = DiscreteQuadEngine(QuadParams())
+    if "sharkfin" not in name:
+        return quad_engine.price(product, env)
+    hit = product.pay_at_hit
+    if "double" in name:
+        sched = _double_schedule(times, 125.0, 80.0)
+        legs = [(0.8, DoubleBarrierOption(strike=100.0, option_type=OptionType.CALL, upper_barrier=125.0,
+                                          lower_barrier=80.0, barrier_type=DoubleBarrierType.KNOCK_OUT, maturity=T,
+                                          observation_type=DISC, observation_schedule=sched)),
+                (1.0, DoubleOneTouchOption(upper_barrier=125.0, lower_barrier=80.0, maturity=T, rebate=2.0,
+                                           payment_at_hit=hit, touch_type=TouchType.DOUBLE_ONE_TOUCH,
+                                           observation_type=DISC, observation_schedule=sched)),
+                (1.0, DoubleOneTouchOption(upper_barrier=125.0, lower_barrier=80.0, maturity=T, rebate=0.5,
+                                           payment_at_hit=False, touch_type=TouchType.DOUBLE_NO_TOUCH,
+                                           observation_type=DISC, observation_schedule=sched))]
+    else:
+        sched = _single_schedule(times, 125.0)
+        legs = [(0.8, BarrierOption(strike=100.0, option_type=OptionType.CALL, barrier=125.0,
+                                    barrier_type=BarrierType.UP_OUT, maturity=T, observation_type=DISC,
+                                    observation_schedule=sched)),
+                (1.0, OneTouchOption(barrier=125.0, barrier_direction=BarrierDirection.UP, maturity=T, rebate=3.0,
+                                     payment_at_hit=hit, touch_type=TouchType.ONE_TOUCH, observation_type=DISC,
+                                     observation_schedule=sched)),
+                (1.0, OneTouchOption(barrier=125.0, barrier_direction=BarrierDirection.UP, maturity=T, rebate=0.5,
+                                     touch_type=TouchType.NO_TOUCH, observation_type=DISC,
+                                     observation_schedule=sched))]
+    return sum(w * quad_engine.price(leg, env) for w, leg in legs)
+
+
+@pytest.mark.parametrize("curve", [stress_curve, im_like_curve])
+@pytest.mark.parametrize("case", list(discrete_cases(DAILY)))
+def test_discrete_on_a_term_curve_is_within_the_bgk_error_of_quad(curve, case):
+    """Daily records: before the change the engines were 1.7 - 30 bp of spot (options) and 100 - 830 bp of notional
+    (touches) off the term-aware QUAD; after, within the BGK error itself (measured at most 0.92 / 3.3 bp; the same
+    error on a flat curve at q(T): 0.68 / 2.1 bp)."""
+    engine, product, unit = discrete_cases(DAILY)[case]
+    env = env_of(curve())
+    gap = unit * (engine.price(product, env) - _quad_reference(case, product, DAILY, env))
+    assert abs(gap) < (4.0 if unit == 1e4 else 1.2)
+
+
+@pytest.mark.parametrize("curve", [stress_curve, im_like_curve])
+def test_discrete_in_out_parity_holds_on_a_term_curve(curve):
+    env = env_of(curve())
+    price = {name: engine.price(product, env) for name, (engine, product, _) in discrete_cases(WEEKLY).items()}
+    vanilla = BlackScholesEngine().price(EuropeanVanillaOption(strike=100.0, option_type=OptionType.PUT, maturity=T),
+                                         env)
+    df = env.get_discount_factor(T)
+    # the knock-out's rebate is paid on a hit, the knock-in's when nothing hits: together once, at T
+    assert price["DO put 80 rebate at expiry"] + price["DI put 80 rebate"] == pytest.approx(vanilla + 2.0 * df,
+                                                                                            abs=1e-9)
+    assert price["DKO put 80/125 rebate"] + price["DKI put 80/125 rebate"] == pytest.approx(vanilla + df, abs=1e-9)
+    assert price["OT down 90 at expiry"] + price["NT down 90"] == pytest.approx(df, abs=1e-12)
+
+
+@pytest.mark.parametrize("times", [(0.0, 10 / 52, 0.3, 0.7, T), (0.0, 0.31, 0.71, T)])
+def test_double_sharkfin_observation_leg_sums_the_flat_survival_ladder(times):
+    """``_hit_discount_on_segments`` on segments whose forwards do NOT change (fake knots, on a record date or between
+    records) reproduces the flat ladder sum_j [P(h_{j-1}) - P(h_j)] DF_j. Measured at KAPPA 3: 1.9e-8 / 1.1e-6
+    (a record just after a knot: a barrier layer of amplitude DF_j - DF_{j+1}); at KAPPA 12: 3e-14 / 4e-13."""
+    from quantark.asset.equity.engine.analytical.double_no_touch import double_no_touch
+    from quantark.asset.equity.engine.analytical.term_segments import CarrySegments
+
+    r, q, lower, upper = 0.03, 0.05, 82.0, 122.0
+    count = len(times) - 1
+    segments = CarrySegments(times=times, rates=(r,) * count, divs=(q,) * count, exact=True)
+    horizons = np.array(WEEKLY)
+    dfs = np.exp(-r * (horizons + 2 / 365))
+    got = DoubleSharkfinOptionAnalyticalEngine()._hit_discount_on_segments(S0, segments, SIG, lower, upper,
+                                                                         horizons, dfs)
+    survival = np.array([1.0] + [double_no_touch(S0, h, r, q, SIG, lower, upper) for h in horizons])
+    assert got == pytest.approx(float(np.sum((survival[:-1] - survival[1:]) * dfs)), abs=3e-6)
+
+
+def test_discrete_exact_mode_refuses_a_curve_without_a_piecewise_constant_law():
+    engine, product, _ = discrete_cases(WEEKLY)["UO call 120"]
+    strict = BarrierAnalyticalEngine(EngineParams(continuous_term_structure="exact"))
+    with pytest.raises(PricingError, match="BarrierPDESolver"):
+        strict.price(product, _sloped_rate_env())
+    assert math.isfinite(engine.price(product, _sloped_rate_env()))     # the default holds forwards between knots
+
+
+@pytest.mark.parametrize("case", ["UO call 120", "OT up 110 at hit", "DKO put 80/125 rebate"])
+def test_discrete_greeks_through_the_bump_path_match_quad(case):
+    engine, product, unit = discrete_cases(DAILY)[case]
+    env = env_of(stress_curve())
+    got = GreeksCalculator().calculate(product, env, engine, greeks=["delta", "gamma"])
+    ref = GreeksCalculator().calculate(product, env, DiscreteQuadEngine(QuadParams()), greeks=["delta", "gamma"])
+    assert got["delta"] == pytest.approx(ref["delta"], abs=DISCRETE_GREEK_TOL[case][0])
+    assert got["gamma"] == pytest.approx(ref["gamma"], abs=DISCRETE_GREEK_TOL[case][1])
+
+
+#: (delta, gamma) bounds vs QUAD, daily records on the stress curve. Measured gaps 9e-6 / 1.4e-5, 5e-6 / 4e-6,
+#: 4e-6 / 4e-5 -- at or below the BGK error on the flat q(T) curve (2.2e-5 / 1.9e-5, 6e-6 / 4e-6, 7.6e-5 / 2.9e-5).
+#: Before the change the UO call's delta was the flat-q(T) value, +0.0042 against -0.0038: the wrong sign.
+DISCRETE_GREEK_TOL = {
+    "UO call 120": (3e-5, 4e-5),
+    "OT up 110 at hit": (2e-5, 1.5e-5),
+    "DKO put 80/125 rebate": (2e-5, 1e-4),
+}

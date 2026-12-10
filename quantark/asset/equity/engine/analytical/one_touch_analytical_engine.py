@@ -41,7 +41,7 @@ from quantark.util.exceptions import PricingError, ValidationError
 from quantark.util.numerical import pow_elementwise
 
 from .digital_option_engine import DigitalOptionAnalyticalEngine
-from .term_segments import CarrySegments, SegmentLeg, carry_segments, segment_values
+from .term_segments import CarrySegments, SegmentLeg, carry_segments, forward_carry, segment_values
 from .first_observation import (
     first_future_observation,
     has_future_observation,
@@ -59,7 +59,8 @@ class OneTouchAnalyticalEngine(BaseEngine):
         - Continuous monitoring; on a term rate / carry curve whose forwards change inside the life the touch is
           carried over the curve knots, each segment this closed form (``term_segments``, spec 2026-12-09)
         - Discrete monitoring via Broadie-Glasserman-Kou barrier shift (regular grids), valued through the next
-          observation when none decides now (inside or beyond the barrier), the shifted formula only after it
+          observation when none decides now (inside or beyond the barrier), the shifted formula only after it; on
+          a term curve the shifted level on the same segments, the step to the first observation on its zero rates
         - Expiry-only monitoring via digital-option fallback
 
     Note:
@@ -212,6 +213,13 @@ class OneTouchAnalyticalEngine(BaseEngine):
                 volatility=vol,
                 observation_interval=frequency,
             )
+            segments = carry_segments(pricing_env, maturity, self.params)
+            if segments is not None:
+                # the same BGK shift, carried over the forwards' knots (the shift reads sigma sqrt(dt) only)
+                return self._price_on_segments(
+                    product, segments, spot, vol, rate, maturity, forward_cash, pay_at_hit, hit_lag, terminal_timing,
+                    barrier=barrier,
+                ) + pending_pv
         elif obs_type == ObservationType.CONTINUOUS:
             barrier = product.barrier
             segments = carry_segments(pricing_env, maturity, self.params)
@@ -323,13 +331,29 @@ class OneTouchAnalyticalEngine(BaseEngine):
             volatility=vol,
             observation_interval=frequency,
         )
+        # term carry (the forwards change inside the life): the step to t1 on the zero rates at t1 (exact, no barrier
+        # before it), the continuation on the forwards of (t1, T), carried over their knots there if any
+        step_rate, step_div, forward = rate, div, None
+        if carry_segments(pricing_env, maturity, self.params) is not None:
+            step_rate, step_div = forward_carry(pricing_env, 0.0, first.time)
+            rate, div = forward_carry(pricing_env, first.time, maturity)
+            forward = carry_segments(pricing_env, maturity, self.params, start=first.time)
         terminal_df = math.exp(-rate * tau) * terminal_timing.delay_df
         pay_at_hit = product.payment_at_hit if product.is_one_touch else False
         hit_lag = 0.0
         if pay_at_hit:
             hit_lag = constant_hit_lag_year_fraction(product, pricing_env, maturity)
+        is_up = product.is_up_barrier
+        lower, upper = (None, shifted) if is_up else (shifted, None)
+
+        def survived_forward(s: np.ndarray) -> np.ndarray:
+            survival = self.segment_survival(shifted, is_up, vol)
+            leg = SegmentLeg(terminal=survival, discounted=False)
+            return np.clip(segment_values(s, forward, vol, lower, upper, [leg], survival)[:, 0], 0.0, 1.0)
 
         def touch_probability(s: np.ndarray) -> np.ndarray:
+            if forward is not None:
+                return 1.0 - survived_forward(s)
             return np.minimum(np.maximum(self._touch_probability(
                 spot=s, barrier=shifted, maturity=tau, rate=rate, div=div, vol=vol,
                 is_up=product.is_up_barrier,
@@ -342,6 +366,14 @@ class OneTouchAnalyticalEngine(BaseEngine):
             def continuation(s: np.ndarray) -> np.ndarray:
                 if first.remaining == 0:
                     return 0.0
+                if forward is not None:
+                    if pay_at_hit:
+                        hit = self.segment_hit(shifted, is_up, vol)
+                        leg = SegmentLeg(terminal=hit, edge=1.0, hit=hit)
+                        value = rebate * segment_values(s, forward, vol, lower, upper, [leg],
+                                                        self.segment_survival(shifted, is_up, vol))[:, 0]
+                        return value * math.exp(-rate * hit_lag) if hit_lag != 0.0 else value
+                    return rebate * terminal_df * (1.0 - survived_forward(s))
                 value = self._one_touch_price(
                     spot=s, barrier=shifted, maturity=tau, rate=rate, div=div, vol=vol,
                     rebate=rebate, pay_at_hit=pay_at_hit, is_up=product.is_up_barrier, hit_lag=hit_lag,
@@ -359,8 +391,8 @@ class OneTouchAnalyticalEngine(BaseEngine):
         return through_first_observation(
             spot=spot,
             first=first,
-            rate=rate,
-            div=div,
+            rate=step_rate,
+            div=step_div,
             vol=vol,
             hit_value=hit_value,
             continuation=continuation,
@@ -380,13 +412,17 @@ class OneTouchAnalyticalEngine(BaseEngine):
         pay_at_hit: bool,
         hit_lag: float,
         terminal_timing,
+        barrier: Optional[float] = None,
     ) -> float:
         """Continuous monitoring when the forward rate or carry changes inside the life (``segments``): the touch's
         discounted first-passage value or its survival probability, carried over the knots (``term_segments``).
+        ``barrier``: the level monitored (default the product's; a DISCRETE schedule's BGK-shifted level).
 
         A hit-paid lag keeps the ``exp(-r L)`` factor: ``constant_hit_lag_year_fraction`` admits a lag only on a
         flat rate curve, where it is exact; the carry may still be a term curve."""
-        barrier, is_up = product.barrier, product.is_up_barrier
+        if barrier is None:
+            barrier = product.barrier
+        is_up = product.is_up_barrier
         lower, upper = (None, barrier) if is_up else (barrier, None)
         survival = self.segment_survival(barrier, is_up, vol)
         if product.is_one_touch and pay_at_hit:

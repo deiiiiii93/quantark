@@ -54,7 +54,14 @@ from quantark.util.numerical import (
 
 from .double_barrier_option_engine import DoubleBarrierOptionAnalyticalEngine
 from .double_no_touch import double_no_touch
-from .term_segments import CarrySegments, SegmentLeg, carry_segments, double_hit_value, segment_values
+from .term_segments import (
+    CarrySegments,
+    SegmentLeg,
+    carry_segments,
+    double_hit_value,
+    forward_carry,
+    segment_values,
+)
 from .first_observation import (
     first_future_observation,
     has_future_observation,
@@ -226,10 +233,11 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
         )
 
         option_leg = self._price_no_rebate_knock_out(product, pricing_env)
-        # the forwards change inside the life: the continuous survival and hit-paid legs are carried over the knots
+        # the forwards change inside the life: the survival and hit-paid legs (continuous, or the discrete schedule's
+        # BGK-shifted corridor) are carried over the knots
         segments = (
             carry_segments(pricing_env, maturity, self.params)
-            if product.observation_type == ObservationType.CONTINUOUS
+            if product.observation_type in (ObservationType.CONTINUOUS, ObservationType.DISCRETE)
             else None
         )
         survival_prob = self._survival_probability(
@@ -330,7 +338,10 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
         A breach at the first future observation ``t1`` pays the knock-out cash (at the record's payment time when
         hit-paid, else at the terminal payment time); otherwise the continuation is this engine's shifted value
         from ``t1``: the participation leg (Ikeda-Kunitomo on the shifted corridor), the knock-out cash on the
-        remaining observations and the no-hit cash. Under the engine's flat rate throughout. ``upper`` / ``lower``:
+        remaining observations and the no-hit cash. Under the engine's flat rate throughout -- unless the forwards
+        change inside the life (``term_segments``): then the step to ``t1`` reads the zero rates at ``t1`` (exact: no
+        barrier before it) and the continuation the forwards of ``(t1, T)``, carried over their knots.
+        ``upper`` / ``lower``:
         the corridor the remaining records share (W18c). ``resolved``: the records already resolved for this price.
         The closures take an array of spots at ``t1``; the survivals to the later observations are one array call.
         """
@@ -342,6 +353,14 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
         t1 = first.time
         tau = maturity - t1
         later = [rec for rec in resolved if rec.observation_time > t1]
+        # term carry (the forwards change inside the life): the step to t1 on the zero rates at t1 (exact, no barrier
+        # before it), the continuation on the forwards of (t1, T), carried over their knots there if any
+        step_rate, step_div, forward = rate, div, None
+        term = carry_segments(pricing_env, maturity, self.params) is not None
+        if term:
+            step_rate, step_div = forward_carry(pricing_env, 0.0, t1)
+            rate, div = forward_carry(pricing_env, t1, maturity)
+            forward = carry_segments(pricing_env, maturity, self.params, start=t1)
         terminal_df = float(safe_exp(-rate * tau)) * terminal_timing.delay_df
         multiplier = product.contract_multiplier
         participation = product.participation_rate
@@ -351,6 +370,9 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
         db = self._double_barrier_engine
 
         def cash_df(settlement_time: float) -> float:
+            if term:
+                # the forward discount t1 -> settlement on the term curve
+                return float(safe_exp(-forward_carry(pricing_env, t1, settlement_time)[0] * (settlement_time - t1)))
             return float(safe_exp(-rate * (settlement_time - t1)))
 
         def hit_value(s: np.ndarray) -> float:
@@ -365,6 +387,19 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
         def continuation(s: np.ndarray) -> np.ndarray:
             if not later:
                 return self._unmonitored_value(product, s, tau, rate, div, vol, terminal_timing.delay_df)
+            if forward is not None:
+                knock_out, survive = db._continuous_on_segments(product, s, product.strike, vol, lower_shifted,
+                                                                upper_shifted, forward, survival=True)
+                value = (participation * np.maximum(knock_out, 0.0) * terminal_timing.delay_df
+                         + no_hit_cash * terminal_df * survive)
+                if ko_cash > 0.0:
+                    if product.pay_at_hit:
+                        dfs = np.array([cash_df(rec.settlement_time) for rec in later])
+                        value += ko_cash * np.maximum(self._hit_discount_on_segments(
+                            s, forward, vol, lower_shifted, upper_shifted, horizons, dfs), 0.0)
+                    else:
+                        value += ko_cash * terminal_df * (1.0 - survive)
+                return np.maximum(value, 0.0) * multiplier
             option_leg = np.maximum(
                 db._price_knock_out_ikeda_kuintomo(
                     S=s, K=product.strike, L=lower_shifted, U=upper_shifted, T=tau,
@@ -387,7 +422,7 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
             return np.maximum(value, 0.0) * multiplier
 
         return through_first_observation(
-            spot=spot, first=first, rate=rate, div=div, vol=vol,
+            spot=spot, first=first, rate=step_rate, div=step_div, vol=vol,
             hit_value=hit_value, continuation=continuation, remaining_time=tau,
             hit_is_constant=True,
             kinks=(product.strike, product.lower_barrier, product.upper_barrier),    # the no-hit payoff's
@@ -531,6 +566,11 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
             lower_barrier, upper_barrier = self._shift_discrete_barriers(
                 product, vol, pricing_env, upper, lower
             )
+            if segments is not None:
+                no_touch = self._segment_no_touch(vol, lower_barrier, upper_barrier)
+                survived = segment_values(pricing_env.spot, segments, vol, lower_barrier, upper_barrier,
+                                          [SegmentLeg(terminal=no_touch, discounted=False)], no_touch)[0]
+                return min(max(float(survived), 0.0), 1.0)
             return double_no_touch(pricing_env.spot, maturity, rate, div, vol, lower_barrier, upper_barrier)
         raise PricingError(
             f"Unsupported observation type: {product.observation_type}"
@@ -580,6 +620,7 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
                 pricing_env=pricing_env,
                 upper=upper,
                 lower=lower,
+                segments=segments,
             )
         elif segments is not None:
             lower_barrier, upper_barrier = product.lower_barrier, product.upper_barrier
@@ -612,6 +653,52 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
 
         return cash * max(float(hit_discount_factor), 0.0)
 
+    def _hit_discount_on_segments(
+        self,
+        spots,
+        segments: CarrySegments,
+        vol: float,
+        lower_barrier: float,
+        upper_barrier: float,
+        horizons: np.ndarray,
+        dfs: np.ndarray,
+    ):
+        """``sum_j [P(h_{j-1}) - P(h_j)] dfs_j`` (``h_0 = 0``, ``P`` the no-touch of the corridor to each
+        observation horizon ``h_j``, counted from the segments' origin), the knots' forwards in force.
+
+        Summed by parts, ``dfs_1 + sum_j P(h_j) w_j`` (``w_j = dfs_{j+1} - dfs_j``, the last ``-dfs_n``): one
+        survival-type leg, zero on the barrier, whose hit value in each segment is the weighted no-touch to the
+        horizons falling in it. ``spots`` a float or an array; the result likewise."""
+        horizons = np.asarray(horizons, dtype=float)
+        dfs = np.asarray(dfs, dtype=float)
+        weights = np.append(np.diff(dfs), -dfs[-1])
+        times = np.asarray(segments.times, dtype=float)
+        # each horizon's segment: the first whose end is not before it (a horizon on a knot ends the segment)
+        owner = np.searchsorted(times[1:], horizons - Tolerance.ZERO, side="left")
+        owner = np.minimum(owner, times.size - 2)
+
+        def piece(k: int):
+            mine = owner == k
+            local = np.clip(horizons[mine] - times[k], 0.0, None)
+            w = weights[mine]
+            live = np.array([not is_zero(h) for h in local], dtype=bool)
+            constant = float(w[~live].sum())             # a horizon at the segment's start: nothing hit yet
+
+            def hit(s: np.ndarray, rate: float, div: float, dt: float) -> np.ndarray:
+                out = np.full(np.shape(s), constant)
+                if live.any():
+                    out = out + double_no_touch(s[:, None], local[live][None, :], rate, div, vol, lower_barrier,
+                                                upper_barrier) @ w[live]
+                return out
+
+            return hit
+
+        m = times.size - 2
+        leg = SegmentLeg(terminal=piece(m), hit=[piece(k) for k in range(m)], discounted=False)
+        values = segment_values(spots, segments, vol, lower_barrier, upper_barrier, [leg],
+                                self._segment_no_touch(vol, lower_barrier, upper_barrier))
+        return dfs[0] + (values[:, 0] if np.ndim(spots) > 0 else float(values[0]))
+
     @staticmethod
     def _segment_no_touch(vol: float, lower_barrier: float, upper_barrier: float):
         """``(spots, r, q, dt) -> P(no exit of the corridor within dt)``: ``double_no_touch``, one segment."""
@@ -631,8 +718,10 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
         pricing_env: PricingEnvironment,
         upper: float,
         lower: float,
+        segments: Optional[CarrySegments] = None,
     ) -> float:
-        """Approximate discounted first-hit probability on a discrete grid."""
+        """Approximate discounted first-hit probability on a discrete grid (``segments``: the forwards change
+        inside the life -- the shifted corridor's survivals carried over their knots)."""
         lower_barrier, upper_barrier = self._shift_discrete_barriers(product, vol, pricing_env, upper, lower)
         schedule = product.observation_schedule
         if schedule is None or not schedule.records:
@@ -647,6 +736,11 @@ class DoubleSharkfinOptionAnalyticalEngine(BaseEngine):
             require_double=True,
             product=product,
         )
+        if segments is not None:
+            horizons = np.array([min(float(record.observation_time), maturity) for record in resolved])
+            dfs = np.array([pricing_env.get_discount_factor(record.settlement_time) for record in resolved])
+            return float(self._hit_discount_on_segments(spot, segments, vol, lower_barrier, upper_barrier,
+                                                        horizons, dfs))
 
         previous_survival = 1.0
         hit_discount_factor = 0.0

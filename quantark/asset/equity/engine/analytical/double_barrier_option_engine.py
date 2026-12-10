@@ -59,7 +59,7 @@ from quantark.util.numerical import (
 
 from .black_scholes_engine import BlackScholesEngine
 from .double_no_touch import double_no_touch
-from .term_segments import CarrySegments, SegmentLeg, carry_segments, segment_values
+from .term_segments import CarrySegments, SegmentLeg, carry_segments, forward_carry, segment_values
 from .first_observation import (
     first_future_observation,
     has_future_observation,
@@ -80,7 +80,8 @@ class DoubleBarrierOptionAnalyticalEngine(BaseEngine):
     continuous monitoring; on a term rate / carry curve whose forwards change inside the life the knock-out and the
     no-touch probability are carried over the curve knots, each segment the closed form (``term_segments``, spec
     2026-12-09). Discrete monitoring is approximated via
-    Broadie-Glasserman-Kou barrier shift. Expiry observation prices
+    Broadie-Glasserman-Kou barrier shift (on a term curve: the shifted corridor on the same segments, the step to the
+    first observation on the zero rates at it). Expiry observation prices
     the truncated-domain vanilla payoff.
 
     Edge Cases Handled:
@@ -322,6 +323,13 @@ class DoubleBarrierOptionAnalyticalEngine(BaseEngine):
         tau = T - first.time
         lower_shifted = apply_barrier_shift(barrier=L, is_up_barrier=False, volatility=sigma, observation_interval=freq)
         upper_shifted = apply_barrier_shift(barrier=U, is_up_barrier=True, volatility=sigma, observation_interval=freq)
+        # term carry (the forwards change inside the life): the step to t1 on the zero rates at t1 (exact, no barrier
+        # before it), the continuation on the forwards of (t1, T), carried over their knots there if any
+        step_r, step_q, forward = r, q, None
+        if carry_segments(pricing_env, T, self.params) is not None:
+            step_r, step_q = forward_carry(pricing_env, 0.0, first.time)
+            r, q = forward_carry(pricing_env, first.time, T)
+            forward = carry_segments(pricing_env, T, self.params, start=first.time)
         is_call = product.is_call()
         rebate_df = float(safe_exp(-r * tau))
 
@@ -348,10 +356,11 @@ class DoubleBarrierOptionAnalyticalEngine(BaseEngine):
             return self._price_continuous(
                 product=product, pricing_env=pricing_env, S=s, K=K, T=tau, r=r, q=q, sigma=sigma,
                 L=lower_shifted, U=upper_shifted, multiplier=multiplier, vanilla_price=vanilla(s), rebate=rebate,
+                segments=forward,
             )
 
         return through_first_observation(
-            spot=S, first=first, rate=r, div=q, vol=sigma,
+            spot=S, first=first, rate=step_r, div=step_q, vol=sigma,
             hit_value=hit_value, continuation=continuation, remaining_time=tau,
             hit_is_constant=product.is_knock_out, kinks=(K,),      # the payoff's, with no time left after t1
         )
@@ -408,9 +417,9 @@ class DoubleBarrierOptionAnalyticalEngine(BaseEngine):
         """Price using Ikeda & Kuintomo continuous formula (``vanilla_price``: the knock-in parity's vanilla,
         read from ``pricing_env`` when not given; ``rebate``: default ``product.rebate``, a DISCRETE knock-out's
         remaining records' payoff, W18c). ``S`` a float, or an array of spots with ``vanilla_price`` given (the same
-        operations elementwise). ``segments``: the forwards change inside the life (continuous monitoring, scalar
-        ``S``; ``term_segments``) -- the knock-out and the no-touch probability are carried over the knots, each
-        segment these closed forms."""
+        operations elementwise). ``segments``: the forwards change inside the life (``term_segments``; ``r``, ``q``
+        then the average forwards over it) -- the knock-out and the no-touch probability are carried over the
+        knots, each segment these closed forms."""
         array = isinstance(S, np.ndarray)
         floor = (lambda x: np.maximum(x, 0.0)) if array else (lambda x: max(x, 0.0))
         if rebate is None:
@@ -481,6 +490,8 @@ class DoubleBarrierOptionAnalyticalEngine(BaseEngine):
         if survival:
             legs.append(SegmentLeg(terminal=no_touch, discounted=False))
         values = segment_values(S, segments, sigma, L, U, legs, no_touch)
+        if isinstance(S, np.ndarray):
+            return values[:, 0], (np.clip(values[:, 1], 0.0, 1.0) if survival else None)
         return float(values[0]), (min(max(float(values[1]), 0.0), 1.0) if survival else None)
 
     def _price_discrete(
@@ -533,6 +544,8 @@ class DoubleBarrierOptionAnalyticalEngine(BaseEngine):
             U=upper_shifted,
             multiplier=multiplier,
             rebate=rebate,
+            # the same BGK shift, carried over the forwards' knots (the shift reads sigma sqrt(dt) only)
+            segments=carry_segments(pricing_env, T, self.params),
         )
 
     def _price_expiry(

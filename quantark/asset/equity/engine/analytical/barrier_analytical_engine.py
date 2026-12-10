@@ -58,7 +58,7 @@ from .first_observation import (
     through_first_observation,
 )
 from .one_touch_analytical_engine import OneTouchAnalyticalEngine
-from .term_segments import CarrySegments, SegmentLeg, carry_segments, segment_values
+from .term_segments import CarrySegments, SegmentLeg, carry_segments, forward_carry, segment_values
 
 
 class BarrierAnalyticalEngine(BaseEngine):
@@ -78,7 +78,9 @@ class BarrierAnalyticalEngine(BaseEngine):
         - Rebates for continuous/discrete monitoring are valued via OneTouchAnalyticalEngine.
         - Continuous monitoring on a term rate / carry curve whose forwards change inside the life: the knock-out is
           carried over the curve knots, each segment the closed form (``term_segments``, spec 2026-12-09); with no
-          change inside the life the closed form runs unchanged. Discrete (BGK) monitoring reads ``r(T)``, ``q(T)``.
+          change inside the life the closed form runs unchanged. Discrete (BGK) monitoring: the same shifted level on
+          the same segments; through the first observation the Gaussian step reads the zero rates at it, the
+          continuation the forwards after it.
     """
 
     engine_type = EngineType.ANALYTICAL
@@ -247,6 +249,8 @@ class BarrierAnalyticalEngine(BaseEngine):
                 maturity=maturity,
                 participation=participation,
                 rebate=forward_cash,
+                # the same BGK shift, carried over the forwards' knots (the shift reads sigma sqrt(dt) only)
+                segments=carry_segments(pricing_env, maturity, self.params),
             ) + pending_pv
 
         if obs_type == ObservationType.CONTINUOUS:
@@ -355,6 +359,10 @@ class BarrierAnalyticalEngine(BaseEngine):
         on ``forward_level``, the level the remaining records share, a knock-out hit paying ``rebate``, their payoff
         (W18c). ``resolved``: the records already resolved for this price. The closures take an array of spots at
         ``t1``.
+
+        Term carry (the forwards change inside the life, ``term_segments``): the Gaussian step to ``t1`` reads the
+        zero rates at ``t1`` (exact: no barrier before it), the continuation the forwards of ``(t1, T)`` -- carried
+        over their knots there, if any. No change inside the life: the flat ``rate`` / ``div`` throughout.
         """
         schedule = product.observation_schedule
         if schedule is None or not schedule.records:
@@ -374,6 +382,11 @@ class BarrierAnalyticalEngine(BaseEngine):
             volatility=vol,
             observation_interval=freq,
         )
+        step_rate, step_div, forward = rate, div, None
+        if carry_segments(pricing_env, maturity, self.params) is not None:
+            step_rate, step_div = forward_carry(pricing_env, 0.0, first.time)
+            rate, div = forward_carry(pricing_env, first.time, maturity)
+            forward = carry_segments(pricing_env, maturity, self.params, start=first.time)
         carry = rate - div
         delay = terminal_timing.delay_df
         participation = product.participation_rate
@@ -392,7 +405,17 @@ class BarrierAnalyticalEngine(BaseEngine):
                 return self._bs_engine._price_call(s, product.strike, tau, rate, div, d1, d2)
             return self._bs_engine._price_put(s, product.strike, tau, rate, div, d1, d2)
 
+        is_up = product.is_up_barrier
+        lower, upper = (None, shifted) if is_up else (shifted, None)
+
+        def on_forward(s: np.ndarray, leg: SegmentLeg) -> np.ndarray:
+            return segment_values(s, forward, vol, lower, upper, [leg],
+                                  touch.segment_survival(shifted, is_up, vol))[:, 0]
+
         def knock_out(s: np.ndarray) -> np.ndarray:
+            if forward is not None:
+                return np.maximum(on_forward(s, SegmentLeg(terminal=self._segment_knock_out(product, shifted, vol))),
+                                  0.0)
             return np.maximum(
                 self._price_knock_out_closed_form(
                     spot=s,
@@ -409,6 +432,10 @@ class BarrierAnalyticalEngine(BaseEngine):
             )
 
         def touch_probability(s: np.ndarray) -> np.ndarray:
+            if forward is not None:
+                survival = touch.segment_survival(shifted, is_up, vol)
+                return np.minimum(np.maximum(1.0 - on_forward(s, SegmentLeg(terminal=survival, discounted=False)),
+                                             0.0), 1.0)
             return np.minimum(
                 np.maximum(
                     touch._expiry_touch_term(
@@ -418,6 +445,21 @@ class BarrierAnalyticalEngine(BaseEngine):
                     0.0,
                 ),
                 1.0,
+            )
+
+        def instant_touch(s: np.ndarray) -> np.ndarray:
+            if forward is not None:
+                hit = touch.segment_hit(shifted, is_up, vol)
+                return on_forward(s, SegmentLeg(terminal=hit, edge=1.0, hit=hit))
+            return touch._instant_touch_term(
+                spot=s, barrier=shifted, maturity=tau, rate=rate, div=div, vol=vol, is_up=product.is_up_barrier,
+            )
+
+        def expiry_touch(s: np.ndarray) -> np.ndarray:
+            if forward is not None:
+                return touch_probability(s)
+            return touch._expiry_touch_term(
+                spot=s, barrier=shifted, maturity=tau, rate=rate, div=div, vol=vol, is_up=product.is_up_barrier,
             )
 
         if product.is_knock_out:
@@ -432,15 +474,9 @@ class BarrierAnalyticalEngine(BaseEngine):
                 value = participation * knock_out(s) * delay
                 if rebate > 0:
                     if product.pay_at_hit:
-                        value += rebate * touch._instant_touch_term(
-                            spot=s, barrier=shifted, maturity=tau, rate=rate, div=div, vol=vol,
-                            is_up=product.is_up_barrier,
-                        ) * math.exp(-rate * hit_lag)
+                        value += rebate * instant_touch(s) * math.exp(-rate * hit_lag)
                     else:
-                        value += rebate * terminal_df * touch._expiry_touch_term(
-                            spot=s, barrier=shifted, maturity=tau, rate=rate, div=div, vol=vol,
-                            is_up=product.is_up_barrier,
-                        )
+                        value += rebate * terminal_df * expiry_touch(s)
                 return value
         else:
             def hit_value(s: np.ndarray) -> np.ndarray:
@@ -457,8 +493,8 @@ class BarrierAnalyticalEngine(BaseEngine):
         return through_first_observation(
             spot=spot,
             first=first,
-            rate=rate,
-            div=div,
+            rate=step_rate,
+            div=step_div,
             vol=vol,
             hit_value=hit_value,
             continuation=continuation,
@@ -528,6 +564,14 @@ class BarrierAnalyticalEngine(BaseEngine):
         self, product: BarrierOption, spot: float, barrier: float, vol: float, segments: CarrySegments
     ) -> float:
         """The continuously monitored knock-out (no rebate) when the forwards change at ``segments``' knots."""
+        is_up = product.is_up_barrier
+        lower, upper = (None, barrier) if is_up else (barrier, None)
+        survival = self._one_touch_engine.segment_survival(barrier, is_up, vol)
+        leg = SegmentLeg(terminal=self._segment_knock_out(product, barrier, vol))
+        return float(segment_values(spot, segments, vol, lower, upper, [leg], survival)[0])
+
+    def _segment_knock_out(self, product: BarrierOption, barrier: float, vol: float):
+        """``(spots, r, q, dt) -> knock-out value``: this engine's closed form (no rebate), one segment."""
         strike, is_call, is_up = product.strike, product.is_call(), product.is_up_barrier
 
         def knock_out(spots: np.ndarray, rate: float, div: float, dt: float) -> np.ndarray:
@@ -535,9 +579,7 @@ class BarrierAnalyticalEngine(BaseEngine):
                                                      rate=rate, carry=rate - div, vol=vol, is_call=is_call,
                                                      is_up=is_up)
 
-        lower, upper = (None, barrier) if is_up else (barrier, None)
-        survival = self._one_touch_engine.segment_survival(barrier, is_up, vol)
-        return float(segment_values(spot, segments, vol, lower, upper, [SegmentLeg(terminal=knock_out)], survival)[0])
+        return knock_out
 
     def _price_knock_out_closed_form(
         self,
