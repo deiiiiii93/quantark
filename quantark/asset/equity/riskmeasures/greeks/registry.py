@@ -87,6 +87,15 @@ _DEFS = (
     GreekDef("convexity_theta", default=True, supports_clock=True),
     GreekDef("r_theta", default=True, supports_clock=True),
     GreekDef("q_theta", default=True, supports_clock=True),
+    # Equation view of theta (opt-in, numerical route only): the pricing
+    # equation's terms at today's state; see greeks/theta_decomposition.py.
+    GreekDef("diffusion_theta", supports_clock=True),
+    GreekDef("funding_theta", supports_clock=True),
+    GreekDef("dividend_theta", supports_clock=True),
+    GreekDef("event_theta", supports_clock=True),
+    GreekDef("theta_residual", supports_clock=True),
+    GreekDef("carry_theta", supports_clock=True),
+    GreekDef("discount_theta", supports_clock=True),
 )
 
 REGISTRY: Dict[str, GreekDef] = {d.name: d for d in _DEFS}

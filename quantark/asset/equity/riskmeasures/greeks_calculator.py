@@ -725,6 +725,7 @@ class GreeksCalculator:
                 if req.clock is not None
                 or req.canonical
                 in ("charm", "color", "vega_theta", "gamma_theta")
+                or req.canonical in theta_decomposition.EQUATION_THETA_NAMES
             ),
             key=lambda req: req.key,
         )
@@ -772,6 +773,10 @@ class GreeksCalculator:
                 theta_decomposition_mode,
             )
             return components[canonical]
+        if canonical in theta_decomposition.EQUATION_THETA_NAMES:
+            return self._clock_equation_theta(
+                product, pricing_env, engine, base_price, clock, memo
+            )[canonical]
         if canonical == "charm":
             return numerical.numerical_charm(
                 self, product, pricing_env, engine,
@@ -816,6 +821,51 @@ class GreeksCalculator:
                 self, product, pricing_env, engine, base_price,
                 scenario, clock, memo,
             )
+        return memo[key]
+
+    def _clock_equation_theta(
+        self,
+        product: BaseEquityProduct,
+        pricing_env: PricingEnvironment,
+        engine: BaseEngine,
+        base_price: Optional[float],
+        clock: Optional[str],
+        memo: Dict[str, object],
+    ) -> Dict[str, float]:
+        """The equation view of theta under one clock (bare, _1d or _1td).
+
+        Uses only what the request already measures -- the base price, delta and
+        gamma, and this clock's theta, all shared through ``memo`` -- plus curve
+        reads on the two environments of the theta step, so it adds no pricing.
+        A zero scenario (non-advancing or maturity-crossing step) zeroes the view.
+        """
+        key = f"equation_theta:{clock or 'bare'}"
+        if key in memo:
+            return memo[key]
+        scenario = numerical.time_scenario(self, product, pricing_env, clock, memo)
+        if scenario["zero"]:
+            memo[key] = {name: 0.0 for name in theta_decomposition.EQUATION_THETA_NAMES}
+            return memo[key]
+        theta = self._clock_theta(product, pricing_env, engine, base_price, clock, memo)
+        if "delta_gamma:base" not in memo:
+            memo["delta_gamma:base"] = self._get_delta_gamma(
+                product, pricing_env, engine, base_price, memo=memo
+            )
+        price, delta, gamma = memo["delta_gamma:base"]
+        has_events = bool(product.theta_step_events(
+            pricing_env, scenario["time_bump"], scenario["bumped_date"]
+        ))
+        memo[key] = theta_decomposition.equation_theta_components(
+            theta=theta,
+            price=price,
+            delta=delta,
+            gamma=gamma,
+            spot=pricing_env.spot,
+            coeffs=theta_decomposition.theta_step_coefficients(
+                product, pricing_env, scenario, engine
+            ),
+            has_events=has_events,
+        )
         return memo[key]
 
     def _clock_theta_components(

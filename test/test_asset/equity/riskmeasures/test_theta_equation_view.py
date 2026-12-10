@@ -180,3 +180,217 @@ def test_local_vol_coefficient_is_today_local_vol_at_spot():
     assert c.source == "local_vol"
     assert c.wstep == pytest.approx(lv.local_vol(100.0, 0.0) ** 2 * scenario["time_bump"], rel=1e-12)
     assert c.rstep == pytest.approx(0.03 * scenario["time_bump"], rel=1e-9)
+
+
+# =========================================================================== calculator (T3)
+
+from quantark.asset.equity.engine.pde import SnowballPDESolver  # noqa: E402
+from quantark.asset.equity.engine.pde.local_vol_pde_solver import LocalVolPDESolver  # noqa: E402
+from quantark.asset.equity.param import MCParams, PDEParams  # noqa: E402
+from quantark.asset.equity.product.option import SnowballOption  # noqa: E402
+from quantark.asset.equity.product.option.snowball_config import BarrierConfig  # noqa: E402
+from quantark.param import CurveInterpolation, GridVolSurface  # noqa: E402
+from quantark.param.rrf.trading_clock_curve import TradingClockRateCurve  # noqa: E402
+from quantark.priceenv import CurveQuotingBasis  # noqa: E402
+from quantark.util.calendar import CalendarType, DayCountConvention, create_calendar  # noqa: E402
+from quantark.util.calendar.trading_clock import BusinessTimeMap, TradingClock  # noqa: E402
+from quantark.util.enum import ObservationType  # noqa: E402
+
+FRIDAY = datetime(2026, 6, 26)  # next CHINA_SSE trading day is Monday 06-29
+SUMMING = ("diffusion_theta", "funding_theta", "dividend_theta", "event_theta", "theta_residual")
+
+
+def _view(product, env, engine, clock=None, calc=None):
+    calc = calc or GreeksCalculator()
+    sfx = "" if clock is None else f"_{clock}"
+    names = ["theta"] + list(EQUATION_THETA_NAMES)
+    g = calc.calculate_numerical_greeks(product, env, engine, greeks=[n + sfx for n in names])
+    return {n: g[n + sfx] for n in names}
+
+
+def _scale(view):
+    return max(abs(view["diffusion_theta"]), abs(view["funding_theta"]), abs(view["dividend_theta"]))
+
+
+def _assert_closes(view, bound):
+    M = _scale(view)
+    assert M > 0.0
+    assert sum(view[n] for n in SUMMING) == pytest.approx(view["theta"], abs=1e-12 * M)
+    assert view["carry_theta"] + view["discount_theta"] == pytest.approx(
+        view["funding_theta"] + view["dividend_theta"], abs=1e-12 * M)
+    assert view["event_theta"] == 0.0
+    assert abs(view["theta_residual"]) <= bound * M, view["theta_residual"] / M
+
+
+def _calendar_env() -> PricingEnvironment:
+    return PricingEnvironment(
+        spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(0.2), rate_curve=FlatRateCurve(0.03),
+        div_yield=FlatDividendYield(0.02), valuation_date=FRIDAY, calendar=create_calendar(CalendarType.CHINA_SSE),
+    )
+
+
+def _business_env() -> PricingEnvironment:
+    return PricingEnvironment(
+        spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(0.2), rate_curve=FlatRateCurve(0.03),
+        div_yield=FlatDividendYield(0.02), valuation_date=FRIDAY,
+        day_count_convention=DayCountConvention.BUSINESS_DAYS, bus_days_in_year=244,
+        calendar=create_calendar(CalendarType.CHINA_SSE),
+        rate_curve_quoting=CurveQuotingBasis.TRADING_YEAR, div_yield_quoting=CurveQuotingBasis.TRADING_YEAR,
+    )
+
+
+@pytest.mark.parametrize("option_type", [OptionType.CALL, OptionType.PUT])
+def test_ac1_flat_vanilla_closes(option_type):
+    product = EuropeanVanillaOption(strike=100.0, option_type=option_type, maturity=1.0)
+    _assert_closes(_view(product, _env(), BlackScholesEngine()), 2e-3)
+
+
+@pytest.mark.parametrize("option_type", [OptionType.CALL, OptionType.PUT])
+def test_ac2_term_vanilla_closes(option_type):
+    product = EuropeanVanillaOption(strike=100.0, option_type=option_type, maturity=1.0)
+    _assert_closes(_view(product, _term_env(), BlackScholesEngine()), 2e-3)
+
+
+def test_ac3_trading_clock_wrapped_term_rate_closes():
+    cal = create_calendar(CalendarType.CHINA_SSE, year_range=(2026, 2028))
+    time_map = BusinessTimeMap(TradingClock(cal, 244), FRIDAY, datetime(2028, 6, 26))
+    wrapped = TradingClockRateCurve(
+        ZeroCurve([(0.25, 0.02), (1.0, 0.04)], CurveInterpolation.LINEAR_ZERO), time_map)
+    env = PricingEnvironment(
+        rate_curve=wrapped, valuation_date=FRIDAY, spot_quote=SpotQuote(100.0),
+        vol_surface=FlatVolSurface(0.2), div_yield=FlatDividendYield(0.02),
+        day_count_convention=DayCountConvention.BUSINESS_DAYS, bus_days_in_year=244, calendar=cal,
+        div_yield_quoting=CurveQuotingBasis.TRADING_YEAR,
+    )
+    _assert_closes(_view(_call(), env, BlackScholesEngine()), 2e-3)
+
+
+def test_ac4_local_vol_flat_in_time_closes_on_local_sigma():
+    lv, env = _skew_lv(), _env()
+    engine = LocalVolPDESolver(PDEParams(accuracy="high"), local_vol_surface=lv)
+    calc = GreeksCalculator()
+    view = _view(_call(), env, engine, calc=calc)
+    _assert_closes(view, 5e-3)
+    gamma = calc.calculate_numerical_greeks(_call(), env, engine, greeks=["gamma"])["gamma"]
+    tau = _scenario(_call(), env)["time_bump"]
+    sigma = lv.local_vol(100.0, 0.0)
+    assert view["diffusion_theta"] == pytest.approx(-0.5 * sigma**2 * tau * 100.0**2 * gamma, rel=1e-12)
+
+
+def _snowball(ko_dates) -> SnowballOption:
+    cfg = BarrierConfig(ko_barrier=103.0, ko_rate=0.15, ko_observation_type=ObservationType.DISCRETE,
+                        ko_observation_dates=list(ko_dates), ki_barrier=75.0, ki_continuous=True)
+    return SnowballOption(initial_price=100.0, strike=100.0, barrier_config=cfg, contract_multiplier=1.0,
+                          maturity=1.0)
+
+
+def _monthly_from(first):
+    return [first] + [first + i / 12 for i in range(1, 12) if first + i / 12 < 1.0] + [1.0]
+
+
+def test_ac5_snowball_ko_step_is_an_event_and_quiet_step_is_small():
+    env, engine = _env(), SnowballPDESolver()
+    ko_tomorrow, quiet = _snowball(_monthly_from(1 / 365)), _snowball(_monthly_from(15 / 365))
+    tau = _scenario(ko_tomorrow, env)["time_bump"]
+    assert ko_tomorrow.theta_step_events(env, tau, env.valuation_date) != ()
+    assert quiet.theta_step_events(env, tau, env.valuation_date) == ()
+
+    event_view = _view(ko_tomorrow, env, engine)
+    remainder = (event_view["theta"] - event_view["diffusion_theta"] - event_view["funding_theta"]
+                 - event_view["dividend_theta"])
+    assert event_view["theta_residual"] == 0.0
+    assert event_view["event_theta"] == pytest.approx(remainder, abs=1e-15)
+
+    quiet_view = _view(quiet, env, engine)
+    assert quiet_view["event_theta"] == 0.0
+    assert abs(quiet_view["theta_residual"]) <= 1e-2 * _scale(quiet_view)
+    assert abs(event_view["event_theta"]) >= 10.0 * abs(quiet_view["theta_residual"])
+
+
+def test_ac6_trading_day_clock_on_calendar_env_closes():
+    _assert_closes(_view(_call(), _calendar_env(), BlackScholesEngine(), clock="1td"), 6e-3)
+
+
+def test_ac6_trading_day_clock_on_business_env_closes():
+    _assert_closes(_view(_call(), _business_env(), BlackScholesEngine(), clock="1td"), 2e-3)
+
+
+def test_zero_scenario_reports_zero_terms():
+    view = _view(_call(), _business_env(), BlackScholesEngine(), clock="1d")  # Fri -> Sat carries no time
+    assert all(view[n] == 0.0 for n in EQUATION_THETA_NAMES)
+
+
+class _CountingEngine(BlackScholesEngine):
+    def __init__(self):
+        super().__init__()
+        self.calls = 0
+
+    def price(self, product, pricing_env, **kwargs):
+        self.calls += 1
+        return super().price(product, pricing_env, **kwargs)
+
+
+@pytest.mark.parametrize("sfx", ["", "_1td"])
+def test_ac7_view_adds_no_pricings(sfx):
+    base = ["price", "delta", "gamma", "theta" + sfx]
+    counts = []
+    for names in (base, base + [n + sfx for n in EQUATION_THETA_NAMES]):
+        engine = _CountingEngine()
+        GreeksCalculator().calculate_numerical_greeks(_call(), _calendar_env(), engine, greeks=names)
+        counts.append(engine.calls)
+    assert counts[0] == counts[1]
+
+
+def test_new_names_are_opt_in_and_numerical_only():
+    from quantark.asset.equity.riskmeasures.greeks.registry import ANALYTICAL_AUTO_SET, DEFAULT_SET, REGISTRY
+
+    for name in EQUATION_THETA_NAMES:
+        assert REGISTRY[name].supports_clock
+        assert name not in DEFAULT_SET
+        assert name not in ANALYTICAL_AUTO_SET
+
+
+def test_linear_products_report_zero():
+    from quantark.asset.equity.engine.analytical.deltaone_engine import DeltaOneEngine
+    from quantark.asset.equity.product.deltaone import SpotInstrument
+    from quantark.util.enum import DeltaOneType
+
+    spot = SpotInstrument(underlying="X", deltaone_type=DeltaOneType.STOCK)
+    out = GreeksCalculator().calculate_numerical_greeks(
+        spot, _env(), DeltaOneEngine(), greeks=list(EQUATION_THETA_NAMES))
+    assert out == {n: 0.0 for n in EQUATION_THETA_NAMES}
+
+
+def _grid_env() -> PricingEnvironment:
+    strikes = list(100.0 * np.exp(np.linspace(-0.6, 0.6, 9)))
+    mats = list(np.linspace(0.1, 2.0, 6))
+    return _env(vol=GridVolSurface(strikes, mats, np.full((6, 9), 0.2)))
+
+
+def test_ac12_heston_and_slv_are_served_never_refused():
+    from quantark.asset.equity.engine.analytical.heston_analytical_engine import HestonAnalyticalEngine
+    from quantark.asset.equity.engine.mc import HestonSLVMCEngine
+    from quantark.volmodels.heston import HestonParams
+
+    params = HestonParams(v0=0.04, kappa=1.5, theta=0.04, sigma=0.5, rho=-0.5)
+    engines = (
+        HestonAnalyticalEngine(params),
+        HestonSLVMCEngine(params, eta=1.0, params=MCParams(num_paths=4_000, time_steps=20, seed=3)),
+    )
+    for engine in engines:
+        assert local_vol_surface_for(engine, _grid_env()) is None
+        view = _view(_call(), _grid_env(), engine)
+        assert all(math.isfinite(view[n]) for n in EQUATION_THETA_NAMES)
+        assert sum(view[n] for n in SUMMING) == pytest.approx(view["theta"], abs=1e-12 * max(1.0, _scale(view)))
+
+
+def test_ac13_frozen_step_keeps_the_identity():
+    env = PricingEnvironment(
+        spot_quote=SpotQuote(spot=110.0), vol_surface=FlatVolSurface(0.2), rate_curve=FlatRateCurve(0.03),
+        div_yield=FlatDividendYield(0.02), valuation_date=VAL_DATE,
+    )
+    product = _snowball([0.0] + [i / 12 for i in range(1, 13)])  # KO decided today, spot above the barrier
+    assert _scenario(product, env)["frozen"]
+    view = _view(product, env, SnowballPDESolver())
+    assert all(math.isfinite(view[n]) for n in EQUATION_THETA_NAMES)
+    assert sum(view[n] for n in SUMMING) == pytest.approx(view["theta"], abs=1e-12 * max(1.0, _scale(view)))
