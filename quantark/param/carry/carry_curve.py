@@ -647,14 +647,18 @@ class CarryCurve(Carry):
         return tuple(self.tenors)
 
     def _carry_law(self) -> Optional[CumulativeLaw]:
-        # the 0.18 forward carry curve configurations: B piecewise linear through (0, 0), linear (or flat) beyond
-        if type(self) is CarryCurve and self._legacy:
+        """``LOG_LINEAR_DF`` under every long-end rule -> ``(node times, 1)`` (this exact class only). ``B`` is the
+        chord through ``(0, 0)`` and the nodes; beyond the last node it continues the last slope
+        (``FLAT_FORWARD_CARRY``, the 0.18 forward carry curve), holds ``B_n`` (``ZERO_FORWARD_CARRY``, the other 0.18
+        configuration) or holds the carry yield, ``B = b_n T`` (``FLAT_CARRY_YIELD``) -- linear each.
+        ``LINEAR_ZERO`` is exactly degree 2 and the splines degree 3 / 4 between nodes: not declared."""
+        if type(self) is CarryCurve and self.interpolation is CurveInterpolation.LOG_LINEAR_DF:
             return CumulativeLaw(self.knots(), 1)
         return None
 
     def dividend_law(self, rate_curve) -> Optional[CumulativeLaw]:
-        """Declared for the 0.18 forward carry curve configurations over a declared Flat / log-linear rate (A3): the
-        union of the node times and the rate's pillars, degree 1 (see ``combined_carry_law``)."""
+        """Declared for the ``LOG_LINEAR_DF`` configurations over a rate declaring degree 1 (A3): the union of the
+        node times and the rate's pillars, degree 1 (see ``combined_carry_law``)."""
         return combined_carry_law(self._carry_law(), rate_curve)
 
     def __repr__(self) -> str:

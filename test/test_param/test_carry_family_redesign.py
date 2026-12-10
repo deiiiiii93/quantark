@@ -923,8 +923,18 @@ def test_capabilities_per_class():
     dc = DividendCurve(Q_TIMES, Q_YIELDS)
     assert dc.dividend_law(None) == CumulativeLaw(tuple(Q_TIMES), 2) and dc.knots() == tuple(Q_TIMES)
     assert dc.adjusted(0.01).dividend_law(None) == CumulativeLaw(tuple(Q_TIMES), 2)
-    dll = DividendCurve(Q_TIMES, Q_YIELDS, interpolation=CurveInterpolation.LOG_LINEAR_DF)
-    assert dll.dividend_law(None) is None and dll.knots() == tuple(Q_TIMES)
+    # LOG_LINEAR_DF (piecewise-constant forward dividend) declares degree 1 under every tail (owner's option A after
+    # the external pricer cross-check); LINEAR_ZERO off the default tail is degree 2 and the splines 3 / 4: none
+    for tail in CarryExtrapolation:
+        dll = DividendCurve(Q_TIMES, Q_YIELDS, interpolation=CurveInterpolation.LOG_LINEAR_DF, extrapolation=tail)
+        assert dll.dividend_law(None) == CumulativeLaw(tuple(Q_TIMES), 1) and dll.knots() == tuple(Q_TIMES)
+        assert dll.adjusted(0.01).dividend_law(None) == CumulativeLaw(tuple(Q_TIMES), 1)
+    for scheme in SCHEMES:
+        for tail in CarryExtrapolation:
+            if scheme is not CurveInterpolation.LOG_LINEAR_DF and (scheme, tail) != (
+                    CurveInterpolation.LINEAR_ZERO, CarryExtrapolation.FLAT_CARRY_YIELD):
+                assert DividendCurve(Q_TIMES, Q_YIELDS, interpolation=scheme,
+                                     extrapolation=tail).dividend_law(None) is None, (scheme, tail)
 
     fc = FlatCarryYield(0.01)
     assert fc.dividend_law(flat_r) == CumulativeLaw((), 1)
@@ -947,7 +957,15 @@ def test_capabilities_per_class():
         assert cc.adjusted(0.001).dividend_law(flat_r) == CumulativeLaw(node_t, 1)
     for scheme in SCHEMES:
         cc = CarryCurve(NODES, interpolation=scheme, extrapolation=CarryExtrapolation.FLAT_CARRY_YIELD)
-        assert cc.dividend_law(flat_r) is None and cc.knots() == node_t
+        assert cc.knots() == node_t
+        if scheme is CurveInterpolation.LOG_LINEAR_DF:
+            # B = b_n T beyond the last node: degree 1 too (owner's option A); read under a degree-1 rate only
+            assert cc._carry_law() == CumulativeLaw(node_t, 1)
+            assert cc.dividend_law(flat_r) == CumulativeLaw(node_t, 1)
+            assert cc.dividend_law(ll) == CumulativeLaw(tuple(sorted(set(node_t) | set(pillar_t))), 1)
+            assert cc.dividend_law(lin) is None
+        else:
+            assert cc.dividend_law(flat_r) is None   # LINEAR_ZERO: degree 2; the splines 3 / 4
 
     rolled = dc.rolled(0.3)
     assert rolled.dividend_law(None) == CumulativeLaw(tuple(t - 0.3 for t in Q_TIMES if t > 0.3), 2)
@@ -966,6 +984,65 @@ def test_capabilities_per_class():
     m, _, _ = _maps()
     w = TradingClockDividendYield(FlatDividendYield(0.01), m)
     assert w.dividend_law(None) is None and w.knots() == ()
+
+
+def _chord_gap(cumulative, knots, beyond=3.0):
+    """Max |C - chord| over every piece between ``0``, the ``knots`` and ``beyond`` x the last knot."""
+    edges = [0.0] + sorted(float(t) for t in knots if t > 0.0)
+    edges.append(beyond * edges[-1] + 1.0)
+    gap = 0.0
+    for a, b in zip(edges[:-1], edges[1:]):
+        ts = np.linspace(a, b, 17)
+        y = np.array([cumulative(t) for t in ts])
+        gap = max(gap, float(np.max(np.abs(y - (y[0] + (y[-1] - y[0]) * (ts - a) / (b - a))))))
+    return gap
+
+
+def _dividend_cumulative(div):
+    return lambda t: float(div.dividend_yield(t, None)) * t if t > 0.0 else 0.0
+
+
+def _carry_cumulative(curve):
+    return lambda t: float(curve.carry_yield(t, None)) * t if t > 0.0 else 0.0
+
+
+def _declared_degree_one_carries():
+    """(object, its cumulative) for every LOG_LINEAR_DF configuration and what the bump operations return."""
+    ll = CurveInterpolation.LOG_LINEAR_DF
+    out = {}
+    for tail in CarryExtrapolation:
+        dc = DividendCurve(Q_TIMES, Q_YIELDS, interpolation=ll, extrapolation=tail)
+        cc = CarryCurve(NODES, ll, tail)
+        out[f"dividend_{tail.value}"] = (dc, _dividend_cumulative)
+        out[f"dividend_{tail.value}_q_shift"] = (dc.adjusted(0.003), _dividend_cumulative)
+        out[f"dividend_{tail.value}_with_knots"] = (dc.with_knots([0.75, 3.0]), _dividend_cumulative)
+        out[f"dividend_{tail.value}_forward_bucket"] = (dc.forward_bucket_bumped(0.3, 0.8, 1e-4), _dividend_cumulative)
+        out[f"dividend_{tail.value}_pillar_bumped"] = (dc.pillar_bumped(0.5, 1e-4), _dividend_cumulative)
+        out[f"dividend_{tail.value}_rolled"] = (dc.rolled(0.6), _dividend_cumulative)
+        out[f"carry_{tail.value}"] = (cc, _carry_cumulative)
+        out[f"carry_{tail.value}_forward_bucket"] = (cc.forward_bucket_bumped(0.3, 0.8, 1e-4), _carry_cumulative)
+        out[f"carry_{tail.value}_rolled"] = (cc.rolled(0.3), _carry_cumulative)
+    # the forward-bucket rho-q form of a flat dividend, and its bumped legs (both legs price on it)
+    form = FlatDividendYield(0.01).with_knots([1 / 12, 0.25, 0.5, 1.0], CurveInterpolation.LOG_LINEAR_DF,
+                                              CarryExtrapolation.FLAT_FORWARD_CARRY)
+    out["flat_forward_bucket_form"] = (form, _dividend_cumulative)
+    out["flat_forward_bucket_bumped"] = (form.forward_bucket_bumped(0.5, 1.0, 1e-4), _dividend_cumulative)
+    out["flat_forward_bucket_bumped_horizon"] = (
+        FlatDividendYield(0.01).forward_bucket_bumped(0.25, 0.5, 1e-4, horizon=1.0), _dividend_cumulative)
+    return out
+
+
+@pytest.mark.parametrize("name", list(_declared_degree_one_carries()))
+def test_log_linear_carry_laws_are_exact_inside_and_beyond_the_pillars(name):
+    """Every LOG_LINEAR_DF dividend / carry curve declares degree 1 on its pillars and IS that law: the cumulative
+    (q T, resp. B) is the chord between consecutive knots (``0`` implicit) and one straight line beyond the last."""
+    obj, cumulative = _declared_degree_one_carries()[name]
+    law = obj.dividend_law(None) if name.startswith(("dividend", "flat")) else obj._carry_law()
+    assert law is not None and law.degree == 1 and tuple(law.knots) == tuple(obj.knots())
+    assert _chord_gap(cumulative(obj), law.knots) < 1e-14
+    # the same check sees a law that is NOT linear between the pillars (LINEAR_ZERO: q T quadratic)
+    control = DividendCurve(Q_TIMES, Q_YIELDS, extrapolation=CarryExtrapolation.FLAT_FORWARD_CARRY)
+    assert control.dividend_law(None) is None and _chord_gap(_dividend_cumulative(control), Q_TIMES) > 1e-5
 
 
 def test_operations_return_params_carry_objects():

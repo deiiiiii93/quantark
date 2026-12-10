@@ -152,8 +152,10 @@ refinement, intraday coefficients, the digital engine) instead of testing class 
   `FLAT_ZERO_RATE` and `LOG_LINEAR_DF` (degree 1) or `LINEAR_ZERO` (degree 2), the default `DividendCurve`
   (degree 2), and the default `CarryCurve` read under a rate curve with a declared degree-1 law -- plus, since the
   external pricer cross-check, the default `ZeroCurve` (`LOG_LINEAR_DF` + `FLAT_FORWARD_RATE`, the bootstrappers'
-  output): degree 1, its last discrete forward continuing beyond the last pillar. Continuous knock-in is exact
-  when the rate, dividend and vol laws are all degree ≤ 1.
+  output): degree 1, its last discrete forward continuing beyond the last pillar; and every `LOG_LINEAR_DF`
+  `DividendCurve` and `CarryCurve` (any long-end rule): degree 1, the carry curve read under a degree-1 rate. That
+  includes the form a `FORWARD_BUCKET` rho-q prices both legs on. `LINEAR_ZERO` off the default tail (degree 2) and
+  the splines stay undeclared. Continuous knock-in is exact when the rate, dividend and vol laws are all degree ≤ 1.
 - `vol_knots`, `rate_knots`, `dividend_knots`: the pillar times refinement uses, declared law or not.
 
 ```python

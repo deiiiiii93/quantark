@@ -120,6 +120,21 @@ During 0.x the public API may still change between minor versions.
     not flat", and its pillars bound the local theta step.
   - A carry curve or flat carry read under the default curve also declares its law.
   - No existing test, golden or certificate exercised these paths. The certificate builders use `FlatRateCurve`.
+- `DividendCurve` and `CarryCurve` with `LOG_LINEAR_DF` interpolation now declare a degree-1 law on their pillars
+  under every long-end rule; the carry curve declares it only when read under a degree-1 rate. Between pillars the
+  cumulative is linear, and beyond the last pillar it continues the last forward, holds the yield or holds the
+  cumulative, all linear (measured within 1e-14 of the chord). The same holds after `q_shift`, `with_knots`,
+  `forward_bucket_bumped`, `pillar_bumped` and `rolled`. `LINEAR_ZERO` off the default tail (degree 2) and the splines
+  (degree 3 / 4) stay undeclared. Effect on `FORWARD_BUCKET` rho-q, whose base and bumped legs a flat dividend prices
+  on `DividendCurve(LOG_LINEAR_DF, FLAT_FORWARD_CARRY)`: every leg is now exact on continuous knock-in and on the
+  analytical barrier engines. Measured on a 1Y continuous-KI snowball and a continuous up-and-out call:
+  - QUAD V2 at default settings raised `NotImplementedError` and now prices. Its bucket rho-q is within 3.3e-6 (forward
+    bucket) and 9.3e-6 (pillar) of the PDE's.
+  - QUAD V1 at 48 steps a year dropped its refined grid (53 → 13 nodes), so its rho-q now equals the 0-step value
+    (1M −1.912319e-2 → −1.912051e-2). The base price moved +4.0e-4, toward the QUAD V2 and PDE references.
+  - PDE at 48 steps (48 → 4 nodes) moves the rho-q by at most 1.3e-9. The analytical engines are unchanged, and
+    their `"exact"` mode prices instead of refusing.
+  - No existing test, golden or certificate exercised these paths.
 
 ### The PDE certifications certify the risk module's bump delta and gamma
 

@@ -340,10 +340,26 @@ class DividendCurve(Carry):
         return tuple(float(t) for t in self.times)
 
     def dividend_law(self, rate_curve) -> Optional[CumulativeLaw]:
-        """Declared for the default configuration only (this exact class, A3): ``q`` linear between pillars
-        and flat outside, so ``q T`` is quadratic -- ``(times, 2)``, intraday's law of the removed class."""
-        if type(self) is DividendCurve and self._legacy_everywhere:
+        """The declared law of ``C(T) = q(T) T`` at the pillar times (this exact class only, A3).
+
+        * The default (``LINEAR_ZERO`` + ``FLAT_CARRY_YIELD``): ``q`` linear between pillars and flat outside, so
+          ``q T`` is quadratic -- ``(times, 2)``, intraday's law of the removed class.
+        * ``LOG_LINEAR_DF`` under every long-end rule: ``C`` is the chord through ``(0, 0)`` and the pillars
+          (piecewise-constant forward dividend); beyond the last pillar ``FLAT_FORWARD_CARRY`` continues the last
+          forward, ``FLAT_CARRY_YIELD`` holds ``C = q_n T`` and ``ZERO_FORWARD_CARRY`` holds ``C = C_n`` -- linear
+          each -- so ``(times, 1)``. This is the form a forward-bucket rho-q bump prices both legs on
+          (``FlatDividendYield.with_knots(..., LOG_LINEAR_DF, FLAT_FORWARD_CARRY)``, ``forward_bucket_bumped``).
+        * ``q_shift`` adds ``q_shift * T``: same knots, same degree.
+        * Every other configuration -> ``None``: ``LINEAR_ZERO`` with a non-default tail is exactly degree 2 but not
+          declared (only intraday reads degree 2); the splines are degree 3 (``LOG_CUBIC_DF``) / 4 (``CUBIC_ZERO``)
+          between pillars, beyond what any consumer admits.
+        """
+        if type(self) is not DividendCurve:
+            return None
+        if self._legacy_everywhere:
             return CumulativeLaw(self.knots(), 2)
+        if self.interpolation is CurveInterpolation.LOG_LINEAR_DF:
+            return CumulativeLaw(self.knots(), 1)
         return None
 
     def __repr__(self) -> str:

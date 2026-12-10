@@ -39,6 +39,9 @@ below prove nothing beyond). What params declares today (A3), with its laws betw
   R2). Breaks: every pillar.
 * ``DividendCurve`` (default menu): the yield is linearly interpolated and flat
   outside, so q(t) t is quadratic -- degree 2. Breaks: every pillar.
+* ``DividendCurve(LOG_LINEAR_DF, any tail)``: q(t) t is linear between pillars and beyond the last one -- degree 1
+  (the forward-bucket rho-q form). ``CarryCurve(LOG_LINEAR_DF, any tail)``: its node breaks with its rate's,
+  degree 1, over a rate declaring degree 1.
 * The parallel-shift fields (``zero_shift``, ``q_shift``) add a constant to the rate or yield, i.e. a linear
   term to the cumulative quantity: same breaks, same degree -- with one exception:
   ``iv_shift`` shifts sigma, and (sigma(u) + s)^2 u is affine in u
