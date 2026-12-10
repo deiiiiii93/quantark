@@ -84,6 +84,30 @@ def ki_termination(contract: Contract, market: Market):
         accrual_config=AccrualConfig())
 
 
+def ko_reset_trigger(contract: Contract, market: Market, **overrides):
+    """The reference ``conditional`` kind as a knock-out-reset snowball with a separate reset trigger.
+
+    Schedule 1 is the snowball's (knock-out level and coupon); schedule 2 is the conditional knock-out level and coupon
+    on the same dates, in force from the trigger observation (the knock-in records, every day), that observation
+    included. A triggered, never-knocked-in note pays the conditional rebate; ``contract.triggered`` books the note
+    already triggered at valuation. ``overrides`` replace any constructor argument (e.g. ``post_barrier_config``,
+    ``reset_trigger_barrier=None`` for the plain KO-reset on the same terms)."""
+    from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
+
+    post = ko_schedule(contract.conditional_ko_barrier, market)
+    kwargs: dict = dict(
+        initial_price=S0, strike=contract.strike, maturity=float(market.years),
+        barrier_config=barrier_config(contract, market),
+        post_barrier_config=BarrierConfig(ko_barrier=[r.barrier for r in post.records],
+                                          ko_rate=contract.conditional_coupon,
+                                          ko_observation_type=ObservationType.DISCRETE, ko_observation_schedule=post),
+        payoff_config=payoff_config(contract), accrual_config=AccrualConfig(),
+        reset_trigger_barrier=contract.trigger, post_trigger_rebate_rate=contract.conditional_rebate,
+        triggered_at_valuation=contract.triggered)
+    kwargs.update(overrides)
+    return KnockOutResetSnowballOption(**kwargs)
+
+
 def snowball(contract: Contract, market: Market) -> SnowballOption:
     """The reference ``snowball`` kind: annualized coupon and rebate, principal included."""
     return SnowballOption(initial_price=S0, strike=contract.strike, maturity=float(market.years),

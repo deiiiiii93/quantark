@@ -6,6 +6,9 @@ occurs, the knock-out (KO) schedule switches to a second, independent schedule.
 The post-KI schedule can be applied in two modes:
 - ABSOLUTE: post-KI schedule uses absolute times/dates.
 - REBASED: post-KI schedule uses offsets from the KI time.
+
+An optional separate reset trigger (``reset_trigger_barrier``, spec 2026-12-10 N4) switches to the post schedule at a
+level of its own, observed on the knock-in records, before (or without) a knock-in.
 """
 
 from copy import deepcopy
@@ -28,7 +31,8 @@ from quantark.util.enum import (
     TenorEnd,
 )
 from quantark.util.exceptions import ValidationError
-from quantark.util.numerical import is_close, is_valid_number, same_instant
+from quantark.util.numerical import (is_close, is_greater_than_or_close, is_less_than, is_valid_number,
+                                     same_instant)
 
 from .observation_schedule import (
     at_valuation_instant,
@@ -50,6 +54,12 @@ from .snowball_option import SnowballOption
 from ..base_equity_product import ordered_step_events
 
 
+#: The lifecycle twin of ``KnockOutResetSnowballOption.triggered_at_valuation`` (spec 2026-12-10 A17): one storage
+#: slot, as ``_otc_lifecycle_knocked_in`` is for ``knocked_in_at_valuation``. The lifecycle tracker sets it when a
+#: trigger fixing switches the schedule; engines read the product attribute.
+LIFECYCLE_TRIGGERED = "_otc_lifecycle_triggered"
+
+
 @dataclass(frozen=True)
 class KOResetObservationsAtValuation(ObservationsAtValuation):
     """``ObservationsAtValuation`` plus the schedule a knock-out came from.
@@ -58,9 +68,34 @@ class KOResetObservationsAtValuation(ObservationsAtValuation):
         ko_regime: ``"pre"`` (the pre-KI schedule) or ``"post"`` (the post-KI one) when ``knocked_out``.
             ``ko_index`` is the position in that schedule's resolved records, and ``ko_record.payoff``
             carries the contractual knock-out cash (the schedule's own resolution leaves it at zero).
+        triggered: schedule 2 is in force at this instant -- a carried or freshly decided reset trigger, or a
+            knock-in (which is always a trigger). Without a separate trigger it equals ``knocked_in``.
     """
 
     ko_regime: Optional[str] = None
+    triggered: bool = False
+
+
+def _get_triggered_at_valuation(self) -> bool:
+    return bool(getattr(self, LIFECYCLE_TRIGGERED, False))
+
+
+def _set_triggered_at_valuation(self, value) -> None:
+    if value and getattr(self, "reset_trigger_barrier", None) is None:
+        raise ValidationError(_TRIGGERED_WITHOUT_TRIGGER)
+    setattr(self, LIFECYCLE_TRIGGERED, bool(value))
+
+
+_TRIGGERED_WITHOUT_TRIGGER = (
+    "KO-reset snowball: triggered_at_valuation needs a reset_trigger_barrier. Without a separate trigger the trigger "
+    "IS the knock-in, so a triggered note is a knocked-in one: book knocked_in_at_valuation instead"
+)
+
+
+def _dataclass_repr(product) -> str:
+    """The ``@dataclass`` repr (every ``repr`` field, in order): what the class printed before it defined its own."""
+    names = ", ".join(f"{f.name}={getattr(product, f.name)!r}" for f in fields(product) if f.repr)
+    return f"{product.__class__.__qualname__}({names})"
 
 
 @dataclass
@@ -98,6 +133,22 @@ class KnockOutResetSnowballOption(SnowballOption):
       on every autocallable, so that knock-in does not replace the schedule the knock-out belongs to.
     * Otherwise the second schedule is in force FROM the observation that knocks the contract in,
       that observation included.
+
+    A separate reset trigger (``reset_trigger_barrier``, spec 2026-12-10 D11/D12) moves the switch to a level of its
+    own, observed on the knock-in records (same dates and monitoring), at or above each record's knock-in level -- so a
+    knock-in is always a trigger and the note has three states: pre-trigger, triggered, knocked in.
+
+    * Schedule 2 is in force FROM the trigger observation, that observation included; a first-schedule knock-out at the
+      same instant wins (its level is above every trigger level, so one spot never breaches both).
+    * A triggered note that never knocks in matures with schedule 1 (schedule 2 ends with it) and pays
+      ``post_trigger_rebate_rate`` (``None``: the payoff config's rebate) at the first-schedule terminal settlement
+      (``get_maturity_payoff_v0_triggered``). A knocked-in note is unchanged: a put to the exercise date.
+    * ``triggered_at_valuation`` books an already-triggered note (lifecycle twin ``_otc_lifecycle_triggered``); a
+      knock-in implies it (``is_triggered_at_valuation``).
+    * With a trigger the contract is ABSOLUTE, standard (not reverse), discretely knocked in, keeps knock-outs after a
+      knock-in, has schedule 2 end on schedule 1's last observation, a trigger below every schedule-1 knock-out level,
+      and no call rebate alongside ``post_trigger_rebate_rate`` (``ValidationError`` otherwise).
+    * ``reset_trigger_barrier=None`` (the default) is the contract above, unchanged: the trigger is the knock-in.
     """
 
     post_barrier_config: BarrierConfig = field(
@@ -107,6 +158,19 @@ class KnockOutResetSnowballOption(SnowballOption):
     # Not a dataclass field: an instance attribute only when set (``__init__``), so a contract without it keeps the
     # attributes, fingerprints and cache keys it always had.
     first_schedule_settlement_time = None
+    # The reset trigger's terms (spec 2026-12-10 N4), not dataclass fields for the same reason: instance attributes only
+    # when set. ``reset_trigger_barrier``: one level, or one per knock-in record (as ``ki_barrier``).
+    reset_trigger_barrier = None
+    post_trigger_rebate_rate = None
+    # not annotated: a property, not a dataclass field (as ``knocked_in_at_valuation``)
+    triggered_at_valuation = property(
+        _get_triggered_at_valuation,
+        _set_triggered_at_valuation,
+        doc="""Whether the note is already triggered at the valuation date (schedule 2 in force, not knocked in): the
+        public spelling of the lifecycle flag ``_otc_lifecycle_triggered``, one storage slot. Needs a
+        ``reset_trigger_barrier`` (setting True without one is refused). A knock-in implies it: read
+        ``is_triggered_at_valuation`` for the state.""",
+    )
 
     def __init__(
         self,
@@ -131,6 +195,10 @@ class KnockOutResetSnowballOption(SnowballOption):
         settlement_convention: Optional[SettlementConvention] = None,
         first_schedule_settlement_time: Optional[float] = None,
         knocked_in_at_valuation: bool = False,
+        *,
+        reset_trigger_barrier: Optional[Union[float, Sequence[float]]] = None,
+        post_trigger_rebate_rate: Optional[float] = None,
+        triggered_at_valuation: bool = False,
     ):
         """``first_schedule_settlement_time`` (numeric clock only): when a note that ends with its first schedule is
         paid -- the never-knocked-in maturity and, under EXPIRY coupon pay, a first-schedule knock-out (spec D30) --
@@ -142,11 +210,27 @@ class KnockOutResetSnowballOption(SnowballOption):
 
         ``knocked_in_at_valuation``: the contract is already knocked in at the valuation date (see
         ``SnowballOption.knocked_in_at_valuation``); a REBASED schedule 2 also needs the knock-in date.
+
+        Reset trigger (keyword-only, spec 2026-12-10 D11; every default leaves the contract, its attributes and its
+        ``cache_key`` exactly as without them):
+
+        - ``reset_trigger_barrier``: the level (or one level per knock-in record) whose breach on a knock-in record
+          puts schedule 2 in force from that observation, included. ``None``: the trigger is the knock-in.
+        - ``post_trigger_rebate_rate``: the rebate rate of a triggered, never-knocked-in note (as
+          ``payoff_config.rebate_rate``: annualized by the rebate leg's flag); ``None``: the payoff config's rebate.
+        - ``triggered_at_valuation``: the note is already triggered (see the property).
         """
         self.post_barrier_config = post_barrier_config
         self.post_ko_mode = post_ko_mode
         if first_schedule_settlement_time is not None:
             self.first_schedule_settlement_time = first_schedule_settlement_time
+        if reset_trigger_barrier is not None:
+            self.reset_trigger_barrier = (
+                list(reset_trigger_barrier) if isinstance(reset_trigger_barrier, (list, tuple, np.ndarray))
+                else reset_trigger_barrier
+            )
+        if post_trigger_rebate_rate is not None:
+            self.post_trigger_rebate_rate = post_trigger_rebate_rate
 
         super().__init__(
             initial_price=initial_price,
@@ -168,27 +252,266 @@ class KnockOutResetSnowballOption(SnowballOption):
             settlement_convention=settlement_convention,
             knocked_in_at_valuation=knocked_in_at_valuation,
         )
+        # Last, and only when set (as the knock-in flag): a default contract's __dict__ is unchanged. The setter refuses
+        # a contract without a trigger.
+        if triggered_at_valuation:
+            self.triggered_at_valuation = True
 
     def validate(self, *, allow_zero_maturity: bool = False) -> None:
         self._validate_post_ko_mode()
         self._validate_first_schedule_settlement_time()
+        self._validate_reset_trigger_terms()
         super().validate(allow_zero_maturity=allow_zero_maturity)
         self._validate_dated_rebased_end()
         self._validate_schedule_two_ends_last()
         self._validate_exercise_covers_schedule_two()
         self._validate_first_schedule_settlement_range()
+        self._validate_reset_trigger_levels()
 
     def __eq__(self, other):
         """The dataclass fields, the knock-in flag ``knocked_in_at_valuation`` (0.19.1), and
         ``first_schedule_settlement_time`` when either side sets it (it is not a field, so contracts without it compare
-        exactly as before; CP9 M3)."""
+        exactly as before; CP9 M3). The reset trigger's terms and flag likewise (none of them is a field)."""
         if other.__class__ is not self.__class__:
             return NotImplemented
         if not fields_and_knock_in_flag_equal(self, other):
             return False
-        return self.first_schedule_settlement_time == other.first_schedule_settlement_time
+        return (
+            self.first_schedule_settlement_time == other.first_schedule_settlement_time
+            and self.reset_trigger_barrier == other.reset_trigger_barrier
+            and self.post_trigger_rebate_rate == other.post_trigger_rebate_rate
+            and self.triggered_at_valuation == other.triggered_at_valuation
+        )
 
     __hash__ = None
+
+    def __repr__(self) -> str:
+        """The dataclass repr, plus the reset trigger's terms and flag when set (a default contract prints exactly as
+        before)."""
+        text = _dataclass_repr(self)
+        extra = []
+        if self.reset_trigger_barrier is not None:
+            extra.append(f"reset_trigger_barrier={self.reset_trigger_barrier!r}")
+        if self.post_trigger_rebate_rate is not None:
+            extra.append(f"post_trigger_rebate_rate={self.post_trigger_rebate_rate!r}")
+        if self.triggered_at_valuation:
+            extra.append("triggered_at_valuation=True")
+        if not extra:
+            return text
+        return f"{text[:-1]}, {', '.join(extra)})"
+
+    # ------------------------------------------------------------------
+    # The reset trigger (spec 2026-12-10 N4: D11, D12, A6, A17)
+    # ------------------------------------------------------------------
+
+    @property
+    def has_reset_trigger(self) -> bool:
+        """Whether the contract books a separate reset trigger (``reset_trigger_barrier``). Without one the trigger is
+        the knock-in and every engine prices the contract as before."""
+        return self.reset_trigger_barrier is not None
+
+    @property
+    def is_triggered_at_valuation(self) -> bool:
+        """The carried trigger state: ``triggered_at_valuation`` or ``knocked_in_at_valuation`` (a knock-in is always
+        a trigger). True means schedule 2 is in force at the valuation date."""
+        return bool(self.triggered_at_valuation or self.knocked_in_at_valuation)
+
+    @property
+    def effective_post_trigger_rebate_rate(self) -> float:
+        """The rebate rate a triggered, never-knocked-in note pays: ``post_trigger_rebate_rate``, else the payoff
+        config's ``rebate_rate``."""
+        if self.post_trigger_rebate_rate is not None:
+            return self.post_trigger_rebate_rate
+        return self.payoff_config.rebate_rate
+
+    def booked_reset_trigger_levels(self) -> List[float]:
+        """The trigger level of every booked knock-in record (the knock-in schedule's records, in order, passed ones
+        included where the schedule keeps them). Without a separate trigger, each record's knock-in level."""
+        ki_levels = self._booked_ki_levels()
+        trigger = self.reset_trigger_barrier
+        if trigger is None:
+            return ki_levels
+        if isinstance(trigger, list):
+            if len(trigger) != len(ki_levels):
+                raise ValidationError(
+                    f"KO-reset snowball: reset_trigger_barrier needs one level per knock-in record: got "
+                    f"{len(trigger)} levels for {len(ki_levels)} knock-in records"
+                )
+            return [float(level) for level in trigger]
+        return [float(trigger)] * len(ki_levels)
+
+    def resolve_reset_trigger_levels(self, pricing_env: PricingEnv) -> List[float]:
+        """The trigger level of each knock-in record still ahead, aligned one to one with
+        ``resolve_ki_observations(pricing_env)`` (the same records, the same order). Without a separate trigger, the
+        resolved knock-in levels themselves."""
+        if self.reset_trigger_barrier is None:
+            return [record.barrier for record in self.resolve_ki_observations(pricing_env)]
+        booked = self.booked_reset_trigger_levels()
+        return [booked[index] for index in self.active_ki_source_indices(pricing_env)]
+
+    def get_maturity_payoff_v0_triggered(
+        self, spot: float, pricing_env: PricingEnv = None, *,
+        contract_tenor: Optional[float] = None,
+    ) -> float:
+        """The maturity cash of a triggered, never-knocked-in note: ``get_maturity_payoff_v0`` with the rebate rate
+        ``effective_post_trigger_rebate_rate``, paid at the first-schedule terminal settlement (as V0). ``None``
+        ``post_trigger_rebate_rate`` is V0 itself. ``contract_tenor`` as in ``get_maturity_payoff_v0`` (the pre-KI
+        tenor)."""
+        if self.post_trigger_rebate_rate is None:
+            return self.get_maturity_payoff_v0(spot, pricing_env, contract_tenor=contract_tenor)
+        if spot < 0:
+            raise ValidationError(f"Spot price must be non-negative, got {spot}")
+        principal = (
+            self.initial_price * self.contract_multiplier
+            if self.payoff_config.include_principal
+            else 0.0
+        )
+        # the V0 rebate's own arithmetic, with the post-trigger rate (call rebates are refused with this rate)
+        if leg_annualized(self, "rebate"):
+            contract_tenor = contract_tenor or self._resolve_pre_contract_tenor(pricing_env)
+            rebate = self.post_trigger_rebate_rate * self.initial_price * self.contract_multiplier * contract_tenor
+        else:
+            rebate = self.post_trigger_rebate_rate * self.initial_price * self.contract_multiplier
+        return principal + rebate
+
+    def _trigger_decided_at_valuation(self, spot: float, pricing_env: PricingEnv) -> bool:
+        """Whether a knock-in record AT the valuation instant breaches its trigger level on the known spot (a close at
+        or below the level; discrete monitoring only, as validated)."""
+        records = self.resolve_ki_observations(pricing_env)
+        levels = self.resolve_reset_trigger_levels(pricing_env)
+        return any(
+            spot <= level
+            for record, level in zip(records, levels)
+            if at_valuation_instant(record.observation_time)
+        )
+
+    def _booked_ki_levels(self) -> List[float]:
+        """Each booked knock-in record's level: its own barrier, else ``ki_barrier`` (one per record, or one)."""
+        config = self.barrier_config
+        schedule = config.ki_observation_schedule
+        records = [] if schedule is None else schedule.records
+        default = config.ki_barrier
+        return [
+            float(record.barrier) if record.barrier is not None
+            else float(default[index] if isinstance(default, list) else default)
+            for index, record in enumerate(records)
+        ]
+
+    def _booked_pre_ko_levels(self) -> List[float]:
+        """Each booked schedule-1 knock-out record's level: its own barrier, else ``ko_barrier``."""
+        config = self.barrier_config
+        schedule = config.ko_observation_schedule
+        records = [] if schedule is None else schedule.records
+        default = config.ko_barrier
+        return [
+            float(record.barrier) if record.barrier is not None
+            else float(default[index] if isinstance(default, list) else default)
+            for index, record in enumerate(records)
+        ]
+
+    def _validate_reset_trigger_terms(self) -> None:
+        """The reset trigger's contract-level terms (D11, A6), before the schedules are built.
+
+        Without a trigger, ``post_trigger_rebate_rate`` and ``triggered_at_valuation`` are refused: the trigger is the
+        knock-in, so no note is triggered and not knocked in -- the rate could never pay and the flag would mean
+        ``knocked_in_at_valuation``. With one: finite positive levels, ABSOLUTE mode, the standard direction, discrete
+        knock-in records to observe it on, and knock-outs kept after a knock-in.
+        """
+        trigger = self.reset_trigger_barrier
+        rebate = self.post_trigger_rebate_rate
+        if rebate is not None:
+            if not is_valid_number(rebate):
+                raise ValidationError(f"post_trigger_rebate_rate must be a finite rate, got {rebate!r}")
+            if self.payoff_config.call_rebate_enabled:
+                raise ValidationError(
+                    "KO-reset snowball: post_trigger_rebate_rate replaces the fixed rebate; a call rebate "
+                    "(call_rebate_enabled) has no post-trigger form"
+                )
+        if trigger is None:
+            if rebate is not None:
+                raise ValidationError(
+                    "KO-reset snowball: post_trigger_rebate_rate needs a reset_trigger_barrier. Without a separate "
+                    "trigger the trigger is the knock-in, so no note is triggered and not knocked in, and the rate "
+                    "would never pay"
+                )
+            if self.triggered_at_valuation:
+                raise ValidationError(_TRIGGERED_WITHOUT_TRIGGER)
+            return
+        levels = trigger if isinstance(trigger, list) else [trigger]
+        if not levels:
+            raise ValidationError("reset_trigger_barrier must hold at least one level")
+        for level in levels:
+            if not is_valid_number(level) or level <= 0:
+                raise ValidationError(f"reset_trigger_barrier levels must be finite and positive, got {level!r}")
+        if self.post_ko_mode != PostKOScheduleMode.ABSOLUTE:
+            # TODO(owner): a REBASED schedule 2 hung from the trigger time (spec 2026-12-10 non-goal).
+            raise ValidationError("KO-reset snowball: a reset trigger needs an ABSOLUTE schedule 2 (post_ko_mode)")
+        if self.is_reverse:
+            raise ValidationError("KO-reset snowball: a reset trigger supports the standard direction only (is_reverse)")
+        config = self.barrier_config
+        if config.ki_barrier is None:
+            raise ValidationError(
+                "KO-reset snowball: the reset trigger is observed on the knock-in records; the contract has no "
+                "knock-in barrier"
+            )
+        if config.ki_continuous or config.ki_observation_type != ObservationType.DISCRETE:
+            # TODO(owner): a continuously monitored trigger (spec 2026-12-10 A6).
+            raise ValidationError(
+                "KO-reset snowball: a reset trigger is observed on discrete knock-in records; continuous knock-in "
+                "monitoring is not supported with it"
+            )
+        if config.disable_ko_after_ki:
+            raise ValidationError(
+                "KO-reset snowball: disable_ko_after_ki is refused with a reset trigger (spec 2026-12-10 D11)"
+            )
+
+    def _validate_reset_trigger_levels(self) -> None:
+        """The reset trigger against the built schedules (D11, A6): one level per knock-in record (or one), each at or
+        above its record's knock-in level (a knock-in is always a trigger; equal is the plain KO-reset), all below the
+        lowest schedule-1 knock-out level, and schedule 2 ending on schedule 1's last observation (a triggered note
+        that never knocks in matures with schedule 1). Levels are stored as floats."""
+        if self.reset_trigger_barrier is None:
+            return
+        levels = self.booked_reset_trigger_levels()
+        for index, (level, ki_level) in enumerate(zip(levels, self._booked_ki_levels())):
+            if is_less_than(level, ki_level):
+                raise ValidationError(
+                    f"KO-reset snowball: reset trigger level {level!r} on knock-in record {index} is below that "
+                    f"record's knock-in level {ki_level!r}; a trigger must be at or above it"
+                )
+        ko_levels = self._booked_pre_ko_levels()
+        if ko_levels and levels and is_greater_than_or_close(max(levels), min(ko_levels)):
+            raise ValidationError(
+                f"KO-reset snowball: reset trigger level {max(levels)!r} is at or above the lowest schedule-1 "
+                f"knock-out level {min(ko_levels)!r}; a trigger must be below every knock-out level"
+            )
+        self._validate_trigger_schedule_two_end()
+        trigger = self.reset_trigger_barrier
+        self.reset_trigger_barrier = [float(x) for x in trigger] if isinstance(trigger, list) else float(trigger)
+        if self.post_trigger_rebate_rate is not None:
+            self.post_trigger_rebate_rate = float(self.post_trigger_rebate_rate)
+
+    def _validate_trigger_schedule_two_end(self) -> None:
+        """With a trigger, schedule 2's last observation equals schedule 1's (dated: the date; numeric: one instant)."""
+        pre = self.barrier_config.ko_observation_schedule
+        post = self.post_barrier_config.ko_observation_schedule
+        if pre is None or post is None or not pre.records or not post.records:
+            return
+        from quantark.asset.clock import ProductClock, product_clock
+
+        if product_clock(self) is ProductClock.DATE:
+            pre_end = max(r.observation_date for r in pre.records)
+            end = max(r.observation_date for r in post.records)
+            same = end == pre_end
+        else:
+            pre_end = max(float(r.observation_time) for r in pre.records)
+            end = max(float(r.observation_time) for r in post.records)
+            same = same_instant(end, pre_end)
+        if not same:
+            raise ValidationError(
+                f"KO-reset snowball with a reset trigger: schedule 2's last observation {end} must equal schedule 1's "
+                f"last observation {pre_end} (a triggered note that never knocks in matures with schedule 1)"
+            )
 
     def _validate_first_schedule_settlement_range(self) -> None:
         """``first_schedule_settlement_time`` is the payment of a note that ends with schedule 1 (spec D34), so it is
@@ -596,8 +919,18 @@ class KnockOutResetSnowballOption(SnowballOption):
         schedule. Returns True only when every observation has passed: schedule 1 and the knock-ins behind a
         knocked-in contract leave it alive on schedule 2. Schedule 2's records keep their accrual periods, so its
         cash does not move (accrual time spec §1); its explicit factors drop with its records.
+
+        A per-record ``reset_trigger_barrier`` drops the levels of the knock-in records the shift drops (as
+        ``ki_barrier`` does); the trigger terms and the triggered flag are carried unchanged.
         """
+        config = self.barrier_config
+        ki_before = None if config is None else BarrierConfig._side_count(
+            config.ki_observation_schedule, config.ki_observation_dates)
         super().time_shift(time_bump, bumped_date, pricing_env, keep_landing=keep_landing)
+        if self.reset_trigger_barrier is not None and ki_before is not None and self.barrier_config is not None:
+            ki_after = BarrierConfig._side_count(
+                self.barrier_config.ki_observation_schedule, self.barrier_config.ki_observation_dates)
+            self.reset_trigger_barrier = BarrierConfig._trim_to_side(self.reset_trigger_barrier, ki_before, ki_after)
         if self.first_schedule_settlement_time is not None:
             # a time on the numeric clock, like the records: it moves with the origin
             self.first_schedule_settlement_time = float(self.first_schedule_settlement_time) - float(time_bump)
@@ -1130,6 +1463,8 @@ class KnockOutResetSnowballOption(SnowballOption):
         spot: float,
         pricing_env: PricingEnv,
         knocked_in: bool = False,
+        *,
+        triggered: Optional[bool] = None,
     ) -> KOResetObservationsAtValuation:
         """Apply the observations scheduled AT the valuation instant (time zero) to the known spot.
 
@@ -1143,8 +1478,15 @@ class KnockOutResetSnowballOption(SnowballOption):
         hand a fresh knock-in a knocked-in surface that has already applied it; Monte Carlo counts a
         post-KI observation at or after the knock-in). It matters only when the post-KI level is at or
         below the knock-in level, so that one spot can breach both.
+
+        With a reset trigger (``has_reset_trigger``) schedule 2 follows the trigger state instead: ``triggered`` is the
+        trigger state carried into the instant (``None``: the product's ``triggered_at_valuation``), and a carried
+        knock-in is a trigger. A note not triggered tests its schedule-1 knock-out first (it wins the instant), then
+        the trigger and the knock-in on the knock-in records at this instant; a triggered one -- carried, or decided
+        here -- tests schedule 2, from the trigger observation included (D12). ``triggered`` in the result is the
+        state after the instant. Without a trigger, ``triggered`` is ignored and the result's equals ``knocked_in``.
         """
-        def breached(config: BarrierConfig, regime: str, state: bool):
+        def breached(config: BarrierConfig, regime: str, state: bool, triggered_state: bool):
             resolved, rates, sources = self._resolve_ko_schedule(config, pricing_env)
             for index, (record, rate, source) in enumerate(zip(resolved, rates, sources)):
                 if not at_valuation_instant(record.observation_time) or record.barrier is None:
@@ -1153,13 +1495,16 @@ class KnockOutResetSnowballOption(SnowballOption):
                 if hit:
                     cash = self._ko_cash(record.observation_time, rate, source, pricing_env)
                     return KOResetObservationsAtValuation(
-                        True, state, replace(record, payoff=cash), index, regime
+                        True, state, replace(record, payoff=cash), index, regime, triggered_state
                     )
             return None
 
+        if self.has_reset_trigger:
+            return self._decide_with_reset_trigger(spot, pricing_env, knocked_in, triggered, breached)
+
         fresh = False
         if not knocked_in:
-            decided = breached(self.barrier_config, "pre", False)
+            decided = breached(self.barrier_config, "pre", False, False)
             if decided is not None:
                 return decided
             # rule 2: a knock-in is only tested while the first schedule is live (its last observation
@@ -1177,10 +1522,36 @@ class KnockOutResetSnowballOption(SnowballOption):
             and not self.barrier_config.disable_ko_after_ki
             and self.post_ko_mode == PostKOScheduleMode.ABSOLUTE
         ):
-            decided = breached(self.post_barrier_config, "post", True)
+            decided = breached(self.post_barrier_config, "post", True, True)
             if decided is not None:
                 return decided
-        return KOResetObservationsAtValuation(False, state)
+        return KOResetObservationsAtValuation(False, state, triggered=state)
+
+    def _decide_with_reset_trigger(
+        self, spot: float, pricing_env: PricingEnv, knocked_in: bool, triggered: Optional[bool], breached,
+    ) -> KOResetObservationsAtValuation:
+        """``decide_observations_at_valuation`` for a contract with a reset trigger (D12): ABSOLUTE, standard
+        direction, discrete knock-in records, knock-outs kept after a knock-in (all validated)."""
+        carried = bool(knocked_in) or (self.triggered_at_valuation if triggered is None else bool(triggered))
+        fresh_ki = fresh_trigger = False
+        if not knocked_in:
+            if not carried:
+                # D12a: schedule 1 is in force until the trigger, and its knock-out wins the instant
+                decided = breached(self.barrier_config, "pre", False, False)
+                if decided is not None:
+                    return decided
+            # rule 2: the knock-in records (and the trigger on them) are tested only while schedule 1 is live
+            if not self.first_schedule_ended(pricing_env):
+                fresh_ki = knock_in_decided_at_valuation(self, spot, pricing_env)
+                fresh_trigger = fresh_ki or self._trigger_decided_at_valuation(spot, pricing_env)
+        state = bool(knocked_in or fresh_ki)
+        in_force = bool(carried or fresh_trigger or state)
+        if in_force:
+            # D12b: schedule 2 is in force from the trigger observation, that observation included
+            decided = breached(self.post_barrier_config, "post", state, True)
+            if decided is not None:
+                return decided
+        return KOResetObservationsAtValuation(False, state, triggered=in_force)
 
     def _ko_cash(
         self,
@@ -1254,5 +1625,12 @@ class KnockOutResetSnowballOption(SnowballOption):
         key["post_ko_mode"] = _serialize_value(self.post_ko_mode)
         if self.first_schedule_settlement_time is not None:       # absent otherwise: existing keys stay as they were
             key["first_schedule_settlement_time"] = float(self.first_schedule_settlement_time)
+        # the reset trigger's terms and flag, each only when set: a contract without them keeps its key byte for byte
+        if self.reset_trigger_barrier is not None:
+            key["reset_trigger_barrier"] = _serialize_value(self.reset_trigger_barrier)
+        if self.post_trigger_rebate_rate is not None:
+            key["post_trigger_rebate_rate"] = float(self.post_trigger_rebate_rate)
+        if self.triggered_at_valuation:
+            key["triggered_at_valuation"] = True
         return key
 
