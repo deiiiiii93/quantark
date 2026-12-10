@@ -46,6 +46,10 @@ During 0.x the public API may still change between minor versions.
   r(t_i), q(t_i) in price, delta and gamma (−7.5 bp on a stress dividend curve before). Flat curves bitwise.
 - `BarrierOptionMCEngine` and `DigitalOptionMCEngine` ignored `contract_multiplier` (price and standard error).
   `barrier_expiry_value` now scales the rebate and knock-out cash as well as the vanilla leg. Multiplier 1 bitwise.
+- `AsianOptionMCEngine` ignored `contract_multiplier` on simulated paths (fully or partially unfixed schedules)
+  while the every-fixing-past branches scaled through `get_payoff`. Every branch now prices one unit and `price`
+  scales once, price and standard error: ratio 0.010 at multiplier 0.01 on every branch (1.000 before), as the
+  analytical engine. Multiplier 1 bitwise.
 - `DiscreteQuadEngine` sized its lattice at 2 cells per one-step std vol·√dt, +1.4 to +2.2 bp off on 1Y–2Y daily
   touches. New `QuadParams.discrete_min_stddev_cells` (default 4.0; 0 disables) gives a max error of 0.13 bp at about
   2× runtime. The floor has its own cap, `QuadParams.discrete_max_grid_points` (default 50001; the step is an FFT

@@ -235,11 +235,14 @@ class AsianOptionMCEngine(BaseEngine):
         else:
             result = self._price_mc_or_qmc(product, pricing_env, S, K, T, r, q, sigma)
 
+        # The branches above price one unit; one contract is contract_multiplier units (as the
+        # analytical engine and the T = 0 branch via get_payoff) -- scaled here, once, price and s.e.
+        multiplier = product.contract_multiplier
         result.price = (
-            result.price * timing.delay_df
+            result.price * multiplier * timing.delay_df
             + pending_receivable_pv(lifecycle_state, pricing_env)
         )
-        result.std_error *= timing.delay_df
+        result.std_error *= multiplier * timing.delay_df
         self._last_result = result
 
         if result.price < 0:
@@ -534,10 +537,14 @@ class AsianOptionMCEngine(BaseEngine):
             paths, obs_indices, past_prices, weights, total_observations, product.averaging_type
         )
 
-        # Get terminal spot prices
-        terminal_spots = paths[:, -1]
+        return self._unit_payoffs(product, averages, paths[:, -1]), averages
 
-        # Compute payoffs based on strike type
+    @staticmethod
+    def _unit_payoffs(
+        product: AsianOption, averages: np.ndarray, terminal_spots: np.ndarray
+    ) -> np.ndarray:
+        """Per-UNIT payoffs (no ``contract_multiplier``): ``price`` scales the result once, so every branch --
+        simulated or every fixing past -- carries the multiplier exactly once, price and standard error alike."""
         if product.is_fixed_strike():
             # Fixed strike (average price option):
             # Call: max(average - K, 0), Put: max(K - average, 0)
@@ -554,7 +561,7 @@ class AsianOptionMCEngine(BaseEngine):
             else:
                 payoffs = np.maximum(averages - terminal_spots, 0.0)
 
-        return payoffs, averages
+        return payoffs
 
     def _price_mc_or_qmc(
         self,
@@ -585,8 +592,8 @@ class AsianOptionMCEngine(BaseEngine):
                 np.asarray(past_prices, dtype=float), weights, product.averaging_type
             )
 
-            # Compute payoff
-            payoff = product.get_payoff(S, average=avg)
+            # Per-unit payoff (``price`` applies the multiplier)
+            payoff = float(self._unit_payoffs(product, np.array([avg]), np.array([S]))[0])
 
             # Discount payoff
             discount_factor = self._df(T)
@@ -669,7 +676,7 @@ class AsianOptionMCEngine(BaseEngine):
                 np.asarray(past_prices, dtype=float), weights, product.averaging_type
             )
 
-            payoff = product.get_payoff(S, average=avg)
+            payoff = float(self._unit_payoffs(product, np.array([avg]), np.array([S]))[0])
             discount_factor = self._df(T)
             price = discount_factor * payoff
 
