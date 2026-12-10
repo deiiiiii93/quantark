@@ -8,7 +8,9 @@ from quantark.asset.equity.param import EngineParams
 from quantark.asset.equity.riskmeasures.greeks.bump_envs import resolve_theta_bump_mode
 from quantark.asset.equity.riskmeasures.greeks_calculator import GreeksCalculator
 from quantark.pnlexplain.base import ExplainMethod, ExplainRow, Factor, RowKind
-from quantark.pnlexplain.config import PnLExplainConfig, TERM_FACTOR, resolve_stencil, resolved_subrows
+from quantark.pnlexplain.config import (
+    EQUATION_SUBROWS, PnLExplainConfig, TERM_FACTOR, ZEROED_CARRY_SUBROWS, resolve_stencil, resolved_subrows,
+)
 from quantark.pnlexplain.equity.clock import CLOCK_FIELDS, is_clock_wrapped
 from quantark.pnlexplain.equity.scenario import ScenarioCache
 from quantark.pnlexplain.equity.snapshot import is_terminal
@@ -27,8 +29,10 @@ TERM_SPEC: Dict[str, Tuple[float, Tuple[int, int, int, int, int]]] = {
 VEGA_SCALED = ("vega", "vega_theta")
 PER_PCT = ("rho", "dividend_rho")
 BUCKET_SLOT = {Factor.VOL: "vega", Factor.RATE: "rho"}   # scalar term a bucket set replaces
-TIME_GREEKS = ("theta", "r_theta", "q_theta", "convexity_theta", "gamma_theta", "charm", "color", "vega_theta")
-SUBROW_NAMES = ("r_theta", "q_theta", "convexity_theta", "gamma_theta", "theta_contract", "ledger_carry")
+TIME_GREEKS = ("theta", "r_theta", "q_theta", "convexity_theta", "gamma_theta", "charm", "color", "vega_theta"
+               ) + EQUATION_SUBROWS
+SUBROW_NAMES = ("r_theta", "q_theta", "convexity_theta", "gamma_theta", "theta_contract", "ledger_carry"
+                ) + EQUATION_SUBROWS
 
 
 def cash_greek(name: str, raw_position_greek: float, spot_t0: float, per_day_divisor: float) -> float:
@@ -134,6 +138,10 @@ def _theta_subrows(level, greeks, q, n, days, per_day, gap_scale, config, subrow
         base = theta_pnl
     if not subrows:
         return out
+    if set(subrows) & set(EQUATION_SUBROWS):
+        out.extend(_equation_subrows(level, greeks, q, n, divisor, exact_gap, subrows, base, moves))
+    if not set(subrows) & set(ZEROED_CARRY_SUBROWS):
+        return out
     # r_theta / q_theta are numerical-only: estimate mode returns per-day values (x days under
     # exact_gap), exact mode reprices over the configured step (x1 under exact_gap); per_step x n.
     estimate = config.theta_decomposition_mode == "estimate"
@@ -152,6 +160,27 @@ def _theta_subrows(level, greeks, q, n, days, per_day, gap_scale, config, subrow
         out.append(_info(level, "gamma_theta", gamma_theta, divisor, moves,
                          "-1/2 sigma^2 S^2 Gamma per day x days", {"theta_residual": convexity - gamma_theta}))
     return out
+
+
+def _equation_subrows(level, greeks, q, n, divisor, exact_gap, subrows, base, moves) -> List[ExplainRow]:
+    """The equation view's informational rows (spec 2026-12-10 D12). The calculator values are numerical over
+    the configured step (the gap under exact_gap: x1; per_step: x n, the step's event flag applying to every
+    step). theta_residual is re-derived so the summing rows reconcile to the time base exactly."""
+    scale = 1.0 if exact_gap else float(n)
+    pnl = {name: q * greeks[name] * scale for name in EQUATION_SUBROWS}
+    pnl["theta_residual"] = (base - pnl["diffusion_theta"] - pnl["funding_theta"] - pnl["dividend_theta"]
+                             - pnl["event_theta"])
+    formulas = {
+        "diffusion_theta": "-1/2 Wstep S^2 Gamma x steps",
+        "funding_theta": "Rstep (V - S Delta) x steps",
+        "dividend_theta": "Qstep S Delta x steps",
+        "event_theta": "contract-event remainder of a step with events x steps",
+        "theta_residual": "time base - diffusion - funding - dividend - event",
+        "carry_theta": "-(Rstep - Qstep) S Delta x steps (regrouping; == funding + dividend - discount)",
+        "discount_theta": "Rstep V x steps (regrouping)",
+    }
+    return [_info(level, name, pnl[name], divisor, moves, formulas[name])
+            for name in EQUATION_SUBROWS if name in subrows]
 
 
 def taylor_rows(cache: ScenarioCache, config: PnLExplainConfig, level: str = "instrument"
@@ -199,8 +228,10 @@ def taylor_rows(cache: ScenarioCache, config: PnLExplainConfig, level: str = "in
     if not terminal:
         calc = _calculator(params, bump, config, days)
         wanted = list(terms)
-        if "theta" in terms and subrows:                      # sub-rows are numerical-only in the calculator
+        if "theta" in terms and set(subrows) & set(ZEROED_CARRY_SUBROWS):   # numerical-only in the calculator
             wanted += ["r_theta", "q_theta"] + (["gamma_theta"] if "gamma_theta" in subrows else [])
+        if "theta" in terms and set(subrows) & set(EQUATION_SUBROWS):       # equation view: one memoised solve
+            wanted += list(EQUATION_SUBROWS)
         suffix = _clock_suffix(clock_label)
         requested = [name for name in wanted if rolled or name not in TIME_GREEKS]
         request = [f"{name}{suffix}" if name in TIME_GREEKS else name for name in requested]

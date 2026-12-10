@@ -20,13 +20,21 @@ STENCILS = {
         "speed", "zomma", "charm", "color", "vega_theta", "dividend_volga", "delta_q",
     ),
 }
-THETA_SUBROWS: Tuple[str, ...] = ("r_theta", "q_theta", "convexity_theta", "gamma_theta")
+#: Zeroed-carry view sub-rows (named stencils use these).
+ZEROED_CARRY_SUBROWS: Tuple[str, ...] = ("r_theta", "q_theta", "convexity_theta", "gamma_theta")
+#: Equation view sub-rows (opt-in through an explicit stencil); theta_residual reconciles them to the time base.
+EQUATION_SUBROWS: Tuple[str, ...] = (
+    "diffusion_theta", "funding_theta", "dividend_theta", "event_theta", "theta_residual",
+    "carry_theta", "discount_theta",
+)
+THETA_SUBROWS: Tuple[str, ...] = ZEROED_CARRY_SUBROWS + EQUATION_SUBROWS
 TERM_FACTOR = {
     "delta": Factor.SPOT, "gamma": Factor.SPOT, "speed": Factor.SPOT,
     "vega": Factor.VOL, "volga": Factor.VOL, "vanna": Factor.VOL, "zomma": Factor.VOL,
     "theta": Factor.TIME, "charm": Factor.TIME, "color": Factor.TIME, "vega_theta": Factor.TIME,
     "r_theta": Factor.TIME, "q_theta": Factor.TIME, "convexity_theta": Factor.TIME,
     "gamma_theta": Factor.TIME, "theta_contract": Factor.TIME, "ledger_carry": Factor.TIME,
+    **{name: Factor.TIME for name in EQUATION_SUBROWS},
     "rho": Factor.RATE,
     "dividend_rho": Factor.DIVIDEND, "dividend_volga": Factor.DIVIDEND, "delta_q": Factor.DIVIDEND,
 }
