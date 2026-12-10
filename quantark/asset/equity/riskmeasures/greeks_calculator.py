@@ -93,7 +93,37 @@ class GreeksCalculator:
     gamma_theta         -1/2 sigma^2 S^2 Gamma time family; the hedgeable
                         per step               gamma bleed, distinct from
                                                convexity_theta on exotics
+    diffusion_theta     -1/2 Wstep S^2 Gamma   equation view (opt-in,
+    funding_theta       Rstep (V - S Delta)    numerical, clock suffixes);
+    dividend_theta      Qstep S Delta          see "Two views of theta"
+    event_theta,        theta - the three      remainder: event_theta on a
+    theta_residual      above                  step with contract events,
+                                               theta_residual otherwise
+    carry_theta,        -(Rstep-Qstep) S Delta regrouping: carry + discount
+    discount_theta      Rstep V                == funding + dividend
     ==================  =====================  =========================
+
+    Two views of theta. The zeroed-carry view (convexity_theta, r_theta,
+    q_theta) answers "what would theta be with r or q switched off": it
+    reprices (exact) or estimates from rho (estimate), and the three sum to
+    theta. The equation view reads the pricing equation
+    theta = -1/2 sigma^2 S^2 Gamma + r (V - S Delta) + q S Delta + events with
+    the step's own coefficients and the base delta/gamma, at no pricings
+    beyond theta, delta and gamma:
+
+        Rstep = -ln DF0(T) + ln DF1(T1)        (rates consumed by the step)
+        Bstep = b0(T) T - b1(T1) T1,  Qstep = Rstep - Bstep
+        Wstep = sigma0(K,T)^2 T - sigma1(K,T1)^2 T1   (implied, K = strike)
+              = sigma_loc(S0, 0)^2 tau                (Local Vol engines)
+
+    diffusion + funding + dividend + (event_theta or theta_residual) == theta
+    exactly. theta_residual measures the model's distance from that equation:
+    step error on Black-Scholes, time-varying local vol, Heston/SLV variance
+    dynamics. event_theta is the remainder of a step that holds a contract
+    event (``product.theta_step_events``: KO, coupon, fixing, payment in
+    (t0, t1]; knock-in observations excluded). Delta-one products report
+    0.0 here; ``DeltaOneEngine.equation_theta_components`` gives futures'
+    margined split.
 
     Time family and clocks: every time greek is the change over one step as
     the valuation date advances. A bare name follows

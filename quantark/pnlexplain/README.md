@@ -187,6 +187,24 @@ explicit closed-form stencil such as `["delta", "gamma", "vega", "theta",
 `time_term="per_step"` with `clock="1d"|"1td"` uses the calculator's
 per-step theta × steps.
 
+Those carry rows are the *zeroed-carry view* of theta. The *equation view*
+is opt-in through an explicit stencil: add any of `diffusion_theta`,
+`funding_theta`, `dividend_theta`, `event_theta`, `theta_residual`,
+`carry_theta`, `discount_theta` next to `theta`, e.g.
+`stencil=["delta", "gamma", "vega", "theta", "rho", "dividend_rho",
+"diffusion_theta", "funding_theta", "dividend_theta", "event_theta",
+"theta_residual"]`. The rows are informational, numerical (they route like
+an `r_theta` stencil) and scaled like exact-mode `r_theta` (×1 over the gap
+under `exact_gap`, × steps under `per_step`, where one step's event flag
+applies to every step). `diffusion + funding + dividend + event_theta +
+theta_residual` equals the time base (`theta_contract`, or the per-step
+theta row) exactly; `carry_theta` and `discount_theta` regroup funding and
+dividend. Both views can share one stencil. Named stencils are unchanged,
+and the `gamma_theta` row keeps its `theta_residual` metadata key (the
+zeroed-carry `convexity - gamma_theta`, a different quantity from the
+equation view's `theta_residual` row). Formulas: the calculator docstring,
+"Two views of theta".
+
 ## Bucketed (opt-in, experimental)
 
 `bucketed=True` replaces the scalar `vega` row by `vega.<τ>` tenor rows on

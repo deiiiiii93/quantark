@@ -7,6 +7,32 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Theta has a second view: the pricing equation's terms
+
+#### Added
+
+- Seven opt-in greek names give the *equation view* of theta next to the incumbent *zeroed-carry view*
+  (`convexity_theta` / `r_theta` / `q_theta`, unchanged):
+  - `diffusion_theta = −½·Wstep·S²Γ`, `funding_theta = Rstep·(V − SΔ)`, `dividend_theta = Qstep·SΔ`.
+  - The remainder `theta − diffusion − funding − dividend` is reported as `event_theta` on a step that holds a
+    contract event (KO, coupon, fixing or payment in (t0, t1]; knock-in observations excluded), else as
+    `theta_residual`. The four sum to theta exactly.
+  - `carry_theta = −(Rstep − Qstep)·SΔ` and `discount_theta = Rstep·V` regroup funding and dividend.
+  - Coefficients are the slice of each market the theta step consumes: `Rstep = −ln DF0(T) + ln DF1(T1)`,
+    `Bstep = b0(T)·T − b1(T1)·T1`, `Qstep = Rstep − Bstep`, `Wstep` the implied total-variance difference at the
+    strike, or `σ_loc(S0, 0)²·τ` on Local Vol engines. They cost no pricings beyond theta, delta and gamma.
+  - Measured on Black-Scholes, `|theta_residual| ≤ 2e-3 × max(|diffusion|, |funding|, |dividend|)` (one
+    calendar day, flat and term markets, trading-clock-wrapped rates). Local Vol closes on a surface flat in
+    time; a time-varying surface leaves ≈ 1.27× that scale in `theta_residual` (the equation reads today's
+    local vol, the step consumes a slice of the whole term). Heston/SLV report their variance dynamics there.
+- `BaseEquityProduct.theta_step_events(pricing_env, time_bump, bumped_date)` lists the contract events in a
+  theta step; overridden by every family with discrete records.
+- `DeltaOneEngine.equation_theta_components(product, env)`: theoretical futures split as a margined
+  position (`funding = −r·SΔ/365`, `dividend = q·SΔ/365`, no discounting term, basis decay in
+  `theta_residual`); MTM futures and spot instruments report 0.0. `calculate_greeks` is unchanged.
+- PnL explain: the seven names are Taylor sub-rows through an explicit stencil (informational,
+  `Factor.TIME`), reconciling to the time base exactly. Named stencils and the default explain are unchanged.
+
 ### The 1D PDE grid sizes its point count from the drift when transport dominates
 
 #### Changed
