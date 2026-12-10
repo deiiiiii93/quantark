@@ -74,6 +74,16 @@ def payoff_config(contract: Contract) -> PayoffConfig:
                         protection_type=ProtectionType.PARTIAL, protection_rate=contract.floor)
 
 
+def ki_termination(contract: Contract, market: Market):
+    """The reference ``ki_termination`` kind: the snowball's terms, the knock-in settles the note."""
+    from quantark.asset.equity.product.option import KnockInTerminationSnowballOption
+
+    return KnockInTerminationSnowballOption(
+        initial_price=S0, strike=contract.strike, maturity=float(market.years),
+        barrier_config=barrier_config(contract, market), payoff_config=payoff_config(contract),
+        accrual_config=AccrualConfig())
+
+
 def snowball(contract: Contract, market: Market) -> SnowballOption:
     """The reference ``snowball`` kind: annualized coupon and rebate, principal included."""
     return SnowballOption(initial_price=S0, strike=contract.strike, maturity=float(market.years),

@@ -23,6 +23,7 @@ from .observation_schedule import (
 )
 from .snowball_option import SnowballOption
 from .ko_reset_snowball_option import KnockOutResetSnowballOption
+from .ki_termination_snowball_option import KnockInTerminationSnowballOption
 from .snowball_config import BarrierConfig, PayoffConfig, AccrualConfig
 from .snowball_helpers import (
     create_standard_snowball,
@@ -81,6 +82,7 @@ __all__ = [
     "SettlementLagUnit",
     "SnowballOption",
     "KnockOutResetSnowballOption",
+    "KnockInTerminationSnowballOption",
     "BarrierConfig",
     "PayoffConfig",
     "AccrualConfig",
