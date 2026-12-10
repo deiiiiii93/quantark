@@ -32,6 +32,7 @@ from quantark.util.numerical import is_close, is_valid_number, same_instant
 
 from .observation_schedule import (
     at_valuation_instant,
+    in_theta_step,
     ObservationRecord,
     ObservationsAtValuation,
     fields_and_knock_in_flag_equal,
@@ -46,6 +47,7 @@ from .accrual import (AccrualKind, AccrualPeriod, KnockInAnchor, contract_tenor 
 from .accrual_build import _contract_terminal, _exercise_terminal, _Terms, snapshot_terms
 from .contract_clock import canonical_clock_after, canonicalize_contract_clock, contract_instants, snap_to_instants
 from .snowball_option import SnowballOption
+from ..base_equity_product import ordered_step_events
 
 
 @dataclass(frozen=True)
@@ -615,6 +617,20 @@ class KnockOutResetSnowballOption(SnowballOption):
         self.accrual_config = self.accrual_config.shifted(0.0, dropped_post=dropped)
         post = self.post_barrier_config
         return passed and not BarrierConfig._has_future(post.ko_observation_schedule, post.ko_observation_dates)
+
+    def theta_step_events(self, pricing_env, time_bump: float, bumped_date: datetime) -> Tuple[str, ...]:
+        """``BaseEquityProduct.theta_step_events``: the snowball's knock-out schedule (schedule 1), an ABSOLUTE
+        schedule 2 (its records are times on the contract clock; a REBASED one holds offsets from a knock-in time
+        that is not known yet), and ``first_schedule_settlement_time`` as a ``"payment"``. Schedule 2 is read whether
+        or not the contract is knocked in: a knock-in inside the step puts it in force from that observation."""
+        labels = list(super().theta_step_events(pricing_env, time_bump, bumped_date))
+        post = getattr(self, "post_barrier_config", None)
+        if post is not None and self.post_ko_mode == PostKOScheduleMode.ABSOLUTE:
+            labels.extend(post.ko_step_events(pricing_env, time_bump, bumped_date, ("ko_observation",)))
+        settlement = getattr(self, "first_schedule_settlement_time", None)
+        if settlement is not None and in_theta_step(pricing_env, time_bump, bumped_date, time=settlement):
+            labels.append("payment")
+        return ordered_step_events(labels)
 
     def knock_in_anchor_required(self) -> bool:
         """Whether a knocked-in contract needs its ``KnockInAnchor`` (accrual time spec §5.1): a REBASED contract

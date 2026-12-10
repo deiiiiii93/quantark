@@ -7,7 +7,7 @@ coupon payments, and various protection/participation features.
 
 from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import datetime
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 from quantark.asset.equity.product.option.base_equity_option import BaseEquityOption
 from quantark.asset.equity.settlement import (
@@ -48,6 +48,7 @@ from .observation_schedule import (
     ResolvedObservationRecord,
 )
 from .snowball_config import AccrualConfig, AirbagConfig, BarrierConfig, PayoffConfig
+from ..base_equity_product import ordered_step_events
 
 
 @dataclass
@@ -635,6 +636,15 @@ class SnowballOption(BaseEquityOption):
     def _ko_observation_count(self) -> int:
         config = getattr(self, "barrier_config", None)
         return 0 if config is None else config.ko_observation_count
+
+    def theta_step_events(self, pricing_env, time_bump: float, bumped_date: datetime) -> Tuple[str, ...]:
+        """``BaseEquityProduct.theta_step_events``: a discrete knock-out (autocall) observation in (t0, t1] is a
+        ``"ko_observation"``, a knock-out record settling there a ``"payment"``. Knock-in observations (discrete or
+        continuous) and continuous knock-out monitoring are not events."""
+        config = getattr(self, "barrier_config", None)
+        if config is None:
+            return ()
+        return ordered_step_events(config.ko_step_events(pricing_env, time_bump, bumped_date, ("ko_observation",)))
 
     def get_maturity(self, pricing_env: PricingEnv = None) -> float:
         """

@@ -6,11 +6,11 @@ The option knocks in or out if either barrier is breached.
 """
 
 from dataclasses import dataclass
-from typing import Optional, List
+from typing import Optional, List, Tuple
 from datetime import datetime
 from .base_equity_option import BaseEquityOption
 from .contract_clock import canonical_clock_after, canonicalize_contract_clock
-from .observation_schedule import ObservationRecord, ObservationSchedule
+from .observation_schedule import ObservationRecord, ObservationSchedule, discrete_schedule_step_events
 from quantark.asset.equity.settlement import SettlementConvention
 from quantark.util.calendar import DayCountConvention
 from quantark.util.enum import (
@@ -224,6 +224,14 @@ class DoubleBarrierOption(BaseEquityOption):
     ) -> None:
         """Age the product (``BaseEquityOption.time_shift``); the outermost call snaps the aged clock (contract clock)."""
         super().time_shift(time_bump, bumped_date, pricing_env, keep_landing=keep_landing)
+
+    def theta_step_events(self, pricing_env, time_bump: float, bumped_date: datetime) -> Tuple[str, ...]:
+        """``BaseEquityProduct.theta_step_events``: a discrete KNOCK-OUT observation in (t0, t1] is a
+        ``"barrier_observation"``, a record settling there a ``"payment"``. A knock-in contract and continuous
+        monitoring report ``()``."""
+        if self.barrier_type != DoubleBarrierType.KNOCK_OUT:
+            return ()
+        return discrete_schedule_step_events(self, pricing_env, time_bump, bumped_date, ("barrier_observation",))
 
     def get_payoff(self, spot: float) -> float:
         """

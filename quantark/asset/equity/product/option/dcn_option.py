@@ -26,6 +26,8 @@ from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import is_valid_number, validate_positive
 
 from .dcn_schedule import DCNSchedule, _assert_calendar_coverage
+from .observation_schedule import in_theta_step, observed_not_before_valuation
+from ..base_equity_product import ordered_step_events
 
 _DAYS_PER_YEAR = 365.0  # ACT/365F fixed by the problem
 
@@ -189,6 +191,33 @@ class DCNOption(BaseEquityProduct):
             * self.participation
             * max(self.k_loss - float(spot), 0.0)
         )
+
+    def theta_step_events(self, pricing_env, time_bump: float, bumped_date: datetime) -> Tuple[str, ...]:
+        """``BaseEquityProduct.theta_step_events`` on the DCN's dates: a monthly row observed in (t0, t1] is a
+        ``"ko_observation"`` and / or a ``"coupon_observation"`` by its flags; a coupon, knock-out or loss-leg payment
+        (``payment_dates``) there is a ``"payment"`` when the row that fixes it is observed at or after t0. The daily
+        knock-in dates change state without cash and are not events."""
+        def in_step(date: datetime) -> bool:
+            return in_theta_step(pricing_env, time_bump, bumped_date, date=date)
+
+        def live(date: datetime) -> bool:
+            return observed_not_before_valuation(pricing_env, date=date)
+
+        rows = self.schedule.monthly
+        payments = self.payment_dates()
+        labels = []
+        for row, coupon_pay, ko_pay in zip(rows, payments.coupon_payment_dates, payments.ko_payment_dates):
+            if in_step(row.observation_date) and row.is_ko_obs:
+                labels.append("ko_observation")
+            if in_step(row.observation_date) and row.is_coupon_obs:
+                labels.append("coupon_observation")
+            if live(row.observation_date) and (
+                (row.is_coupon_obs and in_step(coupon_pay)) or (row.is_ko_obs and in_step(ko_pay))
+            ):
+                labels.append("payment")
+        if live(rows[-1].observation_date) and in_step(payments.loss_payment_date):
+            labels.append("payment")
+        return ordered_step_events(labels)
 
     def payment_dates(self) -> DCNPaymentDates:
         """The payment date of every flow: the single timing source (C4).

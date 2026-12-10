@@ -6,12 +6,12 @@ if the underlying price touches a barrier at any point before expiry.
 """
 
 from dataclasses import dataclass
-from typing import Optional, List
+from typing import Optional, List, Tuple
 from datetime import datetime
 from ..base_equity_product import BaseEquityProduct
 from .base_equity_option import _refresh_observation_dates, time_to_exercise
 from .contract_clock import canonical_clock_after, canonicalize_contract_clock
-from .observation_schedule import ObservationRecord, ObservationSchedule, refuse_accumulate
+from .observation_schedule import ObservationRecord, ObservationSchedule, refuse_accumulate, discrete_schedule_step_events
 from quantark.asset.equity.settlement import SettlementConvention
 from quantark.util.enum import (
     BarrierDirection,
@@ -240,6 +240,12 @@ class OneTouchOption(BaseEquityProduct):
                 self.maturity -= time_bump
         else:
             pricing_env.valuation_date = bumped_date
+
+    def theta_step_events(self, pricing_env, time_bump: float, bumped_date: datetime) -> Tuple[str, ...]:
+        """``BaseEquityProduct.theta_step_events``: a discrete touch observation in (t0, t1] is a
+        ``"barrier_observation"`` (a touch pays or ends the contract), a record settling there a ``"payment"``.
+        Continuous monitoring reports ``()``."""
+        return discrete_schedule_step_events(self, pricing_env, time_bump, bumped_date, ("barrier_observation",))
 
 
     def get_payoff(self, spot: float, touched: bool = False) -> float:

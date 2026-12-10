@@ -10,7 +10,7 @@ pays a capped vanilla-style payoff plus any no-hit rebate.
 from dataclasses import dataclass
 from datetime import datetime
 from math import ceil
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Tuple
 
 from quantark.util.calendar import DayCountConvention
 from quantark.util.enum import (
@@ -26,7 +26,7 @@ from quantark.util.numerical import is_close
 
 from .base_equity_option import BaseEquityOption, _refresh_observation_dates
 from .contract_clock import canonical_clock_after, canonicalize_contract_clock
-from .observation_schedule import ObservationRecord, ObservationSchedule, refuse_accumulate
+from .observation_schedule import ObservationRecord, ObservationSchedule, refuse_accumulate, discrete_schedule_step_events
 from quantark.asset.equity.settlement import SettlementConvention
 
 
@@ -425,6 +425,12 @@ class SingleSharkfinOption(BaseEquityOption):
 
         if getattr(self, "exercise_date", None) is None and self.maturity is not None:
             self.maturity -= time_bump
+
+    def theta_step_events(self, pricing_env, time_bump: float, bumped_date: datetime) -> Tuple[str, ...]:
+        """``BaseEquityProduct.theta_step_events``: a discrete knock-out observation in (t0, t1] is a
+        ``"barrier_observation"``, a record settling there a ``"payment"``.
+        Continuous and expiry monitoring report ``()``."""
+        return discrete_schedule_step_events(self, pricing_env, time_bump, bumped_date, ("barrier_observation",))
 
 
     def __repr__(self) -> str:

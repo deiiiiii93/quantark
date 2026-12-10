@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from math import isclose, isfinite
 from types import SimpleNamespace
-from typing import List, Optional, TYPE_CHECKING
+from typing import List, Optional, Tuple, TYPE_CHECKING
 from copy import deepcopy
 
 from quantark.asset.equity.settlement import (
@@ -15,7 +15,7 @@ from quantark.asset.equity.settlement import (
     SettlementRequest,
     SettlementResolver,
 )
-from quantark.util.enum import ObservationAggregation, TenorEnd, ObservationFrequency
+from quantark.util.enum import ObservationAggregation, TenorEnd, ObservationFrequency, ObservationType
 from quantark.util.calendar import (
     DayCountConvention,
     calculate_day_count_fraction,
@@ -23,6 +23,8 @@ from quantark.util.calendar import (
 )
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import is_close, is_zero
+
+from ..base_equity_product import ordered_step_events
 
 if TYPE_CHECKING:
     from quantark.priceenv import PricingEnvironment
@@ -447,6 +449,70 @@ def refuse_accumulate(schedule: Optional["ObservationSchedule"], product_name: s
             f"{product_name}: ACCUMULATE has no meaning here - the contract pays only if its barrier is never hit "
             "up to and including expiry; use STOP_FIRST_HIT"
         )
+
+
+def in_theta_step(
+    pricing_env: PricingEnv,
+    time_bump: float,
+    bumped_date: Optional[datetime],
+    *,
+    time: Optional[float] = None,
+    date: Optional[datetime] = None,
+) -> bool:
+    """Whether a contract record lies in a theta step's window (t0, t1] (theta equation view, spec 2026-12-10 D7).
+
+    t0 is the valuation instant (time 0, ``pricing_env.valuation_date``), t1 the bumped one (``time_bump``,
+    ``bumped_date``). A numeric record (``time``, which wins when both are given, as ``resolve_time`` reads it)
+    counts iff ``0 < time`` and it is before t1 or lands on it (``is_zero(time - time_bump)``). A dated record
+    counts iff ``valuation_date.date() < date.date() <= bumped_date.date()`` -- the calendar-day landing rule of
+    ``ObservationSchedule.time_shift``. A record ON t0 is excluded: the price at t0 already observes it.
+
+    Args:
+        pricing_env: The environment of t0 (its ``valuation_date`` places dated records).
+        time_bump: The step's year fraction on the contract clock.
+        bumped_date: The date of t1.
+        time: The record's numeric time from t0, if it has one.
+        date: The record's date, read when it has no numeric time.
+
+    Returns:
+        True when the record is in (t0, t1].
+    """
+    if time is not None:
+        t = float(time)
+        return 0.0 < t and (t < time_bump or is_zero(t - time_bump))
+    valuation_date = getattr(pricing_env, "valuation_date", None)
+    if date is None or bumped_date is None or valuation_date is None:
+        return False
+    return valuation_date.date() < date.date() <= bumped_date.date()
+
+
+def observed_not_before_valuation(
+    pricing_env: PricingEnv, *, time: Optional[float] = None, date: Optional[datetime] = None
+) -> bool:
+    """Whether an observation is at or after t0 (still decided by the price at t0, so its payment is still priced):
+    a numeric time that is not negative, or a date not on an earlier calendar day than the valuation date."""
+    if time is not None:
+        return float(time) >= 0.0
+    valuation_date = getattr(pricing_env, "valuation_date", None)
+    if date is None or valuation_date is None:
+        return False
+    return date.date() >= valuation_date.date()
+
+
+def discrete_schedule_step_events(
+    product,
+    pricing_env: PricingEnv,
+    time_bump: float,
+    bumped_date: Optional[datetime],
+    observation_labels: Tuple[str, ...],
+) -> Tuple[str, ...]:
+    """``theta_step_events`` of a product monitored on its ``observation_schedule``: ``observation_labels`` when a
+    record is observed in (t0, t1], ``"payment"`` when a record settles there, ordered. Only DISCRETE monitoring has
+    records; continuous and expiry monitoring report ``()``."""
+    schedule = getattr(product, "observation_schedule", None)
+    if schedule is None or getattr(product, "observation_type", None) != ObservationType.DISCRETE:
+        return ()
+    return ordered_step_events(schedule.step_events(pricing_env, time_bump, bumped_date, observation_labels))
 
 
 @dataclass
@@ -879,6 +945,49 @@ class ObservationSchedule:
                 "Analytical barrier shift requires one barrier level: the levels differ across the remaining "
                 f"observation records ({levels[0]} vs {levels[1]}, as (barrier, upper, lower))."
             )
+
+    def records_in_step(
+        self, pricing_env: PricingEnv, time_bump: float, bumped_date: Optional[datetime]
+    ) -> List[ObservationRecord]:
+        """The records observed in the theta step's window (t0, t1], in schedule order (``in_theta_step``)."""
+        return [
+            rec
+            for rec in self.records
+            if in_theta_step(
+                pricing_env, time_bump, bumped_date, time=rec.observation_time, date=rec.observation_date
+            )
+        ]
+
+    def settles_in_step(self, pricing_env: PricingEnv, time_bump: float, bumped_date: Optional[datetime]) -> bool:
+        """Whether a record observed at or after t0 settles in the theta step's window (t0, t1].
+
+        A record observed before t0 is history (its outcome is lifecycle state, never priced forward), so its
+        payment is not one of the step's. The settlement is read as the observation is: ``settlement_time`` when
+        set, else ``settlement_date``.
+        """
+        return any(
+            observed_not_before_valuation(pricing_env, time=rec.observation_time, date=rec.observation_date)
+            and in_theta_step(
+                pricing_env, time_bump, bumped_date, time=rec.settlement_time, date=rec.settlement_date
+            )
+            for rec in self.records
+        )
+
+    def step_events(
+        self,
+        pricing_env: PricingEnv,
+        time_bump: float,
+        bumped_date: Optional[datetime],
+        observation_labels: Tuple[str, ...],
+    ) -> Tuple[str, ...]:
+        """The theta-step event labels of this schedule: ``observation_labels`` when a record is observed in
+        (t0, t1], and ``"payment"`` when one settles there (``settles_in_step``). Unordered; the product orders."""
+        labels: Tuple[str, ...] = ()
+        if self.records_in_step(pricing_env, time_bump, bumped_date):
+            labels += tuple(observation_labels)
+        if self.settles_in_step(pricing_env, time_bump, bumped_date):
+            labels += ("payment",)
+        return labels
 
     @property
     def times(self) -> List[float]:

@@ -39,7 +39,7 @@ from quantark.util.numerical import is_close, is_zero
 
 from .base_equity_option import BaseEquityOption, _refresh_observation_dates
 from .contract_clock import canonical_clock_after, canonicalize_contract_clock
-from .observation_schedule import ObservationSchedule
+from .observation_schedule import ObservationSchedule, discrete_schedule_step_events
 
 
 @dataclass
@@ -460,6 +460,14 @@ class AccumulatorOption(BaseEquityOption):
 
         if getattr(self, "exercise_date", None) is None and self.maturity is not None:
             self.maturity -= time_bump
+
+    def theta_step_events(self, pricing_env, time_bump: float, bumped_date: datetime) -> Tuple[str, ...]:
+        """``BaseEquityProduct.theta_step_events``: every observation in (t0, t1] fixes the day's accrual
+        (``"accrual_fixing"``) and can knock the contract out (``"ko_observation"``); a record settling there is a
+        ``"payment"``. A daily schedule therefore reports an event on every step."""
+        return discrete_schedule_step_events(
+            self, pricing_env, time_bump, bumped_date, ("ko_observation", "accrual_fixing")
+        )
 
 
     def __repr__(self) -> str:

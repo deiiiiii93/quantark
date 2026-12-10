@@ -48,6 +48,7 @@ from .observation_schedule import (
     ResolvedObservationRecord,
 )
 from .phoenix_config import CouponBarrierConfig
+from ..base_equity_product import ordered_step_events
 from .snowball_config import AccrualConfig, AirbagConfig, BarrierConfig, PayoffConfig
 
 
@@ -555,6 +556,16 @@ class PhoenixOption(BaseEquityOption):
     def _ko_observation_count(self) -> int:
         config = getattr(self, "barrier_config", None)
         return 0 if config is None else config.ko_observation_count
+
+    def theta_step_events(self, pricing_env, time_bump: float, bumped_date: datetime) -> Tuple[str, ...]:
+        """``BaseEquityProduct.theta_step_events``: a Phoenix observes its coupon on the knock-out records, so a
+        discrete knock-out observation in (t0, t1] is both a ``"ko_observation"`` and a ``"coupon_observation"``; a
+        record settling there is a ``"payment"``. Knock-in observations and continuous monitoring are not events."""
+        config = getattr(self, "barrier_config", None)
+        if config is None:
+            return ()
+        labels = ("ko_observation", "coupon_observation")
+        return ordered_step_events(config.ko_step_events(pricing_env, time_bump, bumped_date, labels))
 
     def _validate_barrier_array(
         self, barrier: Union[float, List[float]], name: str

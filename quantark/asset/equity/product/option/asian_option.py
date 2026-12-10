@@ -26,6 +26,7 @@ from quantark.util.numerical import is_zero, is_close, safe_log, safe_exp
 from quantark.asset.clock import enforce_clock
 
 from .base_equity_option import BaseEquityOption, maturity_reached
+from .observation_schedule import in_theta_step
 
 if TYPE_CHECKING:
     from quantark.priceenv import PricingEnvironment
@@ -552,6 +553,24 @@ class AsianOption(BaseEquityOption):
             if rec.observed_price is None and is_history(rec.resolve_time(pricing_env)) else rec
             for rec in self.observation_records
         ]
+
+    def theta_step_events(self, pricing_env, time_bump: float, bumped_date: datetime) -> Tuple[str, ...]:
+        """``BaseEquityProduct.theta_step_events``: an averaging fixing in (t0, t1] fixes cash
+        (``"averaging_fixing"``). The fixings are the observation records, else the legacy schedule read as
+        ``resolve_observations`` reads it: ``observation_dates`` (the date clock), else ``observation_times`` or the
+        uniform ``num_observations`` schedule over the maturity. Continuous averaging (``num_observations=None``
+        without records) has no fixings: ``()``."""
+        if self.observation_records is not None:
+            fixings = [(rec.observation_time, rec.observation_date) for rec in self.observation_records]
+        elif self.num_observations is None:
+            return ()
+        elif self.observation_dates:
+            fixings = [(None, d) for d in self.observation_dates]
+        else:
+            fixings = [(t, None) for t in self.get_observation_times(self.get_maturity(pricing_env))]
+        if any(in_theta_step(pricing_env, time_bump, bumped_date, time=t, date=d) for t, d in fixings):
+            return ("averaging_fixing",)
+        return ()
 
     def _legacy_observation_times(self, pricing_env: "PricingEnvironment", maturity: float) -> List[float]:
         """The legacy schedule in years from the valuation date: ``observation_dates`` (the date clock) resolve as a

@@ -21,6 +21,7 @@ from quantark.asset.clock import enforce_clock
 
 from .base_equity_option import BaseEquityOption, maturity_reached
 from .contract_clock import canonical_clock_after, canonicalize_contract_clock, schedule_times
+from .observation_schedule import in_theta_step
 from .range_accrual_config import RangeAccrualConfig, RangeAccrualObservationRecord
 
 if TYPE_CHECKING:
@@ -439,6 +440,16 @@ class RangeAccrualOption(BaseEquityOption):
             self.accrued_offset += time_bump
         else:
             pricing_env.valuation_date = bumped_date
+
+    def theta_step_events(self, pricing_env, time_bump: float, bumped_date: datetime) -> Tuple[str, ...]:
+        """``BaseEquityProduct.theta_step_events``: a range observation in (t0, t1] fixes accrued cash
+        (``"accrual_fixing"``). A daily schedule therefore reports an event on every step."""
+        if any(
+            in_theta_step(pricing_env, time_bump, bumped_date, time=rec.observation_time, date=rec.observation_date)
+            for rec in self.get_observation_records()
+        ):
+            return ("accrual_fixing",)
+        return ()
 
     def get_payoff(
         self,

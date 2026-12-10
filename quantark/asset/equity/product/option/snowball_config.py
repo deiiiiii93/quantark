@@ -6,7 +6,7 @@ These classes group related parameters to simplify the SnowballOption API.
 
 from dataclasses import dataclass, replace
 from math import isfinite
-from typing import List, Optional, Union
+from typing import List, Optional, Tuple, Union
 
 from quantark.util.calendar.business_calendar import Calendar
 from quantark.util.enum import (
@@ -17,7 +17,7 @@ from quantark.util.enum import (
 )
 from quantark.util.numerical import is_zero
 
-from .observation_schedule import ObservationSchedule
+from .observation_schedule import ObservationSchedule, in_theta_step
 
 
 @dataclass(frozen=True)
@@ -134,6 +134,22 @@ class BarrierConfig:
             ),
             dropped_all,
         )
+
+    def ko_step_events(
+        self, pricing_env, time_bump: float, bumped_date, observation_labels: Tuple[str, ...]
+    ) -> Tuple[str, ...]:
+        """The knock-out side's theta-step event labels (spec 2026-12-10 D7), unordered: ``observation_labels`` when
+        a DISCRETE knock-out observation is in (t0, t1] (the schedule, else the legacy dates), ``"payment"`` when a
+        knock-out record settles there. Continuous knock-out monitoring has no records, and the knock-in side is
+        never read (a knock-in changes state, it pays no cash)."""
+        if self.ko_observation_type != ObservationType.DISCRETE:
+            return ()
+        schedule = self.ko_observation_schedule
+        if schedule is not None:
+            return schedule.step_events(pricing_env, time_bump, bumped_date, observation_labels)
+        if any(in_theta_step(pricing_env, time_bump, bumped_date, time=t) for t in self.ko_observation_dates or ()):
+            return tuple(observation_labels)
+        return ()
 
     @staticmethod
     def _side_count(schedule, dates) -> int:
