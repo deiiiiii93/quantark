@@ -42,6 +42,23 @@ During 0.x the public API may still change between minor versions.
   ≤ 0.02 bp. A curve that declares no forward law follows `EngineParams.continuous_term_structure` as the
   continuous-KI PDE / QUAD routes do: `"piecewise_constant"` (default) holds each forward at its interval average,
   `"exact"` refuses. Flat curves are bitwise unchanged.
+- The same five engines priced a DISCRETE (Broadie-Glasserman-Kou shifted) barrier on a term curve with r(T) / q(T)
+  too. The shift reads only σ√Δt, so the price is now the same BGK approximation on the term carry. The shifted level
+  is carried over the same segments. Through the first record t1, the Gaussian step uses the zero rates at t1
+  (exact) and the continuation uses the forwards of (t1, T). A stress dividend curve with daily records, against the
+  term-aware `DiscreteQuadEngine`:
+
+  | Product | Before | After |
+  |---|---|---|
+  | One-touch | −827 bp | −0.6 bp |
+  | No-touch | +812 bp | +0.7 bp |
+  | Up-and-out call | +20.4 bp | +0.18 bp |
+  | Double knock-out | +23.2 bp | +0.21 bp |
+  | Double sharkfin | +18.0 bp | +0.09 bp |
+
+  What remains is BGK's own error, of the size it has on a flat curve; the engine matches an independent
+  BGK-on-the-term-curve assembly to 1e-11 bp. The double sharkfin's hit-paid cash is one backward pass over all
+  records: 49 → 23 ms on a daily schedule. Flat curves are bitwise unchanged.
 - `RangeAccrualAnalyticalEngine` used r(T) and q(T) at maturity for every fixing; each fixing now uses its own
   r(t_i), q(t_i) in price, delta and gamma (−7.5 bp on a stress dividend curve before). Flat curves bitwise.
 - `BarrierOptionMCEngine` and `DigitalOptionMCEngine` ignored `contract_multiplier` (price and standard error).
