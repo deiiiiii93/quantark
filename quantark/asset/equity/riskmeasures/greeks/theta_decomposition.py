@@ -1,15 +1,170 @@
-"""Theta component decomposition (estimate + exact zeroed-r/q repricing).
+"""Two views of theta.
 
-Bodies moved verbatim from GreeksCalculator (R1c pure code motion).
+Zeroed-carry view (``convexity_theta + r_theta + q_theta == theta``): the r/q split by
+zeroing the rate and the dividend, estimated from rho / dividend rho (default) or
+repriced exactly with a Shapley allocation of the interaction. Bodies moved verbatim
+from GreeksCalculator (R1c pure code motion).
+
+Equation view (``diffusion_theta + funding_theta + dividend_theta + event_theta +
+theta_residual == theta``): the terms of the pricing equation at today's state,
+
+    diffusion_theta = -1/2 W S^2 Gamma     funding_theta  = R (V - S Delta)
+    dividend_theta  = Q S Delta            carry_theta    = -(R - Q) S Delta
+    discount_theta  = R V                  (carry + discount == funding + dividend)
+
+with R, Q, W the rate, dividend and variance the theta step consumes
+(:func:`theta_step_coefficients`). What the equation leaves is ``event_theta`` on a
+step that carries a contract event and ``theta_residual`` otherwise.
 """
 
 from copy import deepcopy
-from typing import Dict, Optional
+from dataclasses import dataclass
+from typing import Any, Dict, Optional
 
 from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
 from quantark.priceenv import PricingEnvironment
-from quantark.util.numerical import is_zero
+from quantark.util.numerical import is_zero, safe_log
+
+#: The equation view's terms, in their output order: the summing set first
+#: (diffusion + funding + dividend + event + residual == theta), then the
+#: alternative grouping of the carry (carry + discount == funding + dividend).
+EQUATION_THETA_NAMES = (
+    "diffusion_theta",
+    "funding_theta",
+    "dividend_theta",
+    "event_theta",
+    "theta_residual",
+    "carry_theta",
+    "discount_theta",
+)
+
+
+@dataclass(frozen=True)
+class ThetaStepCoefficients:
+    """Rate, dividend, carry and variance consumed by one theta step (not annualized).
+
+    ``rstep`` is the log-discount, ``bstep`` the log-forward carry and ``wstep`` the
+    total variance the step removes; ``qstep = rstep - bstep``. ``source`` is
+    ``"implied"`` (read from the environments) or ``"local_vol"`` (the engine's
+    local vol at the spot, today).
+    """
+
+    rstep: float
+    qstep: float
+    bstep: float
+    wstep: float
+    source: str
+
+
+def local_vol_surface_for(engine: BaseEngine, pricing_env: PricingEnvironment):
+    """The ``LocalVolSurface`` a Local Vol engine prices ``pricing_env`` on, else ``None``.
+
+    An explicit class list (Heston-SLV engines also build Dupire surfaces, as their
+    leverage input, and must not be read as Local Vol). Building a surface from the
+    environment's grid is a calibration, never a pricing.
+    """
+    from quantark.asset.equity.engine.mc.barrier_vol_mc_engines import LocalVolBarrierMCEngine
+    from quantark.asset.equity.engine.mc.dcn_vol_mc_engines import LocalVolDCNMCEngine
+    from quantark.asset.equity.engine.mc.local_vol_mc_engine import LocalVolMCEngine
+    from quantark.asset.equity.engine.mc.phoenix_vol_mc_engines import LocalVolPhoenixMCEngine
+    from quantark.asset.equity.engine.mc.snowball_vol_mc_engines import LocalVolSnowballMCEngine
+    from quantark.asset.equity.engine.pde.local_vol_surface import LocalVolSurfaceMixin
+
+    local_vol_engines = (
+        LocalVolSurfaceMixin,
+        LocalVolMCEngine,
+        LocalVolBarrierMCEngine,
+        LocalVolSnowballMCEngine,
+        LocalVolPhoenixMCEngine,
+        LocalVolDCNMCEngine,
+    )
+    if not isinstance(engine, local_vol_engines):
+        return None
+    return engine._build_surface(pricing_env)
+
+
+def _reference_strike(product: BaseEquityProduct, pricing_env: PricingEnvironment) -> float:
+    """gamma_theta's reference strike: the product's strike, else the spot."""
+    return float(getattr(product, "strike", pricing_env.spot))
+
+
+def theta_step_coefficients(
+    product: BaseEquityProduct,
+    pricing_env: PricingEnvironment,
+    scenario: Dict[str, Any],
+    engine: BaseEngine,
+) -> ThetaStepCoefficients:
+    """What one theta step consumes, read from the two environments it prices on.
+
+    ``scenario`` is the calculator's advanced-date time scenario (not ``zero``). With
+    ``T`` the maturity today and ``T1`` the advanced product's maturity on the advanced
+    environment (``T - tau`` when the contract ended at t0)::
+
+        rstep = ln DF0(T) slice:  -ln DF0(T) + ln DF1(T1)
+        bstep = b0(T) T - b1(T1) T1
+        wstep = sigma0(K, T)^2 T - sigma1(K, T1)^2 T1
+
+    A theta step moves only the valuation date, and curves and surfaces are read by
+    tenor, so this is the slice at maturity -- exact for a European, the single-tenor
+    approximation for a path-dependent product on term curves. Under a Local Vol
+    engine ``wstep = sigma_loc(S0, 0)^2 tau`` instead (exact for a surface flat in time).
+    """
+    env1 = scenario["env"]
+    tau = float(scenario["time_bump"])
+    T = float(product.get_maturity(pricing_env))
+    if scenario.get("frozen") or scenario.get("product") is None:
+        T1 = T - tau
+    else:
+        T1 = float(scenario["product"].get_maturity(env1))
+
+    rstep = -safe_log(pricing_env.get_discount_factor(T)) + safe_log(env1.get_discount_factor(T1))
+    bstep = float(pricing_env.get_basis_yield(T)) * T - float(env1.get_basis_yield(T1)) * T1
+
+    surface = local_vol_surface_for(engine, pricing_env)
+    if surface is not None:
+        sigma = float(surface.local_vol(float(pricing_env.spot), 0.0))
+        wstep, source = sigma * sigma * tau, "local_vol"
+    else:
+        strike = _reference_strike(product, pricing_env)
+        w0 = float(pricing_env.get_vol(strike, T)) ** 2 * T
+        w1 = float(env1.get_vol(strike, T1)) ** 2 * T1
+        wstep, source = w0 - w1, "implied"
+    return ThetaStepCoefficients(
+        rstep=float(rstep), qstep=float(rstep - bstep), bstep=float(bstep), wstep=float(wstep), source=source,
+    )
+
+
+def equation_theta_components(
+    theta: float,
+    price: float,
+    delta: float,
+    gamma: float,
+    spot: float,
+    coeffs: ThetaStepCoefficients,
+    has_events: bool,
+) -> Dict[str, float]:
+    """The equation view of ``theta`` from the same step's V, Delta, Gamma.
+
+    The remainder ``theta - diffusion - funding - dividend`` is ``event_theta`` when
+    the step carries a contract event (``has_events``) and ``theta_residual``
+    otherwise, so the five summing terms reconcile to ``theta`` exactly.
+    """
+    s_delta = spot * delta
+    diffusion = -0.5 * coeffs.wstep * spot * spot * gamma
+    funding = coeffs.rstep * (price - s_delta)
+    dividend = coeffs.qstep * s_delta
+    remainder = theta - diffusion - funding - dividend
+    event = remainder if has_events else 0.0
+    return {
+        "diffusion_theta": diffusion,
+        "funding_theta": funding,
+        "dividend_theta": dividend,
+        "event_theta": event,
+        "theta_residual": remainder - event,
+        "carry_theta": -(coeffs.rstep - coeffs.qstep) * s_delta,
+        "discount_theta": coeffs.rstep * price,
+    }
 
 
 def estimate_theta_components(

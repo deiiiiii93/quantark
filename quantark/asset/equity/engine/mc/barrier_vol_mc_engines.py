@@ -203,6 +203,16 @@ class LocalVolBarrierMCEngine(_StdErrMixin, BaseEngine):
         super().__init__(params or MCParams())
         self._prebuilt = local_vol_surface
 
+    def _build_surface(self, env: PricingEnvironment) -> LocalVolSurface:
+        """The prebuilt surface, else a Dupire surface built from the environment's grid."""
+        if self._prebuilt is not None:
+            return self._prebuilt
+        require_unadjusted_model_surface(env.vol_surface, 'barrier_vol_mc_engines')
+        if not isinstance(env.vol_surface, GridVolSurface):
+            raise PricingError("LocalVolBarrierMCEngine needs a GridVolSurface or a prebuilt LocalVolSurface")
+        return build_dupire_local_vol(env.vol_surface, spot=env.spot, rate_curve=env.rate_curve,
+                                      div_yield=env.get_div_yield)
+
     def price(
         self,
         product: BaseEquityProduct,
@@ -231,13 +241,7 @@ class LocalVolBarrierMCEngine(_StdErrMixin, BaseEngine):
         t_grid = np.linspace(0.0, T, n + 1)
         r_fwd = forward_rates_on_grid(env.rate_curve, t_grid)
         carry_fwd = forward_carry_on_grid(env.get_div_yield, t_grid)
-        lv = self._prebuilt
-        if lv is None:
-            require_unadjusted_model_surface(env.vol_surface, 'barrier_vol_mc_engines')
-            if not isinstance(env.vol_surface, GridVolSurface):
-                raise PricingError("LocalVolBarrierMCEngine needs a GridVolSurface or a prebuilt LocalVolSurface")
-            lv = build_dupire_local_vol(env.vol_surface, spot=env.spot, rate_curve=env.rate_curve,
-                                        div_yield=env.get_div_yield)
+        lv = self._build_surface(env)
         if knock_in_carried(product, lifecycle_state):
             # a knock-in carried as triggered (spec 2026-10-07 R4): the kernel's own knocked-in paths, which are
             # the European kernel's on the same draws
