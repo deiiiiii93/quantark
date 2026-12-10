@@ -1,0 +1,99 @@
+{
+ "cells": {
+  "booster_step|1y_flat": {
+   "se": 0.006515715776987025,
+   "value": 90.50070094391988
+  },
+  "booster_step|2y_term": {
+   "se": 0.010241636230238209,
+   "value": 87.51148312218352
+  },
+  "booster|1y_flat": {
+   "se": 0.006043025196173888,
+   "value": 91.82943289133034
+  },
+  "booster|2y_term": {
+   "se": 0.008888718112526998,
+   "value": 88.62552676850235
+  },
+  "conditional_triggered|1y_flat": {
+   "se": 0.007777305512000523,
+   "value": 97.04375100192902
+  },
+  "conditional|1y_flat": {
+   "se": 0.009174730246784564,
+   "value": 97.85285000563213
+  },
+  "conditional|1y_term": {
+   "se": 0.00927818081197908,
+   "value": 97.5398850358745
+  },
+  "conditional|2y_flat": {
+   "se": 0.011541260259238838,
+   "value": 95.19926013883746
+  },
+  "conditional|2y_term": {
+   "se": 0.011511925653753785,
+   "value": 95.01484174999824
+  },
+  "ki_fixed_loss|1y_flat": {
+   "se": 0.008138613910189647,
+   "value": 100.68939219248355
+  },
+  "ki_fixed_loss|2y_term": {
+   "se": 0.009008347256995617,
+   "value": 98.47850395206103
+  },
+  "ki_rebate_always|1y_flat": {
+   "se": 0.0007314468852733481,
+   "value": 100.2560832106069
+  },
+  "ki_rebate_always|2y_term": {
+   "se": 0.0012702806869847427,
+   "value": 100.16794049371099
+  },
+  "ki_rebate|1y_flat": {
+   "se": 0.0007426592856846537,
+   "value": 100.24756895988088
+  },
+  "ki_rebate|2y_term": {
+   "se": 0.001285342497153166,
+   "value": 100.15680014016401
+  },
+  "ki_termination|1y_flat": {
+   "se": 0.009439796834719866,
+   "value": 99.63351241481648
+  },
+  "ki_termination|1y_flat_s85": {
+   "se": 0.008735405006636608,
+   "value": 87.81141897223569
+  },
+  "ki_termination|1y_term": {
+   "se": 0.009633873416895688,
+   "value": 99.37103129367107
+  },
+  "ki_termination|2y_flat": {
+   "se": 0.010184588520250575,
+   "value": 97.22939152427502
+  },
+  "ki_termination|2y_term": {
+   "se": 0.01030230884220462,
+   "value": 96.97857780805207
+  },
+  "snowball|1y_flat": {
+   "se": 0.010386325447097715,
+   "value": 99.30747940903082
+  },
+  "snowball|2y_term": {
+   "se": 0.01334743919163848,
+   "value": 96.31078732705656
+  }
+ },
+ "provenance": {
+  "antithetic": true,
+  "generator": "test/data/gen_autocall_path_reference.py",
+  "n_paths": 2000000,
+  "reference_module_sha256": "d6b9a0ffa37de72506d04624d8ef73adc1d3fe6265b4a4ea136408b92f663315",
+  "seed": 20261210
+ }
+}

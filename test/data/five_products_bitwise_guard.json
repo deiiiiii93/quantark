@@ -1,0 +1,18 @@
+{
+ "ko_reset|mc": 99.16624063703442,
+ "ko_reset|pde": 99.03305419916519,
+ "ko_reset|quad_v1": 99.02971791590636,
+ "ko_reset|quad_v2": 99.03044162563232,
+ "phoenix|mc": 101.26486482896654,
+ "phoenix|pde": 101.15605085481727,
+ "phoenix|quad_v1": 101.15235417821606,
+ "phoenix|quad_v2": 101.15371714768192,
+ "snowball_continuous|mc": 98.68190977697677,
+ "snowball_continuous|pde": 98.73745311620249,
+ "snowball_continuous|quad_v1": 98.73641508642598,
+ "snowball_continuous|quad_v2": 98.73713445388238,
+ "snowball|mc": 99.17235444587517,
+ "snowball|pde": 99.04126257457418,
+ "snowball|quad_v1": 99.03795982338451,
+ "snowball|quad_v2": 99.0386492110296
+}
