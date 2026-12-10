@@ -19,6 +19,9 @@ from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.asset.equity.product.option.ko_reset_snowball_option import (
     KnockOutResetSnowballOption,
 )
+from quantark.asset.equity.product.option.ki_termination_snowball_option import (
+    KnockInTerminationSnowballOption,
+)
 from quantark.util.enum.engine_enums import EngineType
 from quantark.execution.errors import CapabilityError
 from quantark.util.exceptions import NumericalError, ValidationError
@@ -666,3 +669,16 @@ class PhoenixQuadEngineV2(AutocallableQuadEngineV2):
 
 class KOResetSnowballQuadEngineV2(AutocallableQuadEngineV2):
     product_type = KnockOutResetSnowballOption
+
+
+class KITerminationSnowballQuadEngineV2(AutocallableQuadEngineV2):
+    """QUAD V2 for ``KnockInTerminationSnowballOption`` (spec 2026-12-10 N1): a discrete knock-in strictly before any
+    knock-out ends the note and pays ``get_knock_in_settlement`` on the knock-in close at the record's settlement.
+
+    The contract compiler builds the termination for this product whichever V2 engine compiles it
+    (``adapters.compile_contract``); this class names the product type for the exact-type routing
+    (``engine_switch``). Statistics: family ``"ki_termination"`` with the per-record termination split
+    (``statistics.ki_termination_statistics``).
+    """
+
+    product_type = KnockInTerminationSnowballOption

@@ -10,6 +10,9 @@ from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.asset.equity.product.option.ko_reset_snowball_option import (
     KnockOutResetSnowballOption,
 )
+from quantark.asset.equity.product.option.ki_termination_snowball_option import (
+    KnockInTerminationSnowballOption,
+)
 from quantark.asset.equity.engine.settlement_support import (
     first_schedule_payment_time,
     first_schedule_settlement,
@@ -60,14 +63,16 @@ def terminal_breaks(product, env):
     )
 
 
-def _affine_payoff(product, env, ki, lo, hi):
-    """Extract a declared piecewise-affine payoff and check it inside its region."""
+def _affine_payoff(product, env, ki, lo, hi, payoff=None):
+    """Extract a declared piecewise-affine payoff and check it inside its region (``payoff``: a spot function with
+    the maturity payoffs' signature, default the knocked-in / never-knocked-in maturity payoff by ``ki``)."""
     lower = 0.0 if not np.isfinite(lo) else np.exp(lo)
     upper = (
         max(2 * lower, 2 * product.initial_price) if not np.isfinite(hi) else np.exp(hi)
     )
     s1, s2 = lower + (upper - lower) * 0.25, lower + (upper - lower) * 0.75
-    payoff = product.get_maturity_payoff_v1 if ki else product.get_maturity_payoff_v0
+    if payoff is None:
+        payoff = product.get_maturity_payoff_v1 if ki else product.get_maturity_payoff_v0
     f1, f2 = payoff(float(s1), pricing_env=env), payoff(float(s2), pricing_env=env)
     asset = (f2 - f1) / (s2 - s1)
     cash = f1 - asset * s1
@@ -378,11 +383,21 @@ def compile_contract(
     whose action is the zero-gap chain of the instant's records in contract order (``_ko_instants``, ``_zero_gap``);
     a fold onto an instant with two or more effective knock-out records is refused (D10). Knock-in records, and
     KO-reset records, of one kind sharing a canonical time keep the refusal.
+
+    ``KnockInTerminationSnowballOption`` (spec 2026-12-10 N1) compiles the snowball's knock-out leg with no
+    knocked-in state: a discrete knock-in observed with no knock-out at that instant (a knock-out wins the tie) ENDS
+    the note, its action the settlement ``get_knock_in_settlement(S)`` (piecewise affine between the knocked-in
+    payoff's breaks, declared on the knock-in side of every record's event) discounted from the record's settlement
+    (``resolve_ki_settlements``). A knock-in record at the valuation instant is an event at t = 0 read on the known
+    spot, the product's own rule there. Statistics add the aggregate channels ``ki_termination_cash`` /
+    ``ki_termination_probability``; the forward pass splits them per record (``statistics.py``). Cash-leg folding
+    and knock-in records sharing one instant raise ``NotImplementedError``.
     """
     if type(product) not in (
         SnowballOption,
         PhoenixOption,
         KnockOutResetSnowballOption,
+        KnockInTerminationSnowballOption,
     ):
         raise ValidationError(
             f"QUAD V2 has no contractual adapter for {type(product).__name__}"
@@ -398,6 +413,18 @@ def compile_contract(
     product.validate(allow_zero_maturity=True)
     phoenix = isinstance(product, PhoenixOption)
     reset = isinstance(product, KnockOutResetSnowballOption)
+    terminating = isinstance(product, KnockInTerminationSnowballOption)
+    if terminating:
+        if fold is not None and not fold.is_empty:
+            # TODO(owner): bind folded cash to a knock-in termination record (no such overlay event yet; spec
+            # 2026-12-10 A14 folds N1 TOTAL through the cash-leg layer, never in the recursion).
+            raise NotImplementedError(
+                "cash-leg folding onto a KnockInTerminationSnowballOption is not implemented on QUAD V2"
+            )
+        if getattr(lifecycle_state, "knocked_in", False):
+            raise ValidationError(
+                "KnockInTerminationSnowballOption cannot be knocked in at valuation: its knock-in settles the note"
+            )
     if reset and product.post_ko_mode is not PostKOScheduleMode.ABSOLUTE:
         raise NotImplementedError(
             "QUAD V2 supports absolute post-KI schedules; relative-to-hit resets need additional state"
@@ -458,7 +485,9 @@ def compile_contract(
     ki_records = (
         []
         if continuous or not product.has_ki_barrier
-        else [r for r in product.resolve_ki_observations(env) if is_future(float(r.observation_time))]
+        # a terminating knock-in pays at its record's settlement: the records resolved with it (same times/levels)
+        else [r for r in (product.resolve_ki_settlements(env) if terminating else product.resolve_ki_observations(env))
+              if is_future(float(r.observation_time))]
     )
     ki = [(float(r.observation_time), float(r.barrier)) for r in ki_records]
     if continuous and isinstance(product.barrier_config.ki_barrier, list):
@@ -532,8 +561,19 @@ def compile_contract(
     ki_split = {}
     if len({mapping[r[0]] for r in ki}) == len(ki):
         ki_by = keyed(ki)
+    elif terminating:
+        # TODO(owner): knock-in records sharing one instant terminate on the first breached record in contract order,
+        # each with its own settlement: a piecewise termination per instant and the statistics' split.
+        raise NotImplementedError(
+            "knock-in records sharing one instant are not implemented for a KnockInTerminationSnowballOption on "
+            "QUAD V2"
+        )
     else:
         ki_by, ki_split = _ki_instants(ki_records, mapping, bool(product.is_reverse))
+    # the terminating knock-in's settlement time per canonical instant (one record each)
+    terminations = (
+        {mapping[float(r.observation_time)]: float(r.settlement_time) for r in ki_records} if terminating else {}
+    )
     maturity, pre_maturity = mapping[maturity], mapping[pre_maturity]
     statistics = components == "events"
     # the price components' aggregate channels (``price_components``); a statistics context reads every outcome from
@@ -575,6 +615,9 @@ def compile_contract(
         )
         if phoenix:
             channels += ("terminal_alive_coupon", "terminal_ki_coupon")
+        if terminating:
+            # the knock-in termination's totals; the forward pass splits them per record
+            channels += ("ki_termination_cash", "ki_termination_probability")
     n_channels = len(channels)
     zeros = (0.0,) * n_channels
     coupon_cash_channels = tuple(
@@ -607,7 +650,9 @@ def compile_contract(
     n_memory = (
         len(pre) + initial_memory + 1 if phoenix and product.has_memory_coupon else 1
     )
-    n_states = 2 * n_memory + (2 if expiry else 0)
+    # a terminating note has no knocked-in state: its knock-in ends the note
+    hit_states = (False,) if terminating else (False, True)
+    n_states = len(hit_states) * n_memory + (2 if expiry else 0)
     if n_states > params.max_states:
         raise NumericalError(
             f"QUAD V2 requires {n_states} states; max_states={params.max_states}"
@@ -623,7 +668,7 @@ def compile_contract(
         )
     names = [
         f"{'ki' if hit else 'alive'}:{memory}"
-        for hit in (False, True)
+        for hit in hit_states
         for memory in range(n_memory)
     ]
     w_offset = len(names)
@@ -709,6 +754,9 @@ def compile_contract(
                 levels.append(coupon_barriers[index])
         if t in (maturity, pre_maturity):
             levels += breaks_terminal
+        elif terminating and kr is not None:
+            # the termination settlement's kinks on the knock-in side (the knocked-in payoff's regions)
+            levels += [b for b in breaks_terminal if b < kr[1]]
         split = ki_split.get(t, ()) if kr is not None and not continuous else ()
         levels += list(split)       # each narrower knock-in level bounds a region (the statistics' per-record split)
         if any(not np.isfinite(b) or b <= 0 for b in levels):
@@ -730,6 +778,22 @@ def compile_contract(
         if not breaks:
             sample_logs = [np.log(product.initial_price)]
         point_spots = {float(np.log(level)): float(level) for level in levels}
+
+        def termination_action(x, lo, hi, point, t=t):
+            """The knock-in termination at ``t``: ``get_knock_in_settlement`` on the knock-in close (affine in the
+            region, exact at a break point) discounted from the record's settlement to ``t``."""
+            unit = env.get_discount_factor(terminations[t]) / env.get_discount_factor(t)
+            if point:
+                tc, ta = product.get_knock_in_settlement(point_spots[x], pricing_env=env), 0.0
+            else:
+                tc, ta = _affine_payoff(product, env, True, lo, hi, payoff=product.get_knock_in_settlement)
+            c = np.array(cash_vector(tc * unit, "terminal"))
+            a = np.array(cash_vector(ta * unit, "terminal"))
+            if statistics:
+                c[channels.index("ki_termination_cash")] = tc * unit
+                a[channels.index("ki_termination_cash")] = ta * unit
+                c[channels.index("ki_termination_probability")] = 1 / env.get_discount_factor(t)
+            return Action(cash=tuple(c), asset=tuple(a))
 
         def note_action(state, x, lo, hi, point=False, link=None, pr=pr, index=index, coupon_key=coupon_key, kr=kr):
             # ``link``: one record of a shared instant's chain -- its row, position (coupon index), statistics key and
@@ -763,6 +827,10 @@ def compile_contract(
                     if product.is_reverse
                     else x >= np.log(record[1])
                 )
+            if terminating and ki_hit and not ko_hit:
+                # N1: the knock-in ends the note (a knock-out at this instant won above), paying the settlement on
+                # the knock-in close at the record's settlement
+                return termination_action(x, lo, hi, point)
             unit_df = (
                 env.get_discount_factor(record[3]) / env.get_discount_factor(t)
                 if ko_hit
@@ -961,7 +1029,9 @@ def compile_contract(
         float(product.initial_price),
         float(np.log(product.barrier_config.ki_barrier)) if continuous else None,
         bool(product.is_reverse),
-        tuple((i, n_memory + i) for i in range(n_memory))
+        ()
+        if terminating
+        else tuple((i, n_memory + i) for i in range(n_memory))
         + (((w_offset, w_offset + 1),) if expiry else ()),
         {
             "product": type(product).__name__,
@@ -985,5 +1055,12 @@ def compile_contract(
                 for r in (product.resolve_ki_observations(env) if statistics and ki else ())
                 if is_future(float(r.observation_time))
             ),
+            # N1: the knock-in termination records ahead, ``(canonical time, observation time, settlement time,
+            # observation date, settlement date)`` ascending in time
+            **({"ki_termination_records": tuple(
+                (mapping[float(r.observation_time)], float(r.observation_time), float(r.settlement_time),
+                 r.observation_date, r.settlement_date)
+                for r in sorted(ki_records, key=lambda r: float(r.observation_time))
+            )} if terminating else {}),
         },
     )

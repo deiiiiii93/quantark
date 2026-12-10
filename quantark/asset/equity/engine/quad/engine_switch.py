@@ -21,12 +21,16 @@ from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.util.exceptions import ValidationError
 
+from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
+
 from .v2 import (
     AutocallableQuadEngineV2,
     KOResetSnowballQuadEngineV2,
     PhoenixQuadEngineV2,
     SnowballQuadEngineV2,
 )
+# not a package export yet: the execution inventory classifies it with the desk integration (spec 2026-12-10 T13)
+from .v2.engine import KITerminationSnowballQuadEngineV2
 
 QuadEngineChoice = Literal["v2", "v1"]
 QUAD_ENGINE_CHOICES = ("v2", "v1")
@@ -41,6 +45,7 @@ _V2_ENGINES = {
     SnowballOption: SnowballQuadEngineV2,
     PhoenixOption: PhoenixQuadEngineV2,
     KnockOutResetSnowballOption: KOResetSnowballQuadEngineV2,
+    KnockInTerminationSnowballOption: KITerminationSnowballQuadEngineV2,
 }
 
 
@@ -86,7 +91,8 @@ def check_quad_engine_params(
 
 
 def create_quad_v2_engine(product: Any, quad_v2_params: Optional[QuadV2Params]) -> AutocallableQuadEngineV2:
-    """The QUAD V2 engine of ``product``'s exact type (Snowball, Phoenix, KO-reset), default ``QuadV2Params()``."""
+    """The QUAD V2 engine of ``product``'s exact type (Snowball, Phoenix, KO-reset, knock-in termination), default
+    ``QuadV2Params()``."""
     return create_quad_v2_engine_for_type(type(product), quad_v2_params)
 
 
@@ -95,8 +101,9 @@ def create_quad_v2_engine_for_type(product_type: type, quad_v2_params: Optional[
     cls = _V2_ENGINES.get(product_type)
     if cls is None:
         raise ValidationError(
-            f"QUAD V2 has no engine for {product_type.__name__} (it covers SnowballOption, PhoenixOption and "
-            "KnockOutResetSnowballOption by exact type); set quad_engine='v1' to price it with QUAD V1"
+            f"QUAD V2 has no engine for {product_type.__name__} (it covers SnowballOption, PhoenixOption, "
+            "KnockOutResetSnowballOption and KnockInTerminationSnowballOption by exact type); set quad_engine='v1' "
+            "to price it with QUAD V1"
         )
     return cls(params=quad_v2_params if quad_v2_params is not None else QuadV2Params())
 

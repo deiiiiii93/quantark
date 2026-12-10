@@ -780,3 +780,224 @@ def test_quad_v1_event_statistics_expired_note_is_none():
     p = _two_level(103.0, 75.0, (0.0,), (0.0,))
     p.maturity = 0.0
     assert quad_v1().calculate_event_stats(p, flat_env(70.0)) is None
+
+
+# =====================================================================================================================
+# QUAD V2 engine (T6: AC1-AC3 QUAD V2 parts)
+from quantark.asset.equity.engine.quad.engine_switch import create_quad_v2_engine  # noqa: E402
+from quantark.asset.equity.engine.quad.v2 import AutocallableQuadEngineV2, SnowballQuadEngineV2  # noqa: E402
+# not a package export yet: the execution inventory classifies it with the desk integration (T13)
+from quantark.asset.equity.engine.quad.v2.engine import KITerminationSnowballQuadEngineV2  # noqa: E402
+
+
+def quad_v2():
+    return KITerminationSnowballQuadEngineV2()
+
+
+@pytest.mark.parametrize("market", list(MARKETS))
+def test_quad_v2_matches_the_path_reference(market):
+    """AC1: every pinned ki_termination cell within 3 reference standard errors + 3 bp, default QuadV2Params."""
+    m = MARKETS[market]
+    check_grid(quad_v2().price(ki_termination(CONTRACT, m), env(m)), "ki_termination", market)
+
+
+def test_quad_v2_without_a_knock_in_barrier_is_the_plain_snowball():
+    """AC2 (A5): no knock-in records: the plain snowball on the plain V2 engine to 1e-12 relative."""
+    bc = BarrierConfig(ko_barrier=103.0, ko_rate=0.18, ko_observation_type=ObservationType.DISCRETE,
+                       ko_observation_schedule=barrier_config(CONTRACT, MARKET).ko_observation_schedule)
+    n1 = product(barrier_config=bc)
+    plain = SnowballOption(initial_price=100.0, strike=100.0, maturity=1.0, barrier_config=bc,
+                           payoff_config=n1.payoff_config, accrual_config=AccrualConfig())
+    assert quad_v2().price(n1, env(MARKET)) == pytest.approx(SnowballQuadEngineV2().price(plain, env(MARKET)),
+                                                              rel=1e-12, abs=0.0)
+
+
+def test_quad_v2_knock_in_at_the_valuation_instant_pays_the_settlement_discounted():
+    """AC2: a knock-in record at t = 0 breached by the known spot ends the note now (the product's decision); paid
+    at its own settlement."""
+    p = _two_level(103.0, 75.0, (0.5, 1.0), (0.0, 0.5, 1.0), ki_settlement={0.0: 0.02})
+    e = flat_env(70.0)
+    decision = p.decide_observations_at_valuation(70.0, e)
+    assert decision.terminated_at_knock_in
+    expected = decision.settlement_amount * e.get_discount_factor(decision.ki_record.settlement_time)
+    assert quad_v2().price(p, e) == pytest.approx(expected, rel=1e-12, abs=0.0)
+
+
+def test_quad_v2_knock_in_record_at_valuation_not_breached_prices_the_live_note():
+    """A knock-in record at t = 0 the spot does not breach decides nothing: the live note, as on the PDE."""
+    p = _two_level(103.0, 75.0, (0.5, 1.0), (0.0, 0.5, 1.0))
+    e = flat_env(90.0)
+    assert quad_v2().price(p, e) == pytest.approx(pde().price(p, e), abs=0.02)
+
+
+@pytest.mark.parametrize("spot, outcome", [(70.0, "terminated"), (110.0, "knocked_out"), (90.0, "alive")])
+def test_quad_v2_expired_note_is_decided_on_the_spot(spot, outcome):
+    p = _two_level(103.0, 75.0, (0.0,), (0.0,), ki_settlement={0.0: 0.01})
+    p.maturity = 0.0
+    e = flat_env(spot)
+    if outcome == "terminated":
+        expected = p.get_knock_in_settlement(spot, e) * e.get_discount_factor(0.01)
+    elif outcome == "knocked_out":
+        expected = float(p.get_ko_observation_profile(e)["payoffs"][0])
+    else:
+        expected = p.get_maturity_payoff_v0(spot, e)
+    assert quad_v2().price(p, e) == pytest.approx(expected, rel=1e-12, abs=0.0)
+
+
+def test_quad_v2_same_instant_knock_out_and_knock_in_pays_the_knock_out():
+    """AC2 / D12(c): the MC test's semi-analytic case (knock-out level 60 under knock-in level 75 on 0.5 and 1.0).
+    Were the knock-in to win the tie on [60, 75] the price would move by ~15."""
+    from scipy import integrate
+    from scipy.stats import norm
+
+    p = _two_level(60.0, 75.0, (0.5, 1.0), (0.5, 1.0), protection=None)
+    spot, rate, div, vol, t1 = 70.0, 0.03, 0.01, 0.25, 0.5
+    e = flat_env(spot, rate, div, vol)
+    ko_cash = float(p.get_ko_observation_profile(e)["payoffs"][0])
+    mu, sd = math.log(spot) + (rate - div - 0.5 * vol * vol) * t1, vol * math.sqrt(t1)
+    p_ko = norm.sf((math.log(60.0) - mu) / sd)
+    ki_part, _ = integrate.quad(lambda x: p.get_knock_in_settlement(math.exp(x), e) * norm.pdf(x, mu, sd),
+                                mu - 12.0 * sd, math.log(60.0), epsabs=1e-12, epsrel=1e-12)
+    expected = math.exp(-rate * t1) * (ko_cash * p_ko + ki_part)
+    assert quad_v2().price(p, e) == pytest.approx(expected, abs=0.02)
+
+
+def test_quad_v2_termination_settlement_lag_is_discounted_from_the_record():
+    """D9: a knock-in record's own settlement time discounts its termination cash: a lag of 0.1 moves the price by
+    the termination cash times (1 - DF(0.1)) at a flat rate."""
+    times = (0.25, 0.5, 0.75, 1.0)
+    e = flat_env(90.0)
+    on_record = _two_level(103.0, 75.0, (0.5, 1.0), times)
+    lagged = _two_level(103.0, 75.0, (0.5, 1.0), times, ki_settlement={t: t + 0.1 for t in times})
+    a, b = quad_v2().price(on_record, e), quad_v2().price(lagged, e)
+    stats = quad_v2().calculate_event_stats(on_record, e)
+    expected_move = float(stats.termination.discounted_cash.sum()) * (1.0 - math.exp(-0.03 * 0.1))
+    assert a - b == pytest.approx(expected_move, rel=1e-9)
+
+
+def test_quad_v2_compiles_the_termination_whichever_v2_engine_is_called():
+    """The compiler dispatches on the product: the generic V2 engine prices the termination as its own engine does;
+    the exact-type Snowball V2 engine keeps its pre-existing exact-type rule, and the switch builds the termination
+    engine."""
+    p, e = ki_termination(CONTRACT, MARKET), env(MARKET)
+    assert AutocallableQuadEngineV2().price(p, e) == quad_v2().price(p, e)
+    assert type(create_quad_v2_engine(p, None)) is KITerminationSnowballQuadEngineV2
+    with pytest.raises(ValidationError, match="requires SnowballOption"):
+        SnowballQuadEngineV2().price(p, e)
+
+
+def test_quad_v2_routes_without_a_termination_are_not_implemented():
+    """Cash-leg folding and knock-in records sharing one instant are not built for this product: refused loudly,
+    never priced as a plain snowball."""
+    p, e = ki_termination(CONTRACT, MARKET), env(MARKET)
+    with pytest.raises(NotImplementedError):
+        quad_v2().price_folded(p, e, SimpleNamespace(is_empty=False))
+    same_instant = _two_level(103.0, 75.0, (0.5, 1.0), (0.5, 0.5, 1.0))
+    with pytest.raises(NotImplementedError):
+        quad_v2().price(same_instant, flat_env(90.0))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# QUAD V2 event statistics (AC3, A1)
+def _quad_v2_stats(market="1y_flat"):
+    m = MARKETS[market]
+    p, e = ki_termination(CONTRACT, m), env(m)
+    return quad_v2().calculate_event_stats(p, e), quad_v2().price(p, e), p, e
+
+
+def test_quad_v2_event_statistics_pv_is_the_price_and_the_family_is_ki_termination():
+    stats, price, _, _ = _quad_v2_stats()
+    assert stats.pv == price
+    assert stats.product_family == "ki_termination"
+    assert not stats.rebased
+
+
+def test_quad_v2_event_statistics_partition_and_reconcile():
+    """The per-record split is the forward pass of the recursion: partition and cash to round-off (measured residual
+    2.4e-15, reconciliation 1.0e-15 relative), and its totals are the backward termination channels (measured
+    5e-16 probability, 4e-14 cash)."""
+    stats, _, p, e = _quad_v2_stats()
+    assert abs(stats.probability_residual) <= 1e-11
+    assert abs(stats.reconciliation_error) <= 1e-11 * abs(stats.pv)
+    assert stats.ledger.total_discounted_cash == pytest.approx(stats.total_discounted_cash, rel=1e-12)
+    backward = quad_v2()._context(p, e, components="events").evaluate([e.spot])["components"]
+    assert stats.ki_settlement.probability == pytest.approx(backward["ki_termination_probability"][0], abs=1e-12)
+    assert stats.ki_settlement.discounted_cash == pytest.approx(backward["ki_termination_cash"][0], rel=1e-12)
+
+
+def test_quad_v2_event_statistics_termination_rows_are_the_knock_in_settlement():
+    stats, _, p, e = _quad_v2_stats()
+    term, row = stats.termination, stats.ki_settlement
+    records = p.resolve_ki_settlements(e)
+    assert term.size == len(records)
+    assert set(term.event) == {"ki_settlement"}
+    assert term.times.tolist() == [r.observation_time for r in records]
+    assert term.payment_times.tolist() == [r.settlement_time for r in records]
+    assert float(term.probability.sum()) == pytest.approx(row.probability, rel=1e-12)
+    assert float(term.discounted_cash.sum()) == pytest.approx(row.discounted_cash, rel=1e-12)
+    assert float(term.cash_to_pay.sum()) == pytest.approx(row.cash_to_pay, rel=1e-12)
+    assert row.time == records[-1].observation_time and row.payment_time == records[-1].settlement_time
+    assert row.probability > 0.05
+    assert stats.knock_in.probability == pytest.approx(row.probability, rel=1e-12)
+    assert stats.ki_table.probability.tolist() == pytest.approx(term.probability.tolist(), rel=1e-12, abs=1e-15)
+    assert np.all(np.diff(term.survival) <= 1e-12)
+    # the termination cash is the knock-in settlement on the knock-in close: between the floor and the barrier
+    paid = term.cash_to_pay[term.probability > 1e-6] / term.probability[term.probability > 1e-6]
+    assert np.all((paid >= 70.0 - 1e-6) & (paid <= 75.0 + 1e-6))
+
+
+def test_quad_v2_event_statistics_expected_lifetime_uses_the_knock_in_time():
+    stats, _, _, _ = _quad_v2_stats()
+    obs, term = stats.observations, stats.termination
+    expected = (float(np.sum(obs.probability * obs.times)) + stats.maturity.probability * stats.maturity.time
+                + float(np.sum(term.probability * term.times)))
+    assert stats.expected_lifetime == pytest.approx(expected, rel=1e-12)
+
+
+def test_quad_v2_knock_in_probability_agrees_with_monte_carlo_the_pde_and_quad_v1():
+    """AC3: P(knock in before any knock-out) within 3 MC standard errors (pseudo-random, no antithetics), and the
+    per-record termination split close to the PDE's and QUAD V1's."""
+    m = MARKETS["1y_flat"]
+    p, e = ki_termination(CONTRACT, m), env(m)
+    n = 131072
+    mc = SnowballMCEngine(params=MCParams(seed=17, num_paths=n, use_qmc=False, use_antithetic=False))
+    p_mc = mc.calculate_event_stats(p, e).knock_in.probability
+    stats = quad_v2().calculate_event_stats(p, e)
+    assert abs(stats.knock_in.probability - p_mc) <= 3.0 * math.sqrt(p_mc * (1.0 - p_mc) / n)
+    for other in (pde().calculate_event_stats(p, e).termination, quad_v1().calculate_event_stats(p, e).termination):
+        assert np.max(np.abs(stats.termination.probability - other.probability)) <= 1e-5
+        assert np.max(np.abs(stats.termination.discounted_cash - other.discounted_cash)) <= 1e-3
+
+
+def test_quad_v2_event_statistics_without_a_knock_in_barrier():
+    bc = BarrierConfig(ko_barrier=103.0, ko_rate=0.18, ko_observation_type=ObservationType.DISCRETE,
+                       ko_observation_schedule=barrier_config(CONTRACT, MARKET).ko_observation_schedule)
+    p = product(barrier_config=bc)
+    stats = quad_v2().calculate_event_stats(p, env(MARKET))
+    assert stats.product_family == "ki_termination"
+    assert stats.termination.size == 0 and stats.ki_settlement.probability == 0.0
+    assert stats.pv == quad_v2().price(p, env(MARKET))
+    assert abs(stats.probability_residual) <= 1e-11
+
+
+def test_quad_v2_event_statistics_terminated_at_valuation():
+    p = _two_level(103.0, 75.0, (0.5, 1.0), (0.0, 0.5, 1.0), ki_settlement={0.0: 0.02})
+    e = flat_env(70.0)
+    stats = quad_v2().calculate_event_stats(p, e)
+    assert stats.product_family == "ki_termination"
+    assert stats.pv == quad_v2().price(p, e)
+    assert stats.termination.probability.tolist() == [1.0, 0.0, 0.0]
+    assert stats.ki_settlement.discounted_cash == pytest.approx(stats.pv, rel=1e-12)
+    assert stats.knock_in.probability == 1.0 and stats.knock_in.expected_time == 0.0
+    assert abs(stats.probability_residual) <= 1e-15 and abs(stats.reconciliation_error) <= 1e-12 * stats.pv
+
+
+def test_quad_v2_event_statistics_knocked_out_at_valuation():
+    p = _two_level(103.0, 75.0, (0.0, 0.5, 1.0), (0.0, 0.5, 1.0))
+    e = flat_env(110.0)
+    stats = quad_v2().calculate_event_stats(p, e)
+    assert stats.product_family == "ki_termination"
+    assert stats.pv == quad_v2().price(p, e)
+    assert stats.observations.probability[0] == 1.0
+    assert float(stats.termination.probability.sum()) == 0.0 and stats.knock_in.probability == 0.0
+    assert abs(stats.probability_residual) <= 1e-15

@@ -646,7 +646,9 @@ def forward_pass(log: MarchLog, spot: float) -> ForwardPass:
     n_note = sum(1 for name in names if name.startswith(("alive:", "ki:")))
     if names[:n_note] != tuple(names[:n_note]) or any(not n.startswith(("alive:", "ki:")) for n in names[:n_note]):
         raise NumericalError("QUAD V2 note states must lead the state list")
-    n_memory = n_note // 2
+    # a knock-in-termination note has no knocked-in state (its memory count is the compiled one); every other note
+    # has one per memory state
+    n_memory = int(contract.metadata["n_memory"]) if "ki_termination_records" in contract.metadata else n_note // 2
     runner = _Pass(log, n_note, n_memory)
     channels = contract.channels
     runner.ko_channels = [i for i, name in enumerate(channels) if name.startswith("ko_probability:")]

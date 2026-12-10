@@ -38,6 +38,7 @@ from quantark.asset.equity.engine.event_stats import (
     ReceivablesTable,
     StatisticsProvenance,
     build_cash_ledger,
+    build_ki_termination_cash_ledger,
 )
 from quantark.asset.equity.engine.knock_in_days import knock_in_day_axis, not_a_grid_time
 from quantark.asset.equity.engine.pde.core.statistics import event_statistics as es
@@ -46,10 +47,15 @@ from quantark.asset.equity.engine.pde.core.statistics.adjoint import (
     AdjointUnavailable,
     split_same_instant_rows,
 )
+from quantark.asset.equity.engine.pde.core.statistics.ki_termination import (
+    _expected_loss as termination_expected_loss,
+    termination_tables,
+)
 from quantark.asset.equity.engine.settlement_support import first_schedule_settlement, resolve_terminal_timing
+from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
 from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
 from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
-from quantark.util.exceptions import PricingError, ValidationError
+from quantark.util.exceptions import NumericalError, PricingError, ValidationError
 from quantark.util.numerical import Tolerance, is_close, is_zero
 
 from ..continuous_ki_days import crossed_by, split_interval_mass, survival_after_rows
@@ -59,6 +65,7 @@ from .context import interval_moments
 __all__ = [
     "FIRST_PASSAGE",
     "family_of",
+    "ki_termination_statistics",
     "knock_in_table",
     "receivables_table",
     "terminated_statistics",
@@ -71,6 +78,8 @@ FIRST_PASSAGE = "interval_first_passage"
 
 
 def family_of(product) -> str:
+    if isinstance(product, KnockInTerminationSnowballOption):
+        return "ki_termination"
     if isinstance(product, PhoenixOption):
         return "phoenix"
     if isinstance(product, KnockOutResetSnowballOption):
@@ -170,11 +179,14 @@ def terminated_statistics(product, env, lifecycle_state, *, pv: float, provenanc
         determination_dates=receivables.decision_dates, payment_dates=receivables.payment_dates,
         discounted_cash=receivables.discounted_cash, cash_to_pay=receivables.cash_to_pay,
     )
+    # a terminated knock-in-termination note: no knock-in record left, an empty termination split (spec A1)
+    termination = (termination_tables([], env, [], [], observations, resolve_terminal_timing(product, env))[0]
+                   if family == "ki_termination" else None)
     return EventStatistics(
         product_family=family, pv=float(pv), observations=observations, coupons=coupons,
         maturity=OutcomeRow(**nothing), ki_settlement=OutcomeRow(**nothing), knock_in=knock_in, ki_table=ki_table,
-        receivables=receivables, ledger=ledger, expected_lifetime=0.0, provenance=provenance,
-        unavailable=unavailable,
+        termination=termination, receivables=receivables, ledger=ledger, expected_lifetime=0.0,
+        provenance=provenance, unavailable=unavailable,
     )
 
 
@@ -364,6 +376,10 @@ def v2_event_statistics(product, env, context, values: Dict[str, float], *, pv: 
         pre_timing = post_timing
     maturity = es.outcome_row(env, probability=values["terminal_alive_probability"],
                               discounted=values["terminal_alive_cash"], **pre_timing)
+    if family == "ki_termination":
+        return ki_termination_statistics(product, env, context, spot, pv=pv, observations=observations,
+                                         maturity=maturity, terminal=terminal, lifecycle_state=lifecycle_state,
+                                         provenance=provenance)
     ki_settlement = es.outcome_row(env, probability=values["terminal_ki_probability"],
                                    discounted=values["terminal_ki_cash"], **post_timing)
     if reset and n and maturity.time < float(times[-1]) - Tolerance.ZERO:
@@ -400,6 +416,98 @@ def v2_event_statistics(product, env, context, values: Dict[str, float], *, pv: 
         ki_settlement=ki_settlement, knock_in=knock_in, ki_table=ki_table, receivables=receivables, ledger=ledger,
         expected_lifetime=lifetime, provenance=provenance, unavailable=unavailable,
     )
+
+
+def ki_termination_statistics(product, env, context, spot, *, pv: float, observations: ObservationTable,
+                              maturity: OutcomeRow, terminal, lifecycle_state,
+                              provenance: StatisticsProvenance) -> EventStatistics:
+    """``EventStatistics`` of a knock-in-termination snowball (family ``"ki_termination"``, spec 2026-12-10 A1).
+
+    The knock-out table and the maturity row are the snowball's channels (``v2_event_statistics``). The termination
+    is split per knock-in record by the forward pass of the same recursion (``adjoint.forward_pass``): the mass
+    ``m0`` / asset moment ``m1`` each termination action at a record's event receives, against that action's
+    ``ki_termination_probability`` (``1 / DF(t)``) and ``ki_termination_cash`` channels, is that record's probability
+    and discounted cash. The ``ki_settlement`` row is their total at the last record, the knock-in table the same
+    split (a knock-in before any knock-out IS the termination; a record at the valuation instant is decided on the
+    spot by the recursion's event at t = 0). The split is the termination table itself, so it is read whatever
+    ``streams`` asks for.
+
+    Raises:
+        NotImplementedError: the forward pass does not transpose this recursion (the reason given).
+        NumericalError: a record's termination mass reads negative beyond round-off (refine the mesh).
+    """
+    rows = context.diagnostics["ki_termination_records"]
+    records = [SimpleNamespace(observation_time=r[1], settlement_time=r[2], observation_date=r[3],
+                               settlement_date=r[4]) for r in rows]
+    unavailable: Dict[str, str] = {}
+    if records:
+        probability, cash = _termination_split(context, spot, [r[0] for r in rows])
+    else:
+        probability = cash = np.zeros(0)
+    termination, ki_settlement = termination_tables(records, env, probability, cash, observations, terminal)
+    if records:
+        times = np.asarray(termination.times, dtype=float)
+        total = float(np.sum(probability))
+        ki_table = KnockInTable(times=times, payment_times=times, dates=termination.dates,
+                                payment_dates=termination.dates, probability=probability,
+                                survival=termination.survival, interpolated=np.zeros(times.size, dtype=bool))
+        expected_time, reason = None, None
+        if total == 0.0:
+            reason = es.NO_KNOCK_IN
+        elif is_zero(total):
+            reason = ZERO_TO_ROUND_OFF
+        else:
+            expected_time = float(np.sum(times * probability)) / total
+        if reason is not None:
+            unavailable["knock_in.expected_time"] = reason
+        knock_in = KnockInStatistics(probability=total, probability_no_ko=ki_settlement.probability,
+                                     expected_time=expected_time,
+                                     expected_loss=termination_expected_loss(product, env, termination))
+    else:
+        knock_in, ki_table = es.knock_in_fields(es.KnockInRule.NO_KNOCK_IN, want=True, probability_no_ko=0.0,
+                                                expected_loss=0.0, unavailable=unavailable)
+    receivables = receivables_table(lifecycle_state, env, knocked_in=False)
+    ledger = build_ki_termination_cash_ledger(observations=observations, maturity=maturity, termination=termination,
+                                              receivables=receivables)
+    lifetime = (float(np.sum(observations.probability * observations.times)) + maturity.probability * maturity.time
+                + float(np.sum(termination.probability * termination.times)))
+    return EventStatistics(
+        product_family="ki_termination", pv=float(pv), observations=observations, coupons=None, maturity=maturity,
+        ki_settlement=ki_settlement, knock_in=knock_in, ki_table=ki_table, termination=termination,
+        receivables=receivables, ledger=ledger, expected_lifetime=lifetime, provenance=provenance,
+        unavailable=unavailable,
+    )
+
+
+def _termination_split(context, spot, canonical_times):
+    """``(probability, discounted cash)`` per knock-in record (canonical event times, ascending) from the forward
+    pass's region masses against the termination channels."""
+    log = context._march
+    try:
+        result = forward_pass(log, spot)
+    except AdjointUnavailable as refused:
+        # TODO(owner): a per-record termination split where the forward pass does not transpose the recursion (a
+        # zero-variance interval after the valuation); the backward totals alone cannot split it.
+        raise NotImplementedError(
+            f"the QUAD V2 knock-in termination split needs the forward pass: {refused.reason}"
+        ) from refused
+    channels = log.contract.channels
+    p_ch, c_ch = channels.index("ki_termination_probability"), channels.index("ki_termination_cash")
+    column = {float(t): i for i, t in enumerate(result.times)}
+    probability = np.zeros(len(canonical_times))
+    cash = np.zeros(len(canonical_times))
+    for k, t in enumerate(canonical_times):
+        i = column.get(float(t))
+        if i is None:
+            raise PricingError("a QUAD V2 knock-in termination record is not an event of the recursion")
+        for _, action, m0, m1 in result.actions[i]:
+            probability[k] += m0 * action.cash[p_ch]
+            cash[k] += m0 * action.cash[c_ch] + m1 * action.asset[c_ch]
+    if np.any(probability < -Tolerance.PROBABILITY):
+        k = int(np.argmin(probability))
+        raise NumericalError(f"the QUAD V2 knock-in termination mass at t = {float(canonical_times[k])!r} reads "
+                             f"{float(probability[k])!r}; refine the mesh")
+    return probability, cash
 
 
 def _coupon_table(env, terminal, metadata, records, observations, values, streams, unavailable, pre_timing,
