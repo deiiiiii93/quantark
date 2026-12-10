@@ -23,8 +23,10 @@ During 0.x the public API may still change between minor versions.
     strike, or `σ_loc(S0, 0)²·τ` on Local Vol engines. They cost no pricings beyond theta, delta and gamma.
   - Measured on Black-Scholes, `|theta_residual| ≤ 2e-3 × max(|diffusion|, |funding|, |dividend|)` (one
     calendar day, flat and term markets, trading-clock-wrapped rates). Local Vol closes on a surface flat in
-    time; a time-varying surface leaves ≈ 1.27× that scale in `theta_residual` (the equation reads today's
-    local vol, the step consumes a slice of the whole term). Heston/SLV report their variance dynamics there.
+    time at high PDE accuracy (1.2e-3 of that scale; standard grids leave ≈ 1.4e-2 of grid noise). A
+    time-varying surface leaves `|theta_residual| ≈ 1.27 × max(|diffusion|, |funding|, |dividend|)`, larger
+    than the terms themselves: the equation reads today's local vol, while the step consumes a slice of the
+    whole term. Heston/SLV report their variance dynamics there.
 - `BaseEquityProduct.theta_step_events(pricing_env, time_bump, bumped_date)` lists the contract events in a
   theta step; overridden by every family with discrete records.
 - `DeltaOneEngine.equation_theta_components(product, env)`: theoretical futures split as a margined

@@ -68,6 +68,16 @@ def test_spot_instrument_reports_zero():
     assert out == {n: 0.0 for n in EQUATION_THETA_NAMES}
 
 
+def test_non_delta_one_product_is_refused_like_calculate_greeks():
+    from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
+    from quantark.util.enum import OptionType
+    from quantark.util.exceptions import PricingError
+
+    call = EuropeanVanillaOption(strike=100.0, option_type=OptionType.CALL, maturity=1.0)
+    with pytest.raises(PricingError):
+        DeltaOneEngine().equation_theta_components(call, _env())
+
+
 def test_expired_futures_report_zero():
     out = DeltaOneEngine().equation_theta_components(Futures(underlying="X", multiplier=M, maturity=0.0), _env())
     assert out == {n: 0.0 for n in EQUATION_THETA_NAMES}

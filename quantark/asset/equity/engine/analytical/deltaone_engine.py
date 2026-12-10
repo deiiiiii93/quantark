@@ -421,10 +421,16 @@ class DeltaOneEngine(BaseEngine):
         The terms do not depend on how a rate bump treats the forward, so a carry-input
         market reports the same values. Mark-to-market futures, spot instruments (whose
         engine theta is an annual forward-drift figure, not a claim's decay) and expired
-        contracts report 0.0 for every term. ``calculate_greeks`` is unchanged.
+        contracts report 0.0 for every term; a product that is not delta-one raises
+        ``PricingError`` as ``calculate_greeks`` does. ``calculate_greeks`` is unchanged.
         """
         from quantark.asset.equity.riskmeasures.greeks.theta_decomposition import EQUATION_THETA_NAMES
 
+        if not isinstance(product, BaseDeltaOneProduct):
+            raise PricingError(
+                f"DeltaOneEngine only supports BaseDeltaOneProduct, "
+                f"got {type(product).__name__}"
+            )
         out = {name: 0.0 for name in EQUATION_THETA_NAMES}
         if not isinstance(product, Futures) or self.is_mtm_futures(product):
             return out
