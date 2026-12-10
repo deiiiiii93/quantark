@@ -18,12 +18,10 @@ from autocall_path_reference import CONTRACTS, MARKETS, check_grid, check_mc  # 
 from autocall_reference_builders import barrier_config, env, ki_termination, snowball  # noqa: E402
 
 from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine  # noqa: E402
-from quantark.asset.equity.engine.pde import HestonSnowballPDESolver, SnowballPDESolver  # noqa: E402
 from quantark.asset.equity.engine.pde.ki_termination_snowball_pde_solver import (  # noqa: E402
     KITerminationSnowballPDESolver)
 from quantark.asset.equity.engine.pde_engine import PDEEngine  # noqa: E402
 from quantark.asset.equity.engine.pde.grid.config import GridConfig  # noqa: E402
-from quantark.volmodels.heston import HestonParams  # noqa: E402
 from quantark.asset.equity.param import MCParams, PDEParams  # noqa: E402
 from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote  # noqa: E402
 from quantark.priceenv import PricingEnvironment  # noqa: E402
@@ -448,19 +446,11 @@ def test_pde_same_instant_knock_out_and_knock_in_pays_the_knock_out():
     assert pde().price(p, e) == pytest.approx(expected, abs=0.02)
 
 
-def test_pde_plain_snowball_solvers_refuse_the_termination():
-    """Never priced as a plain snowball: the two-surface snowball solvers (1D and the 2D vol-model routes) refuse."""
+def test_pde_facade_routes_the_termination_to_its_own_solver():
+    """The plain snowball solvers are not refused (owner rule: no wrong-engine guards; the pairing is an open item);
+    the PDE facade dispatches the product to the termination solver."""
     p, e = ki_termination(CONTRACT, MARKET), env(MARKET)
-    for call in (lambda s: s.price(p, e), lambda s: s.calculate_greeks(p, e),
-                 lambda s: s.calculate_event_stats(p, e)):
-        with pytest.raises(NotImplementedError, match="KnockInTerminationSnowballOption"):
-            call(SnowballPDESolver())
-    heston = HestonSnowballPDESolver(HestonParams(v0=0.05, kappa=2.0, theta=0.05, sigma=0.4, rho=-0.6),
-                                     n_x=64, n_v=12, n_t=48)
-    with pytest.raises(NotImplementedError, match="KnockInTerminationSnowballOption"):
-        heston.price(p, e)
-    with pytest.raises(NotImplementedError, match="KnockInTerminationSnowballOption"):
-        heston.calculate_event_stats(p, e)
+    assert PDEEngine().price(p, e) == pde().price(p, e)
 
 
 def test_pde_cash_leg_folding_is_not_implemented():

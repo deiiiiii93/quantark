@@ -55,7 +55,6 @@ from quantark.asset.equity.engine.capabilities import SettlementSupport
 from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
 from quantark.asset.equity.product.option.accrual import leg_annualized
-from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
 from quantark.asset.equity.product.option.observation_schedule import (
     ResolvedObservationRecord,
     same_instant_ki_groups,
@@ -396,8 +395,8 @@ class SnowballPDESolver(BasePDESolver):
     _adapter_class = SnowballAdapter
     supports_cash_leg_folding = True
     #: Whether this solver prices a knock-in that TERMINATES the note (``KnockInTerminationSnowballOption``, spec
-    #: 2026-12-10 N1): only ``KITerminationSnowballPDESolver``. Every other two-surface solver refuses that product
-    #: (``_refuse_ki_termination``) rather than price its knock-in as the snowball's knocked-in state.
+    #: 2026-12-10 N1): only ``KITerminationSnowballPDESolver``. Another solver handed that product is not refused (no
+    #: wrong-engine guards): it prices the knock-in as the snowball's knocked-in state, a known mispricing (open item).
     _prices_ki_termination: bool = False
     #: The overlay schedule of the knock-out records each surface fires (KO-reset: "pre" / "post").
     _fold_alive_schedule: str = "main"
@@ -538,22 +537,6 @@ class SnowballPDESolver(BasePDESolver):
             raise PricingError(
                 f"{self._solver_name} only supports {self._supported_product_type.__name__}, "
                 f"got {type(product).__name__}"
-            )
-        self._refuse_ki_termination(product)
-
-    def _refuse_ki_termination(self, product) -> None:
-        """A ``KnockInTerminationSnowballOption`` is a ``SnowballOption`` whose knock-in ends the note: priced by
-        ``KITerminationSnowballPDESolver`` only, never as the snowball's knocked-in state.
-
-        Raises:
-            NotImplementedError: this solver does not price the termination.
-        """
-        if not self._prices_ki_termination and isinstance(product, KnockInTerminationSnowballOption):
-            # TODO(owner): the knock-in termination on this route (the 2D vol-model solvers, the plain snowball
-            # solver): KITerminationSnowballPDESolver's target-seed stage on its march.
-            raise NotImplementedError(
-                f"{self._solver_name} does not price a KnockInTerminationSnowballOption (its knock-in terminates "
-                f"the note); use KITerminationSnowballPDESolver"
             )
 
     def price(
@@ -749,7 +732,6 @@ class SnowballPDESolver(BasePDESolver):
         to ``streams``). ``pv`` is ``price()``'s value (the caller's ``npv``, else the value marched with
         the statistics); ``None`` once expired.
         """
-        self._refuse_ki_termination(product)
         if not isinstance(product, self._event_stats_product_type()):
             return None
         if pricing_env is None:
