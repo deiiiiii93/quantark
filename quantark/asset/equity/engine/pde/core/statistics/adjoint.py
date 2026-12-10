@@ -315,6 +315,11 @@ class ForwardResult:
     #: ``ki_step_late`` onto it at t[j+1] (the interface row's old level), discounted to t[j+1]. ``None``: zero.
     ki_step: Optional[np.ndarray] = None
     ki_step_late: Optional[np.ndarray] = None
+    #: per time index, the duals the knock-in copy moved onto the knocked-in surface at that instant, after the
+    #: instant's later stages (a same-instant knock-out took its share): ``ki_copy[j]`` is their sum. Recorded only
+    #: for a statistics class that asks (``records_knock_in_duals``: the knock-in termination reads its cash as these
+    #: duals against the seeded target); ``None`` otherwise.
+    ki_duals: Optional[Dict[int, np.ndarray]] = None
 
 
 def _builtin_crank_nicolson(stepper) -> bool:
@@ -486,6 +491,8 @@ class _Pass:
         self.ki_step = np.zeros(self.N)
         self.ki_step_late = np.zeros(self.N)
         self.ki_parts: Dict[int, np.ndarray] = {}
+        self.ki_duals: Optional[Dict[int, np.ndarray]] = (
+            {} if getattr(statistics, "records_knock_in_duals", False) else None)
         self.ki_edge_row = -1 if bool(statistics.product.is_reverse) else 0
         self.reconstruct = reconstruct
         self.recon = np.zeros(statistics.n_cols) if reconstruct else None
@@ -565,6 +572,9 @@ class _Pass:
             mass = float(np.sum(moved[KI]))
             if kind == "copy":
                 self.ki_copy[j] += mass
+                if self.ki_duals is not None:
+                    held = self.ki_duals.get(j)
+                    self.ki_duals[j] = moved[KI].copy() if held is None else held + moved[KI]
             elif kind == "fp":
                 self.ki_fp[j] += mass
             else:
@@ -596,7 +606,7 @@ class _Pass:
         return ForwardResult(times=self.times, ki_copy=self.ki_copy, ki_fp=self.ki_fp, clean_ko=self.clean_ko,
                              ki_edge=self.ki_edge,
                              reconstructed=self.recon, ki_parts=self.ki_parts, ki_step=self.ki_step,
-                             ki_step_late=self.ki_step_late)
+                             ki_step_late=self.ki_step_late, ki_duals=self.ki_duals)
 
 
 def forward_pass(statistics, states, captures, *, reconstruct: bool = False) -> ForwardResult:

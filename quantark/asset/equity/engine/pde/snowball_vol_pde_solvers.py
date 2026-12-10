@@ -570,6 +570,7 @@ class _Heston2DSnowballPDEBase(LegacyBumpCloneMixin, Heston2DBarrierCrossingMixi
         npv: Optional[float] = None,
         streams: Optional[frozenset] = None,
     ):
+        self._refuse_ki_termination(product)
         if not isinstance(product, self._event_stats_product_type()):
             return None
         if pricing_env is None:

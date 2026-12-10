@@ -61,7 +61,8 @@ def knocked_out_event_statistics(solver, product, env, request, decision, pv=Non
     else:
         tau = float(product.get_maturity(env))
         records = solver._filter_observations_by_tau(product.resolve_ko_observations(env), tau)
-        pos = _position(records, decision.ko_record, by_record=type(product) in (SnowballOption, PhoenixOption))
+        pos = _position(records, decision.ko_record, by_record=type(product) in (SnowballOption, PhoenixOption)
+                        or bool(getattr(solver, "_prices_ki_termination", False)))
         rec0 = records[pos]
         # paid from the valuation instant (t = 0 on every layout)
         df_delay0 = solver._cashflow_value_at_time(pricing_env=env, cashflow=1.0, current_time=0.0,

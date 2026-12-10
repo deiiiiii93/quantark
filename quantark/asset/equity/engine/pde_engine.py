@@ -22,6 +22,7 @@ from quantark.asset.equity.product.option import (
     OneTouchOption,
     SnowballOption,
     KnockOutResetSnowballOption,
+    KnockInTerminationSnowballOption,
     PhoenixOption,
 )
 from quantark.priceenv import PricingEnvironment
@@ -40,6 +41,8 @@ from .pde import (
     KOResetSnowballPDESolver,
     PhoenixPDESolver,
 )
+# not a package export yet: the execution inventory classifies it with the desk integration (T13)
+from .pde.ki_termination_snowball_pde_solver import KITerminationSnowballPDESolver
 
 
 class PDEEngine(BaseEngine):
@@ -61,6 +64,7 @@ class PDEEngine(BaseEngine):
         - DoubleOneTouchOption → DoubleOneTouchPDESolver
         - SnowballOption → SnowballPDESolver
         - KnockOutResetSnowballOption → KOResetSnowballPDESolver
+        - KnockInTerminationSnowballOption → KITerminationSnowballPDESolver
         - PhoenixOption → PhoenixPDESolver
 
     Usage:
@@ -95,6 +99,8 @@ class PDEEngine(BaseEngine):
         DoubleOneTouchOption: DoubleOneTouchPDESolver,
         SnowballOption: SnowballPDESolver,
         KnockOutResetSnowballOption: KOResetSnowballPDESolver,
+        # a knock-in that terminates the note: never the plain snowball's solver (spec 2026-12-10 N1)
+        KnockInTerminationSnowballOption: KITerminationSnowballPDESolver,
         PhoenixOption: PhoenixPDESolver,
     }
 
