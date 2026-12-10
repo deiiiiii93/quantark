@@ -41,7 +41,10 @@ from quantark.asset.equity.engine.event_stats import (
     build_ki_termination_cash_ledger,
 )
 from quantark.asset.equity.engine.pde.core.statistics import event_statistics as es
-from quantark.asset.equity.engine.pde.core.statistics.ki_termination import termination_tables
+from quantark.asset.equity.engine.pde.core.statistics.ki_termination import (
+    termination_tables,
+    with_termination_survival,
+)
 from quantark.asset.equity.engine.quad.v1 import statistics as v1_statistics
 from quantark.asset.equity.engine.quad.v1.adapters import resolve_structured_payment_timings
 from quantark.asset.equity.engine.quad.v1.march import _node_sweep
@@ -406,6 +409,8 @@ def _expected_loss(product, env, termination) -> float:
 
 def _assemble(pv, observations, maturity, ki_settlement, knock_in, ki_table, termination, lifetime,
               unavailable) -> EventStatistics:
+    # a termination ends the note: it leaves the knock-out rows' survival too (one at a row's instant included)
+    observations = with_termination_survival(observations, termination)
     receivables = ReceivablesTable.empty()
     ledger = build_ki_termination_cash_ledger(observations=observations, maturity=maturity, termination=termination,
                                               receivables=receivables)

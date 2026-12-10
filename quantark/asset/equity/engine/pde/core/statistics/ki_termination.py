@@ -18,6 +18,7 @@ record, its cash at the row's value. The ``ki_settlement`` row is the total of t
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Dict
 
 import numpy as np
@@ -29,6 +30,7 @@ from quantark.asset.equity.engine.event_stats import (
     ReceivablesTable,
     TerminationDistribution,
     build_ki_termination_cash_ledger,
+    ki_termination_observation_survival,
 )
 from quantark.asset.equity.engine.settlement_support import resolve_terminal_timing
 from quantark.util.exceptions import PricingError
@@ -40,7 +42,7 @@ from .snowball import SnowballBreach, SnowballStatistics
 from .terminal import knocked_out_event_statistics as _snowball_knocked_out
 
 __all__ = ["KITerminationStatistics", "KITerminationBreach", "knocked_out_event_statistics",
-           "terminated_event_statistics"]
+           "terminated_event_statistics", "with_termination_survival"]
 
 _FAMILY = "ki_termination"
 
@@ -222,6 +224,14 @@ def termination_tables(records, env, probability, cash, observations, terminal):
     return termination, ki_settlement
 
 
+def with_termination_survival(observations, termination):
+    """``observations`` with the knock-in-termination survival: after each knock-out row it drops by every
+    termination at or before the row's instant too (``ki_termination_observation_survival``: one at the row's own
+    instant counts, the knock-out having won the tie). A note terminated at valuation reads 0 on every row."""
+    return replace(observations, survival=ki_termination_observation_survival(
+        observations.times, observations.probability, termination.times, termination.probability))
+
+
 def _expected_loss(product, env, termination) -> float:
     """``Σ_i principal DF(settlement_i) P_i - cash_i``: the discounted downside of each termination at its own
     settlement (``principal`` 0 when excluded)."""
@@ -233,6 +243,7 @@ def _expected_loss(product, env, termination) -> float:
 
 def _assemble(solver, pv, observations, maturity, ki_settlement, knock_in, ki_table, termination, lifetime,
               unavailable) -> EventStatistics:
+    observations = with_termination_survival(observations, termination)
     receivables = ReceivablesTable.empty()
     ledger = build_ki_termination_cash_ledger(observations=observations, maturity=maturity, termination=termination,
                                               receivables=receivables)

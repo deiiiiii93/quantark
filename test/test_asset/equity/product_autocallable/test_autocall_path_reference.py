@@ -3,6 +3,8 @@
 This proves the reference's conventions (daily closes, numeric clock, accrual = observation time, discounting) are
 the ones quantark's contracts use, before the reference is used to judge the new variants.
 """
+import hashlib
+import json
 import sys
 from pathlib import Path
 
@@ -10,7 +12,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from autocall_path_reference import CONTRACTS, MARKETS, check_grid, check_mc  # noqa: E402
+import autocall_path_reference  # noqa: E402
+from autocall_path_reference import CONTRACTS, MARKETS, REFERENCE_JSON, check_grid, check_mc  # noqa: E402
 from autocall_reference_builders import env, snowball  # noqa: E402
 
 from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine  # noqa: E402
@@ -28,6 +31,13 @@ CELLS = ("1y_flat", "2y_term")
 def test_grid_engines_match_reference(engine, market):
     m = MARKETS[market]
     check_grid(engine().price(snowball(CONTRACTS["snowball"], m), env(m)), "snowball", market)
+
+
+def test_pinned_values_come_from_the_current_reference_module():
+    """The pinned cells carry the sha256 of the reference module that generated them: an edit to the module
+    without regenerating the JSON is caught here."""
+    pinned = json.loads(REFERENCE_JSON.read_text())["provenance"]["reference_module_sha256"]
+    assert hashlib.sha256(Path(autocall_path_reference.__file__).read_bytes()).hexdigest() == pinned
 
 
 @pytest.mark.parametrize("market", CELLS)

@@ -215,7 +215,8 @@ class ObservationTable:
         schedule: ``"pre"``/``"post"`` per row on KO-reset, else ``None``.
         probability: P(KO at this row).
         survival: P(alive after this row). KO-reset ABSOLUTE: also drops the pre-maturity mass at
-            its determination time.
+            its determination time. Knock-in termination: also drops every termination at or before
+            the row's instant (``ki_termination_observation_survival``).
         discounted_cash: E[DF(payment) x KO redemption x 1{KO here}], coupons excluded.
         cash_to_pay: E[KO redemption x 1{KO here}], undiscounted.
         payment_is_path_dependent: True where the row has no single payment time (its
@@ -1152,6 +1153,30 @@ def build_ki_termination_cash_ledger(
     ])
 
 
+def ki_termination_observation_survival(
+    ko_times, ko_probability, termination_times, termination_probability
+) -> np.ndarray:
+    """``ObservationTable.survival`` of a knock-in-termination note: P(alive after each knock-out row).
+
+    A knock-in termination ends the note, so the survival after a row drops by every knock-out up to and
+    including the row (row order) AND every termination at or before the row's instant:
+    ``1 - cumsum(P(KO)) - Σ_{t_k <= τ_j} P(termination_k)``. The boundary is ``<=``: a knock-in record at the
+    row's own instant counts. There the knock-out wins the tie and the knock-in terminates only the mass the
+    knock-out left, which is exactly that record's termination probability (no double count); both have left
+    by the end of the instant. So at a shared instant this equals the termination table's own survival, which
+    also counts the knock-out at the record's instant. A note terminated at valuation (probability 1 on a record
+    at t = 0) reads 0 on every row. Monotone whenever the probabilities are (``_check_survival``).
+    """
+    ko_times = np.asarray(ko_times, dtype=float)
+    termination_times = np.asarray(termination_times, dtype=float)
+    termination_probability = np.asarray(termination_probability, dtype=float)
+    order = np.argsort(termination_times, kind="stable")
+    cumulative = np.concatenate([[0.0], np.cumsum(termination_probability[order])])
+    # same-instant tolerance on the record times, as the termination table's knock-out count uses
+    terminated = cumulative[np.searchsorted(termination_times[order], ko_times + Tolerance.ZERO, side="right")]
+    return 1.0 - np.cumsum(np.asarray(ko_probability, dtype=float)) - terminated
+
+
 def checked_event_statistics(obj: Any) -> EventStatistics:
     """``obj`` unchanged when it is :class:`EventStatistics`; anything else is refused.
 
@@ -1191,4 +1216,5 @@ __all__ = [
     "build_ki_termination_cash_ledger",
     "build_rebased_cash_ledger",
     "checked_event_statistics",
+    "ki_termination_observation_survival",
 ]

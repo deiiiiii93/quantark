@@ -50,6 +50,7 @@ from quantark.asset.equity.engine.pde.core.statistics.adjoint import (
 from quantark.asset.equity.engine.pde.core.statistics.ki_termination import (
     _expected_loss as termination_expected_loss,
     termination_tables,
+    with_termination_survival,
 )
 from quantark.asset.equity.engine.settlement_support import first_schedule_settlement, resolve_terminal_timing
 from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
@@ -445,6 +446,8 @@ def ki_termination_statistics(product, env, context, spot, *, pv: float, observa
     else:
         probability = cash = np.zeros(0)
     termination, ki_settlement = termination_tables(records, env, probability, cash, observations, terminal)
+    # a termination ends the note: it leaves the knock-out rows' survival too (one at a row's instant included)
+    observations = with_termination_survival(observations, termination)
     if records:
         times = np.asarray(termination.times, dtype=float)
         total = float(np.sum(probability))

@@ -37,6 +37,7 @@ from quantark.asset.equity.engine.event_stats import (
     build_cash_ledger,
     build_ki_termination_cash_ledger,
     build_rebased_cash_ledger,
+    ki_termination_observation_survival,
 )
 from quantark.asset.equity.engine.mc._mc_event_statistics import (
     FEW_KNOCK_IN_PATHS,
@@ -288,7 +289,8 @@ class _KITerminationAssembly(_SnowballAssembly):
     record (its observation and settlement time, probability, discounted cash, cash to pay), and the
     ``ki_settlement`` row is their total, placed at the last record. The survival curve on the knock-in axis
     drops by every knock-out and termination at or before each record (a knock-out at a record's own instant wins
-    the tie); ``expected_lifetime`` counts each terminated path at its own knock-in time.
+    the tie), and the knock-out rows' survival by every termination at or before the row's instant too;
+    ``expected_lifetime`` counts each terminated path at its own knock-in time.
     """
 
     family = "ki_termination"
@@ -315,6 +317,10 @@ class _KITerminationAssembly(_SnowballAssembly):
         ko_by_row = cumulative_ko[np.searchsorted(self.ko_times[order], self.ki_times + Tolerance.ZERO,
                                                   side="right")]
         fields["termination.survival"] = 1.0 - ko_by_row - np.cumsum(probability)
+        # a termination ends the note: it leaves the knock-out rows' survival at its own instant (one at a row's
+        # instant included, ``ki_termination_observation_survival``)
+        fields["observations.survival"] = ki_termination_observation_survival(
+            self.ko_times, ko_probability, self.ki_times, probability)
         fields["expected_lifetime"] = (
             float(np.sum(ko_probability * self.ko_times))
             + fields["maturity.probability"] * float(self.terminal.determination_time)

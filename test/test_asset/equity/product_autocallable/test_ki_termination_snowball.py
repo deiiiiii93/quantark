@@ -1001,3 +1001,78 @@ def test_quad_v2_event_statistics_knocked_out_at_valuation():
     assert stats.observations.probability[0] == 1.0
     assert float(stats.termination.probability.sum()) == 0.0 and stats.knock_in.probability == 0.0
     assert abs(stats.probability_residual) <= 1e-15
+
+
+# =====================================================================================================================
+# observations.survival on every engine (CP1): a knock-in termination ends the note, so it leaves the survival
+from autocall_reference_builders import schedule as reference_schedule  # noqa: E402
+
+SURVIVAL_ENGINES = {
+    "mc": lambda: SnowballMCEngine(params=MCParams(seed=17, num_paths=131072, use_qmc=False, use_antithetic=False)),
+    "pde": n1_solver, "quad_v1": quad_v1, "quad_v2": quad_v2,
+}
+
+
+def _probe_note():
+    """Knock-in records at 0, 0.5 and 1.0 (level 75), knock-outs at 0.5 and 1.0 (level 103): both knock-out rows
+    share their instant with a knock-in record."""
+    bc = BarrierConfig(ko_barrier=103.0, ko_rate=0.15, ko_observation_type=ObservationType.DISCRETE,
+                       ko_observation_schedule=reference_schedule((0.5, 1.0), (103.0, 103.0)), ki_barrier=75.0,
+                       ki_observation_type=ObservationType.DISCRETE,
+                       ki_observation_schedule=reference_schedule((0.0, 0.5, 1.0), (75.0, 75.0, 75.0)))
+    return KnockInTerminationSnowballOption(
+        initial_price=100.0, strike=100.0, maturity=1.0, barrier_config=bc,
+        accrual_config=AccrualConfig(is_annualized=False),
+        payoff_config=PayoffConfig(rebate_rate=0.05, protection_type=ProtectionType.PARTIAL, protection_rate=0.3))
+
+
+def _survival_identity(stats):
+    """P(alive after each knock-out row) = 1 - Σ knock-outs to the row - Σ terminations at or before its instant (a
+    termination at the row's own instant counts: the knock-out wins the instant, the knock-in ends the rest)."""
+    obs, term = stats.observations, stats.termination
+    terminated = np.array([term.probability[term.times <= t + 1e-12].sum() for t in obs.times])
+    return 1.0 - np.cumsum(obs.probability) - terminated
+
+
+def _shared_instant_survival(stats):
+    """``(observation survival, termination survival)`` at every knock-out row sharing an instant with a record."""
+    obs, term = stats.observations, stats.termination
+    pairs = [(i, int(np.argmin(np.abs(term.times - t)))) for i, t in enumerate(obs.times)
+             if np.min(np.abs(term.times - t)) <= 1e-12]
+    return np.array([obs.survival[i] for i, _ in pairs]), np.array([term.survival[k] for _, k in pairs])
+
+
+@pytest.mark.parametrize("engine", list(SURVIVAL_ENGINES))
+def test_observation_survival_excludes_the_knock_in_termination(engine):
+    """On the reference contract (a knock-in record on every knock-out date) and on the probe note: the survival
+    after each knock-out row is 1 - Σ knock-outs - Σ terminations to that instant, and equals the termination
+    table's own survival at every shared instant (round-off: each engine reads both from one set of numbers)."""
+    for p, e in ((ki_termination(CONTRACT, MARKET), env(MARKET)), (_probe_note(), flat_env(90.0))):
+        stats = SURVIVAL_ENGINES[engine]().calculate_event_stats(p, e)
+        assert stats.observations.survival == pytest.approx(_survival_identity(stats), rel=0, abs=1e-12)
+        on_obs, on_term = _shared_instant_survival(stats)
+        assert on_obs.size == stats.observations.size
+        assert on_obs == pytest.approx(on_term, rel=0, abs=1e-12)
+
+
+def test_observation_survival_on_the_probe_agrees_across_engines():
+    """The probe (knock-in records at 0, 0.5, 1.0, spot 90): after the 0.5 row the note is alive with probability
+    ~0.628, not the knock-out-only ~0.787. MC (pseudo-random, independent paths) within 3 binomial standard errors
+    of each grid engine; the grid engines within 1e-3 of the PDE (their discretisations: measured 1e-4)."""
+    p, e = _probe_note(), flat_env(90.0)
+    survival = {name: make().calculate_event_stats(p, e).observations.survival
+                for name, make in SURVIVAL_ENGINES.items()}
+    n = 131072
+    mc = survival.pop("mc")
+    for name, grid in survival.items():
+        assert grid[0] == pytest.approx(0.628, abs=2e-3), name
+        assert np.all(np.abs(mc - grid) <= 3.0 * np.sqrt(grid * (1.0 - grid) / n)), name
+        assert np.all(np.abs(grid - survival["pde"]) <= 1e-3), name
+
+
+@pytest.mark.parametrize("engine", list(SURVIVAL_ENGINES))
+def test_observation_survival_of_a_note_terminated_at_valuation_is_zero(engine):
+    p = _two_level(103.0, 75.0, (0.5, 1.0), (0.0, 0.5, 1.0), ki_settlement={0.0: 0.02})
+    stats = SURVIVAL_ENGINES[engine]().calculate_event_stats(p, flat_env(70.0))
+    assert stats.termination.probability.tolist() == [1.0, 0.0, 0.0]
+    assert stats.observations.survival.tolist() == [0.0, 0.0]
