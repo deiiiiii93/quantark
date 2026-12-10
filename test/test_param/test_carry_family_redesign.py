@@ -940,7 +940,9 @@ def test_capabilities_per_class():
         assert cc.dividend_law(ll.adjusted(0.001)) == CumulativeLaw(union, 1)   # was the 0.18 shift wrapper
         assert cc.dividend_law(z_ll) == CumulativeLaw(union, 1)
         assert cc.dividend_law(lin) is None
-        assert cc.dividend_law(ZeroCurve(RATE_PILLARS)) is None
+        # the default ZeroCurve (LOG_LINEAR_DF + FLAT_FORWARD_RATE) declares degree 1 too; a spline does not
+        assert cc.dividend_law(ZeroCurve(RATE_PILLARS)) == CumulativeLaw(union, 1)
+        assert cc.dividend_law(ZeroCurve(RATE_PILLARS, CurveInterpolation.CUBIC_ZERO)) is None
         assert cc.dividend_law(ll.rolled(0.1)) is None
         assert cc.adjusted(0.001).dividend_law(flat_r) == CumulativeLaw(node_t, 1)
     for scheme in SCHEMES:

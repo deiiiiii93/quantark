@@ -118,6 +118,9 @@ KI_MOVES = {
     # T5 (sanctioned move 5): the carry curve itself in div_yield (node knots; the legacy configuration's law)
     # and the report's shift as the flat yield's q_shift (the flat law), argued in the T5 report
     ("dividend", "carry_curve_view"), ("dividend", "carry_curve_view_default"), ("dividend", "report_shifted"),
+    # the default ZeroCurve (LOG_LINEAR_DF + FLAT_FORWARD_RATE) declares its exact degree-1 law: exact, same knots
+    # (a carry curve read under it too); the refinement nodes it drew under continuous_steps_per_year > 0 go
+    ("rate", "zero_default"), ("dividend", "legacy_view_zero_default"),
 }
 
 
@@ -193,6 +196,8 @@ INTRADAY_MOVES = {
     # T5 (sanctioned move 5): the carry curve in div_yield declares the legacy law; the report's shift is the flat
     # yield's q_shift (flat law) -- both refusals become admissions
     ("dividend", "carry_curve_view_default"), ("dividend", "report_shifted"),
+    # the default ZeroCurve declares its degree-1 law: refusal -> admission (rate, and a carry curve read under it)
+    ("rate", "zero_default"), ("dividend", "legacy_view_zero_default"),
 }
 
 

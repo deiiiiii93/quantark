@@ -292,6 +292,14 @@ DIVERGENT = {
     # A3: ZeroCurve(LOG_LINEAR_DF, FLAT_ZERO_RATE) is the merged 0.18 LogLinearRateCurve and declares its law (T1)
     ("continuous_ki", "rate", "zero_ll_fzr"): "A3 merge: LogLinear law declared on ZeroCurve (T1)",
     ("intraday", "rate", "zero_ll_fzr"): "A3 merge: LogLinear law declared on ZeroCurve (T1)",
+    # 0.19.x (external pricer cross-check): the DEFAULT ZeroCurve (LOG_LINEAR_DF + FLAT_FORWARD_RATE, the
+    # bootstrappers' output) declares its exact degree-1 law. The 0.18 consumers recognised the log-linear CLASS
+    # only, so they answered "inexact" for it (and for a carry curve read under it); -ln DF IS the chord through
+    # the pillars and continues the last discrete forward beyond them (test_rate_family_redesign pins linearity).
+    ("continuous_ki", "rate", "zero_default"): "default ZeroCurve declares its degree-1 law",
+    ("intraday", "rate", "zero_default"): "default ZeroCurve declares its degree-1 law",
+    ("continuous_ki", "dividend", "legacy_view_zero_default"): "default ZeroCurve declares its degree-1 law",
+    ("intraday", "dividend", "legacy_view_zero_default"): "default ZeroCurve declares its degree-1 law",
     # T5 (A3 / A18, sanctioned move 5): the carry curve itself goes into div_yield, so its node times are knots
     # and the merged legacy configuration declares its law; the old CarryCurve bridge view answered inexact/none
     ("continuous_ki", "dividend", "carry_curve_view"): "T5: CarryCurve in div_yield exposes its node knots",
@@ -413,4 +421,5 @@ def test_functions_answer_for_new_classes_by_delegation():
     # (A3 / A4): the frozen pre-T5 continuous-KI consumer on the old view bound to that rate
     for name in [n for n in DIV_RATE if n.startswith("legacy_view")]:
         (exact, _), _ = legacy_dividend_answers(name)
-        assert _exact(cap.dividend_law(_dividends()[name], div_rate(name))) is exact
+        moved = ("continuous_ki", "dividend", name) in DIVERGENT   # the default ZeroCurve's law: inexact -> exact
+        assert _exact(cap.dividend_law(_dividends()[name], div_rate(name))) is (exact or moved)

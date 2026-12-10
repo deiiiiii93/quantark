@@ -86,10 +86,20 @@ def test_rate_bumped_futures_leg_keeps_the_018_coefficient_model(rate_name, kind
         up = build_rate_bumped_env(env, 1e-4, direction=direction)
         # 0.18: the q curve unchanged next to the bumped rate, through the frozen 0.18 consumers
         old_env = SimpleNamespace(rate_curve=up.rate_curve, div_yield=old_q, vol_surface=up.vol_surface)
-        assert continuous_coefficient_model(up) == legacy.continuous_coefficient_model(old_env)
+        old_exact, old_knots = legacy.continuous_coefficient_model(old_env)
+        if rate_name == "zero":
+            # the default ZeroCurve declares degree 1: a flat futures q (single) over it is now exact; same knots
+            assert continuous_coefficient_model(up) == (old_exact or kind == "single", old_knots)
+        else:
+            assert continuous_coefficient_model(up) == (old_exact, old_knots)
         new_admissible = _rate_law(up.rate_curve) is not None and _div_law(up.div_yield, up.rate_curve) is not None
         old_admissible = legacy.rate_law(up.rate_curve) is not None and legacy.div_law(old_q) is not None
-        assert new_admissible == old_admissible
+        if rate_name == "zero":
+            # the default ZeroCurve declares its degree-1 law (external pricer cross-check); the frozen 0.18
+            # intraday table named the log-linear CLASS only and refused it: refusal -> admission
+            assert new_admissible and not old_admissible
+        else:
+            assert new_admissible == old_admissible
         # and the bumped leg answers what the base leg answers (no method / grid change from the bump)
         assert continuous_coefficient_model(up) == continuous_coefficient_model(env)
 
@@ -128,8 +138,9 @@ def test_futures_built_law_under_another_rate_is_the_union_with_both_rates():
     union = tuple(sorted({0.25, 0.75, 1.5, 0.5, 1.0, 2.0}))
     assert cap.dividend_law(div, bumped) == CumulativeLaw(union, 2)
     assert cap.dividend_knots(div, bumped) == union
-    # a rate without a declared law: none combined
-    assert cap.dividend_law(div, ZeroCurve(RATE_PILLARS)) is None
+    # the default ZeroCurve declares degree 1 (same pillars): the same union; a rate without a declared law: none
+    assert cap.dividend_law(div, ZeroCurve(RATE_PILLARS)) == CumulativeLaw(union, 2)
+    assert cap.dividend_law(div, ZeroCurve(RATE_PILLARS, CurveInterpolation.CUBIC_ZERO)) is None
     # at the build rate: the q curve's own answer (unchanged)
     assert cap.dividend_law(div, r) == CumulativeLaw((0.25, 0.75, 1.5), 2)
 

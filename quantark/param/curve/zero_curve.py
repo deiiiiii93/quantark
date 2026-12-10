@@ -528,14 +528,31 @@ class ZeroCurve(RateCurve):
         return tuple(p[0] for p in self._pillars)
 
     def log_discount_law(self) -> Optional[CumulativeLaw]:
-        """Declared only for today's exact set (this exact class): ``LOG_LINEAR_DF`` +
-        ``FLAT_ZERO_RATE`` -> degree 1, ``LINEAR_ZERO`` + ``FLAT_ZERO_RATE`` -> degree 2, at the
-        pillar times; ``zero_shift`` adds a linear term (law kept). Every other config: ``None``."""
-        if type(self) is not ZeroCurve or self.extrapolation is not RateExtrapolation.FLAT_ZERO_RATE:
+        """The declared law of ``Y(T) = -ln DF(T)`` at the pillar times (this exact class only).
+
+        * ``LOG_LINEAR_DF`` with EITHER long-end rule -> degree 1 (piecewise-constant forward). Between
+          ``0`` and the pillars ``Y`` is the chord through ``(0, 0)`` and the pillars (the legacy
+          ``FLAT_ZERO_RATE`` port likewise, its ``T = 0`` pillar a knot); beyond the last pillar
+          ``FLAT_FORWARD_RATE`` -- the default, and the bootstrappers' output -- continues the last
+          discrete forward, ``Y_n + fd_n (T - T_n)``, and ``FLAT_ZERO_RATE`` holds ``z_n``, ``Y = z_n T``:
+          linear either way, so the last pillar is the last knot. One pillar is one forward on both sides.
+        * ``LINEAR_ZERO`` + ``FLAT_ZERO_RATE`` -> degree 2 (zero rate linear between pillars, flat outside).
+        * ``zero_shift`` adds ``zero_shift * T`` (both shift arithmetics): same knots, same degree.
+        * Every other configuration -> ``None``: the splines and ``MONOTONE_CONVEX`` are not polynomial of
+          degree <= 2 on the pillars, an anchored-shifted curve exposes no knots, and ``LINEAR_ZERO`` +
+          ``FLAT_FORWARD_RATE`` (exactly degree 2: quadratic inside, linear beyond) is not declared -- only the
+          intraday routes would read a degree-2 rate law, and none asked for it.
+
+        The default configuration declared ``None`` until the 0.19.0 migration's "reproduce today's consumers"
+        rule stopped binding: the 0.18 continuous-KI and intraday consumers recognised only the 0.18 log-linear
+        CLASS (now ``FLAT_ZERO_RATE``), not ``ZeroCurve``, so the declaration followed the class, not the math.
+        """
+        if type(self) is not ZeroCurve or self._anchored_shift:
             return None
         if self.interpolation is CurveInterpolation.LOG_LINEAR_DF:
             return CumulativeLaw(self.knots(), 1)
-        if self.interpolation is CurveInterpolation.LINEAR_ZERO:
+        if (self.interpolation is CurveInterpolation.LINEAR_ZERO
+                and self.extrapolation is RateExtrapolation.FLAT_ZERO_RATE):
             return CumulativeLaw(self.knots(), 2)
         return None
 

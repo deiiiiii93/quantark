@@ -441,7 +441,10 @@ def test_zero_curve_capabilities(scheme, extrap):
     zc = ZeroCurve(pillars, interpolation=scheme, extrapolation=extrap)
     times = tuple(float(t) for t, _ in pillars)
     assert zc.knots() == times
-    expected = {(LOGLIN, FZR): CumulativeLaw(times, 1), (LIN, FZR): CumulativeLaw(times, 2)}.get((scheme, extrap))
+    # LOG_LINEAR_DF declares degree 1 under BOTH long-end rules (the default FLAT_FORWARD_RATE since the external
+    # pricer cross-check; exactness pinned in test_log_linear_df_law_is_exact_inside_and_beyond_the_pillars)
+    expected = {(LOGLIN, FZR): CumulativeLaw(times, 1), (LOGLIN, FFR): CumulativeLaw(times, 1),
+                (LIN, FZR): CumulativeLaw(times, 2)}.get((scheme, extrap))
     assert zc.log_discount_law() == expected
     assert zc.adjusted(1e-3).log_discount_law() == expected
     assert zc.parallel_shifted(1e-3).log_discount_law() == expected
@@ -450,6 +453,58 @@ def test_zero_curve_capabilities(scheme, extrap):
         pass
 
     assert SubZero(pillars, interpolation=scheme, extrapolation=extrap).log_discount_law() is None
+
+
+def _chord_gap(curve, knots, beyond=3.0):
+    """Max |-ln DF - chord| over every piece between ``0``, the ``knots`` and ``beyond`` x the last knot."""
+    edges = [0.0] + sorted(float(t) for t in knots if t > 0.0)
+    edges.append(beyond * edges[-1] + 1.0)
+    gap = 0.0
+    for a, b in zip(edges[:-1], edges[1:]):
+        ts = np.linspace(a, b, 17)
+        y = -np.log(np.array([float(curve.get_discount_factor(t)) for t in ts]))
+        gap = max(gap, float(np.max(np.abs(y - (y[0] + (y[-1] - y[0]) * (ts - a) / (b - a))))))
+    return gap
+
+
+def _declared_degree_one_curves():
+    zc = ZeroCurve(PILLARS)  # the default: LOG_LINEAR_DF + FLAT_FORWARD_RATE
+    return {
+        "default": zc,
+        "default_zero_shift": ZeroCurve(PILLARS, zero_shift=-0.01),
+        "adjusted": zc.adjusted(0.003),
+        "parallel_shifted": zc.parallel_shifted(0.002),
+        "with_knots": zc.with_knots([0.75, 3.0, 7.0]),
+        "single_pillar": ZeroCurve([(1.5, 0.027)]),
+        "inverted_negative": ZeroCurve([(0.5, -0.004), (1.0, 0.01), (3.0, -0.002)]),
+        "rolled": zc.rolled(0.3),
+        "rolled_past_a_pillar": zc.rolled(0.6),
+        "legacy_t0": ZeroCurve(PILLARS_T0, LOGLIN, FZR),
+    }
+
+
+@pytest.mark.parametrize("name", list(_declared_degree_one_curves()))
+def test_log_linear_df_law_is_exact_inside_and_beyond_the_pillars(name):
+    """The declared degree-1 law is the curve: -ln DF is the chord between consecutive declared knots (``0``
+    implicit) and one straight line beyond the last one (FLAT_FORWARD_RATE continues the last discrete forward)."""
+    curve = _declared_degree_one_curves()[name]
+    law = curve.log_discount_law()
+    assert law is not None and law.degree == 1 and tuple(law.knots) == curve.knots()
+    assert _chord_gap(curve, law.knots) < 1e-14
+    # the same check sees a curve that is NOT piecewise linear on its pillars
+    assert _chord_gap(ZeroCurve(PILLARS, CUB, FFR), [t for t, _ in PILLARS]) > 1e-4
+
+
+def test_with_knots_keeps_the_default_curve_and_its_law_on_the_old_knots():
+    zc = ZeroCurve(PILLARS)
+    knotted = zc.with_knots([0.75, 3.0, 7.0])
+    assert knotted.log_discount_law() == CumulativeLaw(knotted.knots(), 1)
+    assert _chord_gap(knotted, zc.knots()) < 1e-14        # the added knots are no change of forward
+
+
+def test_linear_zero_flat_forward_is_not_declared():
+    """Exactly degree 2 (quadratic inside, linear beyond) but left undeclared: only intraday reads degree 2."""
+    assert ZeroCurve(PILLARS, LIN, FFR).log_discount_law() is None
 
 
 def test_old_classes_answer_like_their_zero_curve_equivalents():

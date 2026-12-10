@@ -150,7 +150,9 @@ refinement, intraday coefficients, the digital engine) instead of testing class 
   else `None`. `None` means "no declared law", not "not polynomial": laws are declared for the configurations whose
   exactness was established in 0.18: the flat members, `TermVolSurface` with its defaults, `ZeroCurve` with
   `FLAT_ZERO_RATE` and `LOG_LINEAR_DF` (degree 1) or `LINEAR_ZERO` (degree 2), the default `DividendCurve`
-  (degree 2), and the default `CarryCurve` read under a rate curve with a declared law. Continuous knock-in is exact
+  (degree 2), and the default `CarryCurve` read under a rate curve with a declared degree-1 law -- plus, since the
+  external pricer cross-check, the default `ZeroCurve` (`LOG_LINEAR_DF` + `FLAT_FORWARD_RATE`, the bootstrappers'
+  output): degree 1, its last discrete forward continuing beyond the last pillar. Continuous knock-in is exact
   when the rate, dividend and vol laws are all degree ≤ 1.
 - `vol_knots`, `rate_knots`, `dividend_knots`: the pillar times refinement uses, declared law or not.
 
@@ -160,7 +162,7 @@ from quantark.param import capabilities as cap
 print(cap.deterministic_variance(vol), cap.total_variance_law(vol))
 # True CumulativeLaw(knots=(0.25, 0.5, 1.0, 2.0), degree=1)
 print(cap.log_discount_law(rate), cap.log_discount_law(rate_lin))
-# None CumulativeLaw(knots=(0.25, 1.0), degree=2)
+# CumulativeLaw(knots=(0.25, 0.5, 1.0, 2.0), degree=1) CumulativeLaw(knots=(0.25, 1.0), degree=2)
 print(cap.dividend_law(div_q, rate))
 # CumulativeLaw(knots=(0.25, 0.5, 1.0, 2.0), degree=2)
 print(cap.total_variance_law(vol.adjusted(scale=1.1)))   # None: a scaled term vol declares no law

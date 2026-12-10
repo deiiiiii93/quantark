@@ -330,11 +330,11 @@ class Carry(ABC):
 def combined_carry_law(carry_law: Optional[CumulativeLaw], rate_curve) -> Optional[CumulativeLaw]:
     """Law of ``q T = R(T) - B(T)`` from a carry law and the rate it is read against (spec C6 / A3).
 
-    Declared only for today's exact set (the removed 0.18 forward-carry-curve dividend view as continuous-KI read it): the
-    rate must be a ``FlatRateCurve`` or a ``ZeroCurve`` (the 0.18 log-linear rate class is its
-    ``(LOG_LINEAR_DF, FLAT_ZERO_RATE)`` configuration) with a declared degree-1 law; a ``zero_shift`` (the removed
-    0.18 parallel-shift wrapper, which continuous-KI unwrapped) keeps the law. Knots are the union, the degree the
-    maximum.
+    Declared only for today's exact set (the removed 0.18 forward-carry-curve dividend view as continuous-KI read it,
+    plus the default ``ZeroCurve``): the rate must be a ``FlatRateCurve`` or a ``ZeroCurve`` with a declared degree-1
+    law -- ``LOG_LINEAR_DF`` under either long-end rule (the 0.18 log-linear rate class is its ``FLAT_ZERO_RATE``
+    configuration; ``FLAT_FORWARD_RATE`` is the default); a ``zero_shift`` (the removed 0.18 parallel-shift wrapper,
+    which continuous-KI unwrapped) keeps the law. Knots are the union, the degree the maximum.
     """
     if carry_law is None or rate_curve is None:
         return None

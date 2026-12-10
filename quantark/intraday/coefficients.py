@@ -30,6 +30,8 @@ below prove nothing beyond). What params declares today (A3), with its laws betw
 * ``FlatRateCurve`` / ``FlatDividendYield``: constant, degree 1.
 * ``ZeroCurve(LOG_LINEAR_DF, FLAT_ZERO_RATE)``: ln DF is linear between pillars and extrapolates at the
   end pillars' zero rates -- degree 1. Breaks: every pillar.
+* ``ZeroCurve(LOG_LINEAR_DF, FLAT_FORWARD_RATE)`` (the default and the bootstrappers' output): ln DF is linear
+  between pillars and continues the last discrete forward beyond them -- degree 1. Breaks: every pillar.
 * ``ZeroCurve(LINEAR_ZERO, FLAT_ZERO_RATE)``: the ZERO RATE is linear between pillars, so -ln DF = r(t) t
   is quadratic -- degree 2. Equal zero rates at the two ends of a piece do NOT make
   the forward flat across it (pillars (0, 1%) and (T, 10%) have one piece whose

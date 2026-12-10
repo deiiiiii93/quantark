@@ -74,6 +74,25 @@ During 0.x the public API may still change between minor versions.
   3Y daily (48503) schedule prices. Past it the engine raises `NumericalError`. The snowball-family QUAD engines read
   neither field, and both stay out of the certificate identity.
 
+#### Changed
+
+- The default `ZeroCurve` (`LOG_LINEAR_DF` + `FLAT_FORWARD_RATE`, also what the bootstrappers return) now declares
+  its `-ln DF` law: degree 1 on the pillar times. Between pillars it is the chord through `(0, 0)` and the pillars,
+  and beyond the last pillar the last discrete forward continues. Measured: within 4e-16 of the chord on every piece,
+  including with `zero_shift`, `with_knots`, one pillar or `rolled`. Before, it declared none: 0.19.0 copied the 0.18
+  consumers, which recognised only the log-linear class (now `FLAT_ZERO_RATE`). Effects:
+  - Analytical barrier family: takes the exact path, so `continuous_term_structure="exact"` prices instead of refusing.
+    Prices are unchanged (bitwise on 102 cells, 0.013 bp of spot or less from the PDE at accuracy "high").
+  - Continuous knock-in: exact with a degree ≤ 1 dividend and vol, so `continuous_steps_per_year` no longer adds time
+    nodes and QUAD V2's default (`"exact"`) prices instead of raising. With the default `steps = 0`, PDE, QUAD V1 and
+    MC prices are unchanged. At 48 steps a 1Y continuous-KI snowball moves by +3.9e-4 under QUAD V1 and +1.0e-5 under
+    PDE (unit notional), both toward the converged QUAD V2 reference. QUAD V2 moves by less than 3e-13 and runs 6×
+    faster at 252 steps.
+  - Intraday: a flat-valued default curve now qualifies (it was refused). A sloped curve is refused with "forward rate
+    not flat", and its pillars bound the local theta step.
+  - A carry curve or flat carry read under the default curve also declares its law.
+  - No existing test, golden or certificate exercised these paths. The certificate builders use `FlatRateCurve`.
+
 ### The PDE certifications certify the risk module's bump delta and gamma
 
 #### Changed
