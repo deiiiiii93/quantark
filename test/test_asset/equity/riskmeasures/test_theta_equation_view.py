@@ -74,7 +74,7 @@ def test_names_are_the_seven_view_terms():
 
 
 def _coeffs(**kw) -> ThetaStepCoefficients:
-    base = dict(rstep=0.03 / 365, qstep=0.02 / 365, bstep=0.01 / 365, wstep=0.04 / 365, source="implied")
+    base = dict(rstep=0.03 / 365, qstep=0.02 / 365, bstep=0.01 / 365, wstep=0.04 / 365, source="step")
     base.update(kw)
     return ThetaStepCoefficients(**base)
 
@@ -122,7 +122,7 @@ def test_flat_market_coefficients_are_rate_times_step():
     scenario = _scenario(call, env)
     tau = scenario["time_bump"]
     c = theta_step_coefficients(call, env, scenario, BlackScholesEngine())
-    assert c.source == "implied"
+    assert c.source == "step"
     assert c.rstep == pytest.approx(0.03 * tau, rel=1e-9)
     assert c.qstep == pytest.approx(0.02 * tau, rel=1e-9)
     assert c.bstep == pytest.approx(0.01 * tau, rel=1e-9)

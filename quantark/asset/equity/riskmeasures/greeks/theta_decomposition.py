@@ -46,7 +46,7 @@ class ThetaStepCoefficients:
 
     ``rstep`` is the log-discount, ``bstep`` the log-forward carry and ``wstep`` the
     total variance the step removes; ``qstep = rstep - bstep``. ``source`` is
-    ``"implied"`` (read from the environments) or ``"local_vol"`` (the engine's
+    ``"step"`` (read from the environments) or ``"local_vol"`` (the engine's
     local vol at the spot, today).
     """
 
@@ -129,7 +129,7 @@ def theta_step_coefficients(
         strike = _reference_strike(product, pricing_env)
         w0 = float(pricing_env.get_vol(strike, T)) ** 2 * T
         w1 = float(env1.get_vol(strike, T1)) ** 2 * T1
-        wstep, source = w0 - w1, "implied"
+        wstep, source = w0 - w1, "step"
     return ThetaStepCoefficients(
         rstep=float(rstep), qstep=float(rstep - bstep), bstep=float(bstep), wstep=float(wstep), source=source,
     )

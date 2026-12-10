@@ -455,3 +455,21 @@ class TestDCN:
         assert to_pay > 0
         assert _dated_step(product, to_pay, valuation_date=first.observation_date) == ("payment",)
         assert _dated_step(product, to_pay - 1, valuation_date=first.observation_date) == ()
+
+
+def test_window_bounds_use_the_zero_tolerance_at_t0():
+    """A record a rounding error away from t0 is ON t0 (CLAUDE.md numerical rule, CP1 review)."""
+    from quantark.asset.equity.product.option.observation_schedule import (
+        in_theta_step,
+        observed_not_before_valuation,
+    )
+
+    env = PricingEnvironment(
+        spot_quote=SpotQuote(spot=100.0), vol_surface=FlatVolSurface(0.2), rate_curve=FlatRateCurve(0.03),
+        div_yield=FlatDividendYield(0.02), valuation_date=datetime(2026, 12, 9),
+    )
+    tau = 1.0 / 365.0
+    assert not in_theta_step(env, tau, None, time=1e-17)
+    assert in_theta_step(env, tau, None, time=tau)
+    assert observed_not_before_valuation(env, time=-1e-17)
+    assert not observed_not_before_valuation(env, time=-1e-3)

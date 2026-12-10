@@ -463,7 +463,7 @@ def in_theta_step(
 
     t0 is the valuation instant (time 0, ``pricing_env.valuation_date``), t1 the bumped one (``time_bump``,
     ``bumped_date``). A numeric record (``time``, which wins when both are given, as ``resolve_time`` reads it)
-    counts iff ``0 < time`` and it is before t1 or lands on it (``is_zero(time - time_bump)``). A dated record
+    counts iff it is after t0 (``time > 0`` and not ``is_zero(time)``) and it is before t1 or lands on it (``is_zero(time - time_bump)``). A dated record
     counts iff ``valuation_date.date() < date.date() <= bumped_date.date()`` -- the calendar-day landing rule of
     ``ObservationSchedule.time_shift``. A record ON t0 is excluded: the price at t0 already observes it.
 
@@ -479,7 +479,7 @@ def in_theta_step(
     """
     if time is not None:
         t = float(time)
-        return 0.0 < t and (t < time_bump or is_zero(t - time_bump))
+        return t > 0.0 and not is_zero(t) and (t < time_bump or is_zero(t - time_bump))
     valuation_date = getattr(pricing_env, "valuation_date", None)
     if date is None or bumped_date is None or valuation_date is None:
         return False
@@ -492,7 +492,8 @@ def observed_not_before_valuation(
     """Whether an observation is at or after t0 (still decided by the price at t0, so its payment is still priced):
     a numeric time that is not negative, or a date not on an earlier calendar day than the valuation date."""
     if time is not None:
-        return float(time) >= 0.0
+        t = float(time)
+        return t >= 0.0 or is_zero(t)
     valuation_date = getattr(pricing_env, "valuation_date", None)
     if date is None or valuation_date is None:
         return False
