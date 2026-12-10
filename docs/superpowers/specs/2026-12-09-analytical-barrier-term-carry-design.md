@@ -60,6 +60,8 @@ Asked of params (`quantark.param.capabilities`, spec 0.19.0 C6):
 Rationale for 2: the conservative law declarations leave out curves that ARE piecewise-constant forward (the default
 `ZeroCurve` LOG_LINEAR_DF + FLAT_FORWARD_RATE declares none), for which the piecewise model on the declared knots is
 exact; refusing them by default would break the default rate curve. The refusal stays one switch away.
+Update (a6c1ea28): the default `ZeroCurve` (LOG_LINEAR_DF under either long-end rule) now declares its degree-1 law,
+so it takes path 1 (EXACT); prices are bitwise the same, since its knots were already the pillars.
 
 Out of scope, kept as today:
 
