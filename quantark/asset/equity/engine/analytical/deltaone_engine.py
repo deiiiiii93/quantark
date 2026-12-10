@@ -403,6 +403,46 @@ class DeltaOneEngine(BaseEngine):
             "dividend_rho": -0.01 * M * S * T * E,
         }
 
+    def equation_theta_components(
+        self,
+        product: BaseEquityProduct,
+        pricing_env: PricingEnvironment,
+    ) -> Dict[str, float]:
+        """The equation view of a delta-one product's daily theta (per contract, /365).
+
+        A theoretical futures position is margined and carries no premium to fund, so
+        its pricing equation has no discounting term::
+
+            funding_theta  = -r S Delta / 365      dividend_theta = q S Delta / 365
+            carry_theta    = -(r - q) S Delta / 365  (== funding + dividend)
+            diffusion_theta = discount_theta = event_theta = 0
+            theta_residual = theta - funding - dividend   (the basis decay)
+
+        The terms do not depend on how a rate bump treats the forward, so a carry-input
+        market reports the same values. Mark-to-market futures, spot instruments (whose
+        engine theta is an annual forward-drift figure, not a claim's decay) and expired
+        contracts report 0.0 for every term. ``calculate_greeks`` is unchanged.
+        """
+        from quantark.asset.equity.riskmeasures.greeks.theta_decomposition import EQUATION_THETA_NAMES
+
+        out = {name: 0.0 for name in EQUATION_THETA_NAMES}
+        if not isinstance(product, Futures) or self.is_mtm_futures(product):
+            return out
+        T = product.get_maturity(pricing_env)
+        if is_zero(T):
+            return out
+        greeks = self.calculate_greeks(product, pricing_env)
+        r = float(pricing_env.get_rate(T))
+        q = float(pricing_env.get_div_yield(T))
+        s_delta = pricing_env.spot * greeks["delta"]
+        funding = -r * s_delta / 365.0
+        dividend = q * s_delta / 365.0
+        out["funding_theta"] = funding
+        out["dividend_theta"] = dividend
+        out["carry_theta"] = -(r - q) * s_delta / 365.0
+        out["theta_residual"] = greeks["theta"] - funding - dividend
+        return out
+
     @staticmethod
     def _rate_bump_holds_forward(pricing_env: PricingEnvironment) -> bool:
         """True when the environment's carry object stores the carry (input kind
