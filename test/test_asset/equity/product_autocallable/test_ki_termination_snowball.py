@@ -2,16 +2,26 @@
 
 Product contract (T2); the engine tests (AC1-AC3) follow in the engine sections below.
 """
+import math
 import sys
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from autocall_path_reference import CONTRACTS, MARKETS  # noqa: E402
+from autocall_path_reference import CONTRACTS, MARKETS, check_mc  # noqa: E402
 from autocall_reference_builders import barrier_config, env, ki_termination, snowball  # noqa: E402
+
+from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine  # noqa: E402
+from quantark.asset.equity.param import MCParams  # noqa: E402
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote  # noqa: E402
+from quantark.priceenv import PricingEnvironment  # noqa: E402
+from quantark.util.enum.engine_enums import MonteCarloMethod  # noqa: E402
 
 from quantark.asset.equity.product.option import KnockInTerminationSnowballOption, SnowballOption  # noqa: E402
 from quantark.asset.equity.product.option.observation_schedule import (LIFECYCLE_KNOCKED_IN,  # noqa: E402
@@ -143,3 +153,208 @@ def test_cache_key_differs_from_the_plain_snowball():
     assert p.cache_key() != s.cache_key()
     assert p.cache_key()["product_type"] == "KnockInTerminationSnowballOption"
     assert p != s and isinstance(p, SnowballOption)
+
+
+# =====================================================================================================================
+# MC engine (T3: AC1-AC3 Monte Carlo parts)
+def mc_engine(seed=11, num_paths=32768, **kw):
+    return SnowballMCEngine(params=MCParams(seed=seed, num_paths=num_paths, use_qmc=False, use_antithetic=True), **kw)
+
+
+def flat_env(spot, rate=0.03, div=0.01, vol=0.25):
+    return PricingEnvironment(rate_curve=FlatRateCurve(rate), valuation_date=datetime(2026, 3, 16),
+                              spot_quote=SpotQuote(spot), vol_surface=FlatVolSurface(vol),
+                              div_yield=FlatDividendYield(div))
+
+
+def _records(level, times, settlement=None):
+    return ObservationSchedule(records=[
+        ObservationRecord(observation_time=t, barrier=level,
+                          settlement_time=None if settlement is None else settlement.get(t))
+        for t in times])
+
+
+def _two_level(ko_level, ki_level, ko_times, ki_times, *, ki_settlement=None, maturity=1.0, protection=0.3):
+    bc = BarrierConfig(ko_barrier=ko_level, ko_rate=0.15, ko_observation_type=ObservationType.DISCRETE,
+                       ko_observation_schedule=_records(ko_level, ko_times), ki_barrier=ki_level,
+                       ki_observation_type=ObservationType.DISCRETE,
+                       ki_observation_schedule=_records(ki_level, ki_times, ki_settlement))
+    payoff = (PayoffConfig(rebate_rate=0.05) if protection is None else
+              PayoffConfig(rebate_rate=0.05, protection_type=ProtectionType.PARTIAL, protection_rate=protection))
+    return KnockInTerminationSnowballOption(initial_price=100.0, strike=100.0, maturity=maturity, barrier_config=bc,
+                                            accrual_config=AccrualConfig(is_annualized=False), payoff_config=payoff)
+
+
+@pytest.mark.parametrize("market", list(MARKETS))
+def test_mc_matches_the_path_reference(market):
+    """AC1: every pinned ki_termination cell within 3 combined standard errors."""
+    m = MARKETS[market]
+    mc = mc_engine(num_paths=65536)
+    price = mc.price(ki_termination(CONTRACT, m), env(m))
+    check_mc(price, mc.get_last_std_error(), "ki_termination", market)
+
+
+def test_mc_without_a_knock_in_barrier_is_the_plain_snowball():
+    """AC2 (A5): no knock-in records, same seed: the plain snowball to 1e-12 relative."""
+    bc = BarrierConfig(ko_barrier=103.0, ko_rate=0.18, ko_observation_type=ObservationType.DISCRETE,
+                       ko_observation_schedule=barrier_config(CONTRACT, MARKET).ko_observation_schedule)
+    n1 = product(barrier_config=bc)
+    plain = SnowballOption(initial_price=100.0, strike=100.0, maturity=1.0, barrier_config=bc,
+                           payoff_config=n1.payoff_config, accrual_config=AccrualConfig())
+    a = mc_engine(num_paths=8192).price(n1, env(MARKET))
+    b = mc_engine(num_paths=8192).price(plain, env(MARKET))
+    assert a == pytest.approx(b, rel=1e-12, abs=0.0)
+
+
+def test_mc_knock_in_at_the_valuation_instant_pays_the_settlement_discounted():
+    """AC2: a knock-in record at t = 0 breached by the known spot ends the note on every path; its cash is paid at
+    the record's own settlement."""
+    p = _two_level(103.0, 75.0, (0.5, 1.0), (0.0, 0.5, 1.0), ki_settlement={0.0: 0.02})
+    e = flat_env(70.0)
+    price = mc_engine(num_paths=4096).price(p, e)
+    expected = p.get_knock_in_settlement(70.0, e) * e.get_discount_factor(0.02)
+    assert price == pytest.approx(expected, rel=1e-12, abs=0.0)
+
+
+@pytest.mark.parametrize("spot, outcome", [(70.0, "terminated"), (110.0, "knocked_out"), (90.0, "alive")])
+def test_mc_expired_note_is_decided_on_the_spot(spot, outcome):
+    """Zero time to maturity: the observations now are decided on the known spot, the knock-in terminating."""
+    p = _two_level(103.0, 75.0, (0.0,), (0.0,), ki_settlement={0.0: 0.01})
+    p.maturity = 0.0
+    e = flat_env(spot)
+    price = mc_engine(num_paths=64).price(p, e)
+    if outcome == "terminated":
+        expected = p.get_knock_in_settlement(spot, e) * e.get_discount_factor(0.01)
+    elif outcome == "knocked_out":
+        expected = float(p.get_ko_observation_profile(e)["payoffs"][0])
+    else:
+        expected = p.get_maturity_payoff_v0(spot, e)
+    assert price == pytest.approx(expected, rel=1e-12, abs=0.0)
+
+
+def test_mc_same_instant_knock_out_and_knock_in_pays_the_knock_out():
+    """AC2 / D12(c): knock-out level 60 under knock-in level 75 on two shared dates. At 0.5 the note either knocks
+    out (S >= 60, a tie in [60, 75] included) or terminates on its knock-in close (S < 60): it never reaches 1.0.
+    One integral over the first fixing."""
+    from scipy import integrate
+    from scipy.stats import norm
+
+    times = (0.5, 1.0)
+    p = _two_level(60.0, 75.0, times, times, protection=None)
+    spot, rate, div, vol, t1 = 70.0, 0.03, 0.01, 0.25, 0.5
+    e = flat_env(spot, rate, div, vol)
+    ko_cash = float(p.get_ko_observation_profile(e)["payoffs"][0])
+    mu, sd = math.log(spot) + (rate - div - 0.5 * vol * vol) * t1, vol * math.sqrt(t1)
+    p_ko = norm.sf((math.log(60.0) - mu) / sd)
+    ki_part, _ = integrate.quad(lambda x: p.get_knock_in_settlement(math.exp(x), e) * norm.pdf(x, mu, sd),
+                                mu - 12.0 * sd, math.log(60.0), epsabs=1e-12, epsrel=1e-12)
+    expected = math.exp(-rate * t1) * (ko_cash * p_ko + ki_part)
+    mc = mc_engine(num_paths=200_000)
+    price = mc.price(p, e)
+    assert abs(price - expected) <= 4.0 * mc.get_last_std_error()
+
+
+def test_mc_parallel_batches_price_the_termination():
+    """The Dask batch route prices through the same kernel: it agrees with the serial route statistically."""
+    m = MARKETS["1y_flat"]
+    serial = mc_engine(num_paths=16384)
+    batched = mc_engine(seed=29, num_paths=16384, use_dask=True, num_batches=2)
+    a = serial.price(ki_termination(CONTRACT, m), env(m))
+    b = batched.price(ki_termination(CONTRACT, m), env(m))
+    se = math.hypot(serial.get_last_std_error(), batched.get_last_std_error())
+    assert abs(a - b) <= 4.0 * se
+
+
+def test_mc_routes_without_a_termination_kernel_are_not_implemented():
+    """RQMC (direct and session spec) and cash-leg folding are not built for this product: refused loudly, never
+    priced as a plain snowball."""
+    p, e = ki_termination(CONTRACT, MARKET), env(MARKET)
+    rqmc = SnowballMCEngine(params=MCParams(seed=3, num_paths=1024), method=MonteCarloMethod.RANDOMIZED_QUASI)
+    with pytest.raises(NotImplementedError):
+        rqmc.price(p, e)
+    with pytest.raises(NotImplementedError):
+        rqmc.build_rqmc_session_spec(p, e)
+    with pytest.raises(NotImplementedError):
+        mc_engine(num_paths=256).price_folded(p, e, SimpleNamespace(is_empty=False))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# MC event statistics (AC3, A1)
+def _stats(engine_factory=lambda: mc_engine(seed=5, num_paths=16384), market="1y_flat"):
+    m = MARKETS[market]
+    p, e = ki_termination(CONTRACT, m), env(m)
+    stats = engine_factory().calculate_event_stats(p, e)
+    return stats, engine_factory().price(p, e), p, e
+
+
+def test_mc_event_statistics_pv_is_the_price_and_the_family_is_ki_termination():
+    stats, price, _, _ = _stats()
+    assert stats.pv == price
+    assert stats.product_family == "ki_termination"
+    assert not stats.rebased
+
+
+def test_mc_event_statistics_partition_and_reconcile():
+    stats, _, _, _ = _stats()
+    assert abs(stats.probability_residual) <= 1e-12
+    assert abs(stats.reconciliation_error) <= 1e-9 * abs(stats.pv)
+    assert stats.ledger.total_discounted_cash == pytest.approx(stats.total_discounted_cash, rel=1e-12)
+
+
+def test_mc_event_statistics_termination_rows_are_the_knock_in_settlement():
+    stats, _, p, e = _stats()
+    term, row = stats.termination, stats.ki_settlement
+    records = p.resolve_ki_settlements(e)
+    assert term.size == len(records)
+    assert set(term.event) == {"ki_settlement"}
+    assert term.times.tolist() == [r.observation_time for r in records]
+    assert term.payment_times.tolist() == [r.settlement_time for r in records]
+    assert float(term.probability.sum()) == pytest.approx(row.probability, rel=1e-12)
+    assert float(term.discounted_cash.sum()) == pytest.approx(row.discounted_cash, rel=1e-12)
+    assert float(term.cash_to_pay.sum()) == pytest.approx(row.cash_to_pay, rel=1e-12)
+    assert row.time == records[-1].observation_time and row.payment_time == records[-1].settlement_time
+    assert row.probability > 0.05
+    # a knock-in ends the note: knocked in before any knock-out IS terminated
+    assert stats.knock_in.probability == pytest.approx(row.probability, rel=1e-12)
+    assert np.all(np.diff(term.survival) <= 1e-15)
+
+
+def test_mc_event_statistics_expected_lifetime_uses_the_knock_in_time():
+    stats, _, _, _ = _stats()
+    obs, term = stats.observations, stats.termination
+    expected = (float(np.sum(obs.probability * obs.times)) + stats.maturity.probability * stats.maturity.time
+                + float(np.sum(term.probability * term.times)))
+    assert stats.expected_lifetime == pytest.approx(expected, rel=1e-12)
+    assert stats.expected_lifetime < float(np.sum(obs.probability * obs.times)) + (
+        1.0 - float(obs.probability.sum())) * stats.maturity.time
+
+
+def test_mc_event_statistics_on_parallel_batches_carry_standard_errors():
+    stats, price, _, _ = _stats(lambda: mc_engine(seed=5, num_paths=16384, use_dask=True, num_batches=4))
+    assert stats.pv == price
+    assert stats.standard_errors is not None
+    assert abs(stats.probability_residual) <= 1e-12
+
+
+def test_mc_event_statistics_without_a_knock_in_barrier():
+    bc = BarrierConfig(ko_barrier=103.0, ko_rate=0.18, ko_observation_type=ObservationType.DISCRETE,
+                       ko_observation_schedule=barrier_config(CONTRACT, MARKET).ko_observation_schedule)
+    stats = mc_engine(num_paths=4096).calculate_event_stats(product(barrier_config=bc), env(MARKET))
+    assert stats.product_family == "ki_termination"
+    assert stats.termination.size == 0 and stats.ki_settlement.probability == 0.0
+    assert abs(stats.probability_residual) <= 1e-12
+
+
+def test_event_statistics_shape_rules_for_the_termination_split():
+    """A1: the termination table belongs to ki_termination without post_ki_offsets; elsewhere the REBASED rule."""
+    stats = _stats(lambda: mc_engine(seed=5, num_paths=2048))[0]
+    with pytest.raises(ValidationError, match="termination"):
+        replace(stats, termination=None)
+    with pytest.raises(ValidationError, match="REBASED"):
+        replace(stats, product_family="snowball")
+
+
+def test_mc_event_statistics_expired_note_is_none():
+    p = _two_level(103.0, 75.0, (0.0,), (0.0,))
+    p.maturity = 0.0
+    assert mc_engine(num_paths=64).calculate_event_stats(p, flat_env(70.0)) is None

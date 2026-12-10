@@ -58,7 +58,7 @@ class StatisticUnavailable(ValidationError, ValueError):
 # rescales a number: the partition and cash identities are *reported* (``probability_residual``,
 # ``reconciliation_error``), not enforced.
 
-PRODUCT_FAMILIES = ("snowball", "phoenix", "ko_reset", "dcn")
+PRODUCT_FAMILIES = ("snowball", "phoenix", "ko_reset", "dcn", "ki_termination")
 SCHEDULE_TAGS = ("pre", "post")
 OFFSET_KINDS = ("ko_post", "ki_settlement")
 TERMINATION_EVENTS = ("ko_pre", "ko_post", "maturity", "ki_settlement")
@@ -338,6 +338,10 @@ class CouponTable:
 class OutcomeRow:
     """One scalar termination outcome: matured never KO/KI (DESIGN §4.4) or matured knocked in (§4.5).
 
+    On a ``"ki_termination"`` note the knock-in row is the knock-in termination (a knock-in before any knock-out
+    ends the note on its record): probability and cash are the totals over the knock-in records, ``time`` /
+    ``payment_time`` are the last record's, and the per-record split is the ``termination`` table.
+
     Attributes:
         time, payment_time: determination and settlement time.
         date, payment_date: the same as datetimes, or ``None``.
@@ -510,6 +514,10 @@ class TerminationDistribution:
     (every reachable KI date + each offset, calendar-rolled, plus maturity), zeros kept, so the
     axis depends only on the contract and the valuation date. ``ki_settlement`` rows form an array
     stream (path-dependent settlement dates).
+
+    On a ``"ki_termination"`` note (spec 2026-12-10 A1) it is the knock-in termination split: one
+    ``"ki_settlement"`` row per knock-in record (its own time and settlement), summing to the
+    ``ki_settlement`` outcome row; the survival curve is on the knock-in records.
 
     Attributes:
         times, payment_times, dates, payment_dates: per row; sorted by time.
@@ -694,11 +702,13 @@ class EventStatistics:
             (REBASED: ``1 - Σ termination.probability``; a terminated note: 0, not checked).
 
     Attributes:
-        product_family: ``"snowball"``, ``"phoenix"``, ``"ko_reset"`` or ``"dcn"``.
+        product_family: ``"snowball"``, ``"phoenix"``, ``"ko_reset"``, ``"dcn"`` or ``"ki_termination"``.
         pv: ``engine.price(...)``.
         observations, coupons, maturity, ki_settlement, knock_in, ki_table: see the table types;
-            ``coupons`` is ``None`` exactly for snowball / ko_reset.
-        post_ki_offsets, termination: REBASED KO-reset only (both or neither).
+            ``coupons`` is ``None`` exactly for snowball / ko_reset / ki_termination.
+        post_ki_offsets, termination: REBASED KO-reset only (both or neither). A ``ki_termination``
+            note carries ``termination`` alone: its ``ki_settlement`` row split per knock-in record
+            (the identities read the outcome rows, not the split).
         receivables: cash decided but unpaid (possibly empty).
         ledger: payment-date view; its discounted sum equals ``total_discounted_cash``.
         expected_lifetime: E[time to the deciding observation] on the engine's pricing axis.
@@ -765,13 +775,13 @@ class EventStatistics:
     @property
     def rebased(self) -> bool:
         """True for a REBASED KO-reset (offset and termination tables present)."""
-        return self.termination is not None
+        return self.termination is not None and self.product_family != "ki_termination"
 
     @property
     def terminated(self) -> bool:
         """True for a terminated note reporting receivables only (no remaining termination mass)."""
         return (
-            self.termination is None
+            not self.rebased
             and self.observations.size == 0
             and (self.coupons is None or self.coupons.size == 0)
             and self.maturity.probability == 0.0
@@ -817,6 +827,15 @@ class EventStatistics:
                 raise ValidationError(
                     f"{owner}: coupon rows that are not coupon observations carry no probability or cash"
                 )
+        if family == "ki_termination":
+            # the knock-in termination split (spec 2026-12-10 A1): termination alone, knock-in rows only
+            if self.termination is None or self.post_ki_offsets is not None:
+                raise ValidationError(
+                    f"{owner}: a ki_termination carries its termination table and no post_ki_offsets"
+                )
+            if any(event != "ki_settlement" for event in self.termination.event):
+                raise ValidationError(f"{owner}: ki_termination termination rows are 'ki_settlement' rows only")
+            return
         if (self.post_ki_offsets is None) != (self.termination is None):
             raise ValidationError(f"{owner}: REBASED carries both post_ki_offsets and termination, or neither")
         if self.termination is not None:
@@ -921,7 +940,7 @@ class EventStatistics:
 
     def _compute_identities(self) -> None:
         receivables = self.receivables
-        if self.termination is not None:
+        if self.rebased:
             discounted = [self.termination.discounted_cash, receivables.discounted_cash]
             undiscounted = [self.termination.cash_to_pay, receivables.cash_to_pay]
             probabilities = [self.termination.probability]
@@ -1104,6 +1123,35 @@ def build_rebased_cash_ledger(
     ])
 
 
+def build_ki_termination_cash_ledger(
+    *,
+    observations: ObservationTable,
+    maturity: OutcomeRow,
+    termination: TerminationDistribution,
+    receivables: ReceivablesTable,
+) -> CashLedger:
+    """Cash ledger of a knock-in-termination note (spec 2026-12-10 A1): the knock-out rows, each knock-in
+    record's termination at its own (determination, payment), the maturity row, then the receivables.
+
+    The termination rows replace the ``ki_settlement`` total (they sum to it), so every row is its own payment
+    event. Knock-out rows with a path-dependent payment are refused (none exists on this product).
+    """
+    if np.any(observations.is_ko_obs & observations.payment_is_path_dependent):
+        raise ValidationError("knock-in-termination ledger: knock-out rows carry deterministic payment times")
+    ko_rows = observations.is_ko_obs
+    return _assemble_ledger([
+        _ledger_piece(
+            observations.times[ko_rows], observations.payment_times[ko_rows],
+            _select_dates(observations.dates, ko_rows), _select_dates(observations.payment_dates, ko_rows),
+            observations.discounted_cash[ko_rows], observations.cash_to_pay[ko_rows],
+        ),
+        _ledger_piece(termination.times, termination.payment_times, termination.dates,
+                      termination.payment_dates, termination.discounted_cash, termination.cash_to_pay),
+        _row_piece(maturity),
+        _receivables_piece(receivables),
+    ])
+
+
 def checked_event_statistics(obj: Any) -> EventStatistics:
     """``obj`` unchanged when it is :class:`EventStatistics`; anything else is refused.
 
@@ -1140,6 +1188,7 @@ __all__ = [
     "TERMINATION_EVENTS",
     "TerminationDistribution",
     "build_cash_ledger",
+    "build_ki_termination_cash_ledger",
     "build_rebased_cash_ledger",
     "checked_event_statistics",
 ]

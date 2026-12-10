@@ -35,6 +35,7 @@ from quantark.asset.equity.engine.event_stats import (
     StatisticsProvenance,
     TerminationDistribution,
     build_cash_ledger,
+    build_ki_termination_cash_ledger,
     build_rebased_cash_ledger,
 )
 from quantark.asset.equity.engine.mc._mc_event_statistics import (
@@ -54,7 +55,7 @@ from quantark.util.enum.engine_enums import MonteCarloMethod
 from quantark.util.exceptions import PricingError
 from quantark.util.numerical import Tolerance
 
-__all__ = ["snowball_event_statistics", "ko_reset_event_statistics"]
+__all__ = ["snowball_event_statistics", "ko_reset_event_statistics", "ki_termination_event_statistics"]
 
 _EVENT_RANK = {"ko_pre": 0, "ko_post": 1, "maturity": 2, "ki_settlement": 3}
 _LEDGER_EVENT = {"post": "ko_post", "maturity": "maturity", "ki_settlement": "ki_settlement"}
@@ -240,19 +241,25 @@ class _SnowballAssembly(_Assembly):
             "maturity.cash_to_pay"] + fields["ki_settlement.cash_to_pay"]
         return fields
 
-    def build(self, pv: float, totals: Mapping, records) -> EventStatistics:
-        fields = self.fields(totals)
+    def observation_table(self, fields: Mapping) -> ObservationTable:
         n = self.ko_times.size
-        observations = ObservationTable(
+        return ObservationTable(
             times=self.ko_times, payment_times=self.ko_payment_times, dates=self.ko_dates,
             payment_dates=self.ko_payment_dates, is_ko_obs=np.ones(n, dtype=bool),
             is_coupon_obs=np.zeros(n, dtype=bool), probability=fields["observations.probability"],
             survival=fields["observations.survival"], discounted_cash=fields["observations.discounted_cash"],
             cash_to_pay=fields["observations.cash_to_pay"], payment_is_path_dependent=np.zeros(n, dtype=bool),
         )
+
+    def terminal_timing(self) -> dict:
         terminal = self.terminal
-        timing = dict(time=float(terminal.determination_time), payment_time=float(terminal.payment_time),
-                      date=terminal.determination_date, payment_date=terminal.payment_date)
+        return dict(time=float(terminal.determination_time), payment_time=float(terminal.payment_time),
+                    date=terminal.determination_date, payment_date=terminal.payment_date)
+
+    def build(self, pv: float, totals: Mapping, records) -> EventStatistics:
+        fields = self.fields(totals)
+        observations = self.observation_table(fields)
+        timing = self.terminal_timing()
         maturity = OutcomeRow(probability=fields["maturity.probability"],
                               discounted_cash=fields["maturity.discounted_cash"],
                               cash_to_pay=fields["maturity.cash_to_pay"], **timing)
@@ -268,6 +275,88 @@ class _SnowballAssembly(_Assembly):
 def snowball_event_statistics(engine, product, pricing_env, pv: float, totals: Mapping, records) -> EventStatistics:
     """The Snowball statistics of one recorded ``price()`` (``totals``: the aggregate of ``records``)."""
     return _SnowballAssembly(engine, product, pricing_env, totals).build(pv, totals, records)
+
+
+# --- Knock-in-termination snowball (spec 2026-12-10 D13, A1) --------------------------------------------------
+
+
+class _KITerminationAssembly(_SnowballAssembly):
+    """The snowball assembly with the knock-in settlement split per knock-in record.
+
+    A knock-in before any knock-out ends the note on its record (``_compute_payoffs_ki_termination``), so the
+    ``ki_settlement`` outcome is the termination: ``termination`` holds one ``"ki_settlement"`` row per knock-in
+    record (its observation and settlement time, probability, discounted cash, cash to pay), and the
+    ``ki_settlement`` row is their total, placed at the last record. The survival curve on the knock-in axis
+    drops by every knock-out and termination at or before each record (a knock-out at a record's own instant wins
+    the tie); ``expected_lifetime`` counts each terminated path at its own knock-in time.
+    """
+
+    family = "ki_termination"
+
+    def __init__(self, engine, product, pricing_env, totals: Mapping) -> None:
+        super().__init__(engine, product, pricing_env, totals)
+        ki_records = product.resolve_ki_settlements(pricing_env) if product.has_ki_barrier else []
+        self.ki_records = ki_records
+        self.ki_times = np.array([rec.observation_time for rec in ki_records], dtype=float)
+        self.ki_payment_times = np.array([rec.settlement_time for rec in ki_records], dtype=float)
+        self.ki_dates = _all_dates(rec.observation_date for rec in ki_records)
+        self.ki_payment_dates = _all_dates(rec.settlement_date for rec in ki_records)
+
+    def fields(self, sums: Mapping) -> Dict[str, object]:
+        fields = super().fields(sums)
+        n = float(sums["n"])
+        probability = np.asarray(sums["term_count"], dtype=float) / n
+        fields["termination.probability"] = probability
+        fields["termination.discounted_cash"] = np.asarray(sums["term_disc_cash"], dtype=float) / n
+        fields["termination.cash_to_pay"] = np.asarray(sums["term_cash"], dtype=float) / n
+        ko_probability = np.asarray(fields["observations.probability"], dtype=float)
+        order = np.argsort(self.ko_times, kind="stable")
+        cumulative_ko = np.concatenate([[0.0], np.cumsum(ko_probability[order])])
+        ko_by_row = cumulative_ko[np.searchsorted(self.ko_times[order], self.ki_times + Tolerance.ZERO,
+                                                  side="right")]
+        fields["termination.survival"] = 1.0 - ko_by_row - np.cumsum(probability)
+        fields["expected_lifetime"] = (
+            float(np.sum(ko_probability * self.ko_times))
+            + fields["maturity.probability"] * float(self.terminal.determination_time)
+            + float(np.sum(probability * self.ki_times))
+        )
+        return fields
+
+    def build(self, pv: float, totals: Mapping, records) -> EventStatistics:
+        fields = self.fields(totals)
+        observations = self.observation_table(fields)
+        maturity = OutcomeRow(probability=fields["maturity.probability"],
+                              discounted_cash=fields["maturity.discounted_cash"],
+                              cash_to_pay=fields["maturity.cash_to_pay"], **self.terminal_timing())
+        if self.ki_times.size:
+            last = int(np.argmax(self.ki_times))
+            timing = dict(time=float(self.ki_times[last]), payment_time=float(self.ki_payment_times[last]),
+                          date=self.ki_records[last].observation_date,
+                          payment_date=self.ki_records[last].settlement_date)
+        else:
+            timing = self.terminal_timing()
+        # the total of the termination rows; the per-record split is ``termination``
+        ki_settlement = OutcomeRow(probability=fields["ki_settlement.probability"],
+                                   discounted_cash=fields["ki_settlement.discounted_cash"],
+                                   cash_to_pay=fields["ki_settlement.cash_to_pay"], **timing)
+        termination = TerminationDistribution(
+            times=self.ki_times, payment_times=self.ki_payment_times, dates=self.ki_dates,
+            payment_dates=self.ki_payment_dates, event=("ki_settlement",) * int(self.ki_times.size),
+            probability=fields["termination.probability"], discounted_cash=fields["termination.discounted_cash"],
+            cash_to_pay=fields["termination.cash_to_pay"], survival_times=self.ki_times,
+            survival=fields["termination.survival"],
+        )
+        ledger = build_ki_termination_cash_ledger(observations=observations, maturity=maturity,
+                                                  termination=termination, receivables=ReceivablesTable.empty())
+        return self.finish(pv=pv, totals=totals, records=records, fields=fields, tables=dict(
+            observations=observations, maturity=maturity, ki_settlement=ki_settlement, termination=termination,
+            ledger=ledger))
+
+
+def ki_termination_event_statistics(engine, product, pricing_env, pv: float, totals: Mapping,
+                                    records) -> EventStatistics:
+    """The knock-in-termination snowball statistics (family ``"ki_termination"``) of one recorded ``price()``."""
+    return _KITerminationAssembly(engine, product, pricing_env, totals).build(pv, totals, records)
 
 
 # --- KO-reset -----------------------------------------------------------------------------------------------

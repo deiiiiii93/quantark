@@ -41,6 +41,7 @@ from quantark.asset.equity.engine.mc._event_stats_recorder import (
     row_sums,
 )
 from quantark.asset.equity.engine.mc._snowball_event_statistics import (
+    ki_termination_event_statistics,
     ko_reset_event_statistics,
     snowball_event_statistics,
 )
@@ -57,6 +58,9 @@ from quantark.asset.equity.process.bsm.qmc_sobol import (
 )
 from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
+from quantark.asset.equity.product.option.ki_termination_snowball_option import (
+    KnockInTerminationSnowballOption,
+)
 from quantark.asset.equity.product.option.ko_reset_snowball_option import (
     KnockOutResetSnowballOption,
 )
@@ -139,6 +143,12 @@ class _FoldedPayoffMixin:
         """
         if overlay.is_empty:
             return self.price(product, pricing_env, lifecycle_state=lifecycle_state)
+        if isinstance(product, KnockInTerminationSnowballOption):
+            # TODO(owner): fold cash legs onto a knock-in termination (the overlay has no knock-in-termination
+            # event to bind to; spec 2026-12-10 A14 folds N1 TOTAL through the cash-leg layer).
+            raise NotImplementedError(
+                "cash-leg folding onto a KnockInTerminationSnowballOption is not implemented on the MC engine"
+            )
         if (
             isinstance(product, KnockOutResetSnowballOption)
             and product.post_ko_mode != PostKOScheduleMode.ABSOLUTE
@@ -421,6 +431,9 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
             self._refuse_expired_fold()
             self._note_stats_expired()
             knocked_in = bool(getattr(product, "_otc_lifecycle_knocked_in", False))
+            if isinstance(product, KnockInTerminationSnowballOption):
+                # before the snowball branch: a knock-in now ends the note and settles here
+                return self._ki_termination_decided_at_expiry(product, pricing_env, float(S), float(T))
             if type(product) is SnowballOption:
                 # The observations still pending at this instant are decided on the known spot, as
                 # _build_time_grid decides them (index -1) when more of the claim lies ahead. Going
@@ -472,7 +485,16 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
             return payoff * self._payment_timings.terminal.delay_df
 
         # Price using appropriate method
-        if isinstance(product, KnockOutResetSnowballOption):
+        if isinstance(product, KnockInTerminationSnowballOption):
+            # before the snowball routes: the serial and Dask routes run the termination kernel
+            # (_compute_payoffs dispatches it); adaptive RQMC has no termination estimator
+            if self.method == MonteCarloMethod.RANDOMIZED_QUASI:
+                self._refuse_ki_termination_rqmc()
+            elif self.use_dask and self.num_batches > 1:
+                result = self._price_parallel(product, pricing_env, S, T, r, q, sigma)
+            else:
+                result = self._price_mc_or_qmc(product, pricing_env, S, T, r, q, sigma)
+        elif isinstance(product, KnockOutResetSnowballOption):
             if self.method == MonteCarloMethod.RANDOMIZED_QUASI:
                 result = self._price_ko_reset_rqmc(
                     product, pricing_env, S, T, r, q, sigma
@@ -527,6 +549,33 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
                 cashflow_id="ko_reset_terminal",
             )
         return float(decision.ko_record.payoff) * self._df(float(payment_time)) / self._df(maturity)
+
+    def _ki_termination_decided_at_expiry(self, product, pricing_env, spot: float, maturity: float) -> float:
+        """A knock-in-termination snowball at zero time to maturity, decided on the known spot by the product's
+        ``decide_observations_at_valuation``: a knock-out now (it wins a tie) paid as the snowball pays it, else a
+        knock-in now that terminates the note and pays its settlement at the knock-in record's settlement, else
+        the never-knocked-in maturity payoff."""
+        decision = product.decide_observations_at_valuation(spot, pricing_env)
+        timings = self._payment_timings
+        if decision.knocked_out:
+            instant = product.accrual_config.coupon_pay_type == CouponPayType.INSTANT
+            payment_time = (
+                timings.observation_payment_times[decision.ko_index] if instant else timings.terminal.payment_time
+            )
+            return float(decision.ko_record.payoff) * self._df(float(payment_time)) / self._df(maturity)
+        if decision.terminated_at_knock_in:
+            payment_time = float(decision.ki_record.settlement_time)
+            return float(decision.settlement_amount) * self._df(payment_time) / self._df(maturity)
+        payoff = product.get_payoff(spot, pricing_env, knocked_in=False)
+        return payoff * timings.terminal.delay_df
+
+    @staticmethod
+    def _refuse_ki_termination_rqmc():
+        # TODO(owner): an adaptive-RQMC spec (and its conditional / control estimators) for the knock-in
+        # termination; the native kernel would serve the plain RQMC batches, the conditional moments would not.
+        raise NotImplementedError(
+            "KnockInTerminationSnowballOption is not implemented on the adaptive RQMC route; use PSEUDO or QUASI"
+        )
 
     def _complete_price(self, product, result) -> float:
         """price() postamble shared with the session adaptive path."""
@@ -696,6 +745,9 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
         self._prepare_payment_timings(product, pricing_env)
         if T <= 0.0:
             return None
+        if isinstance(product, KnockInTerminationSnowballOption):
+            # before the snowball spec: no adaptive-RQMC termination estimator
+            self._refuse_ki_termination_rqmc()
         if isinstance(product, KnockOutResetSnowballOption):
             return self._ko_reset_rqmc_spec(
                 product, pricing_env, S, T, r, q, sigma
@@ -746,6 +798,9 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
             )
         records = tuple(recorder.records)
         totals = aggregate_records(records)
+        if isinstance(product, KnockInTerminationSnowballOption):
+            # before the snowball statistics: family "ki_termination" with its per-record termination table
+            return ki_termination_event_statistics(self, product, pricing_env, float(pv), totals, records)
         if isinstance(product, KnockOutResetSnowballOption):
             return ko_reset_event_statistics(self, product, pricing_env, float(pv), totals, records)
         try:
@@ -943,6 +998,17 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
         if not np.isfinite(q):
             raise ValidationError(f"Dividend yield must be finite, got {q}")
 
+        if isinstance(product, KnockInTerminationSnowballOption):
+            # before the snowball rule (which applies to it too, below): the termination kernel reads one
+            # discrete knock-in record per path column; the product refuses continuous monitoring at
+            # construction, and a config changed since is refused here
+            config = product.barrier_config
+            if product.has_ki_barrier and (
+                config.ki_continuous or config.ki_observation_type != ObservationType.DISCRETE
+            ):
+                raise ValidationError(
+                    "KnockInTerminationSnowballOption supports DISCRETE knock-in monitoring only"
+                )
         if isinstance(product, SnowballOption):
             # Validate observation schedule exists
             if product.barrier_config.ko_observation_type == ObservationType.DISCRETE:
@@ -1707,6 +1773,9 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
             - settlement_times: Settlement time for each path, shape (num_paths,)
             - stats: Dictionary with probability statistics
         """
+        if isinstance(product, KnockInTerminationSnowballOption):
+            # before the snowball kernel: a knock-in before any knock-out ends the path
+            return self._compute_payoffs_ki_termination(product, pricing_env, paths, ko_indices, ki_indices)
         num_paths = len(paths)
 
         # Get resolved observation profiles
@@ -1929,6 +1998,141 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
                     ),
                 )
             )
+
+        return payoffs, settlement_times, stats
+
+    def _compute_payoffs_ki_termination(
+        self,
+        product: KnockInTerminationSnowballOption,
+        pricing_env: PricingEnvironment,
+        paths: np.ndarray,
+        ko_indices: np.ndarray,
+        ki_indices: np.ndarray,
+    ) -> Tuple[np.ndarray, np.ndarray, Dict[str, float]]:
+        """``_compute_payoffs`` for a knock-in-termination snowball (spec 2026-12-10 D7, D9, D12c-d).
+
+        Per path, on the discrete knock-out and knock-in records of ``_build_time_grid``: the first knock-out
+        not preceded by the first knock-in pays the snowball's knock-out cash (a knock-in at the same instant
+        loses the tie); a first knock-in strictly before any knock-out ends the note and pays
+        ``get_knock_in_settlement`` on THAT record's close, at the record's settlement time
+        (``resolve_ki_settlements``); a path that does neither pays the never-knocked-in maturity payoff. A
+        record at the valuation instant reads the known spot (path column 0). Without knock-in records every
+        array is the plain snowball kernel's, bit for bit.
+
+        Returns ``(payoffs, settlement_times, stats)`` as ``_compute_payoffs``; ``v1_*`` in ``stats`` count the
+        terminated paths.
+        """
+        if self._fold is not None:
+            # TODO(owner): bind folded cash to a knock-in termination record (no such overlay event yet).
+            raise NotImplementedError(
+                "cash-leg folding onto a KnockInTerminationSnowballOption is not implemented on the MC engine"
+            )
+        num_paths = len(paths)
+        ko_profile = product.get_ko_observation_profile(pricing_env)
+        ko_barriers = np.array(ko_profile["barriers"])
+        ko_payoffs_schedule = np.array(ko_profile["payoffs"])
+        ko_times = np.array(ko_profile["observation_times"])
+        timings = self._payment_timings
+        if timings is None:
+            self._prepare_payment_timings(product, pricing_env)
+            timings = self._payment_timings
+        ko_settlement_times = np.asarray(timings.observation_payment_times, dtype=float)
+        instant = product.accrual_config.coupon_pay_type == CouponPayType.INSTANT
+
+        ko_triggered, first_ko_idx = self._check_ko_barriers(paths, ko_indices, ko_barriers, False)
+
+        ki_records = product.resolve_ki_settlements(pricing_env) if product.has_ki_barrier else []
+        ki_row_times = np.array([rec.observation_time for rec in ki_records], dtype=float)
+        ki_payment_times = np.array([rec.settlement_time for rec in ki_records], dtype=float)
+        if len(ki_records) != len(ki_indices):
+            raise PricingError(
+                f"knock-in termination: {len(ki_records)} knock-in records against {len(ki_indices)} grid columns"
+            )
+        if len(ki_records):
+            ki_barriers = np.array([rec.barrier for rec in ki_records], dtype=float)
+            ki_triggered, first_ki_idx = self._check_ki_barriers(paths, ki_indices, ki_barriers, False)
+        else:
+            ki_triggered = np.zeros(num_paths, dtype=bool)
+            first_ki_idx = np.full(num_paths, -1, dtype=int)
+
+        ko_path_times = np.where(ko_triggered, ko_times[np.maximum(first_ko_idx, 0)], np.inf)
+        ki_path_times = (
+            np.where(ki_triggered, ki_row_times[np.maximum(first_ki_idx, 0)], np.inf)
+            if len(ki_records) else np.full(num_paths, np.inf, dtype=float)
+        )
+        # the knock-out wins a tie with the discrete knock-in observed at the same instant
+        is_ko = ko_triggered & _knock_out_first(ko_path_times, ki_path_times, False)
+        is_term = ki_triggered & ~is_ko
+        is_v0 = ~is_ko & ~is_term
+
+        payoffs = np.zeros(num_paths)
+        settlement_times = np.full(num_paths, float(timings.terminal.payment_time))
+        if is_ko.any():
+            ko_idx_for_payoff = first_ko_idx[is_ko]
+            payoffs[is_ko] = ko_payoffs_schedule[ko_idx_for_payoff]
+            if instant:
+                settlement_times[is_ko] = ko_settlement_times[ko_idx_for_payoff]
+        if is_term.any():
+            rows = first_ki_idx[is_term]
+            # the knock-in record's own close (index -1, at valuation, reads the known spot in column 0)
+            ki_spots = paths[np.flatnonzero(is_term), ki_indices[rows] + 1]
+            payoffs[is_term] = np.array(
+                [product.get_knock_in_settlement(spot, pricing_env) for spot in ki_spots]
+            )
+            settlement_times[is_term] = ki_payment_times[rows]
+        if is_v0.any():
+            payoffs[is_v0] = np.array(
+                [product.get_maturity_payoff_v0(spot, pricing_env) for spot in paths[is_v0, -1]]
+            )
+
+        ko_count, v0_count, term_count = int(is_ko.sum()), int(is_v0.sum()), int(is_term.sum())
+        stats = {
+            "ko_probability": float(is_ko.mean()),
+            "v0_probability": float(is_v0.mean()),
+            "v1_probability": float(is_term.mean()),
+            "ko_count": ko_count,
+            "v0_count": v0_count,
+            "v1_count": term_count,
+        }
+        if is_ko.any():
+            ko_times_hit = ko_times[first_ko_idx[is_ko]]
+            stats["avg_ko_time"] = float(ko_times_hit.mean())
+            stats["ko_time_sum"] = float(ko_times_hit.sum())
+            stats["ko_time_count"] = ko_count
+        else:
+            stats["avg_ko_time"] = None
+            stats["ko_time_sum"] = 0.0
+            stats["ko_time_count"] = 0
+
+        if self._stats_recording():
+            record = self._snowball_batch_record(
+                payoffs=payoffs,
+                settlement_times=settlement_times,
+                is_ko=is_ko,
+                is_v0=is_v0,
+                is_v1=is_term,
+                first_ko_idx=first_ko_idx,
+                ko_times=np.asarray(ko_times, dtype=float),
+                ki_triggered=ki_triggered,
+                first_ki_idx=first_ki_idx,
+                ki_row_times=ki_row_times,
+                ki_path_times=ki_path_times if len(ki_records) else None,
+                ki_continuous=False,
+                carried_knock_in=False,
+                breached_at_valuation=False,
+                principal=(
+                    product.initial_price * product.contract_multiplier
+                    if product.payoff_config.include_principal
+                    else 0.0
+                ),
+            )
+            # the termination split per knock-in record (spec A1): a knock-in before any knock-out IS a termination
+            discounted = payoffs * np.asarray(self._df(settlement_times), dtype=float)
+            n_rows = len(ki_records)
+            record["term_count"] = row_sums(first_ki_idx, n_rows, is_term)
+            record["term_disc_cash"] = row_sums(first_ki_idx, n_rows, is_term, discounted)
+            record["term_cash"] = row_sums(first_ki_idx, n_rows, is_term, payoffs)
+            self._record_stats_batch(record)
 
         return payoffs, settlement_times, stats
 
