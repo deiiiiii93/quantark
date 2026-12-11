@@ -7,6 +7,125 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Fixed: the American put's lower far-field row, and three scenario-grid / HEDGE display defects
+
+#### Fixed
+
+- `AmericanPDESolver` set the put's lower boundary row to the S -> 0 limit K. The 1D mesh's lower edge sits near
+  spot x exp(-num_std x sigma x sqrt(T)) (~0.78 x spot for one month), so the row overstated the edge value by about
+  S_min (a 1m K=115 put read 115.0 at the edge, where the exercise value is 37.47) and the overshoot leaked up to
+  ~0.95 x spot. The row is now the best deterministic exercise from the eligible nodes ahead, at the mesh edge.
+  One-month at-the-money puts: 2.7e-3 to 5.0e-3 off an independent CRR tree before, ~1e-4 now. Calls are bitwise;
+  1y ATM puts move by at most 1.3e-6 (their edge already lies in the exercise region).
+- Scenario grid: an amended trade that knocked out after the build closed at its pre-knock-out value. It now closes
+  at claim 0, flagged ended, without a solve (spec A7).
+- HEDGE: a fill's `spot` must be absent, null or a finite positive number, on read and on BOOK (a malformed spot was
+  accepted and broke the ladder later).
+- HEDGE: a knocked-in note no longer shows its knock-in level on the ladder, including a note that knocked in after
+  the build. The grid records each position's knock-in-only levels (`PositionGrid.ki_levels`; older grids read it as
+  empty). Display only: no value moves.
+
+#### Notes
+
+- Open: a 1y r 3 % q 0 American put sits -4e-4 from CRR and does not shrink with points; unrelated to the edge row.
+
+### Fixed: scenario-grid columns just before an event inside the horizon
+
+#### Fixed
+
+- A value surface marched each daily column with the time density the intraday route chose at the build instant
+  for its first event: 4 steps per day for a one-month vanilla, 8 for a discrete barrier. A column one interval
+  before a later event (a maturity or a discrete observation inside the horizon) saw the payoff kink through
+  those few steps. The gate's reference is solved fresh and refined for that column. The surface missed it by
+  1.58 bp of notional (vanilla K=100, last close before expiry), and the barrier (up-and-out at 112) by 3.14 bp
+  and 13x the delta tolerance at its last close. The barrier also missed by 1.87 bp at the close before its
+  intermediate observation, a close the gate does not sample. More points changed nothing (1.62 / 1.63 bp at
+  2x / 4x); more steps removed it.
+- `solve_value_surfaces` now re-solves the `PRE_EVENT_REFINED_INTERVALS` (3) columns before every event inside the
+  solved columns. A second "tail" solve cuts each of those intervals so it carries at least
+  `PRE_EVENT_STEPS_PER_DAY` (64) steps per day, and only those columns are spliced in (pre, post, arrears unit
+  slabs and vega). On a 20-position benchmark book the gate failures go from 5 to 0, and the largest gap at any
+  sample falls from 3.14 bp to 0.21 bp.
+
+#### Notes
+
+- Column 0, every other column, and every position with no event among its columns are the base solve's, byte
+  for byte. A solver already at 64 steps per day is not refined. On the 20-position book, 13 positions are
+  identical, including every snowball (their route already marches at 64 steps per day). The 7 refined
+  positions (vanillas and barriers with an expiry or observation inside the horizon) cost about 2-4x their
+  surface time.
+- Open: the gate samples only a position's last close, so a failing column before an intermediate observation
+  goes unreported. Theta at the column before a spliced one mixes the two solves (the base solve's error there
+  is below 0.4 bp on the cases above).
+
+### Fixed: QUAD V1 continuous knock-in at low vol and high carry
+
+#### Fixed
+
+- The Brownian-bridge correction (`_bridge_kernels`, and `adjoint.bridge_transpose` through it) summed the step
+  kernel over a band centred on zero. The kernel peaks at the step's drift, `-2 alpha tau`. Once that drift
+  exceeded `num_std_devs` step deviations, the band missed the peak. The band is now centred on the peak
+  (`_bridge_centre`). Reference cell: 2Y snowball, KO 103 annual, continuous KI 60, vol 2 %, carry 30 %. There the
+  peak sat 61 cells out against a 44-cell band and the bridge kept ~4e-6 of its mass. The missed knock-in was
+  decided by the step-end mask and dated at the step end: E[t_KI] 1.998, now 1.81449 (V2 1.81449). Before the
+  fix, refinement converged to a price +14 bp of notional off V2 and `auto_converge` failed at 64001 points. It
+  now converges to V2 within 0.04 bp.
+- Continuous knock-in lattices are now sized on their own steps (`_march_setup` passes the march times as
+  `ki_times`), under the same `min_diffusion_stddev_cells` rule as discrete knock-in. The same contract with monthly
+  KO used to run 1.26 cells per step deviation at 1001 nodes. It now takes 1979 nodes, and its price against V2 is
+  -3.53 bp of notional (was +16.26 bp).
+
+#### Notes
+
+- 24 ordinary cells (vol 15 / 20 / 25 %, carry 0 / 5 %, annual / monthly, KI 60 / 75) are unchanged bit for bit.
+  Two of them are pinned from before the change.
+- Daily KO with continuous KI (2Y, vol 10 %) now gets 3265 nodes instead of 1001. Its price moves +0.98 bp of
+  notional, to 0.08 bp from the 32001-node reference (was 1.06 bp off), and it runs 0.29 s instead of 0.09 s. The
+  exact-mass AC6 test keeps that contract's old lattice (`min_diffusion_stddev_cells=0`), so its switch-off arm
+  still shows the alias.
+- Open item: on the annual reference cell the default price is still -26.85 bp of notional from V2 (it was -26.66 bp,
+  two errors cancelling). This is the trapezoid's O(h^2) error at the bridge's barrier kink, with 4.4 cells per step
+  deviation: -8.97 / -2.31 / -0.63 / -0.155 bp at 2001 / 4001 / 8001 / 16001 nodes. It is not a kernel alias. A
+  continuous-KI floor of 10 or 20 cells per deviation leaves -7.09 / -1.92 bp. Either floor would move ordinary
+  monthly cells, some away from V2, and cost 4-17x the runtime. The default floor therefore stays at 2.5.
+
+### Fixed: N1 and triggered KO-reset in the vol-model and risk consumers
+
+#### Added
+
+- `LocalVolKITerminationSnowballPDESolver` (`quantark.asset.equity.engine.pde`): the knock-in-termination snowball
+  (N1) on the local-vol 1D PDE. It runs the termination seed of `KITerminationSnowballPDESolver` on a Dupire row,
+  the same way the local-vol KO-reset route is built. At a flat local-vol surface it matches the BSM N1 PDE to
+  1e-11. On a skewed surface it agrees with the local-vol MC N1 kernel. Its event statistics are the
+  `ki_termination` family. Under `vol_model="localvol"` with `vol_model_solver="pde"`, the replay
+  (`create_vol_model_engine`) routes N1 to it, because `_calibrate_day` now passes every product to the factory.
+
+#### Fixed
+
+- These consumers priced N1 as a plain snowball. They now raise `NotImplementedError` with a `TODO(owner)` saying
+  what is missing:
+  - the Heston / SLV 2D ADI snowball solvers (`_Heston2DSnowballPDEBase._validate_product`): they were +0.74 rich
+    on the reference cell 1y_flat_s85;
+  - `LocalVolSnowballMCEngine(estimator="one_step_survival")`: z +11.9;
+  - the SA-CVA snowball surface (`build_snowball_surface`, checked before the engine check): 88.54 against 87.81;
+  - the affine conditioning in `montecarlo/conditional_snowball` (reachable only when called directly).
+- The simulated-path backtest crashed with `ValidationError` on the first knock-in day. `EnsembleConfig` now refuses
+  N1 up front with `NotImplementedError`.
+- The Heston / SLV 2D KO-reset ADI ignored a separate reset trigger on its native march. It read +1.05 on
+  conditional|1y_flat and +2.62 on a note already triggered. Price, greeks, native statistics and the fold now
+  raise `NotImplementedError` (in `vol_model_statistics._prepare`), as do the flat-vol surrogate statistics. An
+  expired or knocked-out-at-valuation note is still decided by the 1D KO-reset family.
+
+#### Notes
+
+- Plain snowballs and untriggered KO-resets are unchanged on every route. Tests pin their values from before the
+  change.
+- Measured correct, unchanged: the vol-model MC engines on their default estimator (N1 and the triggered KO-reset
+  within 1.3 standard errors of the pinned path reference) and the local-vol 1D KO-reset PDE with a trigger
+  (-0.003).
+- Still open, by the owner's no-wrong-engine-guards rule: the plain `SnowballQuadEngine` / `SnowballPDESolver` /
+  `LocalVolSnowballPDESolver` handed N1 directly price it as a plain snowball.
+
 ### Desk dividend risk on equity TRS: `dividend_rho` from the forward, scaled by the undelivered dividends
 
 #### Added
