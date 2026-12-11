@@ -712,6 +712,31 @@ def _build_equity_pde():
 
     out["KOResetSnowballPDESolver"] = ko_reset
 
+    def ki_termination():
+        from quantark.asset.equity.engine.pde import KITerminationSnowballPDESolver
+        from quantark.asset.equity.product.option.ki_termination_snowball_option import (
+            KnockInTerminationSnowballOption,
+        )
+        from quantark.asset.equity.product.option.snowball_config import BarrierConfig
+        from quantark.util.enum import ObservationType
+
+        quarterly = [0.25, 0.5, 0.75, 1.0]
+        return (
+            KITerminationSnowballPDESolver(_pdep()),
+            KnockInTerminationSnowballOption(
+                initial_price=100.0, strike=100.0, maturity=1.0, contract_multiplier=10_000.0,
+                barrier_config=BarrierConfig(
+                    ko_barrier=105.0, ko_rate=0.12,
+                    ko_observation_type=ObservationType.DISCRETE, ko_observation_dates=quarterly,
+                    ki_barrier=75.0,
+                    ki_observation_type=ObservationType.DISCRETE, ki_observation_dates=quarterly,
+                ),
+            ),
+            _eq_flat_env(), "product_env",
+        )
+
+    out["KITerminationSnowballPDESolver"] = ki_termination
+
     def _ko_reset_product():
         from quantark.asset.equity.product.option import create_ko_reset_snowball
         from quantark.util.enum import PostKOScheduleMode

@@ -98,6 +98,30 @@ def _autocallable_outcome(product, env, env_t1, time_bump, state):
     return knocked_in, fixed_pv, ended, getattr(decision, "arrears", None)
 
 
+def _ki_termination_outcome(product, env, env_t1, time_bump, state):
+    """``_autocallable_outcome`` of a ``KnockInTerminationSnowballOption`` (spec 2026-12-10 N1): a knock-in at ``t0``
+    that no knock-out wins terminates the note there. It ends at ``t0`` with its settlement paid at the knock-in
+    record's settlement time, so the bumped value is the engine's own ``t0`` value re-discounted (0 once paid within
+    the bump). Otherwise the snowball's outcome (a knock-out at ``t0`` ends it; nothing else is decided)."""
+    knocked_in = bool(getattr(state, "knocked_in", False))
+    decision = product.decide_observations_at_valuation(env.spot, env, knocked_in=knocked_in)
+    if decision.terminated_at_knock_in:
+        return False, 0.0, float(decision.ki_record.settlement_time), None
+    return _autocallable_outcome(product, env, env_t1, time_bump, state)
+
+
+def _reset_trigger_at_t0(product, env, state) -> bool:
+    """Whether a KO-reset with a separate reset trigger (spec 2026-12-10 D11) stands triggered after ``t0``'s
+    observations and alive. A trigger decided at ``t0`` is carried into the bumped contract on the product
+    (``triggered_at_valuation``, the lifecycle tracker's twin, spec A17), as a knock-in is. False for every other
+    product, which is not decided again."""
+    if not getattr(product, "has_reset_trigger", False):
+        return False
+    carried = bool(getattr(state, "knocked_in", False) or getattr(product, "_otc_lifecycle_knocked_in", False))
+    decision = product.decide_observations_at_valuation(env.spot, env, knocked_in=carried)
+    return bool(decision.triggered) and not decision.knocked_out
+
+
 def _memory_count_at_t0(product, env, state):
     """``(product to decide t0 on, lifecycle state for the bumped price)``: ONE carrier of the memory debt.
 
@@ -283,20 +307,27 @@ def shift_for_theta(product, pricing_env, time_bump: float, bumped_date, *, life
     """Decide ``t0``'s observation on the spot, carry its outcome, and move the product to ``bumped_date``."""
     from quantark.asset.equity.product.option import (AccumulatorOption, BarrierOption, DoubleBarrierOption,
                                                       DoubleOneTouchOption, DoubleSharkfinOption,
-                                                      KnockOutResetSnowballOption, OneTouchOption, PhoenixOption,
-                                                      SingleSharkfinOption, SnowballOption)
+                                                      KnockInTerminationSnowballOption, KnockOutResetSnowballOption,
+                                                      OneTouchOption, PhoenixOption, SingleSharkfinOption,
+                                                      SnowballOption)
 
     env_t1 = deepcopy(pricing_env)
     env_t1.valuation_date = bumped_date
     shifted = deepcopy(product)
     knocked_in, fixed_pv, ended_pay, arrears = False, 0.0, None, None
     accumulator_ended = False
+    triggered = False
 
     state_t1 = lifecycle_state
-    if isinstance(product, (SnowballOption, PhoenixOption, KnockOutResetSnowballOption)):
+    if isinstance(product, KnockInTerminationSnowballOption):
+        # before the snowball branch: a knock-in at t0 terminates the note, it is never carried as a state
+        knocked_in, fixed_pv, ended_pay, arrears = _ki_termination_outcome(
+            product, pricing_env, env_t1, time_bump, lifecycle_state)
+    elif isinstance(product, (SnowballOption, PhoenixOption, KnockOutResetSnowballOption)):
         decided_on, state_t1 = _memory_count_at_t0(product, pricing_env, lifecycle_state)
         knocked_in, fixed_pv, ended_pay, arrears = _autocallable_outcome(
             decided_on, pricing_env, env_t1, time_bump, lifecycle_state)
+        triggered = _reset_trigger_at_t0(product, pricing_env, lifecycle_state)
     elif isinstance(product, (BarrierOption, DoubleBarrierOption, OneTouchOption, DoubleOneTouchOption,
                               SingleSharkfinOption, DoubleSharkfinOption)):
         knocked_in, ended_pay = _barrier_outcome(product, pricing_env, lifecycle_state)
@@ -313,6 +344,8 @@ def shift_for_theta(product, pricing_env, time_bump: float, bumped_date, *, life
                           settled_value=realized_value(shifted, env_t1))
     if knocked_in:                                      # carried on the product, as every autocallable engine reads it
         shifted._otc_lifecycle_knocked_in = True
+    elif triggered:                                     # a KO-reset's trigger, carried as the lifecycle tracker does
+        shifted.triggered_at_valuation = True
     if arrears is not None and getattr(shifted, "has_memory_coupon", False):
         shifted.coupon_config = replace(shifted.coupon_config, initial_coupon_arrears=float(arrears))
     return ThetaShift(shifted, env_t1, state_t1, fixed_pv, None, time_bump)

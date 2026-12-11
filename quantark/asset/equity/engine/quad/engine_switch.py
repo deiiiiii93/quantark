@@ -25,12 +25,11 @@ from quantark.asset.equity.product.option.ki_termination_snowball_option import 
 
 from .v2 import (
     AutocallableQuadEngineV2,
+    KITerminationSnowballQuadEngineV2,
     KOResetSnowballQuadEngineV2,
     PhoenixQuadEngineV2,
     SnowballQuadEngineV2,
 )
-# not a package export yet: the execution inventory classifies it with the desk integration (spec 2026-12-10 T13)
-from .v2.engine import KITerminationSnowballQuadEngineV2
 
 QuadEngineChoice = Literal["v2", "v1"]
 QUAD_ENGINE_CHOICES = ("v2", "v1")

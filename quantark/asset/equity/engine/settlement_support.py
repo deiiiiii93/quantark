@@ -46,6 +46,7 @@ _EVENT_PRODUCT_NAMES = {
     "DoubleBarrierOption",
     "DoubleOneTouchOption",
     "DoubleSharkfinOption",
+    "KnockInTerminationSnowballOption",
     "KnockOutResetSnowballOption",
     "OneTouchOption",
     "PhoenixOption",

@@ -58,12 +58,13 @@ class _Candidate:
 def pde_solver_type(product) -> Optional[type]:
     """The 1D BSM PDE solver type of ``product`` (spec D11), or None when it has none."""
     from quantark.asset.equity.engine.pde import (AmericanPDESolver, BarrierPDESolver, EuropeanPDESolver,
-                                                  KOResetSnowballPDESolver, OneTouchPDESolver, PhoenixPDESolver,
-                                                  SnowballPDESolver)
+                                                  KITerminationSnowballPDESolver, KOResetSnowballPDESolver,
+                                                  OneTouchPDESolver, PhoenixPDESolver, SnowballPDESolver)
     from quantark.asset.equity.engine.pde.dcn_pde_solver import DCNPDEEngine
     from quantark.asset.equity.product.option import AmericanOption, EuropeanVanillaOption
     from quantark.asset.equity.product.option.barrier_option import BarrierOption
     from quantark.asset.equity.product.option.dcn_option import DCNOption
+    from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
     from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
     from quantark.asset.equity.product.option.one_touch_option import OneTouchOption
     from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
@@ -71,7 +72,9 @@ def pde_solver_type(product) -> Optional[type]:
 
     table = {KnockOutResetSnowballOption: KOResetSnowballPDESolver, PhoenixOption: PhoenixPDESolver,
              SnowballOption: SnowballPDESolver, BarrierOption: BarrierPDESolver, OneTouchOption: OneTouchPDESolver,
-             EuropeanVanillaOption: EuropeanPDESolver, AmericanOption: AmericanPDESolver, DCNOption: DCNPDEEngine}
+             EuropeanVanillaOption: EuropeanPDESolver, AmericanOption: AmericanPDESolver, DCNOption: DCNPDEEngine,
+             # the knock-in terminates the note: its own solver, never the plain snowball's (spec 2026-12-10 N1)
+             KnockInTerminationSnowballOption: KITerminationSnowballPDESolver}
     return table.get(type(product))
 
 
@@ -87,6 +90,7 @@ _BSM_DESK_ENGINES = frozenset({
     "KOResetSnowballQuadEngineV2",
     "PDEEngine", "EuropeanPDESolver", "AmericanPDESolver", "BarrierPDESolver", "OneTouchPDESolver",
     "SnowballPDESolver", "PhoenixPDESolver", "KOResetSnowballPDESolver", "DCNPDEEngine",
+    "KITerminationSnowballQuadEngine", "KITerminationSnowballQuadEngineV2", "KITerminationSnowballPDESolver",
 })
 
 

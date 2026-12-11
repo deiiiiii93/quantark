@@ -123,6 +123,11 @@ _PREPARED_KERNEL = (
     "engine-internal kernel discretization; preparation cost negligible; "
     "no session artifacts"
 )
+_PREPARED_KI_TERMINATION = (
+    "not yet adopted by the session layer: the prepared autocallable adapter "
+    "is registered exact on SnowballPDESolver, so this subclass resolves to "
+    "the legacy price adapter (one direct solve per request)"
+)
 _PREPARED_FACADE = (
     "facade dispatches per product type; prepared adapters bind at the "
     "solver level"
@@ -393,6 +398,9 @@ ENGINE_INVENTORY = (
     _eq_pde_prepared("DoubleOneTouchPDESolver", "bsm", "one_touch"),
     _eq_pde_prepared("SnowballPDESolver", "bsm", "snowball"),
     _eq_pde_prepared("KOResetSnowballPDESolver", "bsm", "ko_reset_snowball"),
+    # spec 2026-12-10 N1: priced through the serial legacy adapter (session-reachable, no prepared claim)
+    _eq_pde("KITerminationSnowballPDESolver", "bsm", "ki_termination_snowball",
+            prepared_rationale=_PREPARED_KI_TERMINATION),
     _eq_pde_prepared("PhoenixPDESolver", "bsm", "phoenix"),
     _eq_pde_prepared("LocalVolPDESolver", "lv", "vanilla"),
     _eq_pde("HestonPDESolver", "heston", "vanilla",

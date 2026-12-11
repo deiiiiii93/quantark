@@ -7,6 +7,7 @@ module here, and nothing is registered speculatively.
 
 from __future__ import annotations
 
+from quantark.modelvalidation.builders import equity_ki_termination  # noqa: F401
 from quantark.modelvalidation.builders import equity_ko_reset  # noqa: F401
 from quantark.modelvalidation.builders import equity_phoenix  # noqa: F401
 from quantark.modelvalidation.builders import equity_snowball  # noqa: F401
@@ -18,6 +19,7 @@ from quantark.modelvalidation.builders import intraday_gaussian_reference  # noq
 from quantark.modelvalidation.builders import intraday_snowball  # noqa: F401
 
 __all__: list[str] = [
+    "equity_ki_termination",
     "equity_ko_reset",
     "equity_phoenix",
     "equity_snowball",

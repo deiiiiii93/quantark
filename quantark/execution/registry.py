@@ -107,6 +107,7 @@ def build_default_registry() -> AdapterRegistry:
     for name in (
         "AutocallableQuadEngineV2", "SnowballQuadEngineV2",
         "PhoenixQuadEngineV2", "KOResetSnowballQuadEngineV2",
+        "KITerminationSnowballQuadEngineV2",
     ):
         registry.register(
             f"quantark.asset.equity.engine.quad.v2.engine.{name}",

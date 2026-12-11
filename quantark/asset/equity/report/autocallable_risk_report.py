@@ -29,6 +29,7 @@ from quantark.asset.equity.engine.event_stats import checked_event_statistics
 from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.engine.event_stats import EventStatistics
 from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
+from quantark.asset.equity.engine.pde.ki_termination_snowball_pde_solver import KITerminationSnowballPDESolver
 from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver
 from quantark.asset.equity.engine.quad.engine_switch import (
     QuadEngineChoice,
@@ -36,9 +37,11 @@ from quantark.asset.equity.engine.quad.engine_switch import (
     create_quad_v2_engine_for_type,
     quad_v2_refusal_hint,
 )
+from quantark.asset.equity.engine.quad.v1.ki_termination import KITerminationSnowballQuadEngine
 from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import MCParams, PDEParams, QuadParams
 from quantark.asset.equity.param.quad_v2_params import QuadV2Params
+from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.asset.equity.report.plotting import save_heatmap, save_line_plot
 from quantark.asset.equity.report.surfaces import (
@@ -195,8 +198,10 @@ def _select_snowball_pricing_engine(
     "quad" is QUAD V2 by default (0.19.1, spec D2/D3): ``product``'s own V2 engine (Snowball / Phoenix / KO-reset;
     a plain Snowball when no product is given) from ``quad_v2_params`` (default ``QuadV2Params()``). Under
     ``quad_engine="v1"`` it is today's ``SnowballQuadEngine`` for every type, from ``quad_params`` (default
-    ``QuadParams(grid_points=301)``). A control of the family the switch does not build raises naming the switch,
-    checked BEFORE the preference loop so it is never swallowed into another engine.
+    ``QuadParams(grid_points=301)``); a ``KnockInTerminationSnowballOption`` gets its own QUAD V1 and PDE engines
+    (``KITerminationSnowballQuadEngine`` / ``KITerminationSnowballPDESolver``). A control of the family the switch
+    does not build raises naming the switch, checked BEFORE the preference loop so it is never swallowed into another
+    engine.
     """
     check_quad_engine_params(quad_engine, quad_params, quad_v2_params, owner="the autocallable risk report")
     if quad_params is None:
@@ -218,8 +223,13 @@ def _select_snowball_pricing_engine(
             return create_quad_v2_engine_for_type(product_type, quad_v2_params), "quad"
         try:
             if engine_name == "quad":
+                if isinstance(product, KnockInTerminationSnowballOption):
+                    # the knock-in terminates the note: its own engine, never the plain snowball's (2026-12-10 N1)
+                    return KITerminationSnowballQuadEngine(params=quad_params), "quad"
                 return SnowballQuadEngine(params=quad_params), "quad"
             if engine_name == "pde":
+                if isinstance(product, KnockInTerminationSnowballOption):
+                    return KITerminationSnowballPDESolver(params=pde_params), "pde"
                 return SnowballPDESolver(params=pde_params), "pde"
             if engine_name == "mc":
                 return SnowballMCEngine(params=mc_params), "mc"

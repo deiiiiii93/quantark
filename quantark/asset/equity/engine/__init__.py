@@ -56,6 +56,7 @@ from .pde import (
     OneTouchPDESolver,
     DoubleOneTouchPDESolver,
     KOResetSnowballPDESolver,
+    KITerminationSnowballPDESolver,
     PhoenixPDESolver,
     LocalVolPDESolver,
     HestonPDESolver,
@@ -76,10 +77,12 @@ from .quad import (
     OneTouchQuadEngine,
     SnowballQuadEngine,
     KOResetSnowballQuadEngine,
+    KITerminationSnowballQuadEngine,
     PhoenixQuadEngine,
     SnowballQuadEngineV2,
     PhoenixQuadEngineV2,
     KOResetSnowballQuadEngineV2,
+    KITerminationSnowballQuadEngineV2,
 )
 
 __all__ = [
@@ -135,6 +138,7 @@ __all__ = [
     "OneTouchPDESolver",
     "DoubleOneTouchPDESolver",
     "KOResetSnowballPDESolver",
+    "KITerminationSnowballPDESolver",
     "PhoenixPDESolver",
     "LocalVolPDESolver",
     "HestonPDESolver",
@@ -155,8 +159,10 @@ __all__ = [
     "OneTouchQuadEngine",
     "SnowballQuadEngine",
     "KOResetSnowballQuadEngine",
+    "KITerminationSnowballQuadEngine",
     "PhoenixQuadEngine",
     "SnowballQuadEngineV2",
     "PhoenixQuadEngineV2",
     "KOResetSnowballQuadEngineV2",
+    "KITerminationSnowballQuadEngineV2",
 ]

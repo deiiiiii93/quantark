@@ -36,6 +36,7 @@ from quantark.asset.equity.engine.pde_engine import PDEEngine
 from quantark.asset.equity.engine.quad.engine_switch import check_quad_engine_params, create_quad_v2_engine
 from quantark.asset.equity.engine.quad.v1.european import EuropeanQuadEngine
 from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
+from quantark.asset.equity.engine.quad.v1.ki_termination import KITerminationSnowballQuadEngine
 from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
 from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import EngineParams, MCParams, PDEParams, QuadParams
@@ -51,6 +52,7 @@ from quantark.asset.equity.product.option import (
     SingleSharkfinOption,
 )
 from quantark.asset.equity.product.option.dcn_option import DCNOption
+from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
 from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
 from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
@@ -194,6 +196,10 @@ def create_autocallable_engine(
         if isinstance(product, KnockOutResetSnowballOption):
             # SnowballQuadEngine ignores schedule 2 (a knocked-in contract priced 4.195 for -1.744)
             return KOResetSnowballQuadEngine(params=quad_params)
+        if isinstance(product, KnockInTerminationSnowballOption):
+            # before the snowball branch: SnowballQuadEngine prices the knock-in as a knocked-in state, not as the
+            # termination it is (spec 2026-12-10 N1)
+            return KITerminationSnowballQuadEngine(params=quad_params)
         if isinstance(product, SnowballOption):
             return SnowballQuadEngine(params=quad_params)
         raise ValidationError(f"Unsupported Quad product type: {type(product).__name__}")

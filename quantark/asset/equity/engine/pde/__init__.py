@@ -21,6 +21,7 @@ from .one_touch_pde_solver import OneTouchPDESolver
 from .double_one_touch_pde_solver import DoubleOneTouchPDESolver
 from .snowball_pde_solver import SnowballPDESolver
 from .ko_reset_snowball_pde_solver import KOResetSnowballPDESolver
+from .ki_termination_snowball_pde_solver import KITerminationSnowballPDESolver
 from .phoenix_pde_solver import PhoenixPDESolver
 from .dcn_pde_solver import DCNPDEEngine, DCNPDEResult
 from .dcn_vol_pde_solvers import HestonDCNPDESolver, LocalVolDCNPDEEngine
@@ -78,6 +79,7 @@ __all__ = [
     'DoubleOneTouchPDESolver',
     'SnowballPDESolver',
     'KOResetSnowballPDESolver',
+    'KITerminationSnowballPDESolver',
     'PhoenixPDESolver',
     'DCNPDEEngine',
     'DCNPDEResult',

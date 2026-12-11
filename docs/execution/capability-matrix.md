@@ -12,12 +12,12 @@ RQMC, and prepared-artifact execution.
 
 ## Summary
 
-Exported engines inventoried: **77**
+Exported engines inventoried: **78**
 
-- **Adoption** — `not_applicable`: 1, `supported`: 37, `temporary_legacy`: 39
-- **Batch** — `batch_capable`: 5, `not_applicable`: 36, `temporary_legacy`: 36
-- **Adaptive RQMC** — `adaptive_capable`: 12, `not_applicable`: 57, `temporary_legacy`: 8
-- **Prepared artifacts** — `not_applicable`: 42, `prepared_capable`: 21, `temporary_legacy`: 14
+- **Adoption** — `not_applicable`: 1, `supported`: 37, `temporary_legacy`: 40
+- **Batch** — `batch_capable`: 5, `not_applicable`: 37, `temporary_legacy`: 36
+- **Adaptive RQMC** — `adaptive_capable`: 12, `not_applicable`: 58, `temporary_legacy`: 8
+- **Prepared artifacts** — `not_applicable`: 42, `prepared_capable`: 21, `temporary_legacy`: 15
 
 ## Equity Monte Carlo (33 engines)
 
@@ -57,7 +57,7 @@ Exported engines inventoried: **77**
 | `QEDCNMCEngine` | heston | dcn | both | engine | `supported` | `batch_capable` | `not_applicable` (4) | `not_applicable` (3) | `bitwise-vs-direct/v1` |
 | `CoupledCoarseHestonDCNMCEngine` | heston | dcn | both | engine | `supported` | `batch_capable` | `not_applicable` (4) | `not_applicable` (3) | `bitwise-vs-direct/v1` |
 
-## Equity PDE (29 engines)
+## Equity PDE (30 engines)
 
 | Engine | Model | Products | Planning | Role | Adoption | Batch | Adaptive | Prepared | Validation profile |
 |---|---|---|---|---|---|---|---|---|---|
@@ -70,47 +70,48 @@ Exported engines inventoried: **77**
 | `DoubleOneTouchPDESolver` | bsm | one_touch | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (10) | `bitwise-vs-direct/v1` |
 | `SnowballPDESolver` | bsm | snowball | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (10) | `bitwise-vs-direct/v1` |
 | `KOResetSnowballPDESolver` | bsm | ko_reset_snowball | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (10) | `bitwise-vs-direct/v1` |
+| `KITerminationSnowballPDESolver` | bsm | ki_termination_snowball | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (11) | — |
 | `PhoenixPDESolver` | bsm | phoenix | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (10) | `bitwise-vs-direct/v1` |
 | `LocalVolPDESolver` | lv | vanilla | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (10) | `bitwise-vs-direct/v1` |
-| `HestonPDESolver` | heston | vanilla | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (11) | — |
-| `HestonSLVPDESolver` | slv | vanilla | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (11) | — |
+| `HestonPDESolver` | heston | vanilla | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (12) | — |
+| `HestonSLVPDESolver` | slv | vanilla | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (12) | — |
 | `LocalVolBarrierPDESolver` | lv | barrier | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (10) | `bitwise-vs-direct/v1` |
-| `HestonBarrierPDESolver` | heston | barrier | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (11) | — |
-| `HestonSLVBarrierPDESolver` | slv | barrier | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (11) | — |
+| `HestonBarrierPDESolver` | heston | barrier | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (12) | — |
+| `HestonSLVBarrierPDESolver` | slv | barrier | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (12) | — |
 | `LocalVolSnowballPDESolver` | lv | snowball | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (10) | `bitwise-vs-direct/v1` |
-| `HestonSnowballPDESolver` | heston | snowball | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (12) | `bitwise-vs-direct/v1` |
-| `HestonSLVSnowballPDESolver` | slv | snowball | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (12) | `bitwise-vs-direct/v1` |
+| `HestonSnowballPDESolver` | heston | snowball | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (13) | `bitwise-vs-direct/v1` |
+| `HestonSLVSnowballPDESolver` | slv | snowball | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (13) | `bitwise-vs-direct/v1` |
 | `LocalVolPhoenixPDESolver` | lv | phoenix | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (10) | `bitwise-vs-direct/v1` |
-| `HestonPhoenixPDESolver` | heston | phoenix | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (12) | `bitwise-vs-direct/v1` |
-| `HestonSLVPhoenixPDESolver` | slv | phoenix | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (12) | `bitwise-vs-direct/v1` |
-| `LocalVolKOResetSnowballPDESolver` | lv | ko_reset_snowball | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (13) | — |
-| `HestonKOResetSnowballPDESolver` | heston | ko_reset_snowball | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (13) | — |
-| `HestonSLVKOResetSnowballPDESolver` | slv | ko_reset_snowball | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (13) | — |
-| `DCNPDEEngine` | bsm | dcn | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (14) | `bitwise-vs-direct/v1` |
-| `LocalVolDCNPDEEngine` | lv | dcn | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (14) | `bitwise-vs-direct/v1` |
-| `HestonDCNPDESolver` | heston | dcn | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (11) | — |
-| `PDEEngine` | dispatch | any | fixed | facade | `temporary_legacy` | `not_applicable` (15) | `not_applicable` (4) | `temporary_legacy` (16) | — |
+| `HestonPhoenixPDESolver` | heston | phoenix | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (13) | `bitwise-vs-direct/v1` |
+| `HestonSLVPhoenixPDESolver` | slv | phoenix | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (13) | `bitwise-vs-direct/v1` |
+| `LocalVolKOResetSnowballPDESolver` | lv | ko_reset_snowball | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (14) | — |
+| `HestonKOResetSnowballPDESolver` | heston | ko_reset_snowball | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (14) | — |
+| `HestonSLVKOResetSnowballPDESolver` | slv | ko_reset_snowball | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (14) | — |
+| `DCNPDEEngine` | bsm | dcn | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (15) | `bitwise-vs-direct/v1` |
+| `LocalVolDCNPDEEngine` | lv | dcn | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (15) | `bitwise-vs-direct/v1` |
+| `HestonDCNPDESolver` | heston | dcn | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (12) | — |
+| `PDEEngine` | dispatch | any | fixed | facade | `temporary_legacy` | `not_applicable` (16) | `not_applicable` (4) | `temporary_legacy` (17) | — |
 
 ## FX Monte Carlo (8 engines)
 
 | Engine | Model | Products | Planning | Role | Adoption | Batch | Adaptive | Prepared | Validation profile |
 |---|---|---|---|---|---|---|---|---|---|
-| `FxLocalVolMCEngine` | lv | vanilla | fixed | engine | `temporary_legacy` | `temporary_legacy` (17) | `not_applicable` (4) | `not_applicable` (3) | — |
-| `FxHestonMCEngine` | heston | vanilla | fixed | engine | `temporary_legacy` | `temporary_legacy` (17) | `not_applicable` (4) | `not_applicable` (3) | — |
-| `FxHestonSLVMCEngine` | slv | vanilla | fixed | engine | `temporary_legacy` | `temporary_legacy` (17) | `not_applicable` (4) | `not_applicable` (3) | — |
-| `FxRangeAccrualMCEngine` | bsm | range_accrual | fixed | engine | `temporary_legacy` | `temporary_legacy` (17) | `not_applicable` (4) | `not_applicable` (3) | — |
-| `FxBarrierMCEngine` | bsm | barrier | fixed | engine | `temporary_legacy` | `temporary_legacy` (17) | `not_applicable` (4) | `not_applicable` (3) | — |
-| `FxSharkfinMCEngine` | bsm | sharkfin | fixed | engine | `temporary_legacy` | `temporary_legacy` (17) | `not_applicable` (4) | `not_applicable` (3) | — |
-| `FxTarnForwardMCEngine` | bsm | tarn | fixed | engine | `temporary_legacy` | `temporary_legacy` (17) | `not_applicable` (4) | `not_applicable` (3) | — |
-| `FxTargetRedemptionNoteMCEngine` | bsm | tarn | fixed | engine | `temporary_legacy` | `temporary_legacy` (17) | `not_applicable` (4) | `not_applicable` (3) | — |
+| `FxLocalVolMCEngine` | lv | vanilla | fixed | engine | `temporary_legacy` | `temporary_legacy` (18) | `not_applicable` (4) | `not_applicable` (3) | — |
+| `FxHestonMCEngine` | heston | vanilla | fixed | engine | `temporary_legacy` | `temporary_legacy` (18) | `not_applicable` (4) | `not_applicable` (3) | — |
+| `FxHestonSLVMCEngine` | slv | vanilla | fixed | engine | `temporary_legacy` | `temporary_legacy` (18) | `not_applicable` (4) | `not_applicable` (3) | — |
+| `FxRangeAccrualMCEngine` | bsm | range_accrual | fixed | engine | `temporary_legacy` | `temporary_legacy` (18) | `not_applicable` (4) | `not_applicable` (3) | — |
+| `FxBarrierMCEngine` | bsm | barrier | fixed | engine | `temporary_legacy` | `temporary_legacy` (18) | `not_applicable` (4) | `not_applicable` (3) | — |
+| `FxSharkfinMCEngine` | bsm | sharkfin | fixed | engine | `temporary_legacy` | `temporary_legacy` (18) | `not_applicable` (4) | `not_applicable` (3) | — |
+| `FxTarnForwardMCEngine` | bsm | tarn | fixed | engine | `temporary_legacy` | `temporary_legacy` (18) | `not_applicable` (4) | `not_applicable` (3) | — |
+| `FxTargetRedemptionNoteMCEngine` | bsm | tarn | fixed | engine | `temporary_legacy` | `temporary_legacy` (18) | `not_applicable` (4) | `not_applicable` (3) | — |
 
 ## FX PDE (3 engines)
 
 | Engine | Model | Products | Planning | Role | Adoption | Batch | Adaptive | Prepared | Validation profile |
 |---|---|---|---|---|---|---|---|---|---|
 | `FxLocalVolPDESolver` | lv | vanilla | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (7) | `bitwise-vs-direct/v1` |
-| `FxHestonPDESolver` | heston | vanilla | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (11) | — |
-| `FxHestonSLVPDESolver` | slv | vanilla | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (11) | — |
+| `FxHestonPDESolver` | heston | vanilla | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (12) | — |
+| `FxHestonSLVPDESolver` | slv | vanilla | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (12) | — |
 
 ## Credit Monte Carlo (1 engines)
 
@@ -122,9 +123,9 @@ Exported engines inventoried: **77**
 
 | Engine | Model | Products | Planning | Role | Adoption | Batch | Adaptive | Prepared | Validation profile |
 |---|---|---|---|---|---|---|---|---|---|
-| `ConvertibleBondJumpDiffusionEngine` | jump_diffusion | convertible | fixed | engine | `temporary_legacy` | `not_applicable` (15) | `not_applicable` (4) | `temporary_legacy` (18) | — |
-| `ConvertibleBondTFEngine` | bsm | convertible | fixed | engine | `temporary_legacy` | `not_applicable` (15) | `not_applicable` (4) | `temporary_legacy` (18) | — |
-| `ConvertibleBondEngine` | dispatch | convertible | fixed | facade | `temporary_legacy` | `not_applicable` (15) | `not_applicable` (4) | `temporary_legacy` (16) | — |
+| `ConvertibleBondJumpDiffusionEngine` | jump_diffusion | convertible | fixed | engine | `temporary_legacy` | `not_applicable` (16) | `not_applicable` (4) | `temporary_legacy` (19) | — |
+| `ConvertibleBondTFEngine` | bsm | convertible | fixed | engine | `temporary_legacy` | `not_applicable` (16) | `not_applicable` (4) | `temporary_legacy` (19) | — |
+| `ConvertibleBondEngine` | dispatch | convertible | fixed | facade | `temporary_legacy` | `not_applicable` (16) | `not_applicable` (4) | `temporary_legacy` (17) | — |
 
 ## Rationale notes
 
@@ -138,14 +139,15 @@ Exported engines inventoried: **77**
 8. abstract base class
 9. PDE solve has no batch axis; Phase 4 covers PDE preparation and rich outcomes
 10. grids, term-structure step coefficients, and factorization packs (and the Dupire surface where the model has one) behind PreparedArtifactCache descriptors; one value solve serves PV/event/grid outputs; on the 1D core routes the session builds them through prepare(session=None) and executes through prepare(session=artefacts), storing the bound Layout (pde-prep/v2)
-11. frozen construction-owned model inputs; time-dependent ADI/kernel operators cannot prove factorization reuse safe and are rebuilt (spec 9.2 legality); no session artifacts
-12. one-value-solve session rich outputs (PV + event stats) through a prepared clone; time-dependent ADI operators are rebuilt (spec 9.2 legality), so no factorization artifacts
-13. engine-internal kernel discretization; preparation cost negligible; no session artifacts
-14. grids, term-structure step coefficients, and factorization packs (and the Dupire surface where the model has one) behind PreparedArtifactCache descriptors, built through prepare(session=None) and executed through prepare(session=artefacts) (pde-prep/v2); the EVENT_STATS operation runs the statistics' exact forward pass on the same prepared clone (no event output on PRICE)
-15. not an MC engine; batch capability does not apply
-16. facade dispatches per product type; prepared adapters bind at the solver level
-17. FX MC engines are single-solve on the shared montecarlo layer; batch decomposition re-scoped on Phase 2 benchmark evidence
-18. environment-bound engine builds internal grids per solve; no shareable artifacts (spec 9.2: rebuilt)
+11. not yet adopted by the session layer: the prepared autocallable adapter is registered exact on SnowballPDESolver, so this subclass resolves to the legacy price adapter (one direct solve per request)
+12. frozen construction-owned model inputs; time-dependent ADI/kernel operators cannot prove factorization reuse safe and are rebuilt (spec 9.2 legality); no session artifacts
+13. one-value-solve session rich outputs (PV + event stats) through a prepared clone; time-dependent ADI operators are rebuilt (spec 9.2 legality), so no factorization artifacts
+14. engine-internal kernel discretization; preparation cost negligible; no session artifacts
+15. grids, term-structure step coefficients, and factorization packs (and the Dupire surface where the model has one) behind PreparedArtifactCache descriptors, built through prepare(session=None) and executed through prepare(session=artefacts) (pde-prep/v2); the EVENT_STATS operation runs the statistics' exact forward pass on the same prepared clone (no event output on PRICE)
+16. not an MC engine; batch capability does not apply
+17. facade dispatches per product type; prepared adapters bind at the solver level
+18. FX MC engines are single-solve on the shared montecarlo layer; batch decomposition re-scoped on Phase 2 benchmark evidence
+19. environment-bound engine builds internal grids per solve; no shareable artifacts (spec 9.2: rebuilt)
 
 ## Session-level capabilities
 

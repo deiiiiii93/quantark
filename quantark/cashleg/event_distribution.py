@@ -255,6 +255,10 @@ class EventDistribution:
         * REBASED (D13): KO = the termination distribution's ``ko_pre`` + ``ko_post`` rows and MATURITY_WITH_KI
           its ``ki_settlement`` rows, both array streams on the absolute candidate axis; MATURITY_NO_KO the
           ``maturity`` row; survival the termination distribution's absolute curve.
+        * A knock-in-termination note (family ``ki_termination``, spec 2026-12-10 A1) is read as a snowball, not as
+          REBASED (``stats.rebased``): MATURITY_WITH_KI is its total knock-in settlement row (dated at the last KI
+          record), the KI stream the per-record split; its observation table already drops each termination, so
+          only the maturity is a terminal.
         * Receivables are ledger rows, not events: they are not read.
         * A terminated note (receivables only) is an empty distribution flagged ``terminated``; every reader of
           events refuses it.
@@ -265,7 +269,9 @@ class EventDistribution:
             return cls.ended(provenance=stats.provenance)
         if knock_in_carried:
             cls._require_carried_row(stats)
-        if stats.termination is not None:
+        if stats.rebased:
+            # REBASED KO-reset only: a knock-in-termination note fills ``termination`` with its per-record knock-in
+            # settlements and is read below like a snowball (spec 2026-12-10 A1)
             return cls._from_rebased(stats, knock_in_carried=knock_in_carried)
         obs = stats.observations
         probabilities: Dict[EventType, Union[np.ndarray, float]] = {EventType.KO: obs.probability}
@@ -303,8 +309,13 @@ class EventDistribution:
                          probabilities, payment_times, payment_dates)
         cls._add_outcome(EventType.MATURITY_WITH_KI, stats.ki_settlement, stats.ki_settlement.probability,
                          probabilities, payment_times, payment_dates)
-        terminals = ((stats.maturity.time, stats.maturity.probability),
-                     (stats.ki_settlement.time, stats.ki_settlement.probability))
+        if stats.product_family == "ki_termination":
+            # a knock-in-termination note's observation table already drops each knock-in settlement at its own
+            # record (spec 2026-12-10 CP1): only the never-knocked-in maturity is a terminal left to step out
+            terminals = ((stats.maturity.time, stats.maturity.probability),)
+        else:
+            terminals = ((stats.maturity.time, stats.maturity.probability),
+                         (stats.ki_settlement.time, stats.ki_settlement.probability))
         node_survival = cls._d29_absolute_survival(stats, obs.times, obs.survival, terminals)
         survival_times, survival = cls._survival_axis(obs.times, node_survival, stats.maturity.time)
         return cls(
@@ -459,7 +470,7 @@ class EventDistribution:
         last = float(times[-1])
         out = survival.copy()
         maturity = stats.maturity
-        f5 = (stats.product_family == "ko_reset" and stats.termination is None
+        f5 = (stats.product_family == "ko_reset" and not stats.rebased
               and float(maturity.time) < last - Tolerance.ZERO)
         if f5:
             at = (times >= float(maturity.time)) & (times <= float(maturity.time) + Tolerance.ZERO)

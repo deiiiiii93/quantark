@@ -4,6 +4,7 @@ from .engine import (
     SnowballQuadEngineV2,
     PhoenixQuadEngineV2,
     KOResetSnowballQuadEngineV2,
+    KITerminationSnowballQuadEngineV2,
 )
 from .context import PreparedQuad
 
@@ -12,5 +13,6 @@ __all__ = [
     "SnowballQuadEngineV2",
     "PhoenixQuadEngineV2",
     "KOResetSnowballQuadEngineV2",
+    "KITerminationSnowballQuadEngineV2",
     "PreparedQuad",
 ]
