@@ -378,6 +378,9 @@ def prepare_surface(engine, request: IntradayValuationRequest) -> SurfacePlan:
     if _terminates_at_knock_in(request.product):
         return uncovered(f"{type(request.product).__name__}: a knock-in ends the note (its second PDE surface is the "
                          "knock-in settlement target, not a knocked-in state to roll into); no value surface")
+    if getattr(request.product, "has_reset_trigger", False):
+        return uncovered(f"{type(request.product).__name__} with a reset trigger: its triggered state has no "
+                         "value-surface slab on the PDE engine; no value surface")
     inner = ctx.request.pricing_env.vol_surface
     if bool(getattr(inner, "is_smile", False)):
         return uncovered(f"the inner vol surface {type(inner).__name__} is strike-dependent (its type's is_smile): "

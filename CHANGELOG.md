@@ -19,7 +19,8 @@ During 0.x the public API may still change between minor versions.
     row per knock-in record).
   - Discrete knock-in only; `is_reverse`, `disable_ko_after_ki` and `knocked_in_at_valuation` are refused.
   - Desk integration: Greeks (BUMP and AUTO), lifecycle (a knock-in fixing books the settlement), intraday
-    (PDE, MC, QUAD V2 rows), replay, RFQ, scenario grid, cash-leg TOTAL folding (DRILLDOWN refused).
+    (PDE, MC, QUAD V2 rows), replay, RFQ, cash-leg TOTAL folding (DRILLDOWN refused). The scenario grid
+    lists it as uncovered: a knock-in ends the note, so there is no value surface.
 - `KnockOutResetSnowballOption` takes an optional separate reset trigger: `reset_trigger_barrier` (observed on
   the knock-in records, at or above the knock-in level), `post_trigger_rebate_rate` and `triggered_at_valuation`.
   - Three states: before the trigger (schedule 1), triggered (schedule 2 from the trigger close, included), and
@@ -27,9 +28,12 @@ During 0.x the public API may still change between minor versions.
   - ABSOLUTE mode only; schedule 2 must end on schedule 1's last observation.
   - Priced on MC, PDE, QUAD V1 and QUAD V2. Family stays `"ko_reset"`; `trigger_probability` is reported as
     unavailable, and so are the knock-in path statistics on PDE and QUAD V1.
-  - Cash-leg folding of a triggered contract raises `CapabilityError`.
+  - Cash-leg folding of a triggered contract raises `CapabilityError`; the scenario grid lists it as uncovered.
+  - Lifecycle: a trigger fixing switches to schedule 2 (`RESET_TRIGGER` event). P&L explain treats the trigger,
+    and an N1 knock-in termination, as lifecycle events.
   - Without a trigger, the contract, its `cache_key` and every price are byte-identical to before.
-- `autocallable_package_helpers`: `ProductLeg(product, quantity)` and five builders from existing products:
+- `autocallable_package_helpers`: `ProductLeg(product, quantity)` and five builders, each a single product or a
+  package of snowball legs:
   - `create_ki_termination_snowball` (floored knock-in settlement);
   - `create_ki_fixed_loss_snowball` (a fixed loss L at the knock-in);
   - `create_ki_rebate_snowball_legs` (a knocked-in note pays a small rebate, optionally only below a strike K;
@@ -39,19 +43,18 @@ During 0.x the public API may still change between minor versions.
   - Each package is checked against an independent daily-close reference on all four engines, and its legs'
     cash against the target payoff pointwise.
 
-#### Fixed
-
-- P&L explain treats a reset trigger and a knock-in termination as lifecycle events, so a step across one needs
-  a transition instead of booking the jump as market P&L. Existing lifecycle fingerprints are unchanged.
-
 #### Notes
 
 - Intraday implementation fingerprints (whole-tree hashes) move, by design. Banked certificates, their identity
-  hashes and `assert_anchors` numbers are unchanged.
-- Open items: neither feature is covered on the vol-model engines (Local Vol, Heston, SLV). Their MC engines run
-  the new kernels untested, and their 2D PDE solvers price `KnockInTerminationSnowballOption` as a plain snowball
-  if handed one. Engine-level cash-leg folding of
-  either feature, and knock-in records sharing one instant, raise `NotImplementedError`.
+  hashes and `assert_anchors` numbers are unchanged; existing lifecycle fingerprints are unchanged.
+- Open items. These consumers are not refused and give plain-snowball numbers if handed the new features:
+  - `KnockInTerminationSnowballOption` on the Local Vol 1D PDE solver, the Heston/SLV 2D PDE solvers, the SA-CVA
+    snowball exposure surface, the simulated-path backtest and `montecarlo/conditional_snowball.py`;
+  - a triggered KO-reset on the Heston/SLV 2D KO-reset PDE solvers (they treat the trigger as the knock-in).
+  - The vol-model MC engines run the new kernels untested.
+- Refused with `NotImplementedError`: engine-level cash-leg folding of either feature; knock-in records sharing
+  one instant; MC adaptive RQMC for `KnockInTerminationSnowballOption`; the simulated-path calendar schedule of
+  a triggered KO-reset.
 
 ### Theta has a second view: the pricing equation's terms
 

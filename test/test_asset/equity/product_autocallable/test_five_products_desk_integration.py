@@ -909,6 +909,18 @@ def test_intraday_n1_has_no_value_surface(intraday_sessions):
     assert not plan.covered and "knock-in ends the note" in plan.reason
 
 
+def test_intraday_triggered_ko_reset_has_no_value_surface_and_does_not_raise(intraday_sessions):
+    """``prepare_surface`` never raises for an uncovered position: a KO-reset with a reset trigger has no
+    value-surface state slab on the PDE engine, so the plan is uncovered with a reason (final review)."""
+    from quantark.asset.equity.engine.pde import KOResetSnowballPDESolver
+    from quantark.intraday.surface import prepare_surface
+
+    cal, sessions = intraday_sessions
+    plan = prepare_surface(KOResetSnowballPDESolver(), _intraday_request(
+        sessions, dated_trigger_ko_reset(cal), datetime(2026, 3, 17, 10, 0, tzinfo=SHANGHAI)))
+    assert not plan.covered and "trigger" in plan.reason
+
+
 def test_intraday_triggered_ko_reset_twin_carries_the_trigger_state(intraday_sessions):
     from quantark.asset.equity.engine.quad.v2 import KOResetSnowballQuadEngineV2
     from quantark.asset.equity.lifecycle import AutocallableLifecycleState, ValuationPoint
