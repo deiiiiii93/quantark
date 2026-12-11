@@ -97,7 +97,7 @@ def realized_leg_outcome(tracker, book, events: List[LifecycleEvent], date: pd.T
     terminal payment time from today; a maturity carries the tracker's realized knock-in state.
 
     Raises:
-        CapabilityError: A terminating event other than an autocallable knock-out or maturity.
+        CapabilityError: A terminating event other than an autocallable knock-out, maturity or knock-in termination.
     """
     from quantark.asset.equity.engine.settlement_support import resolve_terminal_timing
     from quantark.cashleg.booking import RealizedOutcome, run_time
@@ -127,6 +127,14 @@ def realized_leg_outcome(tracker, book, events: List[LifecycleEvent], date: pd.T
         )
     if terminal.event_type is LifecycleEventType.MATURITY:
         return RealizedOutcome.maturity(tracker.lifecycle.knocked_in, today if settled is None else settled)
+    if terminal.event_type is LifecycleEventType.KNOCK_IN and getattr(tracker.lifecycle, "terminated_at_knock_in",
+                                                                       False):
+        # a knock-in-termination snowball's knock-in ended the note (spec 2026-12-10 N1): its settlement date
+        event_time = today if determined is None else determined
+        maturity = today + resolve_terminal_timing(tracker.product_for_pricing(date, env), env).payment_time
+        return RealizedOutcome.ki_termination(
+            event_time, event_time if settled is None else settled, maturity_settlement_time=maturity
+        )
     raise CapabilityError(
         f"cash legs: a terminating {terminal.event_type.value} event has no multi-day booking rule"
     )

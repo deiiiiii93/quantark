@@ -85,6 +85,8 @@ class OutcomeKind(Enum):
 
     KO = "ko"
     MATURITY = "maturity"
+    #: a knock-in-termination snowball's knock-in ended the note (spec 2026-12-10 N1)
+    KI_TERMINATION = "ki_termination"
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,16 @@ class RealizedOutcome:
         """Reached maturity (knocked in or not), settled at ``settlement_time``."""
         t = float(settlement_time)
         return cls(OutcomeKind.MATURITY, t, t, t, bool(knocked_in))
+
+    @classmethod
+    def ki_termination(
+        cls, event_time: float, settlement_time: float, *, maturity_settlement_time: float
+    ) -> "RealizedOutcome":
+        """A knock-in-termination snowball knocked in at the observation ``event_time`` and ended there, its knock-in
+        settlement paid at ``settlement_time`` (spec 2026-12-10 D7/D9). It is the note's knocked-in settlement, so a
+        leg reading the knocked-in branch settles with it (``knocked_in`` True)."""
+        return cls(OutcomeKind.KI_TERMINATION, float(event_time), float(settlement_time),
+                   float(maturity_settlement_time), True)
 
 
 @dataclass(frozen=True)
@@ -213,16 +225,21 @@ def _survives_ko(ref: float, outcome: "RealizedOutcome", *, paid_anchor: bool, e
 def _termination_flows(leg: CashLeg, outcome: RealizedOutcome, unit_notional: float) -> List[Tuple[int, float, float]]:
     """Every flow of ``leg`` under ``outcome``: ``(index, amount, payment time)``; flows that do not pay omitted."""
     ko = outcome.kind is OutcomeKind.KO
+    # a knock-in termination ends the note early: truncating accruals stop there and its knocked-in settlement pays
+    # at the termination's own settlement (spec 2026-12-10 N1)
+    ended_at_ki = outcome.kind is OutcomeKind.KI_TERMINATION
     if isinstance(leg, DeterministicLeg):
         return _live_flows(leg, unit_notional)
     if isinstance(leg, AccrualLeg):
         s = leg.schedule
         refs = s.period_starts if leg.survival_basis is SurvivalBasis.ENTER_PERIOD else s.period_ends
-        truncate = ko and leg.ko_behavior is KOBehavior.TRUNCATE_AT_KO
+        truncate = (ko or ended_at_ki) and leg.ko_behavior is KOBehavior.TRUNCATE_AT_KO
         flows = []
         paid_anchor = leg.survival_until is SurvivalAnchor.PAYMENT
         entering = leg.survival_basis is SurvivalBasis.ENTER_PERIOD
         for i, amount in enumerate(_accrual_amounts(leg, unit_notional)):
+            # a knock-in termination leaves at its record as a knock-out does: the engines' observation tables drop
+            # its mass at the record (the event route's survival, spec 2026-12-10 CP1)
             if truncate and not _survives_ko(float(refs[i]), outcome, paid_anchor=paid_anchor, entering=entering):
                 continue
             pay = (outcome.maturity_settlement_time if leg.payment_convention is PaymentConvention.AT_MATURITY
@@ -241,7 +258,8 @@ def _termination_flows(leg: CashLeg, outcome: RealizedOutcome, unit_notional: fl
             PaymentTrigger.AT_MATURITY_WITH_KI: outcome.knocked_in,
             PaymentTrigger.AT_MATURITY_ANY: True,
         }[leg.trigger]
-        return [(0, amount, outcome.maturity_settlement_time + offset)] if wanted else []
+        pay = outcome.settlement_time if ended_at_ki else outcome.maturity_settlement_time
+        return [(0, amount, pay + offset)] if wanted else []
     if isinstance(leg, AutocallableCashLeg):
         scale = leg.sign() * float(leg.notional) * float(leg.rate)
         if ko:
@@ -260,8 +278,10 @@ def _termination_flows(leg: CashLeg, outcome: RealizedOutcome, unit_notional: fl
         bucket = EventType.MATURITY_WITH_KI if outcome.knocked_in else EventType.MATURITY_NO_KO
         if bucket not in leg.terminal_events:
             return []
-        return [(len(leg.observation_schedule), scale * float(leg.terminal_accrual_factor),
-                 float(leg.terminal_settlement_time))]
+        # the knocked-in branch of a knock-in termination settles with the note, at its own settlement (the event
+        # route's per-record MATURITY_WITH_KI rows)
+        pay = outcome.settlement_time if ended_at_ki else float(leg.terminal_settlement_time)
+        return [(len(leg.observation_schedule), scale * float(leg.terminal_accrual_factor), pay)]
     raise ValidationError(f"no termination rule for {type(leg).__name__}")
 
 

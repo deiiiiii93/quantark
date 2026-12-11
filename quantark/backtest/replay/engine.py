@@ -705,7 +705,7 @@ class ReplayBacktestEngine:
     def _run_info(self) -> dict[str, Any]:
         """Termination provenance for the summary (study spec §6).
 
-        Outcome labels (ko / ki_maturity / maturity) apply only when every
+        Outcome labels (ko / ki_termination / ki_maturity / maturity) apply only when every
         leg actually settled inside the data window; a run that exhausted
         market data with an open receivable is "data_end" — anything else
         would hide truncated settlement exposure.
@@ -715,6 +715,8 @@ class ReplayBacktestEngine:
             reason = "data_end"
         elif any(r.lifecycle.knocked_out for r in self._replays):
             reason = "ko"
+        elif any(getattr(r.lifecycle, "terminated_at_knock_in", False) for r in self._replays):
+            reason = "ki_termination"           # a knock-in-termination snowball settled at its knock-in
         elif all(r.lifecycle.matured for r in self._replays) and any(
             r.lifecycle.knocked_in for r in self._replays
         ):
@@ -780,7 +782,9 @@ class ReplayBacktestEngine:
 
         Raises:
             CapabilityError: Legs on a product whose termination has no leg rule (only a Snowball, a KO-reset
-                snowball or a Phoenix ends by a mapped knock-out or maturity), or on a replay that does not observe
+                snowball or a Phoenix ends by a mapped knock-out or maturity; a knock-in-termination snowball, a
+                Snowball subclass, also by its knock-in termination, ``RealizedOutcome.ki_termination``), or on a
+                replay that does not observe
                 its lifecycle (``has_lifecycle=False``: no realized knock-out or knock-in to book against).
             ValidationError: A product with legs entered at a per-unit ``initial_price`` and no
                 ``entry_trade_value`` (the legs' entry value cannot be derived from a product price).

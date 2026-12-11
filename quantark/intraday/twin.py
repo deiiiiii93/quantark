@@ -18,6 +18,7 @@ from typing import Mapping, Optional, Tuple
 
 from quantark.asset.equity.lifecycle import (COUPON_ARREARS_INDICES, AutocallableLifecycleState,
                                              LifecycleCashflowLedger, RealizedCashflow, ValuationPoint)
+from quantark.asset.equity.product.option.ko_reset_snowball_option import LIFECYCLE_TRIGGERED
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord, ObservationSchedule
 from quantark.asset.equity.settlement import SettlementConvention, SettlementLagUnit
 from quantark.execution.errors import CapabilityError
@@ -31,7 +32,8 @@ from quantark.util.numerical import is_close
 
 _CASH_REL_TOL = 1e-12
 _CASH_ABS_TOL = 1e-12
-_TRACKER_IDS = {"knock-out": EventKind.KO, "coupon": EventKind.COUPON}
+#: a knock-in-termination snowball's settlement is ``knock-in:{record}`` (spec 2026-12-10 N1)
+_TRACKER_IDS = {"knock-out": EventKind.KO, "coupon": EventKind.COUPON, "knock-in": EventKind.KI}
 
 
 @dataclass(frozen=True)
@@ -86,8 +88,11 @@ def _cash_env(ts: datetime, product) -> PricingEnvironment:
 
 
 def _autocallable_twin(product, timeline: ContractTimeline, remaining, ts: datetime, state):
+    from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
     from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
     phoenix = type(product) is PhoenixOption
+    # a knock-in-termination snowball's knock-in records carry the settlement the note pays at (the timeline's)
+    ki_settles = type(product) is KnockInTerminationSnowballOption
     twin = deepcopy(product)
     kos = [e for e in remaining if e.kind is EventKind.KO]
     kis = [e for e in remaining if e.kind is EventKind.KI]
@@ -128,7 +133,9 @@ def _autocallable_twin(product, timeline: ContractTimeline, remaining, ts: datet
     if product.has_ki_barrier and timeline.continuous_ki_barrier is None:
         ki_src = list(product.barrier_config.ki_observation_schedule.records)
         ki_records = [ObservationRecord(observation_time=calendar_year_fraction(ts, e.timestamp), barrier=e.barrier,
-                                        accrual=_period(ki_src[e.index])) for e in kis]
+                                        accrual=_period(ki_src[e.index]),
+                                        **({"settlement_time": calendar_year_fraction(ts, e.payment_timestamp)}
+                                           if ki_settles else {})) for e in kis]
         ki_indices = [e.index for e in kis]
         if ki_records:
             kwargs.update(ki_barrier=_pick(bc.ki_barrier, ki_indices), ki_observation_dates=None,
@@ -196,6 +203,10 @@ def _ko_reset_twin(product, timeline: ContractTimeline, remaining, ts: datetime,
                                         accrual=_period(ki_src[e.index])) for e in kis]
         pre_config = replace(pre_config, ki_barrier=_pick(bc.ki_barrier, [e.index for e in kis]) if kis else bc.ki_barrier,
                              ki_observation_dates=None, ki_observation_schedule=ObservationSchedule(records=ki_records))
+        trigger = getattr(product, "reset_trigger_barrier", None)
+        if isinstance(trigger, (list, tuple)):
+            # a per-record reset trigger keeps the levels of the knock-in records still ahead, as ``ki_barrier``
+            twin.reset_trigger_barrier = (_pick(trigger, [e.index for e in kis]) if kis else trigger[-1])
     twin.barrier_config, twin.post_barrier_config = pre_config, post_config
     ac = product.accrual_config
     twin.accrual_config = replace(ac, accrual_factors=_pick(ac.accrual_factors, [e.index for e in pre_events]),
@@ -214,6 +225,9 @@ def _ko_reset_twin(product, timeline: ContractTimeline, remaining, ts: datetime,
     _rekey(twin)
     setattr(twin, "_otc_lifecycle_knocked_in", bool(state.knocked_in))
     setattr(twin, "_otc_lifecycle_knock_in_anchor", getattr(state, "knock_in_anchor", None))
+    if getattr(product, "has_reset_trigger", False):
+        # the reconstructed trigger state (spec 2026-12-10 A17): the twin's ``triggered_at_valuation``
+        setattr(twin, LIFECYCLE_TRIGGERED, bool(getattr(state, "triggered", False)))
     env = _cash_env(ts, twin)
     # Past its first schedule only a knocked-in contract is alive (it runs on the second schedule to the end);
     # one that is not knocked in matured when that schedule ended, and a checkpoint calling it alive is wrong.
@@ -382,7 +396,7 @@ def event_for_cashflow(cf: RealizedCashflow, timeline: ContractTimeline, tz=None
         return same_day[0] if len(same_day) == 1 else None
     if cf.cashflow_id == "maturity" or cf.cashflow_id.startswith("expiry:"):
         return timeline.terminal()
-    match = re.fullmatch(r"(knock-out|coupon):(\d+)", cf.cashflow_id)
+    match = re.fullmatch(r"(knock-out|coupon|knock-in):(\d+)", cf.cashflow_id)
     if match is not None:
         kind, index = _TRACKER_IDS[match.group(1)], int(match.group(2))
         return next((e for e in timeline.events if e.kind is kind and e.index == index), None)

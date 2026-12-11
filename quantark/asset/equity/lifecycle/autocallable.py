@@ -72,7 +72,19 @@ from .state import AutocallableLifecycleState
 #: as arrears alongside the period named by its own cashflow id.
 COUPON_ARREARS_INDICES = "coupon_arrears_indices"
 
+#: Ledger id prefix (``knock-in:{record}``) and event metadata key of a knock-in-termination snowball's settlement.
+KI_TERMINATION_ID = "knock-in"
+
 DateResolver = Callable[[pd.Timestamp], pd.Timestamp]
+
+
+def _terminates_at_knock_in(product: Any) -> bool:
+    """A knock-in-termination snowball (spec 2026-12-10 N1): its knock-in ends the note."""
+    from quantark.asset.equity.product.option.ki_termination_snowball_option import (
+        KnockInTerminationSnowballOption,
+    )
+
+    return isinstance(product, KnockInTerminationSnowballOption)
 
 
 def _identity_date_resolver(date: pd.Timestamp) -> pd.Timestamp:
@@ -444,6 +456,7 @@ class AutocallableLifecycleTracker:
         else:
             ki_records = self._scheduled_records(product, env, "ki")
             contract_ki = self._contract_ki_records(product) if ki_records else []
+            terminates = _terminates_at_knock_in(product)
             for idx, rec in enumerate(ki_records):
                 if idx in self.lifecycle.observed_ki_indices:
                     continue
@@ -452,6 +465,13 @@ class AutocallableLifecycleTracker:
                 self.lifecycle.observed_ki_indices.add(idx)
                 if self._before_run(rec):
                     continue                    # observed before the run: not knocked in
+                if terminates and self._barrier_hit(spot, rec["barrier"], product.is_reverse, is_ko=False):
+                    # a knock-in-termination snowball: the knock-in (no knock-out won this close, tested above)
+                    # ends the note and fixes its settlement on this close (spec 2026-12-10 D7/D9/D12c-d)
+                    terminated = self._terminate_at_knock_in(idx, rec, date, product, env, spot, valuation_point)
+                    if terminated is not None:
+                        events.append(terminated)
+                    return events
                 if self._barrier_hit(spot, rec["barrier"], product.is_reverse, is_ko=False):
                     before = self._state_snapshot()
                     # the anchor is the record whose test fired, at its contractual fixing (spec §5.1)
@@ -489,6 +509,42 @@ class AutocallableLifecycleTracker:
                     events.append(event)
 
         return events
+
+    def _terminate_at_knock_in(
+        self, idx: int, rec: Dict[str, Any], date: pd.Timestamp, product: Any, env: PricingEnvironment,
+        spot: float, valuation_point: ValuationPoint,
+    ) -> Optional[LifecycleEvent]:
+        """Book a knock-in-termination snowball's knock-in on knock-in record ``idx``: the note ends and its settlement
+        ``get_knock_in_settlement`` on this close is due at the record's settlement (D9: its own settlement time, else
+        the observation). A KNOCK_IN event that terminates the position, ledger id ``knock-in:{idx}``."""
+        before = self._state_snapshot()
+        payoff = float(product.get_knock_in_settlement(spot, self._schedule_resolution_env(product, env)))
+        cashflow = self.quantity * payoff
+        settlement_date = rec.get("settlement_date")
+        if settlement_date is not None:
+            settlement_date = pd.Timestamp(settlement_date).to_pydatetime()
+        realized = self._record_cashflow(
+            LifecycleEventType.KNOCK_IN, f"{KI_TERMINATION_ID}:{idx}", cashflow, rec, valuation_point,
+        )
+        if not self.lifecycle.mark_ki_termination(
+            pd.Timestamp(date).to_pydatetime(), cashflow, settlement_date=settlement_date,
+            realized_cashflow=realized, valuation_point=valuation_point,
+        ):
+            return None
+        return LifecycleEvent(
+            event_type=LifecycleEventType.KNOCK_IN,
+            date=date,
+            spot=spot,
+            observation_index=idx,
+            barrier=rec["barrier"],
+            payoff=payoff,
+            cashflow=cashflow,
+            realized_cashflow=realized,
+            terminates_position=True,
+            state_before=before,
+            state_after=self._state_snapshot(),
+            metadata={"payoff": payoff, "settlement_date": settlement_date, KI_TERMINATION_ID: True},
+        )
 
     def _observe_phoenix_coupon(
         self,
@@ -881,7 +937,9 @@ class AutocallableLifecycleTracker:
         else:
             if not getattr(product, "has_ki_barrier", False):
                 return []
-            resolved = product.resolve_ki_observations(schedule_env)
+            # a knock-in-termination snowball's records carry the settlement its knock-in pays at (D9)
+            resolved = (product.resolve_ki_settlements(schedule_env) if _terminates_at_knock_in(product)
+                        else product.resolve_ki_observations(schedule_env))
         return self._record_dicts(product, resolved)
 
     def _record_dicts(

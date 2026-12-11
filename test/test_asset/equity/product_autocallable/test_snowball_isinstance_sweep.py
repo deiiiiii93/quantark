@@ -14,9 +14,9 @@ site fails until it is listed with how N1 is handled there, and a stale entry fa
 
 Reason vocabulary: "N1 routed first to X" (an N1 branch precedes the site), "N1 matched (subclass): ..." (the site
 accepts N1 and what then happens), "exact-type: N1 not matched, ..." (and where it falls), "N1 has its own entry",
-"T13b: ..." (desk-layer site the next task finalizes; current behaviour stated), and "out of scope (...) -- open item:"
-for consumers excluded by the spec (vol models, SA-CVA, conditional MC, backtest simulation) that are not refused
-(owner rule: no wrong-engine guards).
+and "out of scope (...) -- open item:" for consumers excluded by the spec (vol models, SA-CVA, conditional MC, backtest
+simulation) that are not refused (owner rule: no wrong-engine guards). The desk-layer sites T13a left to T13b are
+finalized: no "T13b" placeholder reason remains.
 """
 import ast
 from collections import Counter
@@ -113,41 +113,49 @@ ALLOWLIST = {
         "N1 matched (subclass): snapshots priced on create_surface_engine (the replay factory routes N1 to its own "
         "engines)",
     "quantark/backtest/replay/config.py::ReplayBacktestConfig.__post_init__":
-        "T13b (replay config validation): N1 currently accepted under vol_model != 'bsm' and handed to the "
-        "vol-model engines (out of scope) -- " + _OPEN_N1_SNOWBALL + " on the vol-model PDE solvers; the vol-model "
-        "MC engines inherit price() and run the N1 kernel on their paths (untested)",
+        "out of scope (vol-model engines, spec 2026-12-10 Out) -- N1 matched (subclass): accepted under vol_model != "
+        "'bsm', not refused (owner rule no wrong-engine guards); " + _OPEN_N1_SNOWBALL + " on the vol-model PDE "
+        "solvers; the vol-model MC engines inherit price() and run the N1 kernel on their paths (untested)",
     "quantark/backtest/replay/engine.py::ReplayBacktestEngine._validate_trade_legs":
-        "T13b (cash legs / lifecycle): N1 with cash legs passes this check; leg booking on its termination is the "
-        "lifecycle/cash-leg task",
-    # --- lifecycle, cash legs, intraday, RFQ (T13b) ------------------------------------------------------------------
+        "N1 matched (subclass): cash legs accepted; its knock-in termination books them through "
+        "realized_leg_outcome -> RealizedOutcome.ki_termination (termination_reason 'ki_termination')",
+    # --- lifecycle, cash legs, intraday, RFQ ---------------------------------------------------------------------------
     "quantark/asset/equity/lifecycle/manager.py::PortfolioLifecycleManager.register_positions":
-        "T13b (lifecycle tracker): N1 accepted; tracker_for gives it the snowball AutocallableLifecycleTracker "
-        "today (no termination on a KI fixing yet)",
+        "N1 matched (subclass): tracker_for gives it AutocallableLifecycleTracker, whose knock-in loop terminates an "
+        "N1 on a KI fixing (KO wins the tie) and books get_knock_in_settlement at the record's settlement",
     "quantark/cashleg/folding.py::_event_structure":
-        "T13b (cash-leg folding): N1 matched -> _autocallable_structure (snowball event structure); the N1 engines "
-        "refuse a non-empty fold overlay with NotImplementedError TODO(owner)",
+        "N1 routed first: _overlay_refusal raises CapabilityError (no overlay slot for a per-record knock-in "
+        "termination); folded_trade_value values N1 TOTAL on the engine's event route and refuses DRILLDOWN; a "
+        "KO-reset with a reset trigger refuses both modes",
     "quantark/intraday/capability.py::_rows#1":
-        "T13b (intraday capability rows): exact-type: N1 not matched, no PDE row -> CapabilityError",
+        "exact-type: N1 has its own entry (KITerminationSnowballPDESolver, discrete); this row is the plain snowball's",
     "quantark/intraday/capability.py::_rows#2":
-        "T13b (intraday capability rows): exact-type: N1 not matched, no MC row -> CapabilityError",
+        "exact-type: N1 has its own entry (SnowballMCEngine, discrete); this row is the plain snowball's",
     "quantark/intraday/capability.py::_rows#3":
-        "T13b (intraday capability rows): exact-type: N1 not matched, no QUAD V2 row -> CapabilityError",
+        "exact-type: N1 has its own entry (KITerminationSnowballQuadEngineV2, discrete); this row is the plain "
+        "snowball's",
     "quantark/intraday/capability.py::_rows#4":
-        "T13b (intraday capability rows): exact-type: N1 not matched, no QUAD V2 continuous row",
+        "exact-type: the plain snowball's QUAD V2 continuous row; N1 monitors discretely only (the product refuses "
+        "continuous knock-in), so it has no continuous row",
     "quantark/intraday/engines/base.py::decides_at_valuation":
-        "T13b (intraday twin): exact-type: N1 not matched (the routes do not resolve its maturity close)",
+        "exact-type: N1 has its own entry in the tuple (its maturity close is decided on the spot through the "
+        "runtime's resolution; a knock-in there pays the settlement)",
     "quantark/intraday/events.py::resolve_timeline":
-        "T13b (intraday timeline): exact-type: N1 not matched -> no timeline branch for it yet",
+        "exact-type: N1 has its own entry (_autocallable_events with ki_settles: each knock-in pays at its record's "
+        "settlement)",
     "quantark/rfq/registry.py::_register_default_products":
-        "T13b (RFQ builder): PRODUCT_BUILDERS registers SnowballOption; N1 has no builder of its own yet",
+        "N1 has its own entry: PRODUCT_BUILDERS registers KnockInTerminationSnowballOption (alias "
+        "ki_termination_snowball_option); the triggered KO-reset builds through the KO-reset builder",
     "quantark/rfq/registry.py::_register_default_unknowns#1":
-        "T13b (RFQ): N1 matched (isinstance): initial_price quoteable on the N1 instance itself",
+        "N1 has its own entry: initial_price lists KnockInTerminationSnowballOption explicitly",
     "quantark/rfq/registry.py::_register_default_unknowns#2":
-        "T13b (RFQ): N1 matched (isinstance): ko_rate set through barrier_config on the N1 instance (type kept)",
+        "N1 has its own entry: ko_rate lists KnockInTerminationSnowballOption; set through barrier_config (type kept)",
     "quantark/rfq/registry.py::_register_default_unknowns#3":
-        "T13b (RFQ): N1 matched (isinstance): ko_barrier set through barrier_config on the N1 instance (type kept)",
+        "N1 has its own entry: ko_barrier lists KnockInTerminationSnowballOption; set through barrier_config (type "
+        "kept)",
     "quantark/rfq/registry.py::_register_default_unknowns#4":
-        "T13b (RFQ): N1 matched (isinstance): ki_barrier set through barrier_config on the N1 instance (type kept)",
+        "N1 has its own entry: ki_barrier lists KnockInTerminationSnowballOption; set through barrier_config (type "
+        "kept)",
     # --- out of scope (spec non-goals), not refused ------------------------------------------------------------------
     "quantark/montecarlo/conditional_snowball.py::_validate_supported_product":
         "out of scope (conditional snowball MC) -- N1 accepted; " + _OPEN_N1_SNOWBALL,
@@ -294,10 +302,11 @@ def test_every_snowball_option_site_is_on_the_allowlist():
 
 
 def test_every_allowlist_reason_names_how_n1_is_handled():
-    vocabulary = ("N1 routed first", "N1 matched", "exact-type", "N1 has its own entry", "T13b", "out of scope",
+    vocabulary = ("N1 routed first", "N1 matched", "exact-type", "N1 has its own entry", "out of scope",
                   "class definition")
     for key, reason in ALLOWLIST.items():
         assert reason.strip() and any(word in reason for word in vocabulary), key
+        assert "T13b" not in reason, f"{key}: a desk-layer placeholder reason is left"
 
 
 def _subclasses(cls) -> set:

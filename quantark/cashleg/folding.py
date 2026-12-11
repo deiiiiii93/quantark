@@ -488,11 +488,38 @@ def _event_structure(product, pricing_env) -> _Structure:
 
     if isinstance(product, DCNOption):
         return _dcn_structure(product, pricing_env)
+    refusal = _overlay_refusal(product)
+    if refusal is not None:
+        raise CapabilityError(refusal)
     if isinstance(product, KnockOutResetSnowballOption):
         return _ko_reset_structure(product, pricing_env)
     if isinstance(product, (SnowballOption, PhoenixOption)):
         return _autocallable_structure(product, pricing_env)
     raise CapabilityError(f"cash legs cannot be folded into a {type(product).__name__}")
+
+
+def _terminates_at_knock_in(product) -> bool:
+    from quantark.asset.equity.product.option.ki_termination_snowball_option import (
+        KnockInTerminationSnowballOption,
+    )
+
+    return isinstance(product, KnockInTerminationSnowballOption)
+
+
+def _overlay_refusal(product) -> Optional[str]:
+    """Why ``product``'s events cannot carry a fold overlay, or ``None`` (spec 2026-12-10 A14).
+
+    A KO-reset with a separate reset trigger: its maturity branches split on the trigger state as well (the
+    post-trigger rebate), which the overlay's two maturity branches cannot express. A knock-in-termination snowball:
+    its knock-in pays per record, an event the overlay has no slot for (its TOTAL is valued on the engine's event
+    route by ``folded_trade_value``)."""
+    if getattr(product, "has_reset_trigger", False):
+        return (f"cash legs cannot be folded into a {type(product).__name__} with a reset trigger: the overlay has "
+                "no post-trigger maturity branch; price the legs on the event route")
+    if _terminates_at_knock_in(product):
+        return (f"cash legs cannot be folded into a {type(product).__name__}'s events: a knock-in termination pays "
+                "per knock-in record, an event the fold overlay has no slot for")
+    return None
 
 
 # --- folding --------------------------------------------------------------------------------
@@ -604,6 +631,8 @@ def folded_trade_value(
         raise ValidationError(f"mode must be a FoldMode, got {mode!r}")
     from quantark.execution.errors import CapabilityError
 
+    if getattr(product, "has_reset_trigger", False):
+        raise CapabilityError(f"FoldMode.{mode.name} refused: {_overlay_refusal(product)}")
     if not getattr(engine, "supports_cash_leg_folding", False):
         raise CapabilityError(
             f"{type(engine).__name__} does not fold cash legs into its solve; "
@@ -616,6 +645,9 @@ def folded_trade_value(
             raise CapabilityError(f"FoldMode.DRILLDOWN refused on {type(engine).__name__}: {reason}")
     kwargs = {} if lifecycle_state is None else {"lifecycle_state": lifecycle_state}
     quantity = float(quantity)
+    if _terminates_at_knock_in(product):
+        return _ki_termination_total(engine, product, pricing_env, legs, quantity=quantity,
+                                     unit_notional=unit_notional, mode=mode, kwargs=kwargs)
     overlay = fold_cash_legs(
         legs, product, pricing_env, quantity=quantity, unit_notional=unit_notional
     )
@@ -636,3 +668,26 @@ def folded_trade_value(
             alone = float(engine.price_folded(product, pricing_env, own, **kwargs))
             per_leg[leg.leg_id] = quantity * (alone - npv) + own.constant_pv
     return FoldedTradeValue(total=total, npv=npv, per_leg=per_leg)
+
+
+def _ki_termination_total(engine, product, pricing_env, legs, *, quantity, unit_notional, mode, kwargs):
+    """A knock-in-termination snowball's folded TOTAL (spec 2026-12-10 A14): what a fold reproduces, exactly --
+    ``quantity · npv + Σ leg PV`` of the engine's own event route (``price_with_events``: the npv and the event
+    weights of one solve, the knock-in settlements per record). The engines do not fold into their march (a
+    knock-in termination has no overlay slot, ``_overlay_refusal``); the cash-leg layer values the TOTAL here.
+    DRILLDOWN is refused: its per-leg folded solves have nothing to fold into."""
+    from quantark.cashleg.leg_valuator import value_leg
+    from quantark.execution.errors import CapabilityError
+
+    if mode is FoldMode.DRILLDOWN:
+        raise CapabilityError(
+            f"FoldMode.DRILLDOWN refused on {type(engine).__name__}: a {type(product).__name__} folds TOTAL only "
+            "(its knock-in termination has no fold overlay slot for the per-leg solves); use FoldMode.TOTAL or "
+            "price the legs on the event route"
+        )
+    ensure_foldable(legs)
+    if almost_equal(quantity, 0.0, tol=0.0):
+        raise ValidationError("a position with quantity 0 has no product unit to fold its cash legs onto")
+    result = engine.price_with_events(product, pricing_env, **kwargs)
+    legs_pv = sum(value_leg(leg, result.event_distribution, pricing_env, unit_notional) for leg in legs)
+    return FoldedTradeValue(total=quantity * float(result.npv) + float(legs_pv))

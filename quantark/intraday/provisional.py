@@ -334,6 +334,8 @@ def _reconstruct_autocallable(product, timeline, checkpoint, plan: _ReplayPlan, 
     # Without a checkpoint the contract's own ``knocked_in_at_valuation`` seeds the state (0.16.0 run 6, D7).
     state = (deepcopy(checkpoint) if checkpoint is not None
              else AutocallableLifecycleState(knocked_in=bool(getattr(product, "knocked_in_at_valuation", False))))
+    if checkpoint is None and getattr(product, "has_reset_trigger", False) and product.triggered_at_valuation:
+        state.mark_triggered()          # the contract's carried reset trigger (spec 2026-12-10 A17)
     # The checkpoint is authoritative for everything on or before its day.
     for e in timeline.events:
         if _covered(plan.checkpoint_at, e.timestamp):
@@ -383,8 +385,8 @@ def _check_replay_step(group, state, before, ko_disabled) -> None:
     if stray:
         raise ValidationError(f"the daily lifecycle tracker observed events outside instant "
                               f"{group[0].timestamp.isoformat()}: {stray}")
-    if state.knocked_out:
-        return
+    if state.knocked_out or state.terminated_at_knock_in:
+        return                          # a knock-out, or a knock-in-termination snowball's knock-in, ended the step
     missing = {k.value: sorted(expected[k] - new[k]) for k in new
                if expected[k] - new[k] and not (k is EventKind.KO and ko_disabled)}
     if missing:

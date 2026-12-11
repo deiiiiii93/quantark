@@ -186,7 +186,8 @@ class AutocallableCashLeg(CashLeg):
 
         for e in self.terminal_events:
             prob_e = event_dist.probabilities.get(e)
-            per_event = isinstance(prob_e, np.ndarray) and event_dist.rebased and e is EventType.MATURITY_WITH_KI
+            per_event = (isinstance(prob_e, np.ndarray) and e is EventType.MATURITY_WITH_KI
+                         and (event_dist.rebased or event_dist.per_record_ki_settlement))
             if prob_e is None or (isinstance(prob_e, np.ndarray) and not per_event) or (
                 not per_event and not is_valid_number(float(prob_e))
             ):
@@ -198,7 +199,8 @@ class AutocallableCashLeg(CashLeg):
         for e in self.terminal_events:
             prob_e = event_dist.probabilities[e]
             if isinstance(prob_e, np.ndarray):
-                # REBASED knocked-in settlement at a path-dependent date: the branch settles with the note
+                # a knocked-in settlement at a path-dependent date (REBASED, or a knock-in termination's own
+                # record): the branch settles with the note
                 pay = np.asarray(event_dist.payment_times_for(e), dtype=float)
                 dfs = np.array([env.get_discount_factor(float(t)) for t in pay])
                 contingent += float(self.terminal_accrual_factor) * float(np.sum(prob_e * dfs))

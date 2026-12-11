@@ -29,6 +29,8 @@ import pandas as pd
 
 from quantark.asset.equity.engine.settlement_support import first_schedule_terminal_timing, resolve_terminal_timing
 from quantark.asset.equity.product.option.accrual import knock_in_anchor_for, leg_annualized
+from quantark.asset.equity.product.option.ko_reset_snowball_option import LIFECYCLE_TRIGGERED
+from quantark.asset.equity.product.option.snowball_config import BarrierConfig
 from quantark.asset.equity.settlement import effective_settlement_calendar
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import CouponPayType
@@ -107,12 +109,20 @@ class KOResetLifecycleTracker(AutocallableLifecycleTracker):
         date_resolver: Optional[DateResolver] = None,
         has_lifecycle: bool = True,
     ) -> None:
+        carried_trigger = bool(getattr(product, "has_reset_trigger", False) and product.triggered_at_valuation)
         if lifecycle is None:
             knocked_in = bool(getattr(product, "_otc_lifecycle_knocked_in", False))
             lifecycle = AutocallableLifecycleState(knocked_in=knocked_in)
             if knocked_in:
                 lifecycle.ki_date = getattr(product, "_otc_lifecycle_knock_in_date", None)
                 lifecycle.knock_in_anchor = getattr(product, "_otc_lifecycle_knock_in_anchor", None)
+            if carried_trigger:
+                lifecycle.mark_triggered()          # the contract's own carried trigger (spec 2026-12-10 A17)
+        elif carried_trigger and not lifecycle.schedule_two_in_force:
+            raise ValidationError(
+                "KO-reset snowball: the contract is flagged triggered_at_valuation but the lifecycle state given with "
+                "it is neither triggered nor knocked in: pass a triggered state, or the contract without the flag"
+            )
         if lifecycle.knocked_in and product.post_ko_mode == PostKOScheduleMode.REBASED:
             if lifecycle.ki_date is None:
                 raise ValidationError(
@@ -192,6 +202,7 @@ class KOResetLifecycleTracker(AutocallableLifecycleTracker):
     def product_for_lifecycle(self) -> Any:
         product = super().product_for_lifecycle()
         setattr(product, "_otc_lifecycle_knock_in_date", self.lifecycle.ki_date)
+        self._carry_trigger(product)
         return product
 
     def _contract_for_pricing(self, pricing_env: Optional[PricingEnvironment] = None) -> Any:
@@ -199,6 +210,27 @@ class KOResetLifecycleTracker(AutocallableLifecycleTracker):
         setattr(product, "_otc_lifecycle_knocked_in", self.lifecycle.knocked_in)
         setattr(product, "_otc_lifecycle_knock_in_date", self.lifecycle.ki_date)
         setattr(product, "_otc_lifecycle_knock_in_anchor", self.lifecycle.knock_in_anchor)
+        self._carry_trigger(product)
+        return product
+
+    def _carry_trigger(self, product: Any) -> None:
+        """A contract with a separate reset trigger carries the tracker's trigger state as its lifecycle twin
+        ``_otc_lifecycle_triggered`` (``triggered_at_valuation``, spec 2026-12-10 A17), which every engine reads.
+        Without a trigger nothing is set (the copy is the one it always was)."""
+        if getattr(product, "has_reset_trigger", False):
+            setattr(product, LIFECYCLE_TRIGGERED, bool(self.lifecycle.triggered))
+
+    def age_copy(self, product, elapsed, date, pricing_env, *, initial, decay_maturity=True):
+        """``AutocallableLifecycleTracker.age_copy``; a per-record ``reset_trigger_barrier`` drops the levels of the
+        knock-in records the ageing drops, exactly as ``ki_barrier`` lists are trimmed (``BarrierConfig._trim_to_side``;
+        ``KnockOutResetSnowballOption.time_shift``'s rule)."""
+        trigger = getattr(product, "reset_trigger_barrier", None)
+        before = _ki_count(product.barrier_config) if isinstance(trigger, list) else None
+        product = super().age_copy(product, elapsed, date, pricing_env, initial=initial,
+                                   decay_maturity=decay_maturity)
+        if before is not None:
+            product.reset_trigger_barrier = BarrierConfig._trim_to_side(
+                trigger, before, _ki_count(product.barrier_config))
         return product
 
     def _age_extra(self, product, elapsed, date, pricing_env, keep_landing) -> None:
@@ -317,6 +349,8 @@ class KOResetLifecycleTracker(AutocallableLifecycleTracker):
         self, date: pd.Timestamp, product: Any, env: PricingEnvironment, spot: float
     ) -> List[LifecycleEvent]:
         """Schedule-1 knock-out, then the knock-in, then schedule 2 (the knock-in close included)."""
+        if getattr(self.product, "has_reset_trigger", False):
+            return self._observe_with_trigger(date, product, env, spot)
         valuation_point = self._valuation_point(date, product)
         self.lifecycle.valuation_point = valuation_point
         if self.retire_if_matured_before_run(env) or not self.lifecycle.alive or not self.has_lifecycle:
@@ -340,6 +374,85 @@ class KOResetLifecycleTracker(AutocallableLifecycleTracker):
             return events
         finally:
             self._previous_close = pd.Timestamp(date).normalize()
+
+    def _observe_with_trigger(
+        self, date: pd.Timestamp, product: Any, env: PricingEnvironment, spot: float
+    ) -> List[LifecycleEvent]:
+        """``observe`` for a contract with a separate reset trigger (spec 2026-12-10 D11/D12; ABSOLUTE, standard
+        direction, discrete knock-in records, knock-outs kept after a knock-in -- all validated by the product).
+
+        Not yet in schedule 2: the schedule-1 knock-out first (it wins the close, D12a). Then, while schedule 1 is
+        live (R2), the knock-in records due today: a close at or below a record's trigger level fires the trigger
+        and one at or below its knock-in level knocks in (and triggers: each trigger level is at or above its
+        knock-in level). A triggered note keeps testing the knock-in -- it decides V1 against the post-trigger V0.
+        Schedule 2 is in force from the trigger close, that close included (D12b): its records due on an earlier
+        close are consumed, and today's are tested."""
+        valuation_point = self._valuation_point(date, product)
+        self.lifecycle.valuation_point = valuation_point
+        if self.retire_if_matured_before_run(env) or not self.lifecycle.alive or not self.has_lifecycle:
+            return []
+        events: List[LifecycleEvent] = []
+        try:
+            was_in_force = self.lifecycle.schedule_two_in_force
+            if not was_in_force:
+                knock_out = self._test_knock_outs(date, product, env, spot, valuation_point, schedule=1)
+                if knock_out is not None:
+                    return [knock_out]                      # D12a: a schedule-1 knock-out ends the close
+            if not self.lifecycle.knocked_in:
+                events += self._test_trigger_and_knock_in(date, product, env, spot, valuation_point)
+            if not self.lifecycle.schedule_two_in_force:
+                return events
+            if not was_in_force:
+                self._consume_schedule_two(env)
+            contract = self.contract(env)
+            knock_out = self._test_knock_outs(date, contract, env, spot, valuation_point, schedule=2)
+            if knock_out is not None:
+                events.append(knock_out)
+            return events
+        finally:
+            self._previous_close = pd.Timestamp(date).normalize()
+
+    def _test_trigger_and_knock_in(self, date, product, env, spot, valuation_point) -> List[LifecycleEvent]:
+        """The trigger and the knock-in on the knock-in records due today, only while schedule 1 is live (R2): a
+        RESET_TRIGGER event when the trigger fires first here, a KNOCK_IN event on a knock-in (state only)."""
+        if self._due_at_previous_close(product, self._last_pre_record(product, env)):
+            return []
+        ki_records = self._scheduled_records(product, env, "ki")
+        contract_ki = self._contract_ki_records(product) if ki_records else []
+        levels = self.product.booked_reset_trigger_levels()       # the contract's records, in order
+        trigger_hit = knock_in_hit = None
+        for idx, rec in enumerate(ki_records):
+            if idx in self.lifecycle.observed_ki_indices or not self._record_is_due(date, valuation_point, rec):
+                continue
+            self.lifecycle.observed_ki_indices.add(idx)
+            if self._before_run(rec):
+                continue                    # observed before the run: neither triggered nor knocked in (decision 2)
+            if trigger_hit is None and self._barrier_hit(spot, levels[idx], product.is_reverse, is_ko=False):
+                trigger_hit = (idx, float(levels[idx]))
+            if knock_in_hit is None and self._barrier_hit(spot, rec["barrier"], product.is_reverse, is_ko=False):
+                knock_in_hit = (idx, rec["barrier"])
+        events: List[LifecycleEvent] = []
+        if trigger_hit is None and knock_in_hit is not None:
+            trigger_hit = (knock_in_hit[0], float(levels[knock_in_hit[0]]))     # a knock-in is a trigger
+        if trigger_hit is not None and not self.lifecycle.triggered:
+            before = self._state_snapshot()
+            self.lifecycle.mark_triggered()
+            events.append(LifecycleEvent(
+                event_type=LifecycleEventType.RESET_TRIGGER, date=date, spot=spot, observation_index=trigger_hit[0],
+                barrier=trigger_hit[1], payoff=0.0, cashflow=0.0, terminates_position=False, state_before=before,
+                state_after=self._state_snapshot(), metadata={"schedule": 1},
+            ))
+        if knock_in_hit is not None:
+            index, barrier = knock_in_hit
+            anchor = knock_in_anchor_for(contract_ki[index], index)
+            before = self._state_snapshot()
+            if self.lifecycle.mark_ki(pd.Timestamp(date).normalize().to_pydatetime(), anchor):
+                events.append(LifecycleEvent(
+                    event_type=LifecycleEventType.KNOCK_IN, date=date, spot=spot, observation_index=index,
+                    barrier=barrier, payoff=0.0, cashflow=0.0, terminates_position=False, state_before=before,
+                    state_after=self._state_snapshot(), metadata={"schedule": 1},
+                ))
+        return events
 
     def _test_knock_outs(self, date, product, env, spot, valuation_point, *, schedule: int):
         observed = (
@@ -471,9 +584,15 @@ class KOResetLifecycleTracker(AutocallableLifecycleTracker):
             if not self._record_is_due(date, valuation_point, last):
                 return None
             timing = self._pre_timing(product, env, last)
-            payoff = float(product.get_maturity_payoff_v0(
-                spot, self._schedule_resolution_env(product, env), contract_tenor=self.pre_contract_tenor(env)
-            ))
+            if self.lifecycle.triggered:
+                # triggered, never knocked in: the post-trigger rebate, paid as V0 (spec 2026-12-10 D11)
+                payoff = float(product.get_maturity_payoff_v0_triggered(
+                    spot, self._schedule_resolution_env(product, env), contract_tenor=self.pre_contract_tenor(env)
+                ))
+            else:
+                payoff = float(product.get_maturity_payoff_v0(
+                    spot, self._schedule_resolution_env(product, env), contract_tenor=self.pre_contract_tenor(env)
+                ))
         return self._book_maturity(date, spot, payoff, timing, valuation_point)
 
     def _calendar_terminal(self, product, env, first_due, settlement_position, terminal_payment_date):
@@ -501,6 +620,13 @@ class KOResetLifecycleTracker(AutocallableLifecycleTracker):
     def resolve_calendar_schedule(self, dates: pd.DatetimeIndex, env: PricingEnvironment) -> "KOResetCalendarSchedule":
         """Map this contract's observations onto ``dates`` (one resolution), by the records and due rules
         ``observe`` and ``settle_maturity_if_due`` use; a REBASED schedule 2 is placed per knock-in day."""
+        if getattr(self.product, "has_reset_trigger", False):
+            # TODO(owner): the calendar schedule (simulated paths) has no reset-trigger state; schedule 2 would switch
+            # at the knock-in instead of the trigger (spec 2026-12-10 D11).
+            raise NotImplementedError(
+                "KO-reset snowball with a reset trigger: the calendar schedule (simulated-path lifecycle) carries no "
+                "trigger state; not supported"
+            )
         return _resolve_calendar_schedule(self, dates, env)
 
 
@@ -588,6 +714,11 @@ def _resolve_calendar_schedule(tracker: KOResetLifecycleTracker, dates, env) -> 
         **values, pre_due_day=int(pre_due), pre_settlement_day=int(pre_settle), pre_settlement_delay=pre_delay,
         pre_tenor=_or_nan(tracker.pre_contract_tenor(env)), rebased=rebased, absolute=absolute, place=place,
     )
+
+
+def _ki_count(config: Any) -> int:
+    """How many knock-in observations a barrier config carries (``BarrierConfig._side_count``)."""
+    return BarrierConfig._side_count(config.ki_observation_schedule, config.ki_observation_dates)
 
 
 def _or_nan(tenor: Optional[float]) -> float:

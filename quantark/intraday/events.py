@@ -329,7 +329,9 @@ def _terminal_event(product, cal, env, origin, fixing_time) -> ContractEvent:
     return ContractEvent.make(EventKind.TERMINAL, 0, ts, pay, None, None, date_only)
 
 
-def _autocallable_events(product, cal, env, origin, fixing_time, with_coupons: bool):
+def _autocallable_events(product, cal, env, origin, fixing_time, with_coupons: bool, *, ki_settles: bool = False):
+    """``ki_settles``: a knock-in-termination snowball -- each knock-in event pays at its record's settlement (the
+    note's knock-in settlement, spec 2026-12-10 D9), not at its observation."""
     ko_sched = product.barrier_config.ko_observation_schedule
     if ko_sched is None:
         raise ValidationError("intraday autocallables need a KO ObservationSchedule")
@@ -362,7 +364,7 @@ def _autocallable_events(product, cal, env, origin, fixing_time, with_coupons: b
         else:
             ki_sched = product.barrier_config.ki_observation_schedule
             ki_src = list(ki_sched.records) if ki_sched is not None else None
-            ki_res = product.resolve_ki_observations(env)
+            ki_res = product.resolve_ki_settlements(env) if ki_settles else product.resolve_ki_observations(env)
             if ki_src is not None and len(ki_res) != len(ki_src):   # a passed record is not resolved (W11)
                 raise ValidationError("schedule env must keep every KI record active (anchor at initial_date)")
             for i, rec in enumerate(ki_res):
@@ -370,7 +372,11 @@ def _autocallable_events(product, cal, env, origin, fixing_time, with_coupons: b
                 ts, date_only = _instant(cal, timestamp=getattr(src, "observation_timestamp", None),
                                          dt=rec.observation_date, tau=rec.observation_time, origin=origin,
                                          fixing_time=fixing_time, what=f"ki[{i}]")
-                events.append(ContractEvent.make(EventKind.KI, i, ts, ts, rec.barrier, None, date_only))
+                pay = ts
+                if ki_settles:
+                    pay = _payment(cal, timestamp=getattr(src, "settlement_timestamp", None), dt=rec.settlement_date,
+                                   tau=rec.settlement_time, origin=origin, fallback=ts)
+                events.append(ContractEvent.make(EventKind.KI, i, ts, pay, rec.barrier, None, date_only))
     events.append(_terminal_event(product, cal, env, origin, fixing_time))
     return events, continuous
 
@@ -491,6 +497,7 @@ def resolve_timeline(product, session_calendar: TradingSessionCalendar, template
     from quantark.asset.equity.product.option.dcn_option import DCNOption
     from quantark.asset.equity.product.option.digital_option import CashOrNothingDigitalOption
     from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
+    from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
     from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
     from quantark.asset.equity.product.option.one_touch_option import OneTouchOption
     from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
@@ -512,6 +519,10 @@ def resolve_timeline(product, session_calendar: TradingSessionCalendar, template
         events, continuous = _autocallable_events(product, session_calendar, env, schedule_origin, fixing_time_of_day, True)
     elif type(product) is SnowballOption:
         events, continuous = _autocallable_events(product, session_calendar, env, schedule_origin, fixing_time_of_day, False)
+    elif type(product) is KnockInTerminationSnowballOption:
+        # the snowball's events; a knock-in ends the note and pays at its record's settlement (spec 2026-12-10 N1)
+        events, continuous = _autocallable_events(product, session_calendar, env, schedule_origin, fixing_time_of_day,
+                                                  False, ki_settles=True)
     elif type(product) in (CashOrNothingDigitalOption, EuropeanVanillaOption, AmericanOption):
         events = [_terminal_event(product, session_calendar, env, schedule_origin, fixing_time_of_day)]
         continuous = None

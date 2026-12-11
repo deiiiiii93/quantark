@@ -67,6 +67,55 @@ class AutocallableLifecycleState:
     #: one, or for a non-accruing record. ``ki_date`` (the close it was observed on) stays the reset's timing.
     knock_in_anchor: Optional["KnockInAnchor"] = None
 
+    # Two flags of the 2026-12-10 products, kept as CLASS attributes (not dataclass fields): an instance carries one
+    # only once it is set, so every other state's ``vars`` -- and the intraday checkpoint fingerprint that reads them
+    # -- is unchanged. ``triggered``: a KO-reset's separate reset trigger has fired (schedule 2 in force; a knock-in
+    # implies it, ``schedule_two_in_force``). ``terminated_at_knock_in``: a knock-in-termination snowball's knock-in
+    # ended the note and booked its settlement (``mark_ki_termination``); the note is never ``knocked_in``.
+    triggered = False
+    terminated_at_knock_in = False
+
+    def mark_triggered(self) -> bool:
+        """The reset trigger fired (a KO-reset with ``reset_trigger_barrier``). False when already triggered or dead."""
+        if self.triggered or not self.alive:
+            return False
+        self.triggered = True
+        return True
+
+    def mark_ki_termination(
+        self,
+        timestamp: datetime,
+        cashflow: float = 0.0,
+        settlement_date: Optional[datetime] = None,
+        *,
+        realized_cashflow: Optional[RealizedCashflow] = None,
+        valuation_point: Optional[ValuationPoint] = None,
+    ) -> bool:
+        """A knock-in ended a knock-in-termination snowball at ``timestamp`` and fixed its settlement ``cashflow``
+        (spec 2026-12-10 D7/D9): dead, ``ki_date`` set, the flow on the ledger and mirrored as a receivable like a
+        knock-out's. The state is NOT ``knocked_in``: the note was settled, there is no knocked-in claim left."""
+        if not self.alive or self.knocked_out or self.matured:
+            return False
+        self.terminated_at_knock_in = True
+        self.alive = False
+        self.ki_date = timestamp
+        entry = realized_cashflow or RealizedCashflow(
+            cashflow_id=f"knock-in:{timestamp.isoformat()}",
+            event_type=LifecycleEventType.KNOCK_IN,
+            amount=cashflow,
+            determination_date=timestamp,
+            payment_date=settlement_date or timestamp,
+        )
+        self._advance_to(valuation_point or self._point_for(entry))
+        self.ledger.register(entry)
+        self._mirror_terminal_settlement(entry, timestamp, settlement_date=settlement_date)
+        return True
+
+    @property
+    def schedule_two_in_force(self) -> bool:
+        """A KO-reset's schedule 2 is in force: knocked in, or its separate reset trigger fired."""
+        return bool(self.knocked_in or self.triggered)
+
     def mark_matured_before_run(self, maturity_date: datetime) -> bool:
         """The contract matured before the run started (user ruling 2026-10-09): dead, matured and settled, with no
         ledger entry -- the run books no terminal cash and values it at zero. False when it is already dead."""

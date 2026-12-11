@@ -109,6 +109,9 @@ class EventDistribution:
             ``from_statistics`` (spec D16) and carried here so a reader sees it.
         rebased: a REBASED KO-reset (spec D13): events sit on the absolute candidate axis and legs value each
             event at its own time.
+        per_record_ki_settlement: a knock-in-termination note (spec 2026-12-10 N1): MATURITY_WITH_KI is an array
+            stream, one row per knock-in record at its own time and settlement (the note ends there), and a leg's
+            knocked-in branch settles with each row, as on a REBASED distribution.
         flagged_streams: stream -> the statistics' ``unavailable`` reason for the field the stream was built from,
             when that field is listed there (for example pruned as not requested). A leg reading the stream can
             see that here.
@@ -143,6 +146,7 @@ class EventDistribution:
     flagged_streams: Dict[EventType, str] = field(default_factory=dict)
     terminated: bool = False
     knock_in_carried: bool = False
+    per_record_ki_settlement: bool = False
     terminal_times: np.ndarray = field(default_factory=lambda: np.zeros(0))
     terminal_probability: np.ndarray = field(default_factory=lambda: np.zeros(0))
 
@@ -256,9 +260,10 @@ class EventDistribution:
           its ``ki_settlement`` rows, both array streams on the absolute candidate axis; MATURITY_NO_KO the
           ``maturity`` row; survival the termination distribution's absolute curve.
         * A knock-in-termination note (family ``ki_termination``, spec 2026-12-10 A1) is read as a snowball, not as
-          REBASED (``stats.rebased``): MATURITY_WITH_KI is its total knock-in settlement row (dated at the last KI
-          record), the KI stream the per-record split; its observation table already drops each termination, so
-          only the maturity is a terminal.
+          REBASED (``stats.rebased``): MATURITY_WITH_KI is the per-record knock-in termination split
+          (``stats.termination``'s ``ki_settlement`` rows, each at its own time and settlement; they sum to the
+          ``ki_settlement`` outcome row), flagged ``per_record_ki_settlement``; its observation table already drops
+          each termination at its record, so only the maturity is a terminal.
         * Receivables are ledger rows, not events: they are not read.
         * A terminated note (receivables only) is an empty distribution flagged ``terminated``; every reader of
           events refuses it.
@@ -307,8 +312,15 @@ class EventDistribution:
                            knock_in_carried=knock_in_carried)
         cls._add_outcome(EventType.MATURITY_NO_KO, stats.maturity, stats.maturity.probability + stats.probability_residual,
                          probabilities, payment_times, payment_dates)
-        cls._add_outcome(EventType.MATURITY_WITH_KI, stats.ki_settlement, stats.ki_settlement.probability,
-                         probabilities, payment_times, payment_dates)
+        per_record = stats.product_family == "ki_termination"
+        determination_times = {EventType.MATURITY_NO_KO: stats.maturity.time}
+        if per_record:
+            cls._add_ki_termination_rows(stats, probabilities, stream_times, stream_dates, payment_times,
+                                         payment_dates)
+        else:
+            cls._add_outcome(EventType.MATURITY_WITH_KI, stats.ki_settlement, stats.ki_settlement.probability,
+                             probabilities, payment_times, payment_dates)
+            determination_times[EventType.MATURITY_WITH_KI] = stats.ki_settlement.time
         if stats.product_family == "ki_termination":
             # a knock-in-termination note's observation table already drops each knock-in settlement at its own
             # record (spec 2026-12-10 CP1): only the never-knocked-in maturity is a terminal left to step out
@@ -327,15 +339,29 @@ class EventDistribution:
             payment_times=payment_times,
             payment_dates=payment_dates or None,
             path_dependent_payment_events=frozenset(path_dependent),
-            determination_times={EventType.MATURITY_NO_KO: stats.maturity.time,
-                                 EventType.MATURITY_WITH_KI: stats.ki_settlement.time},
+            determination_times=determination_times,
             provenance=stats.provenance,
             probability_residual=stats.probability_residual,
             flagged_streams=cls._flags(stats, probabilities, _STREAM_SOURCES),
             knock_in_carried=knock_in_carried,
+            per_record_ki_settlement=per_record,
             terminal_times=np.array([t for t, _ in terminals], dtype=float),
             terminal_probability=np.array([max(float(p), 0.0) for _, p in terminals], dtype=float),
         )
+
+    @staticmethod
+    def _add_ki_termination_rows(stats, probabilities, stream_times, stream_dates, payment_times,
+                                 payment_dates) -> None:
+        """MATURITY_WITH_KI of a knock-in-termination note: its termination table's rows (one per knock-in record,
+        each at its own time and settlement), the array stream a leg's knocked-in branch settles with."""
+        term = stats.termination
+        probabilities[EventType.MATURITY_WITH_KI] = np.asarray(term.probability, dtype=float)
+        stream_times[EventType.MATURITY_WITH_KI] = np.asarray(term.times, dtype=float)
+        payment_times[EventType.MATURITY_WITH_KI] = np.asarray(term.payment_times, dtype=float)
+        if term.dates is not None:
+            stream_dates[EventType.MATURITY_WITH_KI] = tuple(term.dates)
+        if term.payment_dates is not None:
+            payment_dates[EventType.MATURITY_WITH_KI] = tuple(term.payment_dates)
 
     @staticmethod
     def _flags(stats, probabilities, sources) -> Dict[EventType, str]:
@@ -701,6 +727,7 @@ class EventDistribution:
             rebased=self.rebased,
             flagged_streams=self.flagged_streams,
             knock_in_carried=self.knock_in_carried,
+            per_record_ki_settlement=self.per_record_ki_settlement,
             terminal_times=self.terminal_times,
             terminal_probability=self.terminal_probability,
         )
@@ -788,9 +815,11 @@ class EventDistribution:
             raise NumericalError(f"EventDistribution stream {event_type.value} must be an array on its own axis")
         if event_type is EventType.MATURITY_NO_KO and is_array:
             raise NumericalError("EventDistribution outcome maturity_no_ko is a scalar")
-        if event_type is EventType.MATURITY_WITH_KI and is_array and not self.rebased:
+        if event_type is EventType.MATURITY_WITH_KI and is_array and not (self.rebased or
+                                                                            self.per_record_ki_settlement):
             raise NumericalError(
-                "EventDistribution outcome maturity_with_ki is a scalar except on a REBASED KO-reset (spec D13)"
+                "EventDistribution outcome maturity_with_ki is a scalar except on a REBASED KO-reset (spec D13) or a "
+                "knock-in-termination note's per-record split"
             )
         if not is_array:
             return

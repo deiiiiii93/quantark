@@ -33,6 +33,7 @@ from quantark.asset.equity.engine.mc import (
 from quantark.asset.equity.engine.quad import (
     BarrierQuadEngine,
     EuropeanQuadEngine,
+    KITerminationSnowballQuadEngine,
     KOResetSnowballQuadEngine,
     OneTouchQuadEngine,
     PhoenixQuadEngine,
@@ -52,6 +53,7 @@ from quantark.asset.equity.product.option import (
     DoubleBarrierOption,
     DoubleOneTouchOption,
     EuropeanVanillaOption,
+    KnockInTerminationSnowballOption,
     KnockOutResetSnowballOption,
     ObservationSchedule,
     OneTouchOption,
@@ -129,6 +131,22 @@ def _build_sequence(builder: Callable[..., Any], values: Any) -> Any:
     return normalized
 
 
+def _init_keywords(product_class: type) -> set:
+    """The keyword names ``product_class(...)`` accepts: its ``__init__``'s named parameters, and -- while an
+    ``__init__`` forwards ``**kwargs`` to its base (a subclass adding one term, e.g. the knock-in-termination
+    snowball) -- its bases' along the MRO. A class whose ``__init__`` names every term reads just that."""
+    names: set = set()
+    for cls in product_class.__mro__:
+        if "__init__" not in vars(cls):
+            continue
+        parameters = signature(cls.__init__).parameters.values()
+        names |= {p.name for p in parameters
+                  if p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD) and p.name != "self"}
+        if not any(p.kind is p.VAR_KEYWORD for p in parameters):
+            break
+    return names
+
+
 class ProductBuilderRegistry:
     """Registry of term-sheet product builders."""
 
@@ -146,7 +164,7 @@ class ProductBuilderRegistry:
         nested_builders = nested_builders or {}
         list_builders = list_builders or {}
         aliases = tuple(aliases or ())
-        params = set(signature(product_class.__init__).parameters) - {"self"}
+        params = _init_keywords(product_class)
 
         def _builder(kwargs: Dict[str, Any]) -> Any:
             unknown = set(kwargs) - params
@@ -360,6 +378,34 @@ def _set_barrier_config_field(
     setattr(product, config_attr, updated)
 
 
+def _require_reset_trigger(product: Any) -> Any:
+    level = getattr(product, "reset_trigger_barrier", None)
+    if level is None:
+        raise ValidationError(
+            f"reset_trigger_barrier is not quoteable on this {type(product).__name__}: it books no separate reset "
+            "trigger (the knock-in is its trigger)"
+        )
+    return level
+
+
+def _get_reset_trigger_barrier(product: Any, pricing_env: PricingEnvironment) -> float:
+    del pricing_env
+    level = _require_reset_trigger(product)
+    if isinstance(level, (list, tuple)):
+        raise ValidationError(
+            "reset_trigger_barrier: a per-record trigger has no single quoteable level; quote a scalar trigger"
+        )
+    return float(level)
+
+
+def _set_reset_trigger_barrier(product: Any, pricing_env: PricingEnvironment, candidate: float) -> None:
+    """One trigger level for every knock-in record (spec 2026-12-10 D11); the product validates it against the
+    knock-in and schedule-1 knock-out levels."""
+    _get_reset_trigger_barrier(product, pricing_env)
+    product.reset_trigger_barrier = float(candidate)
+    product.validate()
+
+
 def _register_default_products() -> None:
     PRODUCT_BUILDERS.register(EuropeanVanillaOption)
     PRODUCT_BUILDERS.register(AmericanOption)
@@ -381,6 +427,19 @@ def _register_default_products() -> None:
             "airbag_config": AirbagConfig,
         },
     )
+    # the knock-in-termination snowball: the snowball's terms (its own class, so its knock-in ends the note)
+    PRODUCT_BUILDERS.register(
+        KnockInTerminationSnowballOption,
+        nested_builders={
+            "barrier_config": BarrierConfig,
+            "payoff_config": PayoffConfig,
+            "accrual_config": AccrualConfig,
+            "airbag_config": AirbagConfig,
+        },
+        aliases=("ki_termination_snowball_option",),
+    )
+    # the KO-reset snowball, with or without a separate reset trigger (reset_trigger_barrier,
+    # post_trigger_rebate_rate, triggered_at_valuation are constructor terms)
     PRODUCT_BUILDERS.register(
         KnockOutResetSnowballOption,
         nested_builders={
@@ -450,6 +509,8 @@ def _register_default_engines() -> None:
     ENGINE_BUILDERS.register(OneTouchQuadEngine, default_params_type=QUAD)
     ENGINE_BUILDERS.register(SnowballQuadEngine, default_params_type=QUAD)
     ENGINE_BUILDERS.register(KOResetSnowballQuadEngine, default_params_type=QUAD)
+    ENGINE_BUILDERS.register(KITerminationSnowballQuadEngine, default_params_type=QUAD,
+                             aliases=("ki_termination_snowball_quad_engine",))
     ENGINE_BUILDERS.register(PhoenixQuadEngine, default_params_type=QUAD)
     ENGINE_BUILDERS.register(PDEEngine, default_params_type=PDE)
 
@@ -496,6 +557,7 @@ def _register_default_unknowns() -> None:
             supported_types=(
                 AsianOption,
                 SnowballOption,
+                KnockInTerminationSnowballOption,
                 KnockOutResetSnowballOption,
                 PhoenixOption,
                 RangeAccrualOption,
@@ -505,7 +567,8 @@ def _register_default_unknowns() -> None:
     register_unknown_adapter(
         QuoteableFieldAdapter(
             "barrier_config.ko_rate",
-            supported_types=(SnowballOption, KnockOutResetSnowballOption, PhoenixOption),
+            supported_types=(SnowballOption, KnockInTerminationSnowballOption, KnockOutResetSnowballOption,
+                             PhoenixOption),
             setter=lambda product, pricing_env, candidate: _set_barrier_config_field(
                 product, "barrier_config", "ko_rate", candidate
             ),
@@ -515,7 +578,8 @@ def _register_default_unknowns() -> None:
     register_unknown_adapter(
         QuoteableFieldAdapter(
             "barrier_config.ko_barrier",
-            supported_types=(SnowballOption, KnockOutResetSnowballOption, PhoenixOption),
+            supported_types=(SnowballOption, KnockInTerminationSnowballOption, KnockOutResetSnowballOption,
+                             PhoenixOption),
             setter=lambda product, pricing_env, candidate: _set_barrier_config_field(
                 product, "barrier_config", "ko_barrier", candidate
             ),
@@ -524,7 +588,8 @@ def _register_default_unknowns() -> None:
     register_unknown_adapter(
         QuoteableFieldAdapter(
             "barrier_config.ki_barrier",
-            supported_types=(SnowballOption, KnockOutResetSnowballOption, PhoenixOption),
+            supported_types=(SnowballOption, KnockInTerminationSnowballOption, KnockOutResetSnowballOption,
+                             PhoenixOption),
             setter=lambda product, pricing_env, candidate: _set_barrier_config_field(
                 product, "barrier_config", "ki_barrier", candidate
             ),
@@ -550,6 +615,14 @@ def _register_default_unknowns() -> None:
             setter=lambda product, pricing_env, candidate: _set_barrier_config_field(
                 product, "post_barrier_config", "ko_rate", candidate
             ),
+        )
+    )
+    register_unknown_adapter(
+        QuoteableFieldAdapter(
+            "reset_trigger_barrier",
+            supported_types=(KnockOutResetSnowballOption,),
+            getter=_get_reset_trigger_barrier,
+            setter=_set_reset_trigger_barrier,
         )
     )
     register_unknown_adapter(

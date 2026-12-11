@@ -25,6 +25,8 @@ class LifecycleEventType(Enum):
     COUPON = "COUPON"
     MATURITY = "MATURITY"
     EXPIRY = "EXPIRY"
+    #: a KO-reset's separate reset trigger fired (state only: schedule 2 in force from that fixing, spec 2026-12-10)
+    RESET_TRIGGER = "RESET_TRIGGER"
 
 
 @dataclass(frozen=True)

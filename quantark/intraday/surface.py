@@ -331,6 +331,12 @@ def _phoenix_arrears(ctx, solver) -> Tuple[bool, float, int, float]:
     return True, float(twin.coupon_config.initial_coupon_arrears or 0.0), count, period
 
 
+def _terminates_at_knock_in(product) -> bool:
+    from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
+
+    return type(product) is KnockInTerminationSnowballOption
+
+
 def prepare_surface(engine, request: IntradayValuationRequest) -> SurfacePlan:
     """Resolve ``request``'s intraday context once and price it through the intraday PDE route (spec D1, A6).
 
@@ -369,6 +375,9 @@ def prepare_surface(engine, request: IntradayValuationRequest) -> SurfacePlan:
                          "route: no value surface")
     if num.terminated:
         return uncovered("the contract is terminated at the build instant: only cash remains (paid or pending)")
+    if _terminates_at_knock_in(request.product):
+        return uncovered(f"{type(request.product).__name__}: a knock-in ends the note (its second PDE surface is the "
+                         "knock-in settlement target, not a knocked-in state to roll into); no value surface")
     inner = ctx.request.pricing_env.vol_surface
     if bool(getattr(inner, "is_smile", False)):
         return uncovered(f"the inner vol surface {type(inner).__name__} is strike-dependent (its type's is_smile): "

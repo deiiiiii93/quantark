@@ -439,10 +439,15 @@ def test_event_distribution_of_n1_statistics_is_not_rebased():
     dist = EventDistribution.from_statistics(stats)
     assert not dist.rebased
     np.testing.assert_array_equal(dist.probabilities[EventType.KO], stats.observations.probability)
-    assert dist.probabilities[EventType.MATURITY_WITH_KI] == float(stats.ki_settlement.probability)
+    # T13b item 6: MATURITY_WITH_KI is the per-record knock-in termination split, each row at its own settlement
+    assert dist.per_record_ki_settlement
+    np.testing.assert_array_equal(dist.probabilities[EventType.MATURITY_WITH_KI], stats.termination.probability)
+    np.testing.assert_array_equal(dist.payment_times_for(EventType.MATURITY_WITH_KI), stats.termination.payment_times)
+    assert float(np.sum(dist.probabilities[EventType.MATURITY_WITH_KI])) == pytest.approx(
+        float(stats.ki_settlement.probability), abs=1e-12)
     np.testing.assert_array_equal(dist.probabilities[EventType.KI], stats.ki_table.probability)
     total = (np.sum(dist.probabilities[EventType.KO]) + dist.probabilities[EventType.MATURITY_NO_KO]
-             + dist.probabilities[EventType.MATURITY_WITH_KI])
+             + np.sum(dist.probabilities[EventType.MATURITY_WITH_KI]))
     assert total == pytest.approx(1.0, abs=1e-10)
 
 
@@ -500,19 +505,668 @@ def test_risk_report_keeps_the_plain_snowball_engines_for_a_snowball():
 # =====================================================================================================================
 # T13b — lifecycle tracker (N1 KI fixing terminates and records the settlement; trigger fixing switches schedule 2)
 # =====================================================================================================================
+import pandas as pd  # noqa: E402
+
+from quantark.asset.equity.lifecycle import LifecycleEventType, tracker_for  # noqa: E402
+
+DAY = 1 / 365.0
+LC_START = pd.Timestamp("2026-01-05")
+
+
+def _days_schedule(days, level):
+    return ObservationSchedule(records=[ObservationRecord(observation_time=d * DAY, barrier=level) for d in days])
+
+
+def _lc_env(spot, n):
+    return PricingEnvironment(spot_quote=SpotQuote(spot), vol_surface=FlatVolSurface(0.25),
+                              rate_curve=FlatRateCurve(0.03), div_yield=FlatDividendYield(0.01),
+                              valuation_date=(LC_START + pd.Timedelta(days=n)).to_pydatetime())
+
+
+def lc_n1(*, ki_days=(60, 91, 182), ki_level=75.0):
+    """A small dated-clock N1: knock-outs at days 91 / 182 (103), knock-ins at ``ki_days``, 30% floor."""
+    return KnockInTerminationSnowballOption(
+        initial_price=100.0, strike=100.0, maturity=182 * DAY,
+        barrier_config=BarrierConfig(ko_barrier=103.0, ko_rate=0.15, ko_observation_type=ObservationType.DISCRETE,
+                                     ko_observation_schedule=_days_schedule((91, 182), 103.0), ki_barrier=ki_level,
+                                     ki_observation_type=ObservationType.DISCRETE,
+                                     ki_observation_schedule=_days_schedule(ki_days, ki_level)),
+        payoff_config=PayoffConfig(rebate_rate=0.05, include_principal=True, protection_type=ProtectionType.PARTIAL,
+                                   protection_rate=0.30),
+        accrual_config=AccrualConfig())
+
+
+def lc_trigger(*, trigger=85.0, ki_level=75.0, triggered=False):
+    """A small KO-reset with a separate reset trigger: schedule 1 at days 91 / 182 (103, 15%), schedule 2 the same
+    dates (95, 3%), knock-in records at days 60 / 91 / 182, post-trigger rebate 8%."""
+    from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
+
+    return KnockOutResetSnowballOption(
+        initial_price=100.0, strike=100.0, maturity=182 * DAY,
+        barrier_config=BarrierConfig(ko_barrier=103.0, ko_rate=0.15, ko_observation_type=ObservationType.DISCRETE,
+                                     ko_observation_schedule=_days_schedule((91, 182), 103.0), ki_barrier=ki_level,
+                                     ki_observation_type=ObservationType.DISCRETE,
+                                     ki_observation_schedule=_days_schedule((60, 91, 182), ki_level)),
+        post_barrier_config=BarrierConfig(ko_barrier=95.0, ko_rate=0.03, ko_observation_type=ObservationType.DISCRETE,
+                                          ko_observation_schedule=_days_schedule((91, 182), 95.0)),
+        payoff_config=PayoffConfig(rebate_rate=0.05, include_principal=True), accrual_config=AccrualConfig(),
+        reset_trigger_barrier=trigger, post_trigger_rebate_rate=None if trigger is None else 0.08,
+        triggered_at_valuation=triggered)
+
+
+def lc_run(tracker, closes):
+    """closes: {day: spot}, observed as PortfolioLifecycleManager does; the events in order."""
+    out = []
+    for n, spot in sorted(closes.items()):
+        e = _lc_env(spot, n)
+        date = LC_START + pd.Timedelta(days=n)
+        product = tracker.product_for_lifecycle()
+        events = tracker.observe(date, product, e, spot)
+        maturity = tracker.settle_maturity_if_due(date, product, e, spot)
+        out += events + ([maturity] if maturity is not None else [])
+        if not tracker.lifecycle.alive:
+            break
+    return out
+
+
+def test_n1_knock_in_fixing_terminates_and_books_the_knock_in_settlement():
+    product = lc_n1()
+    t = tracker_for(product, quantity=2.0, start_date=LC_START)
+    events = lc_run(t, {30: 90.0, 60: 70.0, 91: 104.0})
+    assert [e.event_type for e in events] == [LifecycleEventType.KNOCK_IN]
+    ki = events[0]
+    assert ki.terminates_position and ki.observation_index == 0
+    expected = product.get_knock_in_settlement(70.0, _lc_env(70.0, 60))
+    assert ki.payoff == pytest.approx(expected) and ki.cashflow == pytest.approx(2.0 * expected)
+    assert ki.realized_cashflow.cashflow_id == "knock-in:0"
+    # numeric clock: a time-based flow, paid at the record's settlement (here its observation, D9)
+    assert ki.realized_cashflow.payment_time == pytest.approx(ki.realized_cashflow.determination_time)
+    assert ki.metadata["settlement_date"] == (LC_START + pd.Timedelta(days=60)).to_pydatetime()
+    state = t.lifecycle
+    assert not state.alive and state.terminated_at_knock_in and not state.knocked_in
+    assert state.ki_date == (LC_START + pd.Timedelta(days=60)).to_pydatetime()
+    assert [f.cashflow_id for f in state.ledger.cashflows] == ["knock-in:0"]
+
+
+def test_n1_knock_out_wins_a_same_fixing_knock_in():
+    t = tracker_for(lc_n1(ki_level=105.0), quantity=1.0, start_date=LC_START)   # 104 breaches both on day 91
+    events = lc_run(t, {60: 106.0, 91: 104.0})
+    assert [e.event_type for e in events] == [LifecycleEventType.KNOCK_OUT]
+    assert not t.lifecycle.terminated_at_knock_in
+
+
+def test_n1_lifecycle_state_without_termination_keeps_its_vars():
+    t = tracker_for(lc_n1(), quantity=1.0, start_date=LC_START)
+    lc_run(t, {60: 90.0})
+    assert "terminated_at_knock_in" not in vars(t.lifecycle) and "triggered" not in vars(t.lifecycle)
+
+
+def test_trigger_fixing_sets_triggered_and_schedule_two_from_that_fixing():
+    from quantark.asset.equity.product.option.ko_reset_snowball_option import LIFECYCLE_TRIGGERED
+
+    t = tracker_for(lc_trigger(), quantity=1.0, start_date=LC_START)
+    events = lc_run(t, {60: 80.0})                      # 80 <= trigger 85, > knock-in 75
+    assert [e.event_type for e in events] == [LifecycleEventType.RESET_TRIGGER]
+    assert t.lifecycle.triggered and not t.lifecycle.knocked_in
+    assert getattr(t.product_for_lifecycle(), LIFECYCLE_TRIGGERED) is True
+    assert t.product_for_pricing(LC_START + pd.Timedelta(days=61), _lc_env(80.0, 61)).triggered_at_valuation
+    # schedule 2 (95) is in force: 96 knocks out on day 91 at the post-trigger coupon
+    events = lc_run(t, {91: 96.0})
+    assert [e.event_type for e in events] == [LifecycleEventType.KNOCK_OUT]
+    assert events[0].metadata.get("schedule") == 2
+
+
+def test_trigger_fixing_tested_with_its_schedule_two_knock_out_on_the_same_close():
+    t = tracker_for(lc_trigger(), quantity=1.0, start_date=LC_START)
+    # day 91: 100 misses schedule 1 (103) ... and is above the trigger: nothing. Day 182 close at 84 triggers and
+    # schedule 2 tests the same close (84 < 95, no knock-out): matures triggered, pays the post-trigger rebate V0
+    events = lc_run(t, {91: 100.0, 182: 84.0})
+    kinds = [e.event_type for e in events]
+    assert kinds == [LifecycleEventType.RESET_TRIGGER, LifecycleEventType.MATURITY]
+    product = lc_trigger()
+    expected = product.get_maturity_payoff_v0_triggered(84.0, _lc_env(84.0, 182), contract_tenor=182 * DAY)
+    assert events[-1].payoff == pytest.approx(expected)
+
+
+def test_knock_in_fixing_sets_knocked_in_and_triggered():
+    t = tracker_for(lc_trigger(), quantity=1.0, start_date=LC_START)
+    events = lc_run(t, {60: 70.0})
+    assert [e.event_type for e in events] == [LifecycleEventType.RESET_TRIGGER, LifecycleEventType.KNOCK_IN]
+    assert t.lifecycle.triggered and t.lifecycle.knocked_in
+
+
+def test_contract_carried_trigger_seeds_the_tracker_state():
+    t = tracker_for(lc_trigger(triggered=True), quantity=1.0, start_date=LC_START)
+    assert t.lifecycle.triggered
+
+
+def test_untriggered_ko_reset_state_is_unchanged():
+    t = tracker_for(lc_trigger(trigger=None), quantity=1.0, start_date=LC_START)
+    lc_run(t, {60: 80.0})
+    assert "triggered" not in vars(t.lifecycle)
+    assert not hasattr(t.product_for_lifecycle(), "_otc_lifecycle_triggered") or \
+        not t.product_for_lifecycle().triggered_at_valuation
+
+
+def test_per_record_trigger_list_is_trimmed_in_the_aged_pricing_copy():
+    product = lc_trigger(trigger=[85.0, 86.0, 87.0])
+    t = tracker_for(product, quantity=1.0, start_date=LC_START)
+    lc_run(t, {60: 90.0, 70: 90.0})
+    aged = t.product_for_pricing(LC_START + pd.Timedelta(days=70), _lc_env(90.0, 70))
+    assert aged.reset_trigger_barrier == [86.0, 87.0]
+    assert len(aged.resolve_reset_trigger_levels(_lc_env(90.0, 70))) == 2
 
 # =====================================================================================================================
 # T13b — intraday twin and timeline (capability rows for PDE, MC and QUAD_V2)
 # =====================================================================================================================
+from datetime import time as _time, timedelta, timezone  # noqa: E402
+
+INTRADAY_T0 = datetime(2026, 3, 16)
+SHANGHAI = timezone(timedelta(hours=8))
+
+
+@pytest.fixture(scope="module")
+def intraday_sessions():
+    from quantark.intraday.session import TradingSession, TradingSessionCalendar
+    from quantark.util.calendar import CalendarType, create_calendar
+
+    cal = create_calendar(CalendarType.CHINA_SSE, year_range=(2026, 2028))
+    return cal, TradingSessionCalendar(name="SSE", tz=SHANGHAI, calendar=cal,
+                                       sessions=(TradingSession(_time(9, 30), _time(11, 30)),
+                                                 TradingSession(_time(13, 0), _time(15, 0))))
+
+
+def _monthly(cal, t0, months):
+    out = []
+    for k in range(1, months + 1):
+        month = (t0.month - 1 + k) % 12 + 1
+        year = t0.year + (t0.month - 1 + k) // 12
+        d = datetime(year, month, min(t0.day, 28))
+        while not cal.is_business_day(d):
+            d += timedelta(days=1)
+        out.append(d)
+    return out
+
+
+def dated_n1(cal, months=12, settle_days=0):
+    """Monthly knock-outs (103) and knock-ins (75) on the same dates; each knock-in settles ``settle_days`` after."""
+    dates = _monthly(cal, INTRADAY_T0, months)
+
+    def settle(d):
+        if not settle_days:
+            return None
+        out = d + timedelta(days=settle_days)
+        while not cal.is_business_day(out):
+            out += timedelta(days=1)
+        return out
+
+    return KnockInTerminationSnowballOption(
+        initial_price=100.0, strike=100.0, contract_multiplier=1.0, initial_date=INTRADAY_T0, exercise_date=dates[-1],
+        barrier_config=BarrierConfig(
+            ko_barrier=103.0, ko_rate=0.12, ko_observation_type=ObservationType.DISCRETE,
+            ko_observation_schedule=ObservationSchedule(records=[ObservationRecord(observation_date=d, barrier=103.0)
+                                                                 for d in dates]),
+            ki_barrier=75.0, ki_observation_type=ObservationType.DISCRETE,
+            ki_observation_schedule=ObservationSchedule(records=[
+                ObservationRecord(observation_date=d, barrier=75.0, settlement_date=settle(d)) for d in dates])),
+        payoff_config=PayoffConfig(rebate_rate=0.05, include_principal=False))
+
+
+def dated_trigger_ko_reset(cal, months=12, trigger=85.0, triggered=False):
+    from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
+
+    dates = _monthly(cal, INTRADAY_T0, months)
+    rec = lambda d, b: ObservationRecord(observation_date=d, barrier=b)   # noqa: E731
+    return KnockOutResetSnowballOption(
+        initial_price=100.0, strike=100.0, contract_multiplier=1.0, initial_date=INTRADAY_T0, exercise_date=dates[-1],
+        barrier_config=BarrierConfig(
+            ko_barrier=103.0, ko_rate=0.15, ko_observation_type=ObservationType.DISCRETE,
+            ko_observation_schedule=ObservationSchedule(records=[rec(d, 103.0) for d in dates]),
+            ki_barrier=75.0, ki_observation_type=ObservationType.DISCRETE,
+            ki_observation_schedule=ObservationSchedule(records=[rec(d, 75.0) for d in dates])),
+        post_barrier_config=BarrierConfig(
+            ko_barrier=95.0, ko_rate=0.03, ko_observation_type=ObservationType.DISCRETE,
+            ko_observation_schedule=ObservationSchedule(records=[rec(d, 95.0) for d in dates])),
+        payoff_config=PayoffConfig(rebate_rate=0.05, include_principal=False),
+        reset_trigger_barrier=trigger, post_trigger_rebate_rate=0.08, triggered_at_valuation=triggered)
+
+
+def _intraday_request(sessions, product, ts, spot=100.0, **kw):
+    from quantark.intraday.profile import VarianceProfile
+    from quantark.intraday.request import IntradayValuationRequest
+
+    env = PricingEnvironment(rate_curve=FlatRateCurve(0.03), valuation_date=ts, spot_quote=SpotQuote(spot, timestamp=ts),
+                             vol_surface=FlatVolSurface(0.20), div_yield=FlatDividendYield(0.01))
+    return IntradayValuationRequest(product=product, pricing_env=env, session_calendar=sessions,
+                                    variance_profile=VarianceProfile("desk", "1", 244, 0.25, (0.35, 0.35), (0.05,)),
+                                    **kw)
+
+
+def _n1_intraday_engines():
+    from quantark.asset.equity.engine.pde import KITerminationSnowballPDESolver
+    from quantark.asset.equity.engine.quad.v2 import KITerminationSnowballQuadEngineV2
+
+    return {"pde": KITerminationSnowballPDESolver(), "mc": mc_engine(), "quad_v2": KITerminationSnowballQuadEngineV2()}
+
+
+@pytest.mark.parametrize("name", ["pde", "mc", "quad_v2"])
+def test_intraday_capability_rows_route_n1_to_its_engines(name, intraday_sessions):
+    from quantark.intraday.capability import require_capability
+
+    cal, _ = intraday_sessions
+    engine = _n1_intraday_engines()[name]
+    row = require_capability(dated_n1(cal), engine, monitoring="discrete")
+    assert row.status == "supported" and row.product_type is KnockInTerminationSnowballOption
+
+
+def test_intraday_n1_is_not_served_by_the_plain_snowball_rows(intraday_sessions):
+    from quantark.asset.equity.engine.pde import SnowballPDESolver
+    from quantark.asset.equity.engine.quad.v2 import SnowballQuadEngineV2
+    from quantark.execution.errors import CapabilityError
+    from quantark.intraday.capability import require_capability
+
+    cal, _ = intraday_sessions
+    for engine in (SnowballPDESolver(), SnowballQuadEngineV2()):
+        with pytest.raises(CapabilityError, match="no intraday route for KnockInTerminationSnowballOption"):
+            require_capability(dated_n1(cal), engine, monitoring="discrete")
+
+
+def test_intraday_n1_timeline_pays_each_knock_in_at_its_settlement(intraday_sessions):
+    from quantark.intraday.events import EventKind, resolve_timeline
+
+    cal, sessions = intraday_sessions
+    ts = datetime(2026, 9, 15, 14, 0, tzinfo=SHANGHAI)
+    env = PricingEnvironment(rate_curve=FlatRateCurve(0.03), valuation_date=ts, spot_quote=SpotQuote(100.0),
+                             vol_surface=FlatVolSurface(0.2), div_yield=FlatDividendYield(0.01))
+    kis = [e for e in resolve_timeline(dated_n1(cal, settle_days=3), sessions, env).events if e.kind is EventKind.KI]
+    assert len(kis) == 12
+    assert all(e.payment_timestamp.date() > e.timestamp.date() for e in kis)
+    same_day = [e for e in resolve_timeline(dated_n1(cal), sessions, env).events if e.kind is EventKind.KI]
+    assert all(e.payment_timestamp == e.timestamp for e in same_day)
+
+
+def test_intraday_n1_twin_carries_the_knock_in_settlements_and_prices_on_quad_v2(intraday_sessions):
+    from quantark.asset.equity.engine.quad.v2 import KITerminationSnowballQuadEngineV2
+    from quantark.intraday.context import resolve_context
+    from quantark.intraday.engines import route_for
+    from quantark.intraday.events import EventKind
+    from quantark.intraday.fixings import Fixing
+
+    cal, sessions = intraday_sessions
+    product = dated_n1(cal, settle_days=3)
+    ts = datetime(2026, 9, 15, 14, 0, tzinfo=SHANGHAI)
+    probe = resolve_context(_intraday_request(sessions, product, datetime(2026, 3, 17, 10, 0, tzinfo=SHANGHAI)))
+    past = [e for e in probe.timeline.events if e.kind is not EventKind.TERMINAL and e.timestamp < ts]
+    fixings = tuple(Fixing(t, 100.0) for t in sorted({e.timestamp for e in past}))
+    ctx = resolve_context(_intraday_request(sessions, product, ts, fixings=fixings))
+    twin = ctx.numerical.product
+    assert type(twin) is KnockInTerminationSnowballOption and not ctx.numerical.terminated
+    records = twin.barrier_config.ki_observation_schedule.records
+    assert records and all(r.settlement_time > r.observation_time for r in records)
+    engine = KITerminationSnowballQuadEngineV2()
+    out = route_for(ctx, engine).price(ctx, engine)
+    direct = KITerminationSnowballQuadEngineV2().price(twin, ctx.pricing_env,
+                                                       lifecycle_state=ctx.numerical.lifecycle_state,
+                                                       event_phase="before")
+    assert out.contingent_pv == pytest.approx(direct, abs=1e-12)
+
+
+@pytest.mark.parametrize("name", ["pde", "mc"])
+def test_intraday_n1_prices_on_pde_and_mc_routes(name, intraday_sessions):
+    from quantark.intraday.context import resolve_context
+    from quantark.intraday.engines import route_for
+
+    cal, sessions = intraday_sessions
+    ctx = resolve_context(_intraday_request(sessions, dated_n1(cal), datetime(2026, 3, 17, 10, 0, tzinfo=SHANGHAI)))
+    engine = _n1_intraday_engines()[name]
+    out = route_for(ctx, engine).price(ctx, engine)
+    assert np.isfinite(out.contingent_pv) and out.method != "terminated"
+
+
+def test_intraday_n1_knock_in_fixing_terminates_and_books_the_settlement(intraday_sessions):
+    from quantark.intraday.context import resolve_context
+    from quantark.intraday.events import EventKind
+    from quantark.intraday.fixings import Fixing
+
+    cal, sessions = intraday_sessions
+    product = dated_n1(cal, settle_days=3)
+    probe = resolve_context(_intraday_request(sessions, product, datetime(2026, 3, 17, 10, 0, tzinfo=SHANGHAI)))
+    first_ki = min(e.timestamp for e in probe.timeline.events if e.kind is EventKind.KI)
+    ts = first_ki + timedelta(hours=1)                     # after the close, before the settlement
+    ctx = resolve_context(_intraday_request(sessions, product, ts, spot=70.0, fixings=(Fixing(first_ki, 70.0),)))
+    assert ctx.numerical.terminated
+    expected = product.get_knock_in_settlement(70.0, None)
+    assert [(cid, amount) for cid, amount, _ in ctx.numerical.pending_cashflows] == [("knock-in:0", expected)]
+
+
+def test_intraday_n1_decided_at_maturity_pays_the_knock_in_settlement(intraday_sessions):
+    from quantark.intraday.context import resolve_context
+    from quantark.intraday.engines import route_for
+    from quantark.intraday.events import EventKind
+    from quantark.intraday.fixings import Fixing
+
+    cal, sessions = intraday_sessions
+    product = dated_n1(cal)
+    probe = resolve_context(_intraday_request(sessions, product, datetime(2026, 3, 17, 10, 0, tzinfo=SHANGHAI)))
+    instants = sorted({e.timestamp for e in probe.timeline.events if e.kind is not EventKind.TERMINAL})
+    last = instants[-1]
+    ctx = resolve_context(_intraday_request(sessions, product, last, spot=70.0,
+                                            fixings=tuple(Fixing(t, 100.0) for t in instants[:-1])))
+    assert ctx.numerical.maturity_tau == 0.0
+    for engine in _n1_intraday_engines().values():
+        out = route_for(ctx, engine).price(ctx, engine)
+        assert out.method == "decided_at_valuation"
+        assert out.contingent_pv == pytest.approx(product.get_knock_in_settlement(70.0, None), abs=1e-9)
+
+
+def test_intraday_n1_has_no_value_surface(intraday_sessions):
+    from quantark.asset.equity.engine.pde import KITerminationSnowballPDESolver
+    from quantark.intraday.surface import prepare_surface
+
+    cal, sessions = intraday_sessions
+    plan = prepare_surface(KITerminationSnowballPDESolver(),
+                           _intraday_request(sessions, dated_n1(cal), datetime(2026, 3, 17, 10, 0, tzinfo=SHANGHAI)))
+    assert not plan.covered and "knock-in ends the note" in plan.reason
+
+
+def test_intraday_triggered_ko_reset_twin_carries_the_trigger_state(intraday_sessions):
+    from quantark.asset.equity.engine.quad.v2 import KOResetSnowballQuadEngineV2
+    from quantark.asset.equity.lifecycle import AutocallableLifecycleState, ValuationPoint
+    from quantark.intraday.context import resolve_context
+    from quantark.intraday.engines import route_for
+
+    cal, sessions = intraday_sessions
+    ts = datetime(2026, 9, 15, 14, 0, tzinfo=SHANGHAI)
+    product = dated_trigger_ko_reset(cal, trigger=[85.0 + 0.1 * i for i in range(12)])
+    engine = KOResetSnowballQuadEngineV2()
+    prices = {}
+    for triggered in (False, True):
+        state = AutocallableLifecycleState(valuation_point=ValuationPoint(date=datetime(2026, 9, 14)))
+        if triggered:
+            state.mark_triggered()
+        ctx = resolve_context(_intraday_request(sessions, product, ts, lifecycle_state=state))
+        twin = ctx.numerical.product
+        assert twin.triggered_at_valuation is triggered
+        n_ki = len(twin.barrier_config.ki_observation_schedule.records)
+        assert twin.reset_trigger_barrier == product.reset_trigger_barrier[-n_ki:]
+        prices[triggered] = route_for(ctx, engine).price(ctx, engine).contingent_pv
+        assert prices[triggered] == pytest.approx(
+            KOResetSnowballQuadEngineV2().price(twin, ctx.pricing_env, lifecycle_state=ctx.numerical.lifecycle_state),
+            abs=1e-12)
+    assert prices[False] != prices[True]
+
+
+def test_intraday_contract_carried_trigger_seeds_the_reconstructed_state(intraday_sessions):
+    from quantark.intraday.context import resolve_context
+
+    cal, sessions = intraday_sessions
+    ctx = resolve_context(_intraday_request(sessions, dated_trigger_ko_reset(cal, triggered=True),
+                                            datetime(2026, 3, 17, 10, 0, tzinfo=SHANGHAI)))
+    assert ctx.numerical.lifecycle_state.triggered and ctx.numerical.product.triggered_at_valuation
+
+
+def test_intraday_triggered_ko_reset_decided_at_maturity_pays_the_post_trigger_rebate(intraday_sessions):
+    from quantark.asset.equity.engine.quad.v2 import KOResetSnowballQuadEngineV2
+    from quantark.asset.equity.lifecycle import AutocallableLifecycleState, ValuationPoint
+    from quantark.intraday.context import resolve_context
+    from quantark.intraday.engines import route_for
+    from quantark.intraday.events import EventKind
+
+    cal, sessions = intraday_sessions
+    product = dated_trigger_ko_reset(cal)
+    probe = resolve_context(_intraday_request(sessions, product, datetime(2026, 3, 17, 10, 0, tzinfo=SHANGHAI)))
+    last = max(e.timestamp for e in probe.timeline.events if e.kind is not EventKind.TERMINAL)
+    state = AutocallableLifecycleState(valuation_point=ValuationPoint(date=last.replace(tzinfo=None) - timedelta(days=1)))
+    state.mark_triggered()
+    ctx = resolve_context(_intraday_request(sessions, product, last, spot=90.0, lifecycle_state=state))
+    engine = KOResetSnowballQuadEngineV2()
+    out = route_for(ctx, engine).price(ctx, engine)
+    assert out.method == "decided_at_valuation"
+    twin = ctx.numerical.product
+    assert out.contingent_pv == pytest.approx(twin.get_maturity_payoff_v0_triggered(90.0, ctx.pricing_env), abs=1e-9)
 
 # =====================================================================================================================
 # T13b — backtest replay config validation
 # =====================================================================================================================
+RP_START = datetime(2026, 3, 16)
+RP_KI_DAY = 40
+
+
+def _replay_n1():
+    return KnockInTerminationSnowballOption(
+        initial_price=100.0, strike=100.0, maturity=90 * DAY, contract_multiplier=1_000.0,
+        barrier_config=BarrierConfig(ko_barrier=103.0, ko_rate=0.15, ko_observation_type=ObservationType.DISCRETE,
+                                     ko_observation_schedule=_days_schedule((30, 60, 90), 103.0), ki_barrier=75.0,
+                                     ki_observation_type=ObservationType.DISCRETE,
+                                     ki_observation_schedule=_days_schedule((20, RP_KI_DAY, 90), 75.0)),
+        payoff_config=PayoffConfig(rebate_rate=0.05, include_principal=False), accrual_config=AccrualConfig())
+
+
+def _replay_config(product, legs, *, days, spots):
+    from quantark.backtest.replay import (AutocallableEngineConfig, AutocallableMarketDataSet, HedgeSpec,
+                                          ReplayBacktestConfig, ReplayProduct)
+
+    dates = [pd.Timestamp(RP_START) + pd.Timedelta(days=d) for d in days]
+    n = len(dates)
+    futures = pd.DataFrame({"date": dates, "contract": ["FAR"] * n, "futures_price": spots,
+                            "expiry_date": [pd.Timestamp("2030-01-01")] * n, "multiplier": [1.0] * n})
+    market = AutocallableMarketDataSet.from_dataframes(
+        spot_data=pd.DataFrame({"date": dates, "spot": spots}),
+        vol_data=pd.DataFrame({"date": dates, "volatility": [0.2] * n}),
+        rate_data=pd.DataFrame({"date": dates, "rate": [0.03] * n}), futures_data=futures)
+    engine_kwargs = dict(pricing_engine_type=EngineType.QUADRATURE)
+    return ReplayBacktestConfig(
+        products=[ReplayProduct(product=product, quantity=1.0, position_id=0, has_lifecycle=True,
+                                cash_legs=legs)],
+        market_data=market, hedge=HedgeSpec(kind="spot"),
+        engine_config=AutocallableEngineConfig(**engine_kwargs), fixed_dividend_yield=0.01,
+        calculate_surfaces=False, calculate_event_probabilities=False, terminate_on_lifecycle_end=True,
+        trade_value=bool(legs))
+
+
+def test_replay_books_n1_cash_legs_at_the_knock_in_termination():
+    """The replay accepts cash legs on N1 (a booking rule exists: ``RealizedOutcome.ki_termination``): the knock-in
+    on day 40 ends the note, the knocked-in leg pays at the termination's settlement, the knock-out leg never pays,
+    and the run is labelled ``ki_termination``."""
+    from quantark.backtest.replay import ReplayBacktestEngine
+
+    legs = [DeterministicLeg(direction=LegDirection.BUYER_PAYS, amount=250.0, payment_time=10 * DAY),
+            FixedPayoffLeg(direction=LegDirection.BUYER_RECEIVES, amount=1_000.0,
+                           trigger=PaymentTrigger.AT_MATURITY_WITH_KI),
+            FixedPayoffLeg(direction=LegDirection.BUYER_RECEIVES, amount=700.0, trigger=PaymentTrigger.AT_KO)]
+    days = [0, 5, 10, 20, 30, RP_KI_DAY, 45]
+    spots = [100.0, 100.0, 100.0, 90.0, 100.0, 70.0, 70.0]
+    engine = ReplayBacktestEngine(_replay_config(_replay_n1(), legs, days=days, spots=spots))
+    results = engine.run()
+    states = results.states_df().set_index("date")
+    assert not states.loc[pd.Timestamp(RP_START) + pd.Timedelta(days=RP_KI_DAY), "alive"]
+    assert engine.leg_paid_cash == pytest.approx(-250.0 + 1_000.0, rel=1e-13)
+    assert results.get_summary()["termination_reason"] == "ki_termination"
+
 
 # =====================================================================================================================
 # T13b — RFQ registry (builder + quoteable ko_rate / ko_barrier / ki_barrier, N4's reset_trigger_barrier)
 # =====================================================================================================================
+RFQ_MARKET = {"valuation_date": datetime(2024, 1, 1), "spot": 100.0, "volatility": 0.20, "rate": 0.03, "q": 0.01}
+
+
+def _rfq_n1_kwargs(ko_rate=0.10):
+    return {
+        "initial_price": 100.0, "strike": 100.0, "maturity": 1.0, "contract_multiplier": 1.0,
+        "barrier_config": {"ko_barrier": 103.0, "ko_rate": ko_rate, "ko_observation_type": ObservationType.DISCRETE,
+                           "ko_observation_dates": [0.25, 0.5, 0.75, 1.0], "ki_barrier": 75.0,
+                           "ki_observation_type": ObservationType.DISCRETE,
+                           "ki_observation_dates": [0.25, 0.5, 0.75, 1.0]},
+        "payoff_config": {"rebate_rate": 0.0, "include_principal": True},
+    }
+
+
+def _rfq_trigger_kwargs(trigger=85.0):
+    obs = [0.25, 0.5, 0.75, 1.0]
+    return {
+        "initial_price": 100.0, "strike": 100.0, "maturity": 1.0, "contract_multiplier": 1.0,
+        "barrier_config": {"ko_barrier": 103.0, "ko_rate": 0.15, "ko_observation_type": ObservationType.DISCRETE,
+                           "ko_observation_dates": obs, "ki_barrier": 75.0,
+                           "ki_observation_type": ObservationType.DISCRETE, "ki_observation_dates": obs},
+        "post_barrier_config": {"ko_barrier": 95.0, "ko_rate": 0.03, "ko_observation_type": ObservationType.DISCRETE,
+                                "ko_observation_dates": obs},
+        "payoff_config": {"rebate_rate": 0.05, "include_principal": True},
+        "reset_trigger_barrier": trigger, "post_trigger_rebate_rate": 0.08,
+    }
+
+
+def test_rfq_builds_n1_and_the_triggered_ko_reset_from_term_sheets():
+    from quantark.rfq.registry import PRODUCT_BUILDERS
+
+    for name in ("KnockInTerminationSnowballOption", "knock_in_termination_snowball_option",
+                 "ki_termination_snowball_option"):
+        assert type(PRODUCT_BUILDERS.build(name, _rfq_n1_kwargs())) is KnockInTerminationSnowballOption
+    trig = PRODUCT_BUILDERS.build("ko_reset_snowball_option", _rfq_trigger_kwargs())
+    assert trig.has_reset_trigger and trig.reset_trigger_barrier == 85.0
+
+
+def test_rfq_registers_the_n1_quad_engine():
+    from quantark.asset.equity.engine.quad.v1 import KITerminationSnowballQuadEngine
+    from quantark.rfq import RFQEngineSpec
+    from quantark.rfq.registry import ENGINE_BUILDERS
+
+    engine = ENGINE_BUILDERS.build(RFQEngineSpec(engine_name="ki_termination_snowball_quad_engine",
+                                                 params_type="quad_params", params_kwargs={"grid_points": 201}))
+    assert type(engine) is KITerminationSnowballQuadEngine
+
+
+@pytest.mark.parametrize("field, value", [("barrier_config.ko_rate", 0.2), ("barrier_config.ko_barrier", 104.0),
+                                          ("barrier_config.ki_barrier", 70.0)])
+def test_rfq_n1_quoteable_fields_keep_the_n1_type(field, value):
+    from quantark.rfq import RFQUnknownSpec
+    from quantark.rfq.registry import PRODUCT_BUILDERS, resolve_unknown_adapter
+
+    product = PRODUCT_BUILDERS.build("ki_termination_snowball_option", _rfq_n1_kwargs())
+    adapter = resolve_unknown_adapter(RFQUnknownSpec(field_path=field, lower_bound=0.0, upper_bound=1.0), product,
+                                      flat_env())
+    adapter.set_value(product, flat_env(), value)
+    assert type(product) is KnockInTerminationSnowballOption
+    assert adapter.get_value(product, flat_env()) == pytest.approx(value)
+
+
+def test_rfq_solves_the_n1_fair_ko_rate():
+    from quantark.asset.equity.engine.quad.v1 import KITerminationSnowballQuadEngine
+    from quantark.asset.equity.param import QuadParams
+    from quantark.rfq import (RFQEngineSpec, RFQInputMode, RFQRequest, RFQTarget, RFQTargetLabel, RFQTermsheetInput,
+                              RFQUnknownSpec, quote_rfq)
+    from quantark.rfq.registry import PRODUCT_BUILDERS
+
+    env = PricingEnvironment(rate_curve=FlatRateCurve(0.03), valuation_date=datetime(2024, 1, 1),
+                             spot_quote=SpotQuote(100.0), vol_surface=FlatVolSurface(0.20),
+                             div_yield=FlatDividendYield(0.01))
+    target = KITerminationSnowballQuadEngine(QuadParams(grid_points=201)).price(
+        PRODUCT_BUILDERS.build("ki_termination_snowball_option", _rfq_n1_kwargs(ko_rate=0.15)), env)
+    quote = quote_rfq(RFQRequest(
+        input_mode=RFQInputMode.TERMSHEET,
+        termsheet_input=RFQTermsheetInput(
+            product_type="ki_termination_snowball_option", product_kwargs=_rfq_n1_kwargs(), market_kwargs=RFQ_MARKET,
+            engine_spec=RFQEngineSpec(engine_name="ki_termination_snowball_quad_engine", params_type="quad_params",
+                                      params_kwargs={"grid_points": 201})),
+        unknown=RFQUnknownSpec(field_path="ko_rate", lower_bound=0.05, upper_bound=0.30),
+        target=RFQTarget(label=RFQTargetLabel.REOFFER, value=target)))
+    assert quote.solved_value == pytest.approx(0.15, abs=1e-6)
+
+
+def test_rfq_quotes_the_reset_trigger_barrier():
+    from quantark.rfq import RFQUnknownSpec
+    from quantark.rfq.registry import PRODUCT_BUILDERS, resolve_unknown_adapter
+    from quantark.util.exceptions import ValidationError
+
+    spec = RFQUnknownSpec(field_path="reset_trigger_barrier", lower_bound=76.0, upper_bound=100.0)
+    product = PRODUCT_BUILDERS.build("ko_reset_snowball_option", _rfq_trigger_kwargs())
+    adapter = resolve_unknown_adapter(spec, product, flat_env())
+    assert adapter.get_value(product, flat_env()) == 85.0
+    adapter.set_value(product, flat_env(), 90.0)
+    assert product.reset_trigger_barrier == 90.0
+    with pytest.raises(ValidationError, match="below every knock-out level"):
+        adapter.set_value(product, flat_env(), 104.0)
+    plain_kwargs = _rfq_trigger_kwargs(trigger=None)
+    plain_kwargs.pop("post_trigger_rebate_rate")
+    plain = PRODUCT_BUILDERS.build("ko_reset_snowball_option", plain_kwargs)
+    with pytest.raises(ValidationError, match="books no separate reset trigger"):
+        resolve_unknown_adapter(spec, plain, flat_env()).get_value(plain, flat_env())
+    with pytest.raises(ValidationError, match="not supported"):
+        resolve_unknown_adapter(spec, PRODUCT_BUILDERS.build("ki_termination_snowball_option", _rfq_n1_kwargs()),
+                                flat_env())
 
 # =====================================================================================================================
 # T13b — cash-leg folding (N1 TOTAL, DRILLDOWN refused; a triggered KO-reset refused with CapabilityError, A14)
 # =====================================================================================================================
+from quantark.cashleg import (DeterministicLeg, FixedPayoffLeg, FoldMode, LegDirection,  # noqa: E402
+                              PaymentTrigger)
+from quantark.cashleg.event_distribution import EventType  # noqa: E402
+from quantark.cashleg.folding import _event_structure, fold_cash_legs, folded_trade_value  # noqa: E402
+from quantark.execution.errors import CapabilityError  # noqa: E402
+
+
+def _n1_legs():
+    return [DeterministicLeg(direction=LegDirection.BUYER_PAYS, amount=50.0, payment_time=0.1, name="premium"),
+            FixedPayoffLeg(direction=LegDirection.BUYER_RECEIVES, amount=70.0,
+                           trigger=PaymentTrigger.AT_MATURITY_WITH_KI, name="ki-cash"),
+            FixedPayoffLeg(direction=LegDirection.BUYER_RECEIVES, amount=30.0, trigger=PaymentTrigger.AT_KO,
+                           name="ko-cash")]
+
+
+@pytest.mark.parametrize("name", ["pde", "quad_v1", "quad_v2", "mc"])
+def test_n1_total_fold_is_the_engines_event_route(name):
+    engine = n1_engines()[name]
+    product, env = n1_reference(), reference_env(MARKET)
+    legs = _n1_legs()
+    value = folded_trade_value(engine, product, env, legs, quantity=3.0, unit_notional=100.0, mode=FoldMode.TOTAL)
+    result = engine.price_with_events(product, env)
+    expected = 3.0 * result.npv + sum(leg.value(result.event_distribution, env, 100.0) for leg in legs)
+    assert value.total == pytest.approx(expected, rel=1e-12, abs=1e-12)
+    # the knocked-in leg pays with each knock-in record's own settlement (item 6), not one scalar date
+    dist = result.event_distribution
+    pay = np.asarray(dist.payment_times_for(EventType.MATURITY_WITH_KI))
+    assert pay.size > 1 and np.unique(pay).size > 1
+
+
+def test_n1_drilldown_fold_is_refused_with_a_reason():
+    with pytest.raises(CapabilityError, match="DRILLDOWN.*folds TOTAL only"):
+        folded_trade_value(n1_engines()["quad_v1"], n1_reference(), reference_env(MARKET), _n1_legs(),
+                           quantity=1.0, unit_notional=100.0, mode=FoldMode.DRILLDOWN)
+
+
+def test_n1_has_no_overlay_structure():
+    with pytest.raises(CapabilityError, match="knock-in termination"):
+        _event_structure(n1_reference(), reference_env(MARKET))
+    with pytest.raises(CapabilityError, match="knock-in termination"):
+        fold_cash_legs(_n1_legs(), n1_reference(), reference_env(MARKET), quantity=1.0, unit_notional=100.0)
+
+
+@pytest.mark.parametrize("mode", [FoldMode.TOTAL, FoldMode.DRILLDOWN])
+@pytest.mark.parametrize("name", ["pde", "quad_v1", "quad_v2", "mc"])
+def test_ko_reset_with_a_trigger_refuses_both_fold_modes(mode, name):
+    with pytest.raises(CapabilityError, match="trigger"):
+        folded_trade_value(ko_reset_engines()[name], trigger_reference(), reference_env(MARKET), _n1_legs(),
+                           quantity=1.0, unit_notional=100.0, mode=mode)
+    with pytest.raises(CapabilityError, match="trigger"):
+        _event_structure(trigger_reference(), reference_env(MARKET))
+
+
+def test_untriggered_ko_reset_still_folds_total():
+    product = ko_reset_trigger(TRIGGER_CONTRACT, MARKET, reset_trigger_barrier=None, post_trigger_rebate_rate=None)
+    env = reference_env(MARKET)
+    structure = _event_structure(product, env)
+    assert len(structure.ko) > 0
+    value = folded_trade_value(ko_reset_engines()["quad_v1"], product, env, _n1_legs()[:1], quantity=1.0,
+                               unit_notional=100.0, mode=FoldMode.TOTAL)
+    assert np.isfinite(value.total)
+
+
+def test_n1_cash_legs_book_the_knock_in_termination():
+    """A realized knock-in termination books each leg as the event route values it on that path: the knocked-in
+    amount at the termination's own settlement, nothing on the knock-out leg, accruals truncated there."""
+    from quantark.cashleg.booking import OutcomeKind, RealizedOutcome, _termination_flows
+
+    outcome = RealizedOutcome.ki_termination(0.3, 0.31, maturity_settlement_time=1.0)
+    assert outcome.kind is OutcomeKind.KI_TERMINATION and outcome.knocked_in
+    premium, ki_cash, ko_cash = _n1_legs()
+    assert _termination_flows(ki_cash, outcome, 100.0) == [(0, ki_cash.sign() * 70.0, 0.31)]
+    assert _termination_flows(ko_cash, outcome, 100.0) == []

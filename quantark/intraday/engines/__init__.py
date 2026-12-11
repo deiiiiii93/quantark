@@ -30,7 +30,8 @@ register_route("quantark.asset.equity.engine.analytical.barrier_analytical_engin
                AnalyticalBarrierRoute)
 register_route("quantark.asset.equity.engine.analytical.one_touch_analytical_engine.OneTouchAnalyticalEngine",
                AnalyticalBarrierRoute)
-for _name in ("SnowballQuadEngineV2", "PhoenixQuadEngineV2", "KOResetSnowballQuadEngineV2"):
+for _name in ("SnowballQuadEngineV2", "PhoenixQuadEngineV2", "KOResetSnowballQuadEngineV2",
+              "KITerminationSnowballQuadEngineV2"):
     register_route(f"quantark.asset.equity.engine.quad.v2.engine.{_name}", QuadV2Route)
 
 from quantark.intraday.engines.pde import PDERoute  # noqa: E402
@@ -39,6 +40,8 @@ PDE_SOLVER_PATHS = {
     "SnowballPDESolver": "quantark.asset.equity.engine.pde.snowball_pde_solver.SnowballPDESolver",
     "PhoenixPDESolver": "quantark.asset.equity.engine.pde.phoenix_pde_solver.PhoenixPDESolver",
     "KOResetSnowballPDESolver": "quantark.asset.equity.engine.pde.ko_reset_snowball_pde_solver.KOResetSnowballPDESolver",
+    "KITerminationSnowballPDESolver":
+        "quantark.asset.equity.engine.pde.ki_termination_snowball_pde_solver.KITerminationSnowballPDESolver",
     "BarrierPDESolver": "quantark.asset.equity.engine.pde.barrier_pde_solver.BarrierPDESolver",
     "OneTouchPDESolver": "quantark.asset.equity.engine.pde.one_touch_pde_solver.OneTouchPDESolver",
     "EuropeanPDESolver": "quantark.asset.equity.engine.pde.european_pde_solver.EuropeanPDESolver",

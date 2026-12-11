@@ -50,6 +50,7 @@ def _rows() -> Tuple[IntradayCapability, ...]:
     from quantark.asset.equity.product.option.dcn_option import DCNOption
     from quantark.asset.equity.product.option.digital_option import CashOrNothingDigitalOption
     from quantark.asset.equity.product.option.european_vanilla_option import EuropeanVanillaOption
+    from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
     from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
     from quantark.asset.equity.product.option.one_touch_option import OneTouchOption
     from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
@@ -77,6 +78,9 @@ def _rows() -> Tuple[IntradayCapability, ...]:
             (SnowballOption, "snowball_pde_solver.SnowballPDESolver", ("discrete", "continuous")),
             (PhoenixOption, "phoenix_pde_solver.PhoenixPDESolver", ("discrete", "continuous")),
             (KnockOutResetSnowballOption, "ko_reset_snowball_pde_solver.KOResetSnowballPDESolver", ("discrete", "continuous")),
+            # a knock-in-termination snowball monitors its knock-in discretely only (the product refuses continuous)
+            (KnockInTerminationSnowballOption, "ki_termination_snowball_pde_solver.KITerminationSnowballPDESolver",
+             ("discrete",)),
             (BarrierOption, "barrier_pde_solver.BarrierPDESolver", ("discrete", "continuous", "terminal")),
             (OneTouchOption, "one_touch_pde_solver.OneTouchPDESolver", ("discrete", "continuous", "terminal")),
             (EuropeanVanillaOption, "european_pde_solver.EuropeanPDESolver", ("terminal",)),
@@ -91,6 +95,7 @@ def _rows() -> Tuple[IntradayCapability, ...]:
     mc_rows = []
     for product, path, modes in (
             (SnowballOption, "snowball_mc_engine.SnowballMCEngine", ("discrete", "continuous")),
+            (KnockInTerminationSnowballOption, "snowball_mc_engine.SnowballMCEngine", ("discrete",)),
             (PhoenixOption, "phoenix_mc_engine.PhoenixMCEngine", ("discrete", "continuous")),
             (BarrierOption, "barrier_option_mc_engine.BarrierOptionMCEngine", ("discrete", "continuous", "terminal")),
             (CashOrNothingDigitalOption, "digital_option_mc_engine.DigitalOptionMCEngine", ("terminal",))):
@@ -103,6 +108,10 @@ def _rows() -> Tuple[IntradayCapability, ...]:
                            "exact Gaussian interval moments; a t=0 event under 'before' is decided at spot"),
         IntradayCapability(SnowballOption, _QUAD_V2 + "SnowballQuadEngineV2", "continuous", anywhere, price_only,
                            "unsupported", _CONTINUOUS_QUAD_NOTE),
+        IntradayCapability(KnockInTerminationSnowballOption, _QUAD_V2 + "KITerminationSnowballQuadEngineV2", "discrete",
+                           anywhere, price_only, "supported",
+                           "a knock-in ends the note and pays its settlement at the record's own settlement; several "
+                           "knock-in records at one instant are refused by the engine"),
         IntradayCapability(PhoenixOption, _QUAD_V2 + "PhoenixQuadEngineV2", "discrete", anywhere, price_only, "supported",
                            "realized coupons replay at their contractual amount; memory outstanding at the instant "
                            "needs equal periods (it reaches the twin as a count)"),
@@ -110,7 +119,8 @@ def _rows() -> Tuple[IntradayCapability, ...]:
                            "unsupported", _CONTINUOUS_QUAD_NOTE),
         IntradayCapability(KnockOutResetSnowballOption, _QUAD_V2 + "KOResetSnowballQuadEngineV2", "discrete", anywhere,
                            price_only, "supported",
-                           "absolute post-KI schedules; due fixings must be covered by the checkpoint (no tracker replay)"),
+                           "absolute post-KI schedules; due fixings must be covered by the checkpoint (no tracker replay); "
+                           "a separate reset trigger is carried as the checkpoint's trigger state"),
         IntradayCapability(KnockOutResetSnowballOption, _QUAD_V2 + "KOResetSnowballQuadEngineV2", "continuous", anywhere,
                            price_only, "unsupported", _CONTINUOUS_QUAD_NOTE),
     )

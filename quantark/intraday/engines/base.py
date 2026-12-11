@@ -84,14 +84,17 @@ _DECIDED_REASON = "every remaining event is at the valuation instant: decided on
 
 
 def decides_at_valuation(product) -> bool:
-    """The autocallables whose maturity close the routes resolve themselves: the snowball, the Phoenix and the
-    knock-out-reset snowball, matched exactly (a subclass does not inherit the resolution). The Monte Carlo and PDE
-    routes also serve barrier, one-touch and digital claims, which are not resolved here."""
+    """The autocallables whose maturity close the routes resolve themselves: the snowball, the Phoenix, the
+    knock-out-reset snowball and the knock-in-termination snowball, matched exactly (a subclass does not inherit the
+    resolution). The Monte Carlo and PDE routes also serve barrier, one-touch and digital claims, which are not
+    resolved here."""
+    from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
     from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
     from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
     from quantark.asset.equity.product.option.snowball_option import SnowballOption
 
-    return type(product) in (SnowballOption, PhoenixOption, KnockOutResetSnowballOption)
+    return type(product) in (SnowballOption, PhoenixOption, KnockOutResetSnowballOption,
+                             KnockInTerminationSnowballOption)
 
 
 def _ko_reset(product) -> bool:
@@ -148,9 +151,12 @@ def decided_value(ctx) -> float:
 
 
 def _ko_reset_decision(ctx):
-    state = ctx.numerical.lifecycle_state
-    return ctx.numerical.product.decide_observations_at_valuation(
-        float(ctx.spot), ctx.pricing_env, knocked_in=bool(getattr(state, "knocked_in", False)))
+    state, twin = ctx.numerical.lifecycle_state, ctx.numerical.product
+    kwargs = {}
+    if getattr(twin, "has_reset_trigger", False):
+        kwargs["triggered"] = bool(getattr(state, "triggered", False))     # the reconstructed trigger state
+    return twin.decide_observations_at_valuation(
+        float(ctx.spot), ctx.pricing_env, knocked_in=bool(getattr(state, "knocked_in", False)), **kwargs)
 
 
 def _decided_value_ko_reset(ctx) -> float:
@@ -170,7 +176,11 @@ def _decided_value_ko_reset(ctx) -> float:
 
     if decision.knocked_out:
         return discounted(decision.ko_record.payoff, decision.ko_record.settlement_time)
-    redemption = twin.get_payoff(float(ctx.spot), env, knocked_in=decision.knocked_in)
+    if getattr(twin, "has_reset_trigger", False) and decision.triggered and not decision.knocked_in:
+        # triggered, never knocked in: the post-trigger rebate (spec 2026-12-10 D11)
+        redemption = twin.get_maturity_payoff_v0_triggered(float(ctx.spot), env)
+    else:
+        redemption = twin.get_payoff(float(ctx.spot), env, knocked_in=decision.knocked_in)
     return discounted(redemption, resolve_terminal_timing(twin, env).payment_time)
 
 
@@ -228,11 +238,28 @@ def _decided_state(ctx, spot: float) -> tuple:
     on one piece.
     """
     product, env = ctx.numerical.product, ctx.pricing_env
+    if _ko_reset(product) and getattr(product, "has_reset_trigger", False):
+        decision = _ko_reset_decision(_SpotView(ctx, spot))
+        if decision.knocked_out:
+            return ("knocked_out", decision.ko_index)
+        # the trigger decided here switches the rebate (the post-trigger one): its level is a breakpoint too
+        return ("alive", decision.knocked_in, decision.triggered,
+                _redemption_piece(product, spot, decision.knocked_in, env))
     decision = product.decide_observations_at_valuation(spot, env, knocked_in=bool(ctx.numerical.knocked_in))
     if decision.knocked_out:
         return ("knocked_out", decision.ko_index)
+    if getattr(decision, "terminated_at_knock_in", False):
+        # a knock-in-termination snowball's knock-in here: the settlement is the knocked-in redemption on the spot
+        return ("terminated_at_knock_in", _redemption_piece(product, spot, True, env))
     return ("alive", decision.knocked_in, getattr(decision, "coupon_index", None),
             _redemption_piece(product, spot, decision.knocked_in, env))
+
+
+class _SpotView:
+    """``ctx`` read at another spot: what ``_ko_reset_decision`` reads (the numerical twin, the market, the spot)."""
+
+    def __init__(self, ctx, spot):
+        self.numerical, self.pricing_env, self.spot = ctx.numerical, ctx.pricing_env, spot
 
 
 def decided_point_greeks(ctx) -> PointGreeks:
