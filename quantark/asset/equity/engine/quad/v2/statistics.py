@@ -18,6 +18,11 @@ them at the spot into the one result type:
   terminated note reports them alone, or nothing when they are settled (spec AC17).
 
 ``pv`` is the statistics context's price channel, the value ``price()`` reads from the same recursion (spec D23).
+
+A KO-reset with a reset trigger (spec 2026-12-10 N4) keeps family ``"ko_reset"``: its triggered state's schedule-2
+knock-outs are ``post`` rows, its triggered never-knocked-in notes join the maturity row, the knock-in path statistics
+come from the same forward pass over the three note states, and ``"trigger_probability"`` is named in ``unavailable``
+(``TRIGGER_PROBABILITY_NOT_REPORTED``, D13).
 """
 from __future__ import annotations
 
@@ -36,6 +41,7 @@ from quantark.asset.equity.engine.event_stats import (
     ObservationTable,
     OutcomeRow,
     ReceivablesTable,
+    TRIGGER_PROBABILITY_NOT_REPORTED,
     StatisticsProvenance,
     build_cash_ledger,
     build_ki_termination_cash_ledger,
@@ -86,6 +92,14 @@ def family_of(product) -> str:
     if isinstance(product, KnockOutResetSnowballOption):
         return "ko_reset"
     return "snowball"
+
+
+def _unreported(product) -> Dict[str, str]:
+    """Statistics the family does not report, by name (``event_stats.UNREPORTED_STATISTICS``) -> reason: a KO-reset's
+    reset trigger probability (spec 2026-12-10 D13); empty for every other contract."""
+    if isinstance(product, KnockOutResetSnowballOption) and product.has_reset_trigger:
+        return {"trigger_probability": TRIGGER_PROBABILITY_NOT_REPORTED}
+    return {}
 
 
 def _df(env, t: float) -> float:
@@ -165,7 +179,7 @@ def terminated_statistics(product, env, lifecycle_state, *, pv: float, provenanc
     coupons = (CouponTable(probability=[], survival=[], payment_times=[], discounted_cash=[], cash_to_pay=[],
                            payment_is_path_dependent=[]) if family == "phoenix" else None)
     nothing = dict(time=0.0, payment_time=0.0, probability=0.0, discounted_cash=0.0, cash_to_pay=0.0)
-    unavailable: Dict[str, str] = {}
+    unavailable: Dict[str, str] = _unreported(product)
     if knocked_in:
         dates = es.at_valuation_dates(product, env)
         ki_table = KnockInTable(times=[0.0], payment_times=[0.0], dates=dates, payment_dates=dates, probability=[1.0],
@@ -200,8 +214,11 @@ def _valuation_decisions(context, spot):
     log = context._march
     contract = log.contract
     n_memory = int(context.diagnostics["n_memory"])
+    # the not-knocked-in states leading the list (a KO-reset with a reset trigger: pre-trigger and triggered), the
+    # knocked-in states after them
+    n_alive = int(context.diagnostics.get("not_knocked_in_states", n_memory))
     init = contract.initial_state
-    carried = init >= n_memory
+    carried = init >= n_alive
     x0 = float(np.log(spot))
     events = contract.events
     channels = contract.channels
@@ -229,9 +246,9 @@ def _valuation_decisions(context, spot):
     else:
         action = first.rows[state][int(np.searchsorted(np.asarray(breaks, dtype=float), y, side="right"))]
     knocked_out_now = any(action.cash[c] != 0.0 for c in ko_channels)
-    if not carried and state < n_memory:
-        n_note = 2 * n_memory
-        knocked_in_now = knocked_in_now or any(n_memory <= k < n_note for k, _ in action.terms) or \
+    if not carried and state < n_alive:
+        n_note = n_alive + n_memory
+        knocked_in_now = knocked_in_now or any(n_alive <= k < n_note for k, _ in action.terms) or \
             action.cash[ki_terminal] != 0.0
     return knocked_out_now, knocked_in_now, carried
 
@@ -388,7 +405,7 @@ def v2_event_statistics(product, env, context, values: Dict[str, float], *, pv: 
         observations = replace(observations, survival=observations.survival - np.where(
             times >= maturity.time, maturity.probability, 0.0))
 
-    unavailable: Dict[str, str] = {}
+    unavailable: Dict[str, str] = _unreported(product)
     coupons, path_dependent_cash = None, None
     if phoenix:
         coupons, path_dependent_cash = _coupon_table(env, terminal, metadata, records, observations, values, streams,

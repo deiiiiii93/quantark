@@ -392,6 +392,17 @@ def compile_contract(
     spot, the product's own rule there. Statistics add the aggregate channels ``ki_termination_cash`` /
     ``ki_termination_probability``; the forward pass splits them per record (``statistics.py``). Cash-leg folding
     and knock-in records sharing one instant raise ``NotImplementedError``.
+
+    A ``KnockOutResetSnowballOption`` with a separate reset trigger (``has_reset_trigger``, spec 2026-12-10 N4,
+    D11/D12) compiles three note states: ``alive:0`` (pre-trigger, schedule 1), ``alive:triggered`` (schedule 2 in
+    force, not knocked in) and ``ki:0``; the metadata key ``not_knocked_in_states`` (2) tells the forward pass and the
+    valuation-date rule where the knocked-in state starts. At a knock-in record a not-triggered note whose close is at
+    or below the record's knock-in level knocks in, one at or below its trigger level (``resolve_reset_trigger_levels``,
+    a break of the event) only triggers; either way schedule 2 is in force from that observation, included, while a
+    schedule-1 knock-out at the instant wins the tie. A triggered note knocks out on schedule 2 (winning its tie with
+    the knock-in) and, never knocked in, ends with schedule 1 paying ``get_maturity_payoff_v0_triggered``. The initial
+    state reads the product's ``triggered_at_valuation`` (spec A17). Without a trigger nothing changes. Cash-leg
+    folding and knock-in records sharing one instant raise ``NotImplementedError``.
     """
     if type(product) not in (
         SnowballOption,
@@ -425,6 +436,14 @@ def compile_contract(
             raise ValidationError(
                 "KnockInTerminationSnowballOption cannot be knocked in at valuation: its knock-in settles the note"
             )
+    # KO-reset with a separate reset trigger (spec 2026-12-10 N4): a third state, triggered and not knocked in
+    triggering = reset and product.has_reset_trigger
+    if triggering and fold is not None and not fold.is_empty:
+        # TODO(owner): bind folded cash to the triggered state's schedule-2 records and its post-trigger maturity (the
+        # overlay binds the two branches "no_ki" / "ki" only; spec 2026-12-10 A14 refuses the fold in the cash-leg layer).
+        raise NotImplementedError(
+            "cash-leg folding onto a KnockOutResetSnowballOption with a reset trigger is not implemented on QUAD V2"
+        )
     if reset and product.post_ko_mode is not PostKOScheduleMode.ABSOLUTE:
         raise NotImplementedError(
             "QUAD V2 supports absolute post-KI schedules; relative-to-hit resets need additional state"
@@ -561,6 +580,13 @@ def compile_contract(
     ki_split = {}
     if len({mapping[r[0]] for r in ki}) == len(ki):
         ki_by = keyed(ki)
+    elif triggering:
+        # TODO(owner): knock-in records sharing one instant with a reset trigger: each record's trigger and knock-in
+        # band per instant (the zero-gap rule's split over three states).
+        raise NotImplementedError(
+            "knock-in records sharing one instant are not implemented for a KnockOutResetSnowballOption with a reset "
+            "trigger on QUAD V2"
+        )
     elif terminating:
         # TODO(owner): knock-in records sharing one instant terminate on the first breached record in contract order,
         # each with its own settlement: a piecewise termination per instant and the statistics' split.
@@ -574,6 +600,16 @@ def compile_contract(
     terminations = (
         {mapping[float(r.observation_time)]: float(r.settlement_time) for r in ki_records} if terminating else {}
     )
+    # the reset trigger's level per canonical instant of a knock-in record ahead (``resolve_reset_trigger_levels``: one
+    # per ``resolve_ki_observations`` record, same order); a level equal to its record's knock-in level is no separate
+    # trigger there (``None``: the knock-in is the trigger, no region enters the triggered state)
+    triggers = {}
+    if triggering:
+        for r, level in zip(product.resolve_ki_observations(env), product.resolve_reset_trigger_levels(env)):
+            if is_future(float(r.observation_time)):
+                triggers[mapping[float(r.observation_time)]] = (
+                    None if is_close(float(level), float(r.barrier)) else float(level)
+                )
     maturity, pre_maturity = mapping[maturity], mapping[pre_maturity]
     statistics = components == "events"
     # the price components' aggregate channels (``price_components``); a statistics context reads every outcome from
@@ -652,7 +688,10 @@ def compile_contract(
     )
     # a terminating note has no knocked-in state: its knock-in ends the note
     hit_states = (False,) if terminating else (False, True)
-    n_states = len(hit_states) * n_memory + (2 if expiry else 0)
+    # with a reset trigger (n_memory = 1, no EXPIRY coupons): pre-trigger 0, triggered 1, knocked in 2 -- the
+    # not-knocked-in states lead (``not_knocked_in_states`` in the metadata), as the forward pass reads them
+    trig_index, ki_index = (1, 2) if triggering else (None, n_memory)
+    n_states = len(hit_states) * n_memory + (2 if expiry else 0) + (1 if triggering else 0)
     if n_states > params.max_states:
         raise NumericalError(
             f"QUAD V2 requires {n_states} states; max_states={params.max_states}"
@@ -671,6 +710,8 @@ def compile_contract(
         for hit in hit_states
         for memory in range(n_memory)
     ]
+    if triggering:
+        names.insert(trig_index, "alive:triggered")
     w_offset = len(names)
     if expiry:
         # Unit-at-termination values carry accrued coupons without another
@@ -725,6 +766,8 @@ def compile_contract(
             getattr(product, "_otc_lifecycle_knocked_in", False),
         )
     )
+    # the carried trigger is the product attribute (spec A17; its lifecycle twin ``_otc_lifecycle_triggered``)
+    initial_trigger = triggering and not initial_hit and bool(product.triggered_at_valuation)
     events = []
     for t in canonical:
         if t == 0 and event_phase == "after":
@@ -732,6 +775,8 @@ def compile_contract(
         pr, po, kr = pre_by.get(t), post_by.get(t), ki_by.get(t)
         if continuous:
             kr = (t, float(product.barrier_config.ki_barrier))
+        # the reset trigger observed with the knock-in record at ``t`` (``None``: none, or the knock-in itself)
+        tr = triggers.get(t) if kr is not None else None
         # an instant holding two or more knock-out records: per record of its chain ``(row, position, key, knock-in,
         # last)`` -- the knock-in observed with the last record (the instant's knock-out wins the tie as one unit, as
         # QUAD V1 and the PDE stage it), the maturity payoff after the last record
@@ -747,7 +792,7 @@ def compile_contract(
                 levels += [coupon_barriers[pos] for pos, _, _ in entries]
             index, coupon_key = None, None
         else:
-            levels = [r[1] for r in (pr, po, kr) if r is not None]
+            levels = [r[1] for r in (pr, po, kr) if r is not None] + ([tr] if tr is not None else [])
             index = obs_index.get(t)
             coupon_key = f"pre:{t!r}"
             if phoenix and index is not None:
@@ -795,20 +840,30 @@ def compile_contract(
                 c[channels.index("ki_termination_probability")] = 1 / env.get_discount_factor(t)
             return Action(cash=tuple(c), asset=tuple(a))
 
-        def note_action(state, x, lo, hi, point=False, link=None, pr=pr, index=index, coupon_key=coupon_key, kr=kr):
+        def note_action(state, x, lo, hi, point=False, link=None, pr=pr, index=index, coupon_key=coupon_key, kr=kr,
+                        tr=tr):
             # ``link``: one record of a shared instant's chain -- its row, position (coupon index), statistics key and
             # the knock-in observed with it; only the chain's ``last`` record ends the note at maturity
             last = True
             if link is not None:
                 pr, index, coupon_key, kr, last = link
             is_w = state >= w_offset
-            hit = bool(state - w_offset) if is_w else state >= n_memory
+            if triggering:
+                hit, trig = state == ki_index, state == trig_index
+            else:
+                hit, trig = (bool(state - w_offset) if is_w else state >= n_memory), False
             mem = 0 if is_w else state % n_memory
             ki_hit = kr is not None and (
                 x >= np.log(kr[1]) if product.is_reverse else x <= np.log(kr[1])
             )
+            # the reset trigger breached on a not-yet-triggered note (a close at or below the level; a trigger is
+            # standard-direction only, as validated)
+            trig_hit = tr is not None and not (hit or trig) and x <= np.log(tr)
             new_hit = hit or ki_hit
-            record = po if hit and reset else pr
+            new_trig = not new_hit and (trig or trig_hit)
+            # schedule 2 is in force on a knocked-in or triggered note (a triggered note's schedule-2 knock-out wins
+            # its tie with the knock-in, as every knock-out does)
+            record = po if (hit or trig) and reset else pr
             ko_hit = record is not None and (
                 x <= np.log(record[1]) if product.is_reverse else x >= np.log(record[1])
             )
@@ -820,7 +875,10 @@ def compile_contract(
             # instant applies -- unless ``disable`` is set: owner ruling 2026-11-27 (run 5 T6), that knock-in
             # disables schedule 2 at once, its record on the knock-in instant included (as MC, the PDE and V1 read it;
             # the schedule-1 knock-out above still wins its tie with the knock-in)
-            if reset and not hit and ki_hit and not ko_hit and not disable:
+            # With a reset trigger the same holds for the trigger: schedule 2 is in force FROM the trigger observation,
+            # that observation included (spec 2026-12-10 D12b); the schedule-1 knock-out above wins its tie (D12a).
+            switched = ki_hit or trig_hit
+            if reset and not hit and not trig and switched and not ko_hit and not disable:
                 record = po
                 ko_hit = record is not None and (
                     x <= np.log(record[1])
@@ -893,7 +951,7 @@ def compile_contract(
                     regime = (
                         "post"
                         if reset
-                        and (hit or (ki_hit and record is po and record is not pr))
+                        and (hit or trig or (switched and record is po and record is not pr))
                         else "pre"
                     )
                     key = f"{regime}:{mapping[record[0]]!r}" if link is None else coupon_key
@@ -930,9 +988,16 @@ def compile_contract(
                     payoff = (
                         product.get_maturity_payoff_v1
                         if new_hit
+                        else product.get_maturity_payoff_v0_triggered
+                        if new_trig
                         else product.get_maturity_payoff_v0
                     )
                     tc, ta = payoff(point_spots[x], pricing_env=env), 0.0
+                elif new_trig:
+                    # a triggered, never knocked-in note ends with schedule 1 and pays the post-trigger rebate (its
+                    # regions: the terminal breaks, declared at this event)
+                    tc, ta = _affine_payoff(product, env, False, lo, hi,
+                                            payoff=product.get_maturity_payoff_v0_triggered)
                 else:
                     tc, ta = _affine_payoff(product, env, new_hit, lo, hi)
                 if fold_terminal:
@@ -958,7 +1023,10 @@ def compile_contract(
                         1 / env.get_discount_factor(t)
                     )
             elif t < end or not last:
-                terms.append((int(new_hit) * n_memory + next_mem, 1.0))
+                terms.append(
+                    ((ki_index if new_hit else trig_index if new_trig else 0) if triggering
+                     else int(new_hit) * n_memory + next_mem, 1.0)
+                )
             if statistics and coupon_hit:
                 c[channels.index(f"coupon_probability:{coupon_key}")] = (
                     1 / env.get_discount_factor(t)
@@ -1024,13 +1092,15 @@ def compile_contract(
     return CompiledContract(
         tuple(events),
         tuple(names),
-        int(initial_hit) * n_memory + initial_memory,
+        (ki_index if initial_hit else trig_index if initial_trigger else 0) if triggering
+        else int(initial_hit) * n_memory + initial_memory,
         channels,
         float(product.initial_price),
         float(np.log(product.barrier_config.ki_barrier)) if continuous else None,
         bool(product.is_reverse),
         ()
         if terminating
+        else ((0, ki_index), (trig_index, ki_index)) if triggering
         else tuple((i, n_memory + i) for i in range(n_memory))
         + (((w_offset, w_offset + 1),) if expiry else ()),
         {
@@ -1062,5 +1132,8 @@ def compile_contract(
                  r.observation_date, r.settlement_date)
                 for r in sorted(ki_records, key=lambda r: float(r.observation_time))
             )} if terminating else {}),
+            # a reset trigger: the count of not-knocked-in note states leading the list (pre-trigger, triggered); the
+            # knocked-in state follows them (the forward pass and the valuation-date rule read the split from it)
+            **({"not_knocked_in_states": ki_index} if triggering else {}),
         },
     )

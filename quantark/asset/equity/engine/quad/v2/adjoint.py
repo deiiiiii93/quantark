@@ -29,7 +29,9 @@ From the same masses:
 * the clean knock-out mass (knock-outs of not-knocked-in states) for the knock-in table's survival.
 
 Only the note states (``alive:m`` / ``ki:m``) are followed: the EXPIRY coupons' termination states carry coupon value,
-not probability (their channel-selected continuations, ``channel_terms``, are not path transitions).
+not probability (their channel-selected continuations, ``channel_terms``, are not path transitions). A KO-reset with a
+reset trigger has two not-knocked-in note states (``alive:0``, ``alive:triggered``; metadata ``not_knocked_in_states``):
+a move into the triggered state is not a knock-in, a knock-out from either is a clean knock-out.
 
 Refused with a reason (``AdjointUnavailable``), never approximated: a zero-variance interval after the valuation (a
 deterministic shift of the grid functions), a continuous route off the barrier-aligned reflection grid (``pointwise``
@@ -646,9 +648,15 @@ def forward_pass(log: MarchLog, spot: float) -> ForwardPass:
     n_note = sum(1 for name in names if name.startswith(("alive:", "ki:")))
     if names[:n_note] != tuple(names[:n_note]) or any(not n.startswith(("alive:", "ki:")) for n in names[:n_note]):
         raise NumericalError("QUAD V2 note states must lead the state list")
-    # a knock-in-termination note has no knocked-in state (its memory count is the compiled one); every other note
-    # has one per memory state
-    n_memory = int(contract.metadata["n_memory"]) if "ki_termination_records" in contract.metadata else n_note // 2
+    # a knock-in-termination note has no knocked-in state (its memory count is the compiled one); a KO-reset with a
+    # reset trigger has two not-knocked-in states (pre-trigger, triggered) before its knocked-in one; every other note
+    # has one per memory state. ``n_memory`` here: the count of not-knocked-in states leading the list.
+    if "ki_termination_records" in contract.metadata:
+        n_memory = int(contract.metadata["n_memory"])
+    elif "not_knocked_in_states" in contract.metadata:
+        n_memory = int(contract.metadata["not_knocked_in_states"])
+    else:
+        n_memory = n_note // 2
     runner = _Pass(log, n_note, n_memory)
     channels = contract.channels
     runner.ko_channels = [i for i, name in enumerate(channels) if name.startswith("ko_probability:")]
