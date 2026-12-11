@@ -435,6 +435,9 @@ ENGINE_INVENTORY = (
     _eq_pde("LocalVolKOResetSnowballPDESolver", "lv", "ko_reset_snowball"),
     _eq_pde("HestonKOResetSnowballPDESolver", "heston", "ko_reset_snowball"),
     _eq_pde("HestonSLVKOResetSnowballPDESolver", "slv", "ko_reset_snowball"),
+    # N1 on the local-vol 1D PDE: the N1 solver's serial legacy adapter on Dupire rows (no prepared claim)
+    _eq_pde("LocalVolKITerminationSnowballPDESolver", "lv", "ki_termination_snowball",
+            prepared_rationale=_PREPARED_KI_TERMINATION),
     _eq_pde("DCNPDEEngine", "bsm", "dcn", adoption_state="supported",
             prepared_state="prepared_capable",
             prepared_rationale=_PREPARED_PDE_DCN,

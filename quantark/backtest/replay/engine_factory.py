@@ -27,6 +27,7 @@ from quantark.asset.equity.engine.mc.snowball_vol_mc_engines import (
 )
 from quantark.asset.equity.engine.pde.dcn_pde_solver import DCNPDEEngine
 from quantark.asset.equity.engine.pde.dcn_vol_pde_solvers import HestonDCNPDESolver, LocalVolDCNPDEEngine
+from quantark.asset.equity.engine.pde.ki_termination_vol_pde_solvers import LocalVolKITerminationSnowballPDESolver
 from quantark.asset.equity.engine.pde.snowball_vol_pde_solvers import (
     HestonSLVSnowballPDESolver,
     HestonSnowballPDESolver,
@@ -295,7 +296,11 @@ def create_vol_model_engine(
                     "vol_model='localvol' requires calibrated.local_vol_surface"
                 )
             if solver == "pde":
-                return _apply_bump_overrides(LocalVolSnowballPDESolver(
+                # N1 before the snowball: the plain local-vol solver prices the knock-in as a knocked-in state,
+                # not as the termination it is (spec 2026-12-10 N1)
+                lv_pde = (LocalVolKITerminationSnowballPDESolver
+                          if isinstance(product, KnockInTerminationSnowballOption) else LocalVolSnowballPDESolver)
+                return _apply_bump_overrides(lv_pde(
                     params=pde_params or PDEParams(),
                     local_vol_surface=calibrated.local_vol_surface,
                     **options,

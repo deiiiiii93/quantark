@@ -162,3 +162,29 @@ def test_oss_rejects_event_stats():
     e = _engine("one_step_survival", num_paths=1000)
     with pytest.raises(ValidationError):
         e.calculate_event_stats(_product(), _env())
+
+
+def _n1_product():
+    from quantark.asset.equity.product.option import KnockInTerminationSnowballOption
+
+    discrete = _product(ki_continuous=False, ki_observation_type=ObservationType.DISCRETE,
+                        ki_observation_dates=[i / 12 for i in range(1, 13)])
+    return discrete, KnockInTerminationSnowballOption(
+        initial_price=100.0, strike=100.0, barrier_config=discrete.barrier_config,
+        contract_multiplier=1.0, maturity=1.0,
+    )
+
+
+def test_oss_refuses_a_knock_in_termination_snowball():
+    """The OSS factorization has no knock-in termination: it priced N1 as the plain snowball (measured +0.74 on
+    the reference cell 1y_flat_s85, z +11.9), so it refuses; the plain estimator runs the N1 kernel."""
+    _, n1 = _n1_product()
+    with pytest.raises(NotImplementedError, match="TODO\\(owner\\)"):
+        _engine("one_step_survival", num_paths=1000).price(n1, _env())
+
+
+def test_oss_plain_snowball_with_discrete_knock_in_is_unchanged():
+    plain, _ = _n1_product()
+    # computed before the N1 refusal (2026-12-11, 20k paths, seed 5)
+    assert _engine("one_step_survival", num_paths=20_000, seed=5).price(plain, _env()) == pytest.approx(
+        96.53730893822076, rel=0, abs=1e-9)

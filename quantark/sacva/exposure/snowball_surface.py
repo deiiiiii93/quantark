@@ -146,6 +146,18 @@ def build_snowball_surface(trade) -> SnowballExposureSurface:
         raise ValidationError(
             "stateful exposure v1 supports only SnowballOption "
             f"(got {type(product).__name__})")
+    from quantark.asset.equity.product.option.ki_termination_snowball_option import (
+        KnockInTerminationSnowballOption,
+    )
+
+    if isinstance(product, KnockInTerminationSnowballOption):
+        # TODO(owner): an absorbing "terminated" state (g(S_ki) paid at the record's settlement, then zero) in
+        # the state machine and the recorded grids; the two-regime surface moves a knocked-in path to the
+        # knocked-in continuation surface, i.e. prices N1 as the plain snowball (measured 88.54 for 87.81).
+        raise NotImplementedError(
+            "TODO(owner): stateful exposure has no knock-in termination state; "
+            "KnockInTerminationSnowballOption is not implemented on the SA-CVA snowball surface"
+        )
     # Two-regime (alive / knocked-in) exposure supports the plain SnowballQuadEngine and
     # the KO-reset engine (its KO barrier merely resets on KI — still two regimes). Phoenix
     # carries coupon-memory state the two-regime surface cannot represent -> deferred.

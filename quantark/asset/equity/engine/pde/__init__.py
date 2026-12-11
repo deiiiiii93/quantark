@@ -46,8 +46,10 @@ from .ko_reset_vol_pde_solvers import (
     HestonKOResetSnowballPDESolver,
     HestonSLVKOResetSnowballPDESolver,
 )
+from .ki_termination_vol_pde_solvers import LocalVolKITerminationSnowballPDESolver
 
 __all__ = [
+    "LocalVolKITerminationSnowballPDESolver",
     "LocalVolKOResetSnowballPDESolver",
     "HestonKOResetSnowballPDESolver",
     "HestonSLVKOResetSnowballPDESolver",

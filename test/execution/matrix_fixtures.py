@@ -737,6 +737,14 @@ def _build_equity_pde():
 
     out["KITerminationSnowballPDESolver"] = ki_termination
 
+    def lv_ki_termination():
+        from quantark.asset.equity.engine.pde import LocalVolKITerminationSnowballPDESolver
+
+        _, product, _, kind = ki_termination()
+        return LocalVolKITerminationSnowballPDESolver(_pdep()), product, _eq_grid_env(), kind
+
+    out["LocalVolKITerminationSnowballPDESolver"] = lv_ki_termination
+
     def _ko_reset_product():
         from quantark.asset.equity.product.option import create_ko_reset_snowball
         from quantark.util.enum import PostKOScheduleMode

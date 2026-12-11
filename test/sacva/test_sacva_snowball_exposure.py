@@ -576,3 +576,32 @@ def test_post_maturity_ko_settlement_deferred_raises():
         env=_env(), quantity=1.0, trade_currency="USD")
     with pytest.raises(Exception, match="post-maturity"):
         build_snowball_surface(trade)
+
+
+def _discrete_ki_n1():
+    from quantark.asset.equity.product.option import KnockInTerminationSnowballOption
+
+    plain = _discrete_ki_snowball()
+    return KnockInTerminationSnowballOption(initial_price=100.0, strike=100.0, barrier_config=plain.barrier_config,
+                                            contract_multiplier=1.0, maturity=1.0)
+
+
+@pytest.mark.parametrize("engine_name", ["SnowballQuadEngine", "KITerminationSnowballQuadEngine"])
+def test_knock_in_termination_snowball_is_not_implemented(engine_name):
+    """The two-regime state machine moves a knocked-in path to the knocked-in surface; an N1 note ends there and
+    settles, so the surface would be the plain snowball's (measured 88.54 for 87.81 on 1y_flat_s85)."""
+    import quantark.asset.equity.engine as engines
+
+    engine = getattr(engines, engine_name)(params=QuadParams(grid_points=301))
+    trade = CVATrade("n1", _discrete_ki_n1(), engine, _env(), trade_currency="USD")
+    with pytest.raises(NotImplementedError, match="TODO\\(owner\\)"):
+        build_snowball_surface(trade)
+
+
+def test_plain_discrete_ki_surface_is_unchanged():
+    trade = CVATrade("s", _discrete_ki_snowball(), SnowballQuadEngine(params=QuadParams(grid_points=301)), _env(),
+                     trade_currency="USD")
+    spec = build_snowball_surface(trade)
+    grid, values = spec.surface.grids[float(spec.times[0])]["alive"]
+    # computed before the N1 refusal (2026-12-11)
+    assert float(np.interp(100.0, grid, values)) == pytest.approx(99.0172647907468, rel=0, abs=1e-9)

@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import numpy as np
 
+from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.backtest.replay import AutocallableEngineConfig, HedgeSpec, ReplayProduct
 from quantark.backtest.transaction_costs import TransactionCostModel
@@ -186,6 +187,15 @@ class EnsembleConfig:
                 raise ValidationError(
                     "the simulated-path engine prices snowballs and KO-reset snowballs only, got "
                     f"{type(bp.product).__name__} for position {bp.position_id}"
+                )
+            if isinstance(bp.product, KnockInTerminationSnowballOption):
+                # TODO(owner): terminate a path on its knock-in (VectorLifecycle._knock_in) and book
+                # get_knock_in_settlement at the record's settlement day; the vector lifecycle keeps a knocked-in
+                # path alive, and the run crashed on the first knock-in day (the tracker refuses a knocked-in N1).
+                raise NotImplementedError(
+                    f"TODO(owner): position {bp.position_id}: the simulated-path lifecycle has no knock-in "
+                    "termination; KnockInTerminationSnowballOption is not implemented on the simulated-path engine "
+                    "(price it through the replay)"
                 )
             if bool(getattr(bp.product, "_otc_lifecycle_knocked_in", False)):
                 # review finding I3: every simulated path starts not knocked in (the vector lifecycle has no

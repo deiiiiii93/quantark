@@ -203,3 +203,17 @@ def test_affine_payoff_rejects_malformed_path_evidence(
             maturity=1.0,
             discount_factors=lambda t: np.exp(-0.02 * np.asarray(t)),
         )
+
+
+def test_affine_conditioning_refuses_a_knock_in_termination_snowball():
+    """The conditional moments carry a knocked-in path to maturity; an N1 note ends on its knock-in."""
+    from quantark.asset.equity.product.option import KnockInTerminationSnowballOption
+    from quantark.montecarlo.conditional_snowball import _validate_supported_product
+
+    plain = _product()
+    n1 = KnockInTerminationSnowballOption(
+        initial_price=100.0, strike=100.0, maturity=1.0, contract_multiplier=1.0,
+        payoff_config=plain.payoff_config, barrier_config=plain.barrier_config)
+    _validate_supported_product(plain)                       # the plain snowball is still admitted
+    with pytest.raises(NotImplementedError, match="TODO\\(owner\\)"):
+        _validate_supported_product(n1)

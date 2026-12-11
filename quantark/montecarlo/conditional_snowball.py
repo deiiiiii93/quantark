@@ -82,6 +82,17 @@ def _validate_supported_product(product: SnowballOption) -> None:
 
     if not isinstance(product, SnowballOption):
         raise ValidationError("affine spot conditioning requires SnowballOption")
+    from quantark.asset.equity.product.option.ki_termination_snowball_option import (
+        KnockInTerminationSnowballOption,
+    )
+
+    if isinstance(product, KnockInTerminationSnowballOption):
+        # TODO(owner): end a path at its knock-in in the conditional moments (g(S_ki) at the record's settlement);
+        # they carry a knocked-in path to maturity, i.e. the plain snowball's value.
+        raise NotImplementedError(
+            "TODO(owner): affine spot conditioning has no knock-in termination; "
+            "KnockInTerminationSnowballOption is not implemented on it"
+        )
     if product.is_reverse:
         raise ValidationError(
             "affine spot conditioning currently supports standard Snowballs only"

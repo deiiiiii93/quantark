@@ -12,12 +12,12 @@ RQMC, and prepared-artifact execution.
 
 ## Summary
 
-Exported engines inventoried: **78**
+Exported engines inventoried: **79**
 
-- **Adoption** — `not_applicable`: 1, `supported`: 37, `temporary_legacy`: 40
-- **Batch** — `batch_capable`: 5, `not_applicable`: 37, `temporary_legacy`: 36
-- **Adaptive RQMC** — `adaptive_capable`: 12, `not_applicable`: 58, `temporary_legacy`: 8
-- **Prepared artifacts** — `not_applicable`: 42, `prepared_capable`: 21, `temporary_legacy`: 15
+- **Adoption** — `not_applicable`: 1, `supported`: 37, `temporary_legacy`: 41
+- **Batch** — `batch_capable`: 5, `not_applicable`: 38, `temporary_legacy`: 36
+- **Adaptive RQMC** — `adaptive_capable`: 12, `not_applicable`: 59, `temporary_legacy`: 8
+- **Prepared artifacts** — `not_applicable`: 42, `prepared_capable`: 21, `temporary_legacy`: 16
 
 ## Equity Monte Carlo (33 engines)
 
@@ -57,7 +57,7 @@ Exported engines inventoried: **78**
 | `QEDCNMCEngine` | heston | dcn | both | engine | `supported` | `batch_capable` | `not_applicable` (4) | `not_applicable` (3) | `bitwise-vs-direct/v1` |
 | `CoupledCoarseHestonDCNMCEngine` | heston | dcn | both | engine | `supported` | `batch_capable` | `not_applicable` (4) | `not_applicable` (3) | `bitwise-vs-direct/v1` |
 
-## Equity PDE (30 engines)
+## Equity PDE (31 engines)
 
 | Engine | Model | Products | Planning | Role | Adoption | Batch | Adaptive | Prepared | Validation profile |
 |---|---|---|---|---|---|---|---|---|---|
@@ -87,6 +87,7 @@ Exported engines inventoried: **78**
 | `LocalVolKOResetSnowballPDESolver` | lv | ko_reset_snowball | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (14) | — |
 | `HestonKOResetSnowballPDESolver` | heston | ko_reset_snowball | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (14) | — |
 | `HestonSLVKOResetSnowballPDESolver` | slv | ko_reset_snowball | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (14) | — |
+| `LocalVolKITerminationSnowballPDESolver` | lv | ki_termination_snowball | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (11) | — |
 | `DCNPDEEngine` | bsm | dcn | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (15) | `bitwise-vs-direct/v1` |
 | `LocalVolDCNPDEEngine` | lv | dcn | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (15) | `bitwise-vs-direct/v1` |
 | `HestonDCNPDESolver` | heston | dcn | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (12) | — |

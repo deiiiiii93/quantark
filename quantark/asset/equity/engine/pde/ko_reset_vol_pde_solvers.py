@@ -43,7 +43,13 @@ class _KOResetADI:
         return KnockOutResetSnowballOption
 
     def _validate_product(self, product):
+        from .vol_model_statistics import refuse_reset_trigger_2d
         KOResetSnowballPDESolver(params=self.params)._validate_product(product)
+        # the entry point that validates on this solver itself (the flat-vol surrogate statistics, whose pv may be
+        # handed in); price / greeks / native statistics / fold refuse at the native march
+        # (vol_model_statistics._prepare), after the expired and knocked-out-at-valuation short-circuits, which run
+        # on the 1D KO-reset family
+        refuse_reset_trigger_2d(self, product)
 
     def get_critical_points(self, product, pricing_env=None):
         return KOResetSnowballPDESolver(params=self.params).get_critical_points(product, pricing_env)

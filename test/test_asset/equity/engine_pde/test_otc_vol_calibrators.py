@@ -496,6 +496,27 @@ class TestCreateVolModelEngine:
         assert isinstance(engine, LocalVolSnowballPDESolver)
         assert engine._prebuilt is calibrated.local_vol_surface
 
+    def test_localvol_pde_routes_a_knock_in_termination_snowball(self, calibrated_models):
+        from quantark.asset.equity.engine.pde import LocalVolKITerminationSnowballPDESolver
+        from quantark.asset.equity.product.option import KnockInTerminationSnowballOption, SnowballOption
+        from quantark.asset.equity.product.option.snowball_config import BarrierConfig
+        from quantark.util.enum import ObservationType
+
+        config = BarrierConfig(ko_barrier=103.0, ko_rate=0.15, ko_observation_dates=[0.5, 1.0],
+                               ki_barrier=75.0, ki_observation_type=ObservationType.DISCRETE,
+                               ki_observation_dates=[0.5, 1.0], ki_continuous=False)
+        n1 = KnockInTerminationSnowballOption(initial_price=100.0, strike=100.0, barrier_config=config,
+                                              contract_multiplier=1.0, maturity=1.0)
+        plain = SnowballOption(initial_price=100.0, strike=100.0, barrier_config=config,
+                               contract_multiplier=1.0, maturity=1.0)
+        calibrated = calibrated_models["localvol"]
+        engine = create_vol_model_engine(vol_model="localvol", solver="pde", calibrated=calibrated, product=n1)
+        assert type(engine) is LocalVolKITerminationSnowballPDESolver
+        assert engine._prebuilt is calibrated.local_vol_surface
+        plain_engine = create_vol_model_engine(vol_model="localvol", solver="pde", calibrated=calibrated,
+                                               product=plain)
+        assert type(plain_engine) is LocalVolSnowballPDESolver
+
     def test_localvol_mc(self, calibrated_models):
         calibrated = calibrated_models["localvol"]
         engine = create_vol_model_engine(

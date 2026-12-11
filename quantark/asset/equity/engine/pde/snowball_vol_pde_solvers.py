@@ -478,6 +478,22 @@ class _Heston2DSnowballPDEBase(LegacyBumpCloneMixin, Heston2DBarrierCrossingMixi
             x_nodes=x_nodes,
         )
 
+    def _validate_product(self, product: SnowballOption) -> None:
+        from quantark.asset.equity.product.option.ki_termination_snowball_option import (
+            KnockInTerminationSnowballOption,
+        )
+
+        if isinstance(product, KnockInTerminationSnowballOption):
+            # TODO(owner): seed the knock-in termination target (g(S) at the record's settlement) on the 2D ADI
+            # march, as KITerminationSnowballPDESolver does in 1D; until then the 2D route would price N1 as the
+            # plain snowball (measured +0.74 on the reference cell 1y_flat_s85).
+            raise NotImplementedError(
+                f"TODO(owner): {type(self).__name__} has no knock-in termination seed on the 2D ADI march; "
+                "KnockInTerminationSnowballOption is not implemented on the Heston / SLV PDE routes "
+                "(use the vol-model MC engines, or LocalVolKITerminationSnowballPDESolver)"
+            )
+        super()._validate_product(product)
+
     def _primary_barrier(self, product: SnowballOption) -> float:
         ko_barriers = self._positive_levels(product.barrier_config.ko_barrier)
         if not ko_barriers:

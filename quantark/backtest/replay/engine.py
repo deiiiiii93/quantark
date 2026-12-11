@@ -20,7 +20,6 @@ from .config import (
     validate_engine_config_trading_clock,
 )
 from .market import AutocallableMarketDataSet
-from quantark.asset.equity.product.option.dcn_option import DCNOption
 from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
 
 from .strategy_state import AutocallableDeltaHedgeStrategy, AutocallableLifecycleState, FuturesHedgePosition
@@ -945,7 +944,7 @@ class ReplayBacktestEngine:
                 engine_options=engine_config.vol_model_engine_options,
                 delta_bump_size=self.config.delta_bump_size,
                 gamma_bump_size=self.config.gamma_bump_size,
-                **({"product": replay.product} if isinstance(replay.product, DCNOption) else {}),
+                product=replay.product,     # the factory routes by type (DCN, N1)
             )
             for replay in self._replays
         ]

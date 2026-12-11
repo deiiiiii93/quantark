@@ -67,9 +67,11 @@ ALLOWLIST = {
     "quantark/asset/equity/engine/pde/snowball_pde_solver.py::SnowballPDESolver._calculate_terminal_delta":
         "exact-type: N1 not matched; overridden in KITerminationSnowballPDESolver (the termination's slope)",
     "quantark/asset/equity/engine/pde/snowball_vol_pde_solvers.py::_Heston2DSnowballPDEBase.greek_time_grid_policy#1":
-        "out of scope (Heston/SLV 2D PDE) -- N1 matched (maturity read only); " + _OPEN_N1_SNOWBALL,
+        "out of scope (Heston/SLV 2D PDE) -- N1 matched (maturity read only); never reached for N1: "
+        "_Heston2DSnowballPDEBase._validate_product raises NotImplementedError (TODO(owner): no termination seed)",
     "quantark/asset/equity/engine/pde/snowball_vol_pde_solvers.py::_Heston2DSnowballPDEBase.greek_time_grid_policy#2":
-        "out of scope (Heston/SLV 2D PDE) -- N1 matched (discrete-KI grid refinement only); " + _OPEN_N1_SNOWBALL,
+        "out of scope (Heston/SLV 2D PDE) -- N1 matched (discrete-KI grid refinement only); never reached for N1: "
+        "_Heston2DSnowballPDEBase._validate_product raises NotImplementedError (TODO(owner): no termination seed)",
     "quantark/asset/equity/engine/pde_engine.py::PDEEngine":
         "N1 has its own entry: PRODUCT_SOLVER_MAP (exact type) maps N1 to KITerminationSnowballPDESolver",
     # --- QUAD --------------------------------------------------------------------------------------------------------
@@ -124,9 +126,10 @@ ALLOWLIST = {
         "N1 matched (subclass): snapshots priced on create_surface_engine (the replay factory routes N1 to its own "
         "engines)",
     "quantark/backtest/replay/config.py::ReplayBacktestConfig.__post_init__":
-        "out of scope (vol-model engines, spec 2026-12-10 Out) -- N1 matched (subclass): accepted under vol_model != "
-        "'bsm', not refused (owner rule no wrong-engine guards); " + _OPEN_N1_SNOWBALL + " on the vol-model PDE "
-        "solvers; the vol-model MC engines inherit price() and run the N1 kernel on their paths (untested)",
+        "N1 matched (subclass): accepted under vol_model != 'bsm', not refused (owner rule no wrong-engine guards); "
+        "create_vol_model_engine routes N1 to LocalVolKITerminationSnowballPDESolver (localvol, pde); the Heston / "
+        "SLV PDE solvers raise NotImplementedError on N1 at the first price (TODO(owner)); the vol-model MC engines "
+        "run the N1 kernel on their paths (measured correct at the flat-vol limit, 2026-12-11)",
     "quantark/backtest/replay/engine.py::ReplayBacktestEngine._validate_trade_legs":
         "N1 matched (subclass): cash legs accepted; its knock-in termination books them through "
         "realized_leg_outcome -> RealizedOutcome.ki_termination (termination_reason 'ki_termination')",
@@ -167,44 +170,55 @@ ALLOWLIST = {
     "quantark/rfq/registry.py::_register_default_unknowns#4":
         "N1 has its own entry: ki_barrier lists KnockInTerminationSnowballOption; set through barrier_config (type "
         "kept)",
-    # --- out of scope (spec non-goals), not refused ------------------------------------------------------------------
+    # --- out of scope (spec non-goals): refused with NotImplementedError where the math is missing ----------------
     "quantark/montecarlo/conditional_snowball.py::_validate_supported_product":
-        "out of scope (conditional snowball MC) -- N1 accepted; " + _OPEN_N1_SNOWBALL,
+        "out of scope (conditional snowball MC) -- N1 matched (subclass), then refused: NotImplementedError "
+        "(TODO(owner): no knock-in termination in the conditional moments); the engines' RQMC route refuses N1 first",
     "quantark/sacva/exposure/snowball_surface.py::build_snowball_surface":
-        "out of scope (SA-CVA exposure) -- N1 accepted; with the plain SnowballQuadEngine " + _OPEN_N1_SNOWBALL
-        + "; KITerminationSnowballQuadEngine is refused by the surface's exact engine check",
+        "out of scope (SA-CVA exposure) -- N1 matched (subclass), then refused before the engine check: "
+        "NotImplementedError (TODO(owner): no knock-in termination state in the two-regime surface)",
     "quantark/backtest/simulation/config.py::EnsembleConfig.__post_init__":
-        "out of scope (simulated-path backtest) -- N1 accepted; the vector lifecycle has no termination: "
-        + _OPEN_N1_SNOWBALL,
+        "out of scope (simulated-path backtest) -- N1 matched (subclass), then refused: NotImplementedError "
+        "(TODO(owner): the vector lifecycle has no knock-in termination; it used to crash on the first knock-in)",
     "quantark/backtest/simulation/pricing/repricing.py::RepricingPricer.__init__":
-        "out of scope (simulated-path backtest) -- N1 matched only for the PDE greeks-carry-price shortcut; the "
-        "engine itself comes from the replay factory (N1 routed)",
+        "out of scope (simulated-path backtest) -- N1 matched only for the PDE greeks-carry-price shortcut; never "
+        "reached for N1: EnsembleConfig refuses it first",
 }
 
 
-_VOL_MC = ("out of scope (vol-model MC) -- open item: inherits SnowballMCEngine.price, so N1 runs the "
-           "knock-in-termination kernel and a triggered KO-reset the trigger kernel on this model's paths; untested, "
-           "not refused (owner rule)")
-_VOL_PDE_SNOWBALL = ("out of scope (vol-model PDE) -- open item: _supported_product_type = SnowballOption accepts N1; "
-                     + _OPEN_N1_SNOWBALL + "; not refused (owner rule)")
-_VOL_PDE_KO_RESET_2D = ("out of scope (vol-model 2D PDE) -- open item: prices a triggered KO-reset ignoring the reset "
-                        "trigger (trigger = KI); not refused (owner rule)")
-_VOL_PDE_KO_RESET_LV = ("out of scope (local-vol 1D PDE) -- open item: inherits the 1D KO-reset march with the trigger, "
-                        "untested; not refused (owner rule)")
+_VOL_MC = ("out of scope (vol-model MC) -- inherits SnowballMCEngine.price, so N1 runs the knock-in-termination "
+           "kernel and a triggered KO-reset the trigger kernel on this model's paths; measured correct at the "
+           "flat-vol limit (2026-12-11, 100k paths: N1 z within +-1.3, triggered KO-reset within +-0.8 of the pinned "
+           "path reference)")
+_VOL_MC_LV = (_VOL_MC + "; estimator='one_step_survival' raises NotImplementedError on N1 (TODO(owner): its "
+              "_compute_payoffs override has no termination; it priced N1 as the plain snowball, z +11.9)")
+_VOL_PDE_SNOWBALL_LV = ("out of scope (local-vol 1D PDE) -- N1 matched (subclass): _supported_product_type = "
+                        "SnowballOption accepts N1 handed directly; " + _OPEN_N1_SNOWBALL + "; not refused (owner "
+                        "rule); the replay factory routes N1 to LocalVolKITerminationSnowballPDESolver")
+_VOL_PDE_SNOWBALL_2D = ("out of scope (vol-model 2D PDE) -- N1 matched (subclass), then refused: "
+                        "_Heston2DSnowballPDEBase._validate_product raises NotImplementedError (TODO(owner): no "
+                        "termination seed on the 2D ADI march)")
+_VOL_PDE_KO_RESET_2D = ("out of scope (vol-model 2D PDE) -- a KO-reset with a reset trigger raises NotImplementedError "
+                        "at the native march (vol_model_statistics._prepare) and on the surrogate statistics "
+                        "(TODO(owner): no reset-trigger surface); expired / knocked-out-at-valuation notes are "
+                        "decided by the 1D KO-reset family")
+_VOL_PDE_KO_RESET_LV = ("out of scope (local-vol 1D PDE) -- inherits the 1D KO-reset march with the trigger; measured "
+                        "correct at the flat-vol limit (2026-12-11: -0.003 vs the pinned path reference on "
+                        "conditional|1y_flat and conditional_triggered|1y_flat)")
 
 #: Engines that name no ``SnowballOption`` themselves but inherit a snowball engine's route: the vol models the spec
 #: excludes (D1). Kept truthful by ``test_vol_model_snowball_engines_are_all_documented``.
 INHERITED_ROUTES = {
     "quantark.asset.equity.engine.mc.snowball_vol_mc_engines._VolModelSnowballMCBase": _VOL_MC,
-    "quantark.asset.equity.engine.mc.snowball_vol_mc_engines.LocalVolSnowballMCEngine": _VOL_MC,
+    "quantark.asset.equity.engine.mc.snowball_vol_mc_engines.LocalVolSnowballMCEngine": _VOL_MC_LV,
     "quantark.asset.equity.engine.mc.snowball_vol_mc_engines.HestonSnowballMCEngine": _VOL_MC,
     "quantark.asset.equity.engine.mc.snowball_vol_mc_engines.QESnowballMCEngine": _VOL_MC,
     "quantark.asset.equity.engine.mc.snowball_vol_mc_engines.HestonSLVSnowballMCEngine": _VOL_MC,
     "quantark.asset.equity.engine.mc.snowball_vol_mc_engines.HestonSLVQESnowballMCEngine": _VOL_MC,
-    "quantark.asset.equity.engine.pde.snowball_vol_pde_solvers._Heston2DSnowballPDEBase": _VOL_PDE_SNOWBALL,
-    "quantark.asset.equity.engine.pde.snowball_vol_pde_solvers.LocalVolSnowballPDESolver": _VOL_PDE_SNOWBALL,
-    "quantark.asset.equity.engine.pde.snowball_vol_pde_solvers.HestonSnowballPDESolver": _VOL_PDE_SNOWBALL,
-    "quantark.asset.equity.engine.pde.snowball_vol_pde_solvers.HestonSLVSnowballPDESolver": _VOL_PDE_SNOWBALL,
+    "quantark.asset.equity.engine.pde.snowball_vol_pde_solvers._Heston2DSnowballPDEBase": _VOL_PDE_SNOWBALL_2D,
+    "quantark.asset.equity.engine.pde.snowball_vol_pde_solvers.LocalVolSnowballPDESolver": _VOL_PDE_SNOWBALL_LV,
+    "quantark.asset.equity.engine.pde.snowball_vol_pde_solvers.HestonSnowballPDESolver": _VOL_PDE_SNOWBALL_2D,
+    "quantark.asset.equity.engine.pde.snowball_vol_pde_solvers.HestonSLVSnowballPDESolver": _VOL_PDE_SNOWBALL_2D,
     "quantark.asset.equity.engine.pde.ko_reset_vol_pde_solvers.LocalVolKOResetSnowballPDESolver": _VOL_PDE_KO_RESET_LV,
     "quantark.asset.equity.engine.pde.ko_reset_vol_pde_solvers.HestonKOResetSnowballPDESolver": _VOL_PDE_KO_RESET_2D,
     "quantark.asset.equity.engine.pde.ko_reset_vol_pde_solvers.HestonSLVKOResetSnowballPDESolver":

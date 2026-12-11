@@ -82,7 +82,23 @@ def _family(owner, product):
     return cls(params=owner.params) if isinstance(product, KnockOutResetSnowballOption) else owner
 
 
+def refuse_reset_trigger_2d(owner, product) -> None:
+    """A KO-reset with a separate reset trigger has a third (triggered) surface the native 2D ADI march does not
+    carry: its batched events run the two-surface stages only, so the triggered state is never marched."""
+    if getattr(product, "has_reset_trigger", False):
+        # TODO(owner): march the reset trigger's third surface (KOResetSnowballPDESolver._three_surface_events) on
+        # the native 2D ADI, every event column, not only t=0; until then the 2D route returned a number between
+        # the triggered and the untriggered contract (measured +1.05 on conditional|1y_flat, +2.62 on an already
+        # triggered note).
+        raise NotImplementedError(
+            f"TODO(owner): {type(owner).__name__} has no reset-trigger surface on the 2D ADI march; a "
+            "KnockOutResetSnowballOption with reset_trigger_barrier is not implemented on the Heston / SLV PDE "
+            "routes (use the 1D / local-vol KO-reset PDE, QUAD, or the vol-model MC engines)"
+        )
+
+
 def _prepare(owner, product, env, want_stats, streams, fold):
+    refuse_reset_trigger_2d(owner, product)
     family = _family(owner, product)
     family._validate_product(product)
     request = OutputRequest(Operation.PRICE, price=True, event_stats=want_stats, streams=streams,

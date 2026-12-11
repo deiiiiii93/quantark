@@ -131,3 +131,23 @@ def test_a_disk_dir_is_optional_and_kept(tmp_path):
     cache = CacheConfig(memory_bytes=1024, disk_dir=str(tmp_path))
     assert cache.disk_dir == str(tmp_path)
     assert CacheConfig(memory_bytes=1024).disk_dir is None
+
+
+def _n1_short_snowball():
+    import copy
+
+    from quantark.asset.equity.product.option import KnockInTerminationSnowballOption
+
+    plain = short_snowball()
+    return KnockInTerminationSnowballOption(
+        initial_price=plain.initial_price, strike=plain.strike, maturity=plain.maturity,
+        barrier_config=copy.deepcopy(plain.barrier_config), payoff_config=copy.deepcopy(plain.payoff_config),
+        accrual_config=copy.deepcopy(plain.accrual_config), contract_multiplier=1.0)
+
+
+def test_a_knock_in_termination_snowball_is_not_implemented():
+    """The vector lifecycle keeps a knocked-in path alive; an N1 note ends on its knock-in. Before this refusal the
+    run crashed on the first knock-in day (the tracker refuses a knocked-in N1)."""
+    with pytest.raises(NotImplementedError, match="TODO\\(owner\\)"):
+        ensemble_config(products=[ReplayProduct(product=_n1_short_snowball(), quantity=-1.0, position_id=1,
+                                                has_lifecycle=True)])

@@ -837,6 +837,18 @@ class LocalVolSnowballMCEngine(_VolModelSnowballMCBase):
             raise ValidationError(
                 "estimator='one_step_survival' does not support KO-reset snowballs"
             )
+        from quantark.asset.equity.product.option.ki_termination_snowball_option import (
+            KnockInTerminationSnowballOption,
+        )
+
+        if isinstance(product, KnockInTerminationSnowballOption):
+            # TODO(owner): factor the knock-in termination into the KO-survival branches (a knock-in before any
+            # knock-out ends the path with g(S_ki)); the override of _compute_payoffs skips the N1 kernel and
+            # priced N1 as the plain snowball (measured z +11.9 on the reference cell 1y_flat_s85).
+            raise NotImplementedError(
+                "TODO(owner): estimator='one_step_survival' has no knock-in termination; "
+                "KnockInTerminationSnowballOption is not implemented on it (use estimator='plain')"
+            )
         if product.barrier_config.ko_observation_type == ObservationType.CONTINUOUS:
             raise ValidationError(
                 "estimator='one_step_survival' requires DISCRETE KO observation "
