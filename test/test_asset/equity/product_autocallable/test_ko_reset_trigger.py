@@ -589,3 +589,234 @@ def test_mc_event_statistics_on_parallel_batches():
     assert stats.pv == price
     assert stats.standard_errors is not None
     assert abs(stats.probability_residual) <= 1e-12
+
+
+# =====================================================================================================================
+# PDE engine (T9: AC4 PDE parts, A5, A16) -- the third surface: triggered, not knocked in, on schedule 2
+from types import SimpleNamespace  # noqa: E402
+
+from autocall_path_reference import check_grid  # noqa: E402
+
+from quantark.asset.equity.engine.event_stats import TRIGGER_PROBABILITY_NOT_REPORTED  # noqa: E402
+from quantark.asset.equity.engine.pde_engine import PDEEngine  # noqa: E402
+
+
+def pde():
+    return PDEEngine()
+
+
+def test_pde_engine_dispatches_the_ko_reset_solver():
+    """Same product class: the KO-reset solver prices the trigger (no new solver-map entry)."""
+    assert type(pde()._get_solver(conditional())) is KOResetSnowballPDESolver
+
+
+@pytest.mark.parametrize("contract, market", REFERENCE_CELLS, ids=["|".join(c) for c in REFERENCE_CELLS])
+def test_pde_matches_the_path_reference(contract, market):
+    """AC4 (A3): every pinned conditional cell within 3 reference standard errors + 3 bp, default PDEParams."""
+    m = MARKETS[market]
+    check_grid(pde().price(ko_reset_trigger(CONTRACTS[contract], m), env(m)), contract, market)
+
+
+def test_pde_trigger_at_the_knock_in_level_is_the_untriggered_ko_reset():
+    """AC4(a) (A5): a trigger equal to the knock-in barrier is the KO-reset without a trigger to 1e-10 relative: the
+    knock-in record's transition is the plain knock-in, and the triggered surface is never entered."""
+    triggered = conditional(reset_trigger_barrier=CONTRACT.ki_barrier)
+    plain = conditional(reset_trigger_barrier=None, post_trigger_rebate_rate=None, triggered_at_valuation=False)
+    a, b = pde().price(triggered, env(MARKET)), pde().price(plain, env(MARKET))
+    assert a == pytest.approx(b, rel=1e-10, abs=0.0)
+
+
+def test_pde_knocked_in_at_valuation_ignores_the_trigger():
+    """A carried knock-in is a trigger: the knocked-in surface, as the KO-reset without a trigger."""
+    triggered = conditional(knocked_in_at_valuation=True)
+    plain = conditional(reset_trigger_barrier=None, post_trigger_rebate_rate=None, knocked_in_at_valuation=True)
+    assert pde().price(triggered, env(MARKET)) == pytest.approx(pde().price(plain, env(MARKET)), rel=1e-12, abs=0.0)
+
+
+def test_pde_triggered_with_schedule_two_equal_to_schedule_one_is_the_plain_snowball():
+    """AC4(c): already triggered, schedule 2 = schedule 1 and the post-trigger rebate = the rebate: the triggered
+    surface is the snowball's not-knocked-in surface on the same grid (the trigger level is not a grid price; both
+    grids hold the same knock-out, knock-in and strike prices and nodes), so the plain snowball to 1e-10 relative."""
+    p = conditional(triggered_at_valuation=True, post_barrier_config=_schedule_one_as_schedule_two(),
+                    post_trigger_rebate_rate=CONTRACT.rebate)
+    plain = SnowballOption(initial_price=S0, strike=CONTRACT.strike, maturity=1.0,
+                           barrier_config=barrier_config(CONTRACT, MARKET), payoff_config=p.payoff_config,
+                           accrual_config=AccrualConfig())
+    assert pde().price(p, env(MARKET)) == pytest.approx(pde().price(plain, env(MARKET)), rel=1e-10, abs=0.0)
+
+
+def _one_instant_expected(spot=90.0, rate=0.03, div=0.01, vol=0.25, t=0.5):
+    """The MC tie test's closed form (A16): one lognormal fixing at ``t``."""
+    from scipy.stats import norm
+
+    mu, sd = math.log(spot) + (rate - div - 0.5 * vol * vol) * t, vol * math.sqrt(t)
+
+    def cdf(level):
+        return norm.cdf((math.log(level) - mu) / sd)
+
+    df = math.exp(-rate * t)
+    expected = df * (15.0 * (1.0 - cdf(103.0)) + 5.0 * (cdf(103.0) - cdf(85.0)) + 3.0 * (cdf(85.0) - cdf(80.0))
+                     + 2.0 * (cdf(80.0) - cdf(75.0)))
+    wrong_i = expected - df * 12.0 * (1.0 - cdf(103.0))      # schedule 2 at the schedule-1 instant
+    wrong_ii = expected - df * 1.0 * (cdf(85.0) - cdf(80.0))  # schedule 2 not yet in force at the trigger
+    return expected, wrong_i, wrong_ii
+
+
+@pytest.mark.parametrize("maturity", [0.5, 1.0], ids=["instant_at_maturity", "instant_interior_staged"])
+def test_pde_same_instant_trigger_and_knock_outs_semi_analytic(maturity):
+    """A16 / D12 on the PDE: one instant holds the schedule-1 knock-out (103), the trigger (85), the schedule-2
+    knock-out (80) and the knock-in (75). At the maturity instant (terminal events), and interior with the knocked-in
+    note running on to 1.0 (FULL protection, no principal: it pays 0), so the not-knocked-in and triggered surfaces
+    are staged at 0.5 -- the same value. Within 3 bp of notional; the wrong tie rules are > 0.1 away."""
+    expected, wrong_i, wrong_ii = _one_instant_expected()
+    price = pde().price(_one_instant(maturity=maturity), flat_env(90.0))
+    assert abs(price - expected) <= 0.03, (price, expected)
+    assert abs(price - wrong_i) > 0.1 and abs(price - wrong_ii) > 0.1
+
+
+@pytest.mark.parametrize("spot, cash", [(104.0, 15.0), (90.0, 5.0), (82.0, 3.0), (78.0, 2.0), (70.0, 0.0)],
+                         ids=["ko_pre", "rebate", "ko_post", "triggered", "knocked_in"])
+def test_pde_expired_note_is_decided_on_the_spot(spot, cash):
+    """Zero time to maturity: the instant's observations decided on the known spot by the trigger rules."""
+    p = _one_instant(at=(0.0,), maturity=1.0)
+    p.maturity = 0.0
+    assert KOResetSnowballPDESolver().price(p, flat_env(spot)) == pytest.approx(cash, rel=1e-12, abs=1e-12)
+
+
+def test_pde_trigger_decided_at_valuation_reads_the_triggered_surface():
+    """A knock-in record at t = 0 whose trigger the spot breaches (not the knock-in) triggers the note now: the price
+    is the triggered surface's, the very march the carried state reads (same grid, same surface). Far from the note
+    whose trigger is its knock-in level (not triggered at 80)."""
+    e = flat_env(80.0)
+    fresh = pde().price(small(), e)
+    carried = pde().price(small(triggered_at_valuation=True), e)
+    assert fresh == pytest.approx(carried, rel=1e-12, abs=0.0)
+    assert abs(fresh - pde().price(small(trigger=75.0), e)) > 0.1
+
+
+def test_pde_knock_in_records_sharing_an_instant_are_not_implemented():
+    """Two knock-in records at one env instant (0.16.0 zero-gap rule) with a trigger: not implemented on the PDE."""
+    p = KnockOutResetSnowballOption(
+        initial_price=100.0, strike=100.0, maturity=1.0,
+        barrier_config=BarrierConfig(ko_barrier=103.0, ko_rate=0.15, ko_observation_type=ObservationType.DISCRETE,
+                                     ko_observation_schedule=_sched(103.0, (0.5, 1.0)), ki_barrier=75.0,
+                                     ki_observation_type=ObservationType.DISCRETE,
+                                     ki_observation_schedule=_sched(75.0, (0.5, 0.5, 1.0))),
+        post_barrier_config=BarrierConfig(ko_barrier=98.0, ko_rate=0.03, ko_observation_type=ObservationType.DISCRETE,
+                                          ko_observation_schedule=_sched(98.0, (0.5, 1.0))),
+        accrual_config=AccrualConfig(is_annualized=False),
+        payoff_config=PayoffConfig(rebate_rate=0.05, include_principal=False), reset_trigger_barrier=85.0)
+    with pytest.raises(NotImplementedError):
+        KOResetSnowballPDESolver().price(p, flat_env(90.0))
+
+
+def test_pde_cash_leg_folding_of_a_trigger_is_not_implemented():
+    with pytest.raises(NotImplementedError):
+        pde().price_folded(conditional(), env(MARKET), SimpleNamespace(is_empty=False))
+
+
+def test_pde_value_and_life_surfaces_of_a_trigger_are_not_implemented():
+    solver = KOResetSnowballPDESolver()
+    with pytest.raises(NotImplementedError):
+        solver.solve_life_surface(conditional(), env(MARKET), extra_times=(0.25,))
+    with pytest.raises(NotImplementedError):
+        solver.solve_value_surface(conditional(), env(MARKET), extra_times=(0.25,))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# PDE event statistics (D13)
+def _pde_stats(product=None, market=MARKET):
+    p, e = product or conditional(), env(market)
+    return pde().calculate_event_stats(p, e), pde().price(p, e)
+
+
+def test_pde_event_statistics_family_pv_and_unavailable_trigger_probability():
+    stats, price = _pde_stats()
+    assert stats.product_family == "ko_reset"
+    assert stats.pv == price
+    assert stats.unavailable["trigger_probability"] == TRIGGER_PROBABILITY_NOT_REPORTED
+    assert abs(stats.probability_residual) <= 1e-6
+    assert abs(stats.reconciliation_error) <= 1e-8 * abs(stats.pv)
+
+
+def test_pde_event_statistics_untriggered_ko_reset_reports_no_trigger_probability():
+    stats, _ = _pde_stats(conditional(reset_trigger_barrier=None, post_trigger_rebate_rate=None,
+                                      triggered_at_valuation=False))
+    assert "trigger_probability" not in stats.unavailable
+    assert stats.knock_in.probability is not None
+
+
+def test_pde_event_statistics_knock_in_path_is_reported_unavailable_with_a_trigger():
+    """The forward adjoint pass follows two surfaces; the trigger's third is not transposed (an open item): the
+    knock-in path statistics are named in ``unavailable`` with the reason, never approximated."""
+    stats, _ = _pde_stats()
+    assert stats.knock_in.probability is None and stats.ki_table is None
+    assert "third surface" in stats.unavailable["ki_table"]
+    assert stats.knock_in.probability_no_ko == pytest.approx(stats.ki_settlement.probability, rel=1e-12)
+
+
+def test_pde_event_statistics_switch_at_the_trigger():
+    """The pre/post rows follow the trigger: schedule-2 knock-outs with no knock-in before them (a triggered note
+    above 75 knocks out on 100) are most of the post mass -- the KO-reset without a trigger (post knock-outs only after
+    a knock-in) has a fraction of it -- and the triggered never-knocked-in notes join the maturity row."""
+    stats, _ = _pde_stats()
+    plain, _ = _pde_stats(conditional(reset_trigger_barrier=None, post_trigger_rebate_rate=None,
+                                      triggered_at_valuation=False))
+    post = np.array([tag == "post" for tag in stats.observations.schedule])
+    post_mass = float(stats.observations.probability[post].sum())
+    plain_post = float(plain.observations.probability[post].sum())
+    assert post_mass > 0.05 and post_mass > 2.0 * plain_post
+    assert np.all(np.diff(stats.observations.survival) <= 1e-12)
+
+
+def test_pde_event_statistics_trigger_at_the_knock_in_level_is_the_untriggered_ko_reset():
+    """AC4(a) on the statistics: the same outcome tables."""
+    a, _ = _pde_stats(conditional(reset_trigger_barrier=CONTRACT.ki_barrier))
+    b, _ = _pde_stats(conditional(reset_trigger_barrier=None, post_trigger_rebate_rate=None,
+                                  triggered_at_valuation=False))
+    assert a.pv == pytest.approx(b.pv, rel=1e-10, abs=0.0)
+    np.testing.assert_allclose(a.observations.probability, b.observations.probability, rtol=0, atol=1e-12)
+    assert a.maturity.probability == pytest.approx(b.maturity.probability, rel=1e-10, abs=1e-14)
+    assert a.ki_settlement.probability == pytest.approx(b.ki_settlement.probability, rel=1e-10, abs=1e-14)
+
+
+def test_pde_event_statistics_already_triggered():
+    stats, price = _pde_stats(conditional(triggered_at_valuation=True))
+    obs = stats.observations
+    pre = np.array([tag == "pre" for tag in obs.schedule])
+    assert stats.pv == price
+    assert abs(float(obs.probability[pre].sum())) <= 1e-12
+    assert abs(stats.probability_residual) <= 1e-6
+    assert "trigger_probability" in stats.unavailable
+
+
+def test_pde_event_statistics_knocked_out_at_valuation_names_the_trigger_probability():
+    p, e = small(), flat_env(104.0)
+    stats = pde().calculate_event_stats(p, e)
+    assert stats.product_family == "ko_reset" and stats.pv == pde().price(p, e)
+    assert "trigger_probability" in stats.unavailable
+
+
+def test_pde_event_statistics_agree_with_mc_within_three_standard_errors():
+    """The outcome tables of conditional|1y_flat against the MC engine's: every observation row, each schedule's
+    knock-out mass, the maturity (never knocked out, never knocked in: triggered or not) and the knocked-in settlement,
+    within 3 binomial standard errors of the MC estimate (antithetic pairs counted as one draw: a bound, not an
+    estimate) plus 2 bp of probability for the grid."""
+    pde_stats, _ = _pde_stats()
+    n = 65536
+    mc_stats = mc_engine(seed=7, num_paths=n).calculate_event_stats(conditional(), env(MARKET))
+
+    def check(a, b, what):
+        se = math.sqrt(max(b * (1.0 - b), 1.0 / n) / (n / 2))
+        assert abs(a - b) <= 3.0 * se + 2e-4, (what, a, b, se)
+
+    po, mo = pde_stats.observations, mc_stats.observations
+    assert list(po.schedule) == list(mo.schedule)
+    np.testing.assert_allclose(po.times, mo.times, rtol=0, atol=1e-12)
+    for k in range(len(po.probability)):
+        check(float(po.probability[k]), float(mo.probability[k]), f"row {k} ({po.schedule[k]})")
+    for tag in ("pre", "post"):
+        sel = np.array([s == tag for s in po.schedule])
+        check(float(po.probability[sel].sum()), float(mo.probability[sel].sum()), tag)
+    check(pde_stats.maturity.probability, mc_stats.maturity.probability, "maturity")
+    check(pde_stats.ki_settlement.probability, mc_stats.ki_settlement.probability, "ki_settlement")

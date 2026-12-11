@@ -10,6 +10,14 @@ The termination outcomes (DESIGN §4.1): a knock-out on either schedule, the mat
 knocked in (``M_pre``/``U_pre``, the maturity row) and the maturity of the second schedule knocked in and never
 knocked out (``M_post``/``U_post``, the knock-in settlement row). ABSOLUTE schedules only: the PDE refuses
 REBASED (DESIGN §4.9a).
+
+A reset trigger (spec 2026-12-10 N4, D13) adds a third block ``stats_vt`` on the same columns, marched as the value's
+triggered surface: its schedule-2 knock-outs fill ``KO_post``, its maturity (triggered, never knocked in: the
+post-trigger rebate at schedule 1's maturity) ``M_pre``/``U_pre`` -- the maturity row is every never-knocked-out,
+never-knocked-in note, triggered or not -- and its knock-in carries ``M_post``/``U_post`` across. The family stays
+``"ko_reset"``; ``"trigger_probability"`` is named in ``unavailable`` (``TRIGGER_PROBABILITY_NOT_REPORTED``). The
+forward adjoint pass transposes the two-surface march only: with a trigger the knock-in path statistics are reported
+unavailable (``TRIGGER_KNOCK_IN_PATH_UNAVAILABLE``).
 """
 from __future__ import annotations
 
@@ -17,17 +25,25 @@ from dataclasses import replace
 
 import numpy as np
 
+from quantark.asset.equity.engine.event_stats import TRIGGER_PROBABILITY_NOT_REPORTED
 from quantark.asset.equity.engine.settlement_support import first_schedule_settlement, resolve_terminal_timing
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import Tolerance, is_close, same_instant
 
+from ..groups import VALUE, Backend, ColumnGroup
 from . import adjoint
 from . import event_statistics as es
 from .columns import ColumnLayout
-from .rows import knocks_out
+from .rows import knocks_in, knocks_out
 from .snowball import SnowballBreach, SnowballStatistics
 
-__all__ = ["KOResetStatistics", "KOResetBreach"]
+__all__ = ["KOResetStatistics", "KOResetBreach", "TRIGGER_KNOCK_IN_PATH_UNAVAILABLE"]
+
+#: why a KO-reset with a reset trigger reports no knock-in path statistics on the PDE engine
+TRIGGER_KNOCK_IN_PATH_UNAVAILABLE = (
+    "undefined: the forward adjoint pass transposes the two-surface march; the reset trigger's third surface "
+    "(triggered, not knocked in) is not transposed (an open item)"
+)
 
 
 class KOResetBreach(SnowballBreach):
@@ -45,6 +61,17 @@ class KOResetBreach(SnowballBreach):
         out[:, L.maturity_unit[0]] = 1.0
         return out
 
+    def seed_triggered(self, block):
+        """The triggered block's staged seed: ``_set_terminal_condition_vt`` at the pre-schedule maturity (the
+        value's ``_vt_seed_values``), on the maturity row's columns."""
+        s, L = self.stats, self.stats.layout
+        tmp = np.zeros((block.shape[0], 1))
+        s.solver._set_terminal_condition_vt(tmp, s.x, s.s, s.product, s.env)
+        out = np.zeros_like(block)
+        out[:, L.maturity[0]] = tmp[:, -1]
+        out[:, L.maturity_unit[0]] = 1.0
+        return out
+
 
 class KOResetStatistics(SnowballStatistics):
 
@@ -54,6 +81,16 @@ class KOResetStatistics(SnowballStatistics):
     def create(cls, prepared, streams):
         stats = cls(prepared, streams)
         return None if stats.layout.n_ko + stats.layout.n_post == 0 else stats
+
+    def __init__(self, prepared, streams):
+        super().__init__(prepared, streams)
+        self.has_trigger = bool(getattr(self.product, "has_reset_trigger", False))
+        if self.has_trigger:
+            # the triggered block marches beside the two (discrete knock-in with a trigger: no interface)
+            self.group = ColumnGroup("stats", ("stats_v0", "stats_v1", "stats_vt"), Backend.BANDED, VALUE,
+                                     rolling=True)
+            self.triggered_at_valuation = bool(prepared.solve_state.get("triggered", False))
+            self._edge_knocks_in_vt = {}
 
     def _layout(self):
         # the value's own records (their payoffs and settlements), each schedule cut to [0, tau]
@@ -84,6 +121,8 @@ class KOResetStatistics(SnowballStatistics):
         return shared
 
     def column_of_record(self, record_or_time, surface="alive"):
+        if surface == "trig":
+            surface = "ki"          # the triggered surface fires schedule 2, as the knocked-in one
         t = float(getattr(record_or_time, "observation_time", record_or_time))
         records, cols = ((self.ko_records, self.layout.ko) if surface == "alive"
                          else (self.post_records, self.layout.post_ko))
@@ -104,7 +143,14 @@ class KOResetStatistics(SnowballStatistics):
 
     # --- the march hooks ------------------------------------------------------------
 
+    def allocate(self, states):
+        super().allocate(states)
+        if self.has_trigger:
+            states["stats_vt"] = np.zeros((len(self.x), self.n_cols))
+
     def terminal(self, states):
+        if self.has_trigger:
+            return self._terminal_with_trigger(states)
         # KOResetAdapter.terminal: V1's terminal, V0 staged or seeded, then the terminal events
         solver, product, env, L = self.solver, self.product, self.env, self.layout
         v0, v1 = states["stats_v0"], states["stats_v1"]
@@ -145,9 +191,90 @@ class KOResetStatistics(SnowballStatistics):
         # no event table: every step takes the inline stages, the seed included; no t=0 capture
         # (the KO-reset reads the post-event column 0, KOResetAdapter._t0_readout)
         solver = self.solver
+        if self.has_trigger:
+            solver._three_surface_events(states["stats_v0"], states["stats_v1"], states["stats_vt"], self.s, j,
+                                         len(self.t), solver._total_tau - (self.tau - self.t[j]), self.product,
+                                         self.env, breach=self.breach)
+            return
         solver._two_surface_events(states["stats_v0"], states["stats_v1"], self.s, j, len(self.t),
                                    solver._total_tau - (self.tau - self.t[j]), self.product, self.env,
                                    breach=self.breach)
+
+    # --- the reset trigger's third block (spec 2026-12-10 N4) ----------------------------------------------------
+
+    def _terminal_with_trigger(self, states):
+        """``KOResetAdapter._terminal_with_trigger`` on the blocks: V1's terminal; V0 and VT staged together or
+        seeded (both on the maturity row's columns); the terminal events (``_three_surface_terminal``)."""
+        solver, product, env, L = self.solver, self.product, self.env, self.layout
+        v0, v1, vt = states["stats_v0"], states["stats_v1"], states["stats_vt"]
+        num_t = len(self.t)
+        tmp = np.zeros((len(self.x), 1))
+        solver._set_terminal_condition_v1(tmp, self.x, self.s, product, env)
+        v1[:, L.maturity[1]] = tmp[:, -1]
+        v1[:, L.maturity_unit[1]] = 1.0
+        pre_maturity = float(product.get_pre_maturity_time(env))
+        staged = bool(solver._pre_ko_observation_indices and pre_maturity < self.tau
+                      and not same_instant(pre_maturity, self.tau))
+        self.seed_idx = max(solver._pre_ko_observation_indices) if staged else None
+        if not self.prepared.request.price:
+            solver._v0_seed_idx = self.seed_idx
+        if not staged:
+            solver._set_terminal_condition_v0(tmp, self.x, self.s, product, env)
+            v0[:, L.maturity[0]] = tmp[:, -1]
+            v0[:, L.maturity_unit[0]] = 1.0
+            solver._set_terminal_condition_vt(tmp, self.x, self.s, product, env)
+            vt[:, L.maturity[0]] = tmp[:, -1]
+            vt[:, L.maturity_unit[0]] = 1.0
+        solver._three_surface_terminal(v0, v1, vt, self.s, num_t, product, env, staged, breach=self.breach)
+
+    def rows(self, j, v_next):
+        """The two blocks' rows (``SnowballStatistics.rows``), then with a trigger the triggered block's: the value's
+        VT rows allocated by their terms (a knock-out edge to its schedule-2 record's column, the knock-in edge it
+        knocks in on to ``M_post``, a no-event edge to ``M_pre``) and its maturity units by the price's own label of
+        each row (D23), as the not-knocked-in block's."""
+        lower, upper = super().rows(j, v_next)
+        if not self.has_trigger:
+            return lower, upper
+        solver, L = self.solver, self.layout
+        w = self.n_cols
+        tau_rem = self.tau - self.t[j]
+        current = solver._total_tau - tau_rem
+        lo, up = self._value_rows("vt", j, tau_rem)
+        r_lo, r_up = np.zeros(w), np.zeros(w)
+        knocked_in_edge = knocks_in(lo)           # standard direction only with a trigger: the lower edge
+        self._edge_knocks_in_vt[j] = knocked_in_edge
+        self._fill_cash(r_up, up, "trig")
+        self._fill_cash(r_lo, lo, "trig", knocked_in_edge)
+        det_post = solver._df_between_times(self.env, current, solver._total_tau)
+        pre_maturity = self._pre_maturity_time()
+        alive = current <= pre_maturity or same_instant(current, pre_maturity)
+        det_pre = solver._df_between_times(self.env, current, pre_maturity) if alive else 0.0
+        u_pre, u_post = int(L.maturity_unit[0]), int(L.maturity_unit[1])
+        r_lo[u_pre], r_lo[u_post] = (0.0, det_post) if knocked_in_edge else (det_pre, 0.0)
+        r_up[u_pre], r_up[u_post] = (0.0 if knocks_out(up) else det_pre), 0.0
+        return np.concatenate([lower, r_lo]), np.concatenate([upper, r_up])
+
+    def _spot_block(self, states, captures):
+        if self.has_trigger and not self.knocked_in_at_valuation and self.triggered_at_valuation:
+            return states["stats_vt"]
+        return super()._spot_block(states, captures)
+
+    def _knock_in(self, ki_settlement, unavailable, states, captures):
+        if not self.has_trigger:
+            return super()._knock_in(ki_settlement, unavailable, states, captures)
+        unavailable["trigger_probability"] = TRIGGER_PROBABILITY_NOT_REPORTED
+
+        def refused():
+            # TODO(owner): a three-surface forward pass (alive -> triggered -> knocked in, the transition's piecewise
+            # projection transposed, the triggered surface's knock-in edge) gives the knock-in path statistics.
+            raise adjoint.AdjointUnavailable(TRIGGER_KNOCK_IN_PATH_UNAVAILABLE)
+
+        rule = es.knock_in_rule(self.product, knocked_out_now=False, knocked_in_now=self.knocked_in_at_valuation)
+        loss = es.expected_loss(self.product, self.env, probability=ki_settlement.probability,
+                                discounted_cash=ki_settlement.discounted_cash, payment_time=ki_settlement.payment_time)
+        return es.knock_in_fields(rule, want=self.want_ki_path, probability_no_ko=ki_settlement.probability,
+                                  expected_loss=loss, unavailable=unavailable, forward=refused,
+                                  valuation_dates=es.at_valuation_dates(self.product, self.env))
 
     # --- the forward adjoint pass's stage plans (unified event statistics T13) ----------------------------------
 

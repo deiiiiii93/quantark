@@ -5,6 +5,11 @@ alive check, no interior event table (every step takes the inline path, whose
 override dispatches the two schedules), the staged terminal of the
 not-knocked-in surface, and a readout off the post-event column 0 (it never
 returned a valuation-date capture).
+
+A contract with a separate reset trigger (``product.has_reset_trigger``, spec 2026-12-10 N4) marches a third surface
+``"trig"`` -- triggered, not knocked in, on schedule 2 (``KOResetSnowballPDESolver._three_surface_events``) -- staged
+with the not-knocked-in one, and reads it when the note is triggered (carried, or decided at the valuation instant)
+but not knocked in. Every hook gates on the trigger: without one the two-surface march is untouched.
 """
 from __future__ import annotations
 
@@ -12,9 +17,15 @@ import numpy as np
 
 from quantark.util.numerical import same_instant
 
+from ..groups import VALUE, Backend, ColumnGroup
+from ..prepare import Operation
 from .snowball import SnowballAdapter
 
 __all__ = ["KOResetAdapter"]
+
+
+def _has_trigger(product) -> bool:
+    return bool(getattr(product, "has_reset_trigger", False))
 
 
 class KOResetAdapter(SnowballAdapter):
@@ -25,6 +36,23 @@ class KOResetAdapter(SnowballAdapter):
         from ..statistics.ko_reset import KOResetStatistics
         return KOResetStatistics.create(prepared, streams)
 
+    def validate(self, product, env, request, lifecycle_state) -> None:
+        if _has_trigger(product):
+            if request.operation in (Operation.LIFE_SURFACE, Operation.VALUE_SURFACE):
+                # TODO(owner): the triggered surface as a life-surface branch and a value-surface state slab (the
+                # scenario grid's consumers read the alive / knocked-in slabs only).
+                raise NotImplementedError(
+                    "life and value surfaces of a KnockOutResetSnowballOption with a reset trigger are not "
+                    "implemented on the PDE engine"
+                )
+            if request.fold is not None:
+                # TODO(owner): cash-leg folding onto the triggered surface (see KOResetSnowballPDESolver.price_folded)
+                raise NotImplementedError(
+                    "cash-leg folding onto a KnockOutResetSnowballOption with a reset trigger is not implemented on "
+                    "the PDE engine"
+                )
+        super().validate(product, env, request, lifecycle_state)
+
     def solve_state(self, product, env, request):
         # A contract past its first schedule and not knocked in has matured (rule 2 of
         # KnockOutResetSnowballOption). The knock-in that keeps it alive is one carried from an
@@ -33,7 +61,57 @@ class KOResetAdapter(SnowballAdapter):
         product.require_alive(
             env, bool(getattr(product, "_otc_lifecycle_knocked_in", False))
         )
-        return super().solve_state(product, env, request)
+        state = super().solve_state(product, env, request)
+        if _has_trigger(product):
+            # the trigger state after the valuation instant: carried (a carried knock-in is one), or decided now on
+            # the known spot by the trigger rules (D12)
+            carried = bool(getattr(product, "_otc_lifecycle_knocked_in", False))
+            decision = product.decide_observations_at_valuation(env.spot, env, knocked_in=carried)
+            state["triggered"] = bool(state["knocked_in"] or decision.triggered)
+        return state
+
+    # --- the reset trigger's third surface ------------------------------------------------------
+
+    def value_groups(self, product, layout) -> tuple:
+        if not _has_trigger(product):
+            return super().value_groups(product, layout)
+        # discrete knock-in only (a trigger refuses continuous monitoring): no interface
+        if (len(layout.spatial.x) - 2) > 2:
+            return (ColumnGroup("value", ("alive", "ki", "trig"), Backend.BANDED, VALUE),)
+        return (ColumnGroup("alive", ("alive",), Backend.SPARSE_LU, VALUE),
+                ColumnGroup("ki", ("ki",), Backend.SPARSE_LU, VALUE),
+                ColumnGroup("trig", ("trig",), Backend.SPARSE_LU, VALUE))
+
+    def allocate(self, prepared) -> dict:
+        states = super().allocate(prepared)
+        if _has_trigger(prepared.product):
+            states["trig"] = np.zeros_like(states["alive"])
+        return states
+
+    def boundaries(self, prepared, group, states, j) -> None:
+        super().boundaries(prepared, group, states, j)
+        if "trig" in group.surfaces:
+            sp, t = prepared.layout.spatial, prepared.layout.time.t
+            self.solver._set_boundary_conditions_vt(states["trig"], sp.x, sp.s, j, prepared.tau - t[j],
+                                                    prepared.product, prepared.env)
+
+    def step_events(self, prepared, states, captures, j) -> None:
+        if not _has_trigger(prepared.product):
+            return super().step_events(prepared, states, captures, j)
+        # the inline path (no event table, no life or value surface with a trigger); the KO-reset reads the post-event
+        # column 0, so no valuation-date capture
+        solver, sp = self.solver, prepared.layout.spatial
+        solver._three_surface_events(states["alive"][:, j], states["ki"][:, j], states["trig"][:, j], sp.s, j,
+                                     len(prepared.layout.time.t), solver._total_tau - (prepared.tau
+                                                                                       - prepared.layout.time.t[j]),
+                                     prepared.product, prepared.env)
+
+    def _columns(self, prepared, result):
+        if not _has_trigger(prepared.product):
+            return super()._columns(prepared, result)
+        state = prepared.solve_state
+        name = "ki" if state["knocked_in"] else ("trig" if state["triggered"] else "alive")
+        return result.states[name][:, 0], None, None
 
     def prepare_events(self, product, env, layout, tau, request):
         # certified pre/post dispatch stays inline: no event table; a continuous knock-in is the march's interface
@@ -54,6 +132,8 @@ class KOResetAdapter(SnowballAdapter):
         grid_v0, grid_v1 = states["alive"], states["ki"]
         num_x, num_t = len(x_vec), len(prepared.layout.time.t)
         tau = prepared.tau
+        if _has_trigger(product):
+            return self._terminal_with_trigger(prepared, states)
 
         solver._set_terminal_condition_v1(grid_v1, x_vec, s_vec, product, env)
 
@@ -112,6 +192,34 @@ class KOResetAdapter(SnowballAdapter):
             branch_v1[:, num_t - 1] = grid_v1[:, num_t - 1]
             captures["branch"] = (branch_v0, branch_v1)
 
+    def _terminal_with_trigger(self, prepared, states) -> None:
+        """``terminal`` with the triggered surface: V1's terminal; V0 and VT staged together at schedule 1's
+        maturity when the knocked-in note runs on past it (VT ends with schedule 1: schedule 2 ends there), else
+        seeded here; then the terminal events (``_three_surface_terminal``)."""
+        solver, product, env = self.solver, prepared.product, prepared.env
+        x_vec, s_vec = prepared.layout.spatial.x, prepared.layout.spatial.s
+        grid_v0, grid_v1, grid_vt = states["alive"], states["ki"], states["trig"]
+        num_x, num_t = len(x_vec), len(prepared.layout.time.t)
+        tau = prepared.tau
+        solver._set_terminal_condition_v1(grid_v1, x_vec, s_vec, product, env)
+        pre_maturity = float(product.get_pre_maturity_time(env))
+        solver._v0_seed_idx = None
+        solver._v0_seed_values = solver._vt_seed_values = None
+        staged = bool(solver._pre_ko_observation_indices and pre_maturity < tau
+                      and not same_instant(pre_maturity, tau))
+        if staged:
+            seed = np.zeros((num_x, 1))
+            solver._set_terminal_condition_v0(seed, x_vec, s_vec, product, env)
+            solver._v0_seed_values = seed[:, -1].copy()
+            solver._set_terminal_condition_vt(seed, x_vec, s_vec, product, env)
+            solver._vt_seed_values = seed[:, -1].copy()
+            solver._v0_seed_idx = max(solver._pre_ko_observation_indices)
+        else:
+            solver._set_terminal_condition_v0(grid_v0, x_vec, s_vec, product, env)
+            solver._set_terminal_condition_vt(grid_vt, x_vec, s_vec, product, env)
+        solver._three_surface_terminal(grid_v0[:, -1], grid_v1[:, -1], grid_vt[:, -1], s_vec, num_t, product, env,
+                                       staged)
+
     def readout_mode(self, prepared) -> str:
         return "final column"   # no t0 capture (see _t0_readout)
 
@@ -147,6 +255,8 @@ class KOResetAdapter(SnowballAdapter):
         refused = exact_plan(self, adapter_cls, solver_cls, self._SEGMENT_STAGES)
         if refused is not None:
             return refused
+        if _has_trigger(prepared.product):
+            return Unsupported(f"{type(self).__name__}: the reset trigger's third surface has no segment op")
         if prepared.events is not None:
             return Unsupported(f"{type(self).__name__}: an event table (the plan covers the inline path)")
         if prepared.product.has_ki_barrier and self.solver._ki_continuous and prepared.request.life_surface:

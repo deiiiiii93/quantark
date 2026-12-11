@@ -58,6 +58,10 @@ def knocked_out_event_statistics(solver, product, env, request, decision, pv=Non
         observations, maturity_timing, ki_timing = _ko_reset_knocked_out_rows(solver, product, env, decision, terminal)
         coupons = path_dependent_cash = None
         family = "ko_reset"
+        if product.has_reset_trigger:
+            # spec 2026-12-10 D13: the trigger's probability is not a statistic of the family
+            from quantark.asset.equity.engine.event_stats import TRIGGER_PROBABILITY_NOT_REPORTED
+            unavailable["trigger_probability"] = TRIGGER_PROBABILITY_NOT_REPORTED
     else:
         tau = float(product.get_maturity(env))
         records = solver._filter_observations_by_tau(product.resolve_ko_observations(env), tau)

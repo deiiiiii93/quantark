@@ -3,6 +3,15 @@ PDE solver for KO-reset Snowball options using the Two-Surface method.
 
 Applies the pre-KI KO schedule to the V0 surface and the post-KI KO schedule
 to the V1 surface (ABSOLUTE post-KO mode only).
+
+A separate reset trigger (``product.has_reset_trigger``, spec 2026-12-10 N4) adds a third surface ``VT``: triggered,
+not knocked in, on schedule 2, maturing with schedule 1 and paying ``get_maturity_payoff_v0_triggered`` there. The
+trigger is observed on the knock-in records: at each one the not-yet-triggered surface takes, in ONE cell-average
+projection (``project_piecewise_event``), V1 below the knock-in level, VT between the knock-in and the trigger level
+and itself above; VT then knocks in to V1 below the knock-in level (the snowball's knock-in stage). Schedule 2 fires
+on VT and V1 before the transition (in force from the trigger observation included, D12b), schedule 1 on V0 after it
+(its knock-out wins the instant, D12a). A record whose trigger is its knock-in level takes the plain knock-in stage,
+so VT is never entered from it. Without a trigger nothing of this runs: every array is the two-surface solve's.
 """
 
 from __future__ import annotations
@@ -13,18 +22,21 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 from quantark.asset.equity.engine.pde.core.adapters.ko_reset import KOResetAdapter
+from quantark.asset.equity.engine.pde.core.statistics.rows import EdgeRow, RowTerm
+from quantark.asset.equity.engine.pde.grid.events import project_piecewise_event
 from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver
 from quantark.asset.equity.engine.settlement_support import (
     first_schedule_payment_time,
     first_schedule_settlement,
 )
+from quantark.asset.equity.product.option.accrual import leg_annualized
 from quantark.asset.equity.product.option.ko_reset_snowball_option import (
     KnockOutResetSnowballOption,
 )
 from quantark.asset.equity.product.option.observation_schedule import ResolvedObservationRecord
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import CouponPayType, ObservationType, PostKOScheduleMode
-from quantark.util.exceptions import ValidationError
+from quantark.util.exceptions import PricingError, ValidationError
 from quantark.util.numerical import is_close, same_instant
 
 
@@ -69,6 +81,11 @@ class KOResetSnowballPDESolver(SnowballPDESolver):
         self._post_ko_groups: Dict[int, Tuple[ResolvedObservationRecord, ...]] = {}
         self._pre_ko_terminal_group: Optional[Tuple[ResolvedObservationRecord, ...]] = None
         self._post_ko_terminal_group: Optional[Tuple[ResolvedObservationRecord, ...]] = None
+        # the reset trigger (spec 2026-12-10 N4), per solve: step -> the trigger level of the knock-in record observed
+        # there; the triggered surface's staged seed (with ``_v0_seed_idx``); the triggered surface's step rows
+        self._trigger_by_tidx: Dict[int, float] = {}
+        self._vt_seed_values = None
+        self._rows_vt_stash = None
 
     def _constructor_kwargs(self) -> dict:
         return {"params": self.params}   # no enable_profiling argument
@@ -162,6 +179,34 @@ class KOResetSnowballPDESolver(SnowballPDESolver):
         self, pricing_env: PricingEnvironment, product: KnockOutResetSnowballOption
     ) -> List[ResolvedObservationRecord]:
         return self._get_cached_pre_ko_records(pricing_env, product)
+
+    def price_folded(self, product, pricing_env, overlay, *, lifecycle_state=None) -> float:
+        """An empty overlay is ``price()``; folding cash legs onto a contract with a reset trigger is not
+        implemented (its triggered surface has no overlay branch)."""
+        if getattr(product, "has_reset_trigger", False) and not overlay.is_empty:
+            # TODO(owner): bind folded cash to the triggered surface (its schedule-2 knock-outs and its maturity at the
+            # first-schedule terminal); spec 2026-12-10 A14 refuses the fold in the cash-leg layer.
+            raise NotImplementedError(
+                "cash-leg folding onto a KnockOutResetSnowballOption with a reset trigger is not implemented on the "
+                "PDE engine"
+            )
+        return super().price_folded(product, pricing_env, overlay, lifecycle_state=lifecycle_state)
+
+    def _calculate_terminal_value(self, product, spot: float, pricing_env: PricingEnvironment) -> float:
+        """Zero time to maturity. With a reset trigger, the instant decided by the trigger rules
+        (``decide_observations_at_valuation``): a knock-out, else a triggered note not knocked in pays
+        ``get_maturity_payoff_v0_triggered``, else the snowball's rule. Without one, the snowball's."""
+        if not product.has_reset_trigger:
+            return super()._calculate_terminal_value(product, spot, pricing_env)
+        carried = bool(getattr(product, "_otc_lifecycle_knocked_in", False))
+        decision = product.decide_observations_at_valuation(spot, pricing_env, knocked_in=carried)
+        if decision.knocked_out:
+            return self._knocked_out_value(product, pricing_env, decision)
+        if decision.triggered and not decision.knocked_in:
+            redemption = product.get_maturity_payoff_v0_triggered(spot, pricing_env)
+        else:
+            redemption = product.get_payoff(spot, pricing_env, knocked_in=decision.knocked_in)
+        return float(redemption) * self._terminal_delay_df(product, pricing_env)
 
     def _decide_variant_at_valuation(self, product, spot, pricing_env, carried):
         """Zero time to maturity: the pending observations of the schedule in force are decided on the spot.
@@ -283,6 +328,45 @@ class KOResetSnowballPDESolver(SnowballPDESolver):
             product, pricing_env, tau, step_of=layout.time.step_at
         )
         self._register_same_instant_groups(product, pricing_env, layout, tau)
+        self._register_reset_trigger(product, pricing_env, layout, tau)
+
+    def _register_reset_trigger(self, product, pricing_env, layout, tau) -> None:
+        """Step -> trigger level of the knock-in record observed there (``resolve_reset_trigger_levels``, one per
+        ``resolve_ki_observations`` record), on exactly the steps the knock-in stage runs (``_ki_observation_indices``).
+        Empty without a trigger."""
+        self._trigger_by_tidx = {}
+        if not product.has_reset_trigger or not self._ki_observation_indices:
+            return
+        if self._ki_shared_steps:
+            # TODO(owner): knock-in records sharing an env instant (0.16.0 zero-gap rule) each carry a trigger level:
+            # the instant triggers on the widest one and knocks in on the widest knock-in level, a piecewise stage with
+            # the statistics' per-record split.
+            raise NotImplementedError(
+                "knock-in records sharing one instant are not implemented for a KnockOutResetSnowballOption with a "
+                "reset trigger on the PDE engine"
+            )
+        records = product.resolve_ki_observations(pricing_env)
+        levels = product.resolve_reset_trigger_levels(pricing_env)
+        if len(records) != len(levels):   # pragma: no cover - the product aligns them one to one
+            raise PricingError("reset trigger levels do not align with the knock-in records")
+        step_of = layout.time.step_at
+        for rec, level in zip(records, levels):
+            t = rec.observation_time
+            if t is None:
+                continue
+            if is_close(t, 0.0):
+                idx = 0
+            elif same_instant(t, tau):
+                idx = layout.time.actual_steps
+            elif 0.0 < t < tau:
+                idx = step_of(t)
+            else:
+                continue
+            if idx in self._ki_observation_indices:
+                self._trigger_by_tidx[idx] = float(level)
+        missing = sorted(set(self._ki_observation_indices) - set(self._trigger_by_tidx))
+        if missing:   # pragma: no cover - the two resolutions read the same records
+            raise PricingError(f"knock-in observation steps {missing} have no reset trigger level")
 
     def _register_same_instant_groups(self, product, pricing_env, layout, tau) -> None:
         """The records of one env instant (0.16.0 D14): each schedule's knock-out records sharing an instant are one
@@ -429,6 +513,158 @@ class KOResetSnowballPDESolver(SnowballPDESolver):
         grid[:, -1] = payoffs * delay_df
         if self._fold is not None:
             grid[:, -1] += self._fold.no_ki * self._fold.no_ki_df
+
+    # --- the reset trigger's third surface (spec 2026-12-10 N4) ------------------------------------------------------
+
+    def _set_terminal_condition_vt(self, grid, x_vec, s_vec, product, pricing_env) -> None:
+        """The triggered, never-knocked-in note at schedule 1's maturity: ``get_maturity_payoff_v0_triggered``, paid as
+        V0 is (``_set_terminal_condition_v0``'s delay factor). No folded cash: folding a trigger is refused."""
+        tenor = product._resolve_pre_contract_tenor(pricing_env)
+        payoffs = np.array(
+            [product.get_maturity_payoff_v0_triggered(s, pricing_env, contract_tenor=tenor) for s in s_vec]
+        )
+        settlement = self._first_schedule_settlement(product, pricing_env)
+        delay_df = settlement.delay_df if settlement.settlement_date_governs else self._structured_terminal_delay_df
+        grid[:, -1] = payoffs * delay_df
+
+    def _set_boundary_conditions_vt(self, grid, x_vec, s_vec, t_idx, tau, product, pricing_env) -> None:
+        """The triggered surface's Dirichlet rows (``_boundary_rows_vt``), stashed for the statistics group."""
+        lower, upper = self._boundary_rows_vt(t_idx, tau, product, pricing_env, s_vec)
+        self._rows_vt_stash = (t_idx, tau, product, pricing_env, lower, upper)
+        grid[0, t_idx] = lower.value
+        grid[-1, t_idx] = upper.value
+
+    def _boundary_rows_vt(self, t_idx, tau, product, pricing_env, s_vec):
+        """VT's rows at ``t_idx`` with their allocation: ``_boundary_rows_v0``'s rule on schedule 2 and the
+        post-trigger rebate -- the knock-out edge pays the next schedule-2 record once it lies beyond every schedule-2
+        level, the knock-in edge takes the knocked-in row while a knock-in observation remains
+        (``_knock_in_side_row``), any other edge the discounted no-event redemption (``_v0_no_event_row``). A trigger
+        is standard-direction only (the product refuses ``is_reverse``)."""
+        current_time = self._total_tau - tau
+        df_to_maturity = self._df_between_times(
+            pricing_env, current_time, self._total_tau
+        ) * self._structured_terminal_delay_df
+        principal_per_contract = product.initial_price * product.contract_multiplier
+        principal = principal_per_contract if product.payoff_config.include_principal else 0.0
+        rebate = product.effective_post_trigger_rebate_rate * principal_per_contract
+        call_rebate = (
+            product.payoff_config.call_rebate_enabled
+            and product.payoff_config.call_strike is not None
+        )
+        if leg_annualized(product, "rebate") and not call_rebate:
+            rebate *= product.get_contract_tenor(pricing_env)
+        edges = {}
+        post_barrier = product.post_barrier_config.ko_barrier
+        max_post = max(post_barrier) if isinstance(post_barrier, list) else post_barrier
+        if s_vec[-1] >= max_post:
+            rec = self._next_post_ko_record_at_time(product, pricing_env, current_time, t_idx)
+            payoff = float(rec.payoff or 0.0) if rec is not None else 0.0
+            unit = (self._cashflow_value_at_time(pricing_env=pricing_env, cashflow=1.0, current_time=current_time,
+                                                 settlement_time=rec.settlement_time) if rec is not None else 0.0)
+            ko_payoff = payoff * unit if rec is not None else 0.0
+            edges["upper"] = EdgeRow(
+                ko_payoff, "v0_upper_ko",
+                (RowTerm("KO", unit, None if rec is None else float(rec.observation_time), payoff),))
+        for edge in ("lower", "upper"):
+            if edge not in edges:
+                edges[edge] = self._v0_no_event_row(edge, tau, product, pricing_env, s_vec, principal, rebate,
+                                                    df_to_maturity, call_rebate)
+        return self._knock_in_side_row(t_idx, tau, product, pricing_env, s_vec, edges["lower"], edges["upper"])
+
+    def _next_post_ko_record_at_time(self, product, pricing_env, current_time: float, t_idx: int):
+        """``_next_ko_record_at_time`` on schedule 2: the record observed at ``t_idx``, else the next one ahead (the
+        last when none is), else ``None``."""
+        record = self._post_ko_observation_indices.get(t_idx)
+        if record is not None:
+            return record
+        records = self._get_cached_post_ko_records(pricing_env, product)
+        memo = getattr(self, "_next_post_ko_memo", None)
+        if memo is None or memo[0] is not records:
+            memo = self._next_post_ko_memo = (records, {})
+        key = float(current_time)
+        if key in memo[1]:
+            return memo[1][key]
+        future = [rec for rec in records if self._record_is_non_negative_time(rec)]
+        found = None
+        if future:
+            found = next((rec for rec in future if rec.observation_time > current_time
+                          or same_instant(rec.observation_time, current_time)), future[-1])
+        memo[1][key] = found
+        return found
+
+    def _three_surface_events(self, v0, v1, vt, s_vec, t_idx, num_t, current_time, product, pricing_env,
+                              breach=None) -> None:
+        """``_two_surface_events`` with the triggered surface ``vt`` (value columns or statistics blocks, in place):
+        the staged seeds; schedule 2 on the knocked-in and the triggered surfaces (in force from the trigger
+        observation included, D12b); at a knock-in record, while the first contract lives, the trigger transition
+        (``_trigger_columns``); schedule 1 on the not-triggered surface last (its knock-out wins the instant, D12a:
+        the knock-in is discrete with a trigger, so ``_pre_ko_goes_last`` holds)."""
+        if self._v0_seed_idx is not None and t_idx == self._v0_seed_idx:
+            v0[...] = self._v0_seed_values if breach is None else breach.seed(v0)
+            vt[...] = self._vt_seed_values if breach is None else breach.seed_triggered(vt)
+
+        post_record = self._post_ko_observation_indices.get(t_idx)
+        if post_record is not None:
+            post_group = self._post_ko_groups.get(t_idx) if self._post_ko_groups else None
+            for col, name in ((v1, "ki"), (vt, "trig")):
+                if post_group is not None:
+                    self._ko_group_columns([col], s_vec, t_idx, post_group, product, pricing_env, current_time,
+                                           breach=breach, surfaces=(name,))
+                else:
+                    self._ko_columns([col], s_vec, t_idx, post_record, product, pricing_env, current_time,
+                                     breach=breach, surfaces=(name,))
+
+        v0_live = self._v0_seed_idx is None or t_idx <= self._v0_seed_idx
+        if v0_live and t_idx in self._ki_observation_indices:
+            self._trigger_columns(v0, v1, vt, s_vec, t_idx, num_t, product)
+
+        pre_record = self._pre_ko_observation_indices.get(t_idx)
+        if pre_record is not None:
+            pre_group = self._pre_ko_groups.get(t_idx) if self._pre_ko_groups else None
+            if pre_group is not None:
+                self._ko_group_columns([v0], s_vec, t_idx, pre_group, product, pricing_env, current_time,
+                                       breach=breach, surfaces=("alive",))
+            else:
+                self._ko_columns([v0], s_vec, t_idx, pre_record, product, pricing_env, current_time,
+                                 breach=breach, surfaces=("alive",))
+
+    def _three_surface_terminal(self, v0, v1, vt, s_vec, num_t, product, pricing_env, staged, breach=None) -> None:
+        """The terminal events with a trigger (``KOResetAdapter.terminal``'s order): schedule 2 on V1 and VT, the
+        trigger transition at a maturity knock-in record (not when V0 and VT are staged: they ended earlier),
+        schedule 1 on V0 last."""
+        if self._has_post_terminal_ko and self._post_ko_terminal_record is not None:
+            for col, name in ((v1, "ki"), (vt, "trig")):
+                self._terminal_ko_single_columns([col], s_vec, product, pricing_env, self._post_ko_terminal_record,
+                                                 name, breach=breach)
+        if not staged and (num_t - 1) in self._ki_observation_indices:
+            self._trigger_columns(v0, v1, vt, s_vec, num_t - 1, num_t, product)
+        if self._has_pre_terminal_ko and self._pre_ko_terminal_record is not None:
+            self._terminal_ko_single_columns([v0], s_vec, product, pricing_env, self._pre_ko_terminal_record, "alive",
+                                             breach=breach)
+
+    def _trigger_columns(self, v0, v1, vt, s_vec, t_idx, num_t, product) -> None:
+        """The trigger transition at a knock-in record, in place: V0 takes V1 at or below the knock-in level, VT
+        between it and the trigger level, and keeps itself above; then VT knocks in (``_ki_columns``: VT takes V1 at
+        or below the knock-in level). V0's three branches are the record's complete event function -- one pass of
+        the cell-average projection (``project_piecewise_event``, the same-instant knock-out groups' map) on
+        projected steps, the nodal masks (inclusive at the valuation instant) elsewhere; VT enters with its value
+        BEFORE its own knock-in, which the composite function reads. A trigger at the record's knock-in level is the
+        plain knock-in (``_ki_columns``) on V0."""
+        ki_level = self._resolve_ki_barrier_at_tidx(t_idx)
+        trigger = self._trigger_by_tidx[t_idx]
+        if is_close(trigger, ki_level):
+            self._ki_columns(v0, v1, s_vec, t_idx, num_t, product)
+        elif self._event_uses_projection(t_idx):
+            x_vec = np.log(np.asarray(s_vec, dtype=float))
+            v0[...] = project_piecewise_event(x_vec, [float(np.log(ki_level)), float(np.log(trigger))],
+                                              [v1, vt, v0])
+        else:
+            at_valuation = t_idx == 0
+            triggered = self._event_nodal_mask(s_vec, trigger, False, False, at_valuation=at_valuation)
+            knocked_in = self._event_nodal_mask(s_vec, ki_level, False, False, at_valuation=at_valuation)
+            v0[triggered] = vt[triggered]
+            v0[knocked_in] = v1[knocked_in]
+        self._ki_columns(vt, v1, s_vec, t_idx, num_t, product)
 
     def _apply_step_modifications_two_surface(
         self,
