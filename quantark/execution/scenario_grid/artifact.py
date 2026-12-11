@@ -93,6 +93,7 @@ def _position_manifest(position: PositionGrid, gate: GateRecord) -> Dict[str, An
         "arrears_period_cash": _enc(position.arrears_period_cash), "resolution": position.resolution,
         "solve_seconds": _enc(position.solve_seconds),
         "continuous_levels": [_enc(v) for v in position.continuous_levels],
+        "ki_levels": [_enc(v) for v in position.ki_levels],
         "desk_engine": position.desk_engine, "map_engine": position.map_engine,
         "event_levels": {str(int(k)): [_enc(v) for v in levels] for k, levels in position.event_levels.items()},
         "has_arrears_unit": position.arrears_unit is not None,
@@ -218,6 +219,7 @@ def _position(raw: Mapping[str, Any], base: str, archive: Mapping[str, np.ndarra
         arrears_count0=int(raw["arrears_count0"]), arrears_period_cash=_dec(raw["arrears_period_cash"]),
         resolution=raw["resolution"], solve_seconds=_dec(raw["solve_seconds"]),
         continuous_levels=tuple(_dec(v) for v in raw["continuous_levels"]),
+        ki_levels=tuple(_dec(v) for v in raw.get("ki_levels", ())),      # absent in grids saved before the field
         desk_engine=str(raw["desk_engine"]), map_engine=str(raw["map_engine"]),
         terms_fingerprint=str(raw.get("terms_fingerprint", "")), state_fingerprint=str(raw.get("state_fingerprint", "")),
         added_at=_opt_time(raw.get("added_at")), provisional_terms=bool(raw.get("provisional_terms", False)),

@@ -88,6 +88,23 @@ def test_snapshot_lists_the_grid_markers_with_their_distance_and_instant(tmp_pat
     assert got[(85.0, "continuous")]["distance"] == pytest.approx(-0.15)
 
 
+@pytest.mark.parametrize("state, expected", [
+    ("alive", {(85.0, "continuous"), (103.0, "event"), (80.0, "event")}),
+    ("ki", {(103.0, "event")}),                 # a knocked-in note's KI levels are no longer events
+])
+def test_markers_drop_the_ki_levels_of_a_knocked_in_position(state, expected):
+    import dataclasses
+
+    from quantark.workstation.screens.hedge.view import markers
+
+    grid = linear_grid()
+    (pos,) = grid.positions
+    pos = dataclasses.replace(pos, states=("alive", "ki"), default_state=state,
+                              values={"alive": pos.values["alive"], "ki": pos.values["alive"]}, ki_levels=(85.0, 80.0))
+    got = {(m["level"], m["kind"]) for m in markers(dataclasses.replace(grid, positions=(pos,)), NOW, 100.0)}
+    assert got == expected
+
+
 def test_legacy_sizing_target_equals_the_strategys_own(tmp_path):
     legacy = HedgeContract("LIN", "LINF", 200.0, AutocallableDeltaHedgeStrategy(delta_threshold=1.0))
     s = HedgeScreen(Static(make_book(LIN=linear_grid())), [legacy], ledger(tmp_path))

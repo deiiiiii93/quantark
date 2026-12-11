@@ -270,7 +270,7 @@ def _solve_position(cand: _Candidate, layout, shared_failed: bool, *, instants, 
         arrears_unit=units, arrears0=a0, arrears_count0=int(plan.arrears_count0),
         arrears_period_cash=float(plan.arrears_period_cash),
         resolution=str(plan.resolution.get("resolution", "")), solve_seconds=float(surface.solve_seconds),
-        continuous_levels=tuple(plan.continuous_levels))
+        continuous_levels=tuple(plan.continuous_levels), ki_levels=tuple(plan.ki_levels))
 
 
 def _reason(exc: BaseException) -> str:

@@ -219,6 +219,8 @@ class PositionGrid:
     resolution: str = ""
     solve_seconds: float = 0.0
     continuous_levels: Tuple[float, ...] = ()  # levels monitored continuously (every live column)
+    ki_levels: Tuple[float, ...] = ()          # the levels above that only knock-in events use: display (ladder
+                                               # markers, near_event_level) drops them once default_state is "ki"
     desk_engine: str = ""                      # the engine class the position is booked on
     map_engine: str = ""                       # the 1D BSM PDE solver class the map was solved with
     # Incremental-update bookkeeping (optional in the artifact; defaults read as "never updated").

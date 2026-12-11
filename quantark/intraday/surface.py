@@ -82,6 +82,7 @@ class SurfacePlan:
         resolution: the route's numerical diagnostics; method: the route's method label.
         events: every remaining event instant inside the twin's life (``SurfaceEvent``), increasing in ``tau``.
         continuous_levels: levels monitored continuously (reported once, not per instant).
+        ki_levels: the levels (of ``events`` and ``continuous_levels``) that only knock-in events use.
         states: the slabs available ("alive", "ki"); default_state: the reconstructed lifecycle's.
         arrears0: a memory Phoenix's arrears at the build instant in the unit the unit slab multiplies (cash);
             arrears_count0: the missed periods it counts; arrears_period_cash: the cash of one missed period when
@@ -107,6 +108,7 @@ class SurfacePlan:
     method: str = ""
     events: Tuple[SurfaceEvent, ...] = ()
     continuous_levels: Tuple[float, ...] = ()
+    ki_levels: Tuple[float, ...] = ()
     states: Tuple[str, ...] = ()
     default_state: Optional[str] = None
     arrears0: float = 0.0
@@ -272,6 +274,29 @@ def _continuous_levels(ctx) -> Tuple[float, ...]:
     return tuple(sorted(levels))
 
 
+def _ki_levels(ctx) -> Tuple[float, ...]:
+    """The levels only knock-in events use: every KI event barrier and the continuous KI barrier, less any level a
+    knock-out, coupon or terminal event (or a continuous knock-out) also uses. Display only: a knocked-in note's
+    ladder drops these, and a level shared with another event stays."""
+    if _knocked_in_barrier(ctx):
+        return ()                # the vanilla twin observes no barrier at all
+    num = ctx.numerical
+    ki, other = set(), set()
+    for event in num.remaining_events:
+        if float(num.event_taus[event.event_id]) > float(num.maturity_tau):
+            continue             # outside the twin's life, as in _surface_events
+        if event.kind is EventKind.TERMINAL:
+            other.update(_terminal_levels(num.product))
+        elif event.barrier is not None:
+            (ki if event.kind is EventKind.KI else other).add(float(event.barrier))
+    timeline = ctx.timeline
+    if timeline.continuous_ki_barrier is not None:
+        ki.add(float(timeline.continuous_ki_barrier))
+    if timeline.continuous_barrier is not None:
+        other.add(float(timeline.continuous_barrier.level))
+    return tuple(sorted(ki - other))
+
+
 def _probe_value_surface(solver, twin, env) -> Tuple[bool, bool]:
     """(composite, hard_bounded) of the value surface ``solver`` would solve for ``twin``, without marching it.
 
@@ -402,7 +427,8 @@ def prepare_surface(engine, request: IntradayValuationRequest) -> SurfacePlan:
     has_unit, arrears0, count, period = _phoenix_arrears(ctx, solver)
     return SurfacePlan(
         True, "", solver=solver, contingent_pv0=float(outcome.contingent_pv), resolution=dict(outcome.numerical),
-        method=outcome.method, events=_surface_events(ctx), continuous_levels=_continuous_levels(ctx), states=states,
+        method=outcome.method, events=_surface_events(ctx), continuous_levels=_continuous_levels(ctx),
+        ki_levels=_ki_levels(ctx), states=states,
         default_state="ki" if num.knocked_in else states[0], arrears0=arrears0, arrears_count0=count,
         arrears_period_cash=period, has_arrears_unit=has_unit, hard_bounded=hard, composite=composite,
         slab_keys=keys, **known)

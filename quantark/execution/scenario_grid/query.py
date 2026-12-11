@@ -57,8 +57,9 @@ class _Lookup:
                         else np.zeros((0,) + shape))
         levels = {}
         for p in positions:
-            for k, values in p.event_levels.items():
-                levels.setdefault(int(k), set()).update(float(v) for v in values)
+            done = frozenset(p.ki_levels) if p.default_state == "ki" else frozenset()   # a knocked-in note's KI
+            for k, values in p.event_levels.items():                                   # levels are history
+                levels.setdefault(int(k), set()).update(float(v) for v in values if float(v) not in done)
         self.levels = {k: tuple(sorted(v)) for k, v in levels.items()}
         self.event_instants = sorted({_utc(grid.columns[int(k)].timestamp) for p in positions for k in p.event_levels})
         self.gate_failed = tuple(p.position_id for p in positions if not p.gate.passed)

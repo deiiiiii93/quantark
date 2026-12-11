@@ -86,17 +86,28 @@ def hedge_row(grid: Any, contract: HedgeContract, *, spot: Optional[float], futu
     return row
 
 
+def _live_levels(position: Any, levels: Sequence[float]) -> Sequence[float]:
+    """``levels`` less the position's knock-in levels once it has knocked in."""
+    ki = getattr(position, "ki_levels", ())
+    if not ki or position.default_state != "ki":
+        return levels
+    return [level for level in levels if float(level) not in ki]
+
+
 def markers(grid: Any, now: datetime, spot: Optional[float] = None) -> List[Dict[str, Any]]:
     """Barrier levels the grid records: every continuously monitored level, and the event levels of the next event
     column at or after ``now`` with that column's instant (``at``). Read from the grid, never from the products.
-    ``distance`` is ``level / spot - 1`` when a spot is given."""
+    ``distance`` is ``level / spot - 1`` when a spot is given. A position already knocked in (``default_state``
+    ``"ki"``) shows no knock-in level: that barrier is history."""
     found: List[Tuple[float, str, Optional[datetime]]] = []
-    continuous = sorted({float(level) for p in grid.positions for level in p.continuous_levels}, reverse=True)
+    continuous = sorted({float(level) for p in grid.positions for level in _live_levels(p, p.continuous_levels)},
+                        reverse=True)
     found += [(level, "continuous", None) for level in continuous]
     for k, column in enumerate(grid.columns):
         if column.timestamp < now:
             continue
-        levels = sorted({float(level) for p in grid.positions for level in p.event_levels.get(k, ())}, reverse=True)
+        levels = sorted({float(level) for p in grid.positions for level in _live_levels(p, p.event_levels.get(k, ()))},
+                        reverse=True)
         if levels:
             found += [(level, "event", column.timestamp) for level in levels]
             break

@@ -482,6 +482,22 @@ def test_a_recorded_knock_in_switches_to_the_ki_branch_without_a_solve(built, mo
                             rel_tol=1e-9, abs_tol=1e-9)
 
 
+def test_a_knock_in_after_the_build_drops_its_ki_level_from_the_markers(built, monkeypatch):
+    """The grid records which levels are knock-in levels, so a note that knocks in after the build stops showing
+    its KI barrier (75) on the HEDGE ladder without a re-solve; its knock-out level (103) stays."""
+    from quantark.workstation.screens.hedge.view import markers
+
+    spec, book = built
+    _no_solve(monkeypatch)
+    old = book["IDX"]
+    assert _by_id(old)["sb"].ki_levels == (75.0,)
+    assert {m["level"] for m in markers(old, AT, S1)} >= {75.0, 103.0}
+    new_book, _ = update_scenario_grid(book, _portfolio(extra=(_with_state("sb", _knocked_in()),)), spec,
+                                       at=AT, spots={"IDX": S1})
+    levels = {m["level"] for m in markers(new_book["IDX"], AT, S1)}
+    assert 75.0 not in levels and 103.0 in levels
+
+
 def test_a_routine_checkpoint_roll_is_not_a_change(built, monkeypatch):
     spec, book = built
     _no_solve(monkeypatch)
