@@ -896,12 +896,16 @@ class AutocallableLifecycleTracker:
     # ------------------------------------------------------------------
 
     def _state_snapshot(self) -> Dict[str, bool]:
-        return {
+        snapshot = {
             "alive": self.lifecycle.alive,
             "knocked_in": self.lifecycle.knocked_in,
             "knocked_out": self.lifecycle.knocked_out,
             "matured": self.lifecycle.matured,
         }
+        if getattr(self.product, "has_reset_trigger", False):
+            # a RESET_TRIGGER event changes only this flag; other products keep their four keys
+            snapshot["triggered"] = bool(self.lifecycle.triggered)
+        return snapshot
 
     def _schedule_resolution_env(
         self, product: Any, env: PricingEnvironment

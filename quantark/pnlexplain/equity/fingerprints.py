@@ -27,7 +27,10 @@ from quantark.util.run_fixings import participates
 
 LIFECYCLE_FINGERPRINT_VERSION = "v2"    # v2: type-tagged normalisation
 ROLL_TOL = 1e-12        # spec §5.3 roll equation tolerance
-ROLLED_FIELDS = frozenset({"maturity", "_otc_lifecycle_knocked_in"})
+ROLLED_FIELDS = frozenset({"maturity", "_otc_lifecycle_knocked_in", "_otc_lifecycle_triggered"})
+# ``_otc_lifecycle_triggered`` (a KO-reset's reset trigger fired) rolls like ``_otc_lifecycle_knocked_in``: the
+# lifecycle state carries the event (``INSTANCE_FLAGS``), so a step across it needs a transition.
+INSTANCE_FLAGS = ("triggered", "terminated_at_knock_in")
 SCHEDULE_FIELDS = frozenset({
     "barrier_config", "post_barrier_config", "observation_schedule",
     "coupon_schedule", "ko_observation_schedule", "ki_observation_schedule",
@@ -522,4 +525,9 @@ def lifecycle_fingerprint(state: Any) -> tuple:
         (f.name, _normalize(getattr(state, f.name)))
         for f in dataclasses.fields(state) if f.name not in BOOKKEEPING_FIELDS
     )
-    return (LIFECYCLE_FINGERPRINT_VERSION, type(state).__name__, fields)
+    # Lifecycle flags kept as class attributes (``AutocallableLifecycleState.triggered`` /
+    # ``terminated_at_knock_in``): an instance carries one only once it is set, so a state without them keeps
+    # its fingerprint byte-identical, and setting one (a reset trigger, a knock-in termination) is a lifecycle
+    # event P&L explain must see.
+    flags = tuple((name, _normalize(vars(state)[name])) for name in INSTANCE_FLAGS if name in vars(state))
+    return (LIFECYCLE_FINGERPRINT_VERSION, type(state).__name__, fields + flags)

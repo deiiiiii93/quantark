@@ -648,6 +648,46 @@ def test_untriggered_ko_reset_state_is_unchanged():
         not t.product_for_lifecycle().triggered_at_valuation
 
 
+def test_reset_trigger_event_snapshots_show_the_trigger():
+    t = tracker_for(lc_trigger(), quantity=1.0, start_date=LC_START)
+    (event,) = lc_run(t, {60: 80.0})
+    assert event.state_before["triggered"] is False and event.state_after["triggered"] is True
+
+
+def test_plain_ko_reset_event_snapshots_keep_their_keys():
+    t = tracker_for(lc_trigger(trigger=None), quantity=1.0, start_date=LC_START)
+    (event,) = lc_run(t, {60: 70.0})
+    assert set(event.state_after) == {"alive", "knocked_in", "knocked_out", "matured"}
+
+
+def test_pnl_explain_lifecycle_fingerprint_sees_the_trigger_and_the_ki_termination():
+    """A reset trigger or a knock-in termination is a lifecycle event to P&L explain: a step across it must carry a
+    transition, not be booked as market P&L (CP3)."""
+    from copy import deepcopy
+
+    from quantark.asset.equity.lifecycle.state import AutocallableLifecycleState
+    from quantark.pnlexplain.equity.fingerprints import lifecycle_fingerprint
+
+    base = AutocallableLifecycleState()
+    triggered = deepcopy(base)
+    assert triggered.mark_triggered()
+    assert lifecycle_fingerprint(triggered) != lifecycle_fingerprint(base)
+    n1 = tracker_for(lc_n1(), quantity=1.0, start_date=LC_START)
+    before = deepcopy(n1.lifecycle)
+    lc_run(n1, {60: 70.0})
+    assert n1.lifecycle.terminated_at_knock_in
+    assert lifecycle_fingerprint(n1.lifecycle) != lifecycle_fingerprint(before)
+
+
+def test_pnl_explain_lifecycle_fingerprint_unchanged_for_states_without_the_new_flags():
+    from quantark.asset.equity.lifecycle.state import AutocallableLifecycleState
+    from quantark.pnlexplain.equity.fingerprints import LIFECYCLE_FINGERPRINT_VERSION, lifecycle_fingerprint
+
+    fp = lifecycle_fingerprint(AutocallableLifecycleState())
+    assert fp[0] == LIFECYCLE_FINGERPRINT_VERSION and len(fp) == 3
+    assert all(name not in ("triggered", "terminated_at_knock_in") for name, _ in fp[2])
+
+
 def test_per_record_trigger_list_is_trimmed_in_the_aged_pricing_copy():
     product = lc_trigger(trigger=[85.0, 86.0, 87.0])
     t = tracker_for(product, quantity=1.0, start_date=LC_START)
