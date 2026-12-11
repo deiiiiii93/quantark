@@ -14,7 +14,7 @@ from quantark.asset.equity.product.option.barrier_option import BarrierOption
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord, ObservationSchedule
 from quantark.execution import PricingSession, ScenarioGridBook, build_scenario_grid
 from quantark.execution.scenario_grid import MEASURES, ColumnSide, GridGate
-from quantark.intraday import IntradayValuationRequest, value_intraday
+from quantark.intraday import IntradayValuationRequest, solve_value_surfaces, value_intraday
 from quantark.param import GridVolSurface
 from quantark.portfolio.equity.portfolio import EquityPortfolio
 from quantark.util.enum.option_enums import BarrierType, ObservationType, OptionType
@@ -510,3 +510,75 @@ def test_an_unexpected_error_on_the_shared_mesh_falls_back_to_the_own_mesh(sse_s
     a, b = grid.positions
     assert grid.uncovered == () and a.mesh == "own" and a.gate.shared_mesh_failed and a.gate.passed
     assert "KeyError" in a.gate.shared_mesh_note and b.mesh == "shared" and b.gate.shared_mesh_note == ""
+
+
+# --- columns just before an event inside the horizon (2026-12-11 investigation) -----------------------------------
+
+def _one_position_grid(sse_sessions, position):
+    portfolio = EquityPortfolio("one", {"IDX": flat_env(TS)})
+    portfolio.positions[position.position_id] = position
+    spec = _spec(sse_sessions, horizon_trading_days=21, gate=GridGate(sample_spots=(1.0,)))
+    return build_scenario_grid(portfolio, spec)["IDX"], spec
+
+
+def _gate_reference(position, spec, timestamp, spot):
+    """The gate's own reference at a later column: the intraday PDE route at ``timestamp`` with the spot at ``spot``."""
+    from quantark.execution.scenario_grid.builder import _prepare
+    from quantark.execution.scenario_grid.gate import _scenario
+
+    cand = _prepare(position, flat_env(TS), spec)
+    return value_intraday(cand.engine, _scenario(cand.plan, cand.request, timestamp, spot, at_build=False))
+
+
+def _close_column(grid, day):
+    return next(k for k, c in enumerate(grid.columns)
+                if c.side is not ColumnSide.AFTER and c.timestamp.strftime("%m-%d %H:%M") == f"{day} 15:00")
+
+
+def test_a_vanilla_expiring_inside_the_horizon_passes_the_gate_at_its_last_close(sse_sessions):
+    # 4 steps/day across the day before expiry left 1.58 bp at the 10-14 close (spot 100)
+    position = _position("v", _vanilla(100.0, OptionType.CALL), 1.0, EuropeanPDESolver(PDEParams()))
+    grid, _ = _one_position_grid(sse_sessions, position)
+    record = grid.positions[0].gate
+    last = [s for s in record.samples if s.timestamp.strftime("%m-%d %H:%M") == "10-14 15:00"]
+    assert last and all(s.pv_gap_bp <= 1.0 for s in last)
+    assert record.passed
+
+
+def test_a_discrete_barrier_passes_at_the_close_before_an_observation_inside_the_horizon(sse_sessions):
+    # 8 steps/day across 10-08 -> 10-09 (observation at 112) left 1.87 bp and 1.34x the delta tolerance at spot 110
+    schedule = ObservationSchedule(records=[ObservationRecord(observation_date=d, barrier=112.0)
+                                            for d in (datetime(2026, 10, 9), EXPIRY)])
+    product = BarrierOption(strike=100.0, option_type=OptionType.CALL, barrier=112.0, barrier_type=BarrierType.UP_OUT,
+                            exercise_date=EXPIRY, observation_type=ObservationType.DISCRETE,
+                            observation_schedule=schedule)
+    position = _position("b", product, 1.0, BarrierPDESolver(PDEParams()))
+    grid, spec = _one_position_grid(sse_sessions, position)
+    k = _close_column(grid, "10-08")
+    i = int(np.argmin(np.abs(grid.spots - 110.0)))
+    ref = _gate_reference(position, spec, grid.columns[k].timestamp, float(grid.spots[i]))
+    values = grid.positions[0].values["alive"]
+    assert abs(values[PV, k, i] - ref.contingent_pv) / 100.0 * 1e4 <= 1.0
+    delta_ref = ref.greek("delta").value
+    assert abs(values[DELTA, k, i] - delta_ref) <= max(0.01 * abs(delta_ref), 1e-3)
+
+
+def test_pre_event_refinement_keeps_column_zero_and_untouched_positions_byte_identical(sse_sessions):
+    from quantark.execution.scenario_grid.builder import _axes_of, _prepare
+    from quantark.intraday.surface import _solve_surfaces
+
+    expiring = _position("v", _vanilla(100.0, OptionType.CALL), 1.0, EuropeanPDESolver(PDEParams()))
+    later = _position("w", EuropeanVanillaOption(strike=100.0, option_type=OptionType.CALL,
+                                                 exercise_date=datetime(2026, 11, 16)),
+                      1.0, EuropeanPDESolver(PDEParams()))
+    grid, spec = _one_position_grid(sse_sessions, expiring)
+    axes = _axes_of(grid)
+    for position, touched in ((expiring, True), (later, False)):
+        plan = _prepare(position, flat_env(TS), spec).plan
+        base = _solve_surfaces(plan, axes["taus"], axes["spots"], vol_bump=0.01)
+        refined = solve_value_surfaces(plan, axes["taus"], axes["spots"], vol_bump=0.01)
+        for side in ("pre", "post", "vega_pre", "vega_post"):
+            b, r = getattr(base, side)["alive"], getattr(refined, side)["alive"]
+            assert b[..., 0, :].tobytes() == r[..., 0, :].tobytes()            # the build instant is the route's grid
+            assert (b.tobytes() == r.tobytes()) is not touched
+        assert refined.solve_seconds >= base.solve_seconds or not touched

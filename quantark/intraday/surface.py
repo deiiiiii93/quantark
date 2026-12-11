@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import time
 from copy import deepcopy
+from math import ceil
 from dataclasses import dataclass, field
 from datetime import datetime
 from types import MappingProxyType
@@ -47,6 +48,19 @@ MEASURES: Tuple[str, ...] = ("pv", "delta", "gamma")
 
 #: Vega is reported per +1 vol point (0.01 of absolute vol) of the inner trading-quoted surface (spec A4).
 _VOL_POINT = 0.01
+
+#: Column intervals re-solved before each event inside the solved columns (``_refine_pre_event_columns``).
+#: Measured 2026-12-11 (scenario-grid investigation): refining only the last interval before maturity still left a
+#: discrete up-and-out barrier failing at the close two intervals before its intermediate observation (1.60 bp);
+#: three intervals left 0 failing closes on a vanilla, an American and that barrier, and took a 20-position
+#: benchmark book from 5 gate failures to 0.
+PRE_EVENT_REFINED_INTERVALS = 3
+
+#: Steps per business day the refined intervals carry at least. Measured on a vanilla expiring inside the horizon
+#: (gap to the gate reference at its last close): 4 steps/day 1.58 bp, 16 0.14 bp, 64 0.028 bp, while doubling or
+#: quadrupling the points changed nothing (1.62 / 1.63 bp); the barrier still failed at 32 steps/day (1.53x the delta
+#: tolerance) and passed at 64. A solver already at or above this density is not refined.
+PRE_EVENT_STEPS_PER_DAY = 64.0
 
 
 @dataclass(frozen=True)
@@ -610,9 +624,11 @@ def _surface_solver(plan):
     return solver
 
 
-def _solve(plan, env, nodes, frozen):
-    return _surface_solver(plan).solve_value_surface(plan.twin, env, extra_times=tuple(float(t) for t in nodes),
-                                                     frozen_layout=frozen)
+def _solve(plan, env, nodes, frozen, hidden=()):
+    """One solve with ``nodes`` as read columns; ``hidden`` are extra time nodes that are marched but never read."""
+    times = tuple(sorted({float(t) for t in nodes} | {float(t) for t in hidden})) if hidden else \
+        tuple(float(t) for t in nodes)
+    return _surface_solver(plan).solve_value_surface(plan.twin, env, extra_times=times, frozen_layout=frozen)
 
 
 def _layouts_of(sol):
@@ -647,22 +663,10 @@ def _validated_spots(spots) -> np.ndarray:
     return values
 
 
-def solve_value_surfaces(plan: SurfacePlan, taus: Sequence[float], spots: Sequence[float], *,
-                         vol_bump: Optional[float] = None, frozen_layout=None) -> IntradaySurface:
-    """Solve the plan's value surface with ``taus`` as columns and read it onto ``spots`` (spec D1, D5, A4, A8-A10).
-
-    One base solve on the plan's solver (a copy), on ``frozen_layout`` when given (from
-    ``bind_shared_surface_layout`` or a previous surface's ``layouts``); with ``vol_bump`` two more, the inner
-    trading-quoted vol shifted by +/- ``vol_bump`` (absolute vol), each on the base solve's frozen layout(s):
-    ``vega = (V(+b) - V(-b)) / (2 b) x 0.01`` per state and column, on pv only. A clock with no trading time to
-    expiry has exactly zero vega (the desk rule) and is not bumped.
-
-    Raises:
-        ValidationError: an uncovered plan; invalid ``taus`` / ``spots`` / ``vol_bump``; a reporting spot outside the
-            solver mesh without a hard bound there; a frozen layout of the wrong shape for the product.
-        CapabilityError: the solver refuses the value surface.
-        PricingError: the solve's state at valuation is not the plan's default state.
-    """
+def _solve_surfaces(plan: SurfacePlan, taus: Sequence[float], spots: Sequence[float], *,
+                    vol_bump: Optional[float] = None, frozen_layout=None, hidden=()) -> IntradaySurface:
+    """The base solve(s) of ``solve_value_surfaces``, without the pre-event refinement (see there for the solves,
+    the vega and what raises). ``hidden`` are extra time nodes every solve marches and none reads."""
     from quantark.intraday.greeks import zero_variance_clock
 
     if not isinstance(plan, SurfacePlan):
@@ -676,7 +680,7 @@ def solve_value_surfaces(plan: SurfacePlan, taus: Sequence[float], spots: Sequen
         raise ValidationError(f"vol_bump must be a positive finite absolute vol, got {vol_bump!r}")
     solved = nodes[live]
     readout = plan.solver.params.readout
-    base = _solve(plan, plan.env, solved, frozen_layout)
+    base = _solve(plan, plan.env, solved, frozen_layout, hidden)
     if plan.slab_keys[plan.default_state] != base.state_at_valuation:
         raise PricingError(f"the value surface's state at valuation {base.state_at_valuation!r} is not the "
                            f"reconstructed lifecycle's {plan.default_state!r}")
@@ -705,7 +709,7 @@ def solve_value_surfaces(plan: SurfacePlan, taus: Sequence[float], spots: Sequen
         else:
             bumped = []
             for direction in (1.0, -1.0):
-                sol = _solve(plan, _vol_bumped_env(plan, b, direction), solved, layouts)
+                sol = _solve(plan, _vol_bumped_env(plan, b, direction), solved, layouts, hidden)
                 bumped.append(_read(plan, sol, solved, spots, readout, pv_only=True))
                 del sol
             vega = {side: {name: full((bumped[0][side][name][0] - bumped[1][side][name][0]) / (2.0 * b) * _VOL_POINT)
@@ -730,3 +734,104 @@ def solve_value_surfaces(plan: SurfacePlan, taus: Sequence[float], spots: Sequen
         vol_bump=None if vol_bump is None else float(vol_bump), event_columns=MappingProxyType(event_columns),
         layouts=layouts, mesh_points=int(mesh_points), built_at=plan.built_at, spot0=float(plan.spot0),
         solve_seconds=time.perf_counter() - started)
+
+
+def _pre_event_mult(plan) -> int:
+    """How many sub-intervals each refined interval is cut into so that it carries at least
+    ``PRE_EVENT_STEPS_PER_DAY``: 1 (no refinement) for a solver already at that density or on a step budget."""
+    steps_per_day = _surface_solver(plan).grid_binder.config.steps_per_day
+    if steps_per_day is None:                   # a time_steps budget: the density is not the solver's knob
+        return 1
+    return int(ceil(PRE_EVENT_STEPS_PER_DAY / float(steps_per_day)))
+
+
+def _pre_event_intervals(plan, solved: np.ndarray) -> Tuple[Tuple[float, float], ...]:
+    """The ``PRE_EVENT_REFINED_INTERVALS`` column intervals before every event of the plan inside the solved columns,
+    as ``(start, end)``; an interval starting at the build instant is never one (column 0 stays the route's grid)."""
+    horizon = float(np.max(solved))
+    events = sorted({float(e.tau) for e in plan.events if 0.0 < float(e.tau) <= horizon})
+    if not events:
+        return ()
+    points = sorted({float(t) for t in solved} | set(events))
+    chosen = set()
+    for tau in events:
+        k = points.index(tau)
+        chosen.update(i for i in range(max(0, k - PRE_EVENT_REFINED_INTERVALS), k) if points[i] > 0.0)
+    return tuple((points[i], points[i + 1]) for i in sorted(chosen))
+
+
+def _refine_pre_event_columns(plan, base: IntradaySurface, taus: Sequence[float], spots, *, vol_bump,
+                              frozen_layout) -> IntradaySurface:
+    """``base`` with the columns just before an event inside the solved columns re-solved on a finer time grid.
+
+    The base solve inherits the time density the intraday route chose at the build instant for the build instant's
+    first event, laid as one business day x steps per day across each daily column. A column one interval before a
+    later event (a maturity or a discrete observation inside the horizon) then sees the event's payoff kink or
+    barrier jump through 4-8 Crank-Nicolson steps, and misses the gate's reference (computed fresh, refined for that
+    column) by up to 3 bp of notional and 13x the delta tolerance. More points do not help; more steps do.
+
+    The fix is spliced rather than marched into the base solve: a second "tail" solve, from the first refined column
+    on, marches hidden nodes cutting each refined interval into ``_pre_event_mult`` pieces, and only the refined
+    columns are taken from it. Every other column -- column 0 above all, which must reproduce the desk route's price
+    at the build instant -- is the base solve's, byte for byte; refining inside one backward march would move them.
+    The tail's refined columns equal what that single refined march gives (no node after them differs). The tail
+    runs on the base solve's spatial layout(s) and with the same vol bumps; pre, post, the arrears unit slabs and
+    vega are all spliced, and ``solve_seconds`` is the sum of both. A plan already at ``PRE_EVENT_STEPS_PER_DAY``, or
+    with no event inside the solved columns, is returned as solved.
+    """
+    from dataclasses import replace
+
+    live_idx = np.flatnonzero(base.live)
+    solved = base.node_taus[live_idx]
+    mult = _pre_event_mult(plan)
+    intervals = _pre_event_intervals(plan, solved) if mult > 1 else ()
+    starts = {a for a, _ in intervals}
+    cols = [int(j) for j in live_idx if float(base.node_taus[j]) in starts and j > 0]
+    if not cols:
+        return base
+    hidden = tuple(a + (b - a) * m / mult for a, b in intervals for m in range(1, mult))
+    j0 = cols[0]
+    tail = _solve_surfaces(plan, list(taus)[j0:], spots, vol_bump=vol_bump,
+                           frozen_layout=base.layouts if frozen_layout is None else frozen_layout, hidden=hidden)
+
+    def splice(base_map, tail_map):
+        if base_map is None:
+            return None
+        out = {}
+        for name, array in base_map.items():
+            spliced = array.copy()
+            for j in cols:
+                spliced[..., j, :] = tail_map[name][..., j - j0, :]
+            out[name] = spliced
+        return MappingProxyType(out)
+
+    return replace(base, pre=splice(base.pre, tail.pre), post=splice(base.post, tail.post),
+                   pre_unit=splice(base.pre_unit, tail.pre_unit), post_unit=splice(base.post_unit, tail.post_unit),
+                   vega_pre=splice(base.vega_pre, tail.vega_pre), vega_post=splice(base.vega_post, tail.vega_post),
+                   vega_pre_unit=splice(base.vega_pre_unit, tail.vega_pre_unit),
+                   vega_post_unit=splice(base.vega_post_unit, tail.vega_post_unit),
+                   solve_seconds=base.solve_seconds + tail.solve_seconds)
+
+
+def solve_value_surfaces(plan: SurfacePlan, taus: Sequence[float], spots: Sequence[float], *,
+                         vol_bump: Optional[float] = None, frozen_layout=None) -> IntradaySurface:
+    """Solve the plan's value surface with ``taus`` as columns and read it onto ``spots`` (spec D1, D5, A4, A8-A10).
+
+    One base solve on the plan's solver (a copy), on ``frozen_layout`` when given (from
+    ``bind_shared_surface_layout`` or a previous surface's ``layouts``); with ``vol_bump`` two more, the inner
+    trading-quoted vol shifted by +/- ``vol_bump`` (absolute vol), each on the base solve's frozen layout(s):
+    ``vega = (V(+b) - V(-b)) / (2 b) x 0.01`` per state and column, on pv only. A clock with no trading time to
+    expiry has exactly zero vega (the desk rule) and is not bumped.
+
+    The ``PRE_EVENT_REFINED_INTERVALS`` columns before each event inside the solved columns are then re-solved on a
+    finer time grid and spliced in (``_refine_pre_event_columns``): column 0, every other column and every position
+    with no event among its columns stay the base solve's, byte for byte.
+
+    Raises:
+        ValidationError: an uncovered plan; invalid ``taus`` / ``spots`` / ``vol_bump``; a reporting spot outside the
+            solver mesh without a hard bound there; a frozen layout of the wrong shape for the product.
+        CapabilityError: the solver refuses the value surface.
+        PricingError: the solve's state at valuation is not the plan's default state.
+    """
+    base = _solve_surfaces(plan, taus, spots, vol_bump=vol_bump, frozen_layout=frozen_layout)
+    return _refine_pre_event_columns(plan, base, taus, spots, vol_bump=vol_bump, frozen_layout=frozen_layout)
