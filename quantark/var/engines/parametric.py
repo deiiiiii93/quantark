@@ -29,7 +29,8 @@ from quantark.util.fixings import freeze_portfolio_fixings
 #: An ``EquityPosition``'s Greeks from the default ``GreeksCalculator`` (analytical, bump or trade risk) are per
 #: 0.01 of their parameter: vega per vol point, rho and dividend_rho per 1 %. The ``vol_change``, ``rate_shift``
 #: and ``div_yield_shift`` factors are absolute changes, so the sensitivity per unit of factor is the Greek
-#: divided by this unit. A TRS (``EquitySwapPosition``) reports rho per unit of its financing rate already.
+#: divided by this unit. A TRS (``EquitySwapPosition``) reports rho per unit of its financing rate already
+#: and dividend_rho per 0.01 (1 %) of dividend yield, matching EquityPosition.
 GREEK_UNIT = 0.01
 
 
@@ -608,7 +609,8 @@ class ParametricVaREngine:
 
         The vol, rate and dividend-yield sensitivities are $ per unit of their
         factor (an absolute change): an ``EquityPosition``'s vega, rho and
-        ``dividend_rho`` divided by ``GREEK_UNIT``, a TRS's rho as reported.
+        ``dividend_rho`` divided by ``GREEK_UNIT``, a TRS's rho as reported and
+        its ``dividend_rho`` divided by ``GREEK_UNIT``.
         """
         from quantark.portfolio.equity.swap_position import EquitySwapPosition
 
@@ -643,12 +645,12 @@ class ParametricVaREngine:
             )
 
         if factors_config.include_div_yield:
-            # A realized-cashflow TRS has no risk-neutral dividend-yield
-            # sensitivity in this model; only payoff-on-spot products do.
+            # A TRS contributes its DESK dividend_rho: the forward sensitivity of the dividends it does not
+            # deliver (0.0 for a total-return swap, the default). Its accounting PV is flat in q, so
+            # full-revaluation VaR (historical / MC) sees no q risk on the same swap: two measures, by design.
             sensitivities["div_yield_shift"] = sum(
-                per_position_greeks[p.position_id]["dividend_rho"] / GREEK_UNIT
+                per_position_greeks[p.position_id].get("dividend_rho", 0.0) / GREEK_UNIT
                 for p in portfolio.positions.values()
-                if not isinstance(p, EquitySwapPosition)
             )
 
         return sensitivities

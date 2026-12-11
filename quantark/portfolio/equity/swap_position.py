@@ -24,7 +24,7 @@ from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import ValidationError
 
 #: Equity core greeks aggregated across positions by the risk stack.
-_CORE_GREEKS = ("delta", "gamma", "vega", "theta", "rho")
+_CORE_GREEKS = ("delta", "gamma", "vega", "theta", "rho", "dividend_rho")
 
 
 @dataclass
@@ -106,8 +106,10 @@ class EquitySwapPosition:
 
         ``greeks_calculator`` / ``use_analytical`` are accepted for call-signature
         compatibility with :class:`EquityPortfolio` aggregation but ignored: a TRS
-        is marked by re-running its cashflow engine, so greeks are intrinsic
-        finite differences (see :class:`TRSValuationEngine`).
+        is marked by re-running its cashflow engine, so spot/funding greeks are
+        intrinsic finite differences and ``dividend_rho`` is the analytical carry
+        sensitivity per +1% dividend-yield shift (see :class:`TRSValuationEngine`),
+        all scaled by ``self.quantity``.
         """
         raw = self._valuator.greeks(
             pricing_env, spot_bump=spot_bump, rate_bump=rate_bump

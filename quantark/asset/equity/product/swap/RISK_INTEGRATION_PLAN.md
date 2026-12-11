@@ -20,6 +20,7 @@ its float leg, so:
 - `delta = d(PV)/d(spot)` (≈ `asset_quantity × float_dir`) via bump-revaluation
 - `gamma ≈ 0`, `vega = 0` (no vol dependence)
 - `rho` via a direct `fix_leg.rate` bump (funding-rate exposure of remaining life)
+- `dividend_rho` (`rhoq`), the DESK view: `-0.01 * (1 - float_leg.dividend_deliver_ratio) * (eta * N / S_0) * D_pay * F * T_q` per +1% of dividend yield (0.0 for a total-return swap, the default). The accounting `mark_to_market` (spot MTM + accrual) is flat in q, so full-revaluation layers see no q risk on a swap; parametric VaR uses this greek
 
 Because the bridge consumes a standard `PricingEnvironment`, every revaluation
 layer (VaR FD, stress bumps, dynamic scenario) works on a swap position with no

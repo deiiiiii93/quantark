@@ -7,6 +7,34 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Desk dividend risk on equity TRS: `dividend_rho` from the forward, scaled by the undelivered dividends
+
+#### Added
+
+- `FloatLegParams.dividend_deliver_ratio` (default 1.0): the share of future cash dividends delivered to the
+  equity-return receiver, in [0, 1] (1.0 total return, 0.0 price return, 0.85 an after-tax pass-through). It is
+  the leg-level counterpart of a booked `div_cash` event's `deliver_ratio` and passes to every leg of a
+  `MultiAssetTRS`. NaN, infinite or out-of-range values raise `ValidationError`.
+- `TRSValuationEngine.dividend_rho(pricing_env)`, also in `greeks()`: per +1 % of dividend yield,
+  `-0.01 * (1 - ratio) * eta * (N / S_0) * D_pay * F * T_q`. `F` is the forward at `float_leg.end_date`;
+  `D_pay` discounts from the payment date (`payment_lag` business days after it); `N / S_0` is the active share
+  count after redemptions and share dividends; `T_q` is on the dividend curve's clock (calendar inner time when
+  `TradingClock`-wrapped or `CALENDAR_YEAR`-quoted on `BUSINESS_DAYS`). A total-return swap returns exactly
+  `0.0`; a matured or at-expiry swap returns `0.0`, including on a carry-input `CarryCurve` in `div_yield`.
+- `EquitySwapPosition.get_greeks()` scales `dividend_rho` by quantity, `EquityPortfolio` aggregates it, and
+  `ParametricVaREngine` adds a swap's `dividend_rho / 0.01` to the `div_yield_shift` factor.
+
+#### Notes
+
+- Two measures, by design. A TRS's `mark_to_market` is its accounting value (unrealized spot MTM plus accrued
+  interest) and does not move with q; `dividend_rho` is the desk's exposure to the forward the equity leg settles
+  on. Historical and MC VaR, stress and P&L explain reprice the accounting value and see no q risk on a swap;
+  parametric VaR sees the desk greek. A test pins both.
+- No number moves at the default: every existing TRS is total return, its `dividend_rho` is 0.0 and parametric
+  VaR is unchanged. Only a swap that declares `dividend_deliver_ratio < 1` gains a dividend risk.
+- Open: the TRS `rho` is still the financing-leg rate bump, not the forward's r sensitivity (that cancels on the
+  equity leg except for the payment-lag term).
+
 ### Fixed: the risk report's KO-reset / Phoenix engines and the PDE delta at the maturity instant
 
 #### Fixed

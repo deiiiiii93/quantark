@@ -95,6 +95,7 @@ class MultiAssetTRS:
                 payment_lag=params.float_leg.payment_lag,
                 payment_calendar=params.float_leg.payment_calendar,
                 direction=asset_float_direction,
+                dividend_deliver_ratio=params.float_leg.dividend_deliver_ratio,
             )
             weight = safe_divide(asset.notional, self.total_notional)
             margin_params = MarginParams(

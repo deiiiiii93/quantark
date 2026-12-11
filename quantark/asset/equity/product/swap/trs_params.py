@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 import pandas as pd
 
 from quantark.util.exceptions import ValidationError
+from quantark.util.numerical import validate_probability
 
 
 class SwapState(Enum):
@@ -111,6 +112,16 @@ class FloatLegParams:
     payment_lag: int = 0
     payment_calendar: Any = None
     direction: int = 1
+    #: Share of FUTURE cash dividends delivered to the equity-return receiver, in [0, 1]: 1.0 a total-return swap
+    #: (the default, matching a booked dividend event's ``deliver_ratio``), 0.0 a price-return swap, 0.85 an
+    #: after-tax pass-through. Booked ``div_cash`` events keep their own ``deliver_ratio``; this field only drives
+    #: the desk's forward dividend risk (``TRSValuationEngine.dividend_rho``), never the accounting PV.
+    dividend_deliver_ratio: float = 1.0
+
+    def __post_init__(self):
+        self.dividend_deliver_ratio = float(
+            validate_probability(self.dividend_deliver_ratio, "dividend_deliver_ratio")
+        )
 
 
 @dataclass
