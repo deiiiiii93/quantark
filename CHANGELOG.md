@@ -17,6 +17,12 @@ here but never tagged or published; installing 0.20.0 brings all of them.
 - Four frozen float literals added since 0.17.1 (the QUAD V1 continuous-KI ordinary cells, an intraday PDE vanilla
   after knock-in, a replay day with q above one) compared with `==`; they now go through
   `golden_compare.assert_pins_close`, so they hold across x86_64 and arm64.
+- The barrier term-carry "prices bitwise as before" pins (exact `==`, 1-3 ulp apart on x86_64) go through
+  `assert_pins_close` as well. Two Heston / SLV ADI pins in the N1-consumer tests sit 8.6e-7 / 5.2e-7 relative lower on
+  x86_64 CI (numpy 2.5.5, scipy 1.18.1) than on arm64 (numpy 2.4.6, scipy 1.17.1); they carry a 1e-5 relative bound.
+  The cause is not isolated (numba and TZ ruled out): open item.
+- Engine-discovery tests skip modules that need the optional `accel` extra (numba) when it is not installed, and
+  the package smoke test uses `FlatDividendYield` (the 0.19.0 name).
 
 ### Fixed: the American put's lower far-field row, and three scenario-grid / HEDGE display defects
 

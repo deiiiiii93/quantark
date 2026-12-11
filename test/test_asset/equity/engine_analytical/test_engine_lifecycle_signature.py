@@ -78,7 +78,11 @@ def test_all_discoverable_concrete_equity_engine_prices_expose_lifecycle_state()
             package.__path__,
             package.__name__ + ".",
         ):
-            importlib.import_module(module.name)
+            try:
+                importlib.import_module(module.name)
+            except ModuleNotFoundError as exc:   # the optional `accel` extra: only a NUMBA march loads numba
+                if exc.name != "numba":
+                    raise
 
     checked = []
     for engine_class in _descendants(BaseEngine):

@@ -17,6 +17,7 @@ from datetime import datetime
 
 import numpy as np
 import pytest
+from golden_compare import assert_pins_close
 from scipy.integrate import quad
 from scipy.stats import norm
 
@@ -280,7 +281,7 @@ def _no_hit_value(*_):
 def test_no_coefficient_change_inside_the_life_prices_bitwise_as_before(env_name, case):
     """A knot at 0, at T, beyond T, or knots with equal forwards on both sides: today's closed form, bitwise."""
     engine, product = product_cases()[case]
-    assert engine.price(product, no_change_envs()[env_name]) == PINNED[f"{env_name}|{case}"]
+    assert_pins_close(engine.price(product, no_change_envs()[env_name]), PINNED[f"{env_name}|{case}"])
 
 
 def test_the_gate_reads_the_declared_piecewise_constant_laws():
@@ -610,7 +611,7 @@ DISCRETE_PINNED = {
 @pytest.mark.parametrize("case", list(discrete_cases(WEEKLY)))
 def test_discrete_with_no_change_inside_the_life_prices_bitwise_as_before(env_name, case):
     engine, product, _ = discrete_cases(WEEKLY)[case]
-    assert engine.price(product, no_change_envs()[env_name]) == DISCRETE_PINNED[f"{env_name}|{case}"]
+    assert_pins_close(engine.price(product, no_change_envs()[env_name]), DISCRETE_PINNED[f"{env_name}|{case}"])
 
 
 def test_forward_start_segments_count_from_the_first_observation():

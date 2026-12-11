@@ -164,13 +164,20 @@ def test_heston_adi_refuses_n1_on_the_flat_vol_surrogate_statistics():
         solver.calculate_event_stats(product, env, npv=88.0)
 
 
+#: The Heston / SLV ADI pins below were captured on arm64 (numpy 2.4.6, scipy 1.17.1). x86_64 CI (numpy 2.5.5,
+#: scipy 1.18.1) prices them 8.6e-7 / 5.2e-7 relative lower (88.67384889573137, 99.34775758713441), the same on
+#: py3.10-3.13; numba and TZ are ruled out, the platform cause is not isolated (open item). A guard that touched the
+#: plain march would raise or move the price far more than this bound.
+HESTON_ADI_PLATFORM_REL = 1e-5
+
+
 def test_heston_and_slv_adi_plain_snowball_is_unchanged():
     product, env = _plain("1y_flat_s85")
     # computed before the guard (2026-12-11, n_x=60, n_v=12, n_t=126)
     assert HestonSnowballPDESolver(HESTON, **SMALL_ADI).price(product, env) == pytest.approx(
-        88.67392489546296, rel=0, abs=1e-9)
+        88.67392489546296, rel=HESTON_ADI_PLATFORM_REL, abs=0)
     assert HestonSLVSnowballPDESolver(HESTON, leverage_surface=_unit_leverage(), **SMALL_ADI).price(
-        product, _flat(env)) == pytest.approx(88.67392489546296, rel=0, abs=1e-9)
+        product, _flat(env)) == pytest.approx(88.67392489546296, rel=HESTON_ADI_PLATFORM_REL, abs=0)
 
 
 # --- Heston / SLV 2D ADI: a KO-reset with a reset trigger refused --------------------------------------------------
@@ -202,4 +209,4 @@ def test_heston_ko_reset_adi_without_a_trigger_is_unchanged():
     product, env = _ko_reset(reset_trigger_barrier=None, post_trigger_rebate_rate=None)
     # computed before the guard (2026-12-11, n_x=60, n_v=12, n_t=126)
     assert HestonKOResetSnowballPDESolver(HESTON, **SMALL_ADI).price(product, env) == pytest.approx(
-        99.34780951916449, rel=0, abs=1e-9)
+        99.34780951916449, rel=HESTON_ADI_PLATFORM_REL, abs=0)

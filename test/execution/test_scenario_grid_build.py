@@ -343,7 +343,12 @@ def test_a_position_booked_on_another_model_is_uncovered_and_bsm_desk_engines_ar
     # every allowlisted name is a real engine class, and none of them is a vol-model engine
     defined = set()
     for info in pkgutil.walk_packages(engines.__path__, engines.__name__ + "."):
-        module = importlib.import_module(info.name)
+        try:
+            module = importlib.import_module(info.name)
+        except ModuleNotFoundError as exc:   # the optional `accel` extra: only a NUMBA march loads numba
+            if exc.name != "numba":
+                raise
+            continue
         defined |= {name for name, kind in inspect.getmembers(module, inspect.isclass)
                     if kind.__module__ == module.__name__}
     assert builder._BSM_DESK_ENGINES <= defined, sorted(builder._BSM_DESK_ENGINES - defined)
