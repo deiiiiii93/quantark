@@ -183,7 +183,10 @@ class V1SetupMixin:
         * ``lattice_targets(reachable_ko) -> (align_log, barrier_logs)``: the lattice's alignment target and the
           barrier logs it resolves (``reachable_ko``: the filter's verdicts, empty without a filter);
         * ``level_groups``: the barrier levels each step observes, ``_observed_levels`` groups (the kernel guard);
-        * ``ki_times``: the discrete knock-in times the node count resolves (``_resolve_grid_points``);
+        * ``ki_times``: the discrete knock-in times the node count resolves (``_resolve_grid_points``); under
+          continuous knock-in (none given) the march's own step times, so every bridged step obeys the same
+          ``min_diffusion_stddev_cells`` rule as a discrete knock-in step (it was sized for none of them: monthly
+          steps at vol 2 % sat at 1.26 cells per deviation);
         * ``reachability_records``: the knock-out records the reachability filter decides (``None``: no filter);
         * ``sizing_vol``: the domain's vol (``None``: the largest per-step vol);
         * ``record_ignored``: record the filtered-out records (``_last_ignored_ko_observation_indices``);
@@ -192,6 +195,9 @@ class V1SetupMixin:
         The lattice is built as soon as its inputs are known: before the per-step coefficients when it sizes on a
         given vol and no reachability filter picks its alignment, else after the filter.
         """
+        if not ki_times and self._ki_continuous(product):
+            ki_times = list(times)
+
         def lattice(reachable, size_vol):
             align_log, barrier_logs = lattice_targets(reachable)
             sizing = self._size(product, maturity, size_vol, ki_times)

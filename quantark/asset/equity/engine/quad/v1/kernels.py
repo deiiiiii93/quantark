@@ -331,7 +331,8 @@ class V1KernelMixin:
 
         weights = math_utils.simpson_weight_vector()
         kernels = []
-        for offset in range(-band, band + 1):
+        centre = self._bridge_centre(tau_step, alpha, float(math_utils.h))
+        for offset in range(max(centre - band, -(grid.size - 1)), min(centre + band, grid.size - 1) + 1):
             if offset >= 0:
                 source = slice(0, grid.size - offset)
                 target = slice(offset, grid.size)
@@ -363,7 +364,19 @@ class V1KernelMixin:
         self._bridge_kernel_cache[key] = kernels
         return kernels
 
+    @staticmethod
+    def _bridge_centre(tau_step: float, alpha: float, h: float) -> int:
+        """The lattice offset nearest the bridge kernel's peak: ``exp(-z^2 / (4 tau) - alpha z)`` peaks at
+        ``z = -2 alpha tau`` (the step's drift), so the band of offsets ``_bridge_kernels`` sums is centred there.
+
+        A band centred on zero missed the peak once the drift outgrew ``num_std_devs`` step deviations (vol 2 %,
+        carry 30 %, annual steps: peak 61 cells out, band 44): the bridge kept ~4e-6 of its mass and the knock-in
+        it should have carried was decided by the step-end mask instead, dated at the step end. ``0`` wherever the
+        drift is under half a cell, so those kernel stacks are the historical ones, bit for bit."""
+        return int(round(-2.0 * float(alpha) * float(tau_step) / float(h)))
+
     def _bridge_band(self, tau_step: float, h: float, n: int) -> int:
+        """Half-width, in cells, of the bridge kernel's band of offsets about its peak (``_bridge_centre``)."""
         std = math.sqrt(2.0 * tau_step)
         band = int(math.ceil(self.params.num_std_devs * std / h))
         return max(1, min(band, n - 1))

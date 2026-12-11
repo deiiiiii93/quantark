@@ -210,8 +210,12 @@ def test_resolved_contracts_are_bit_identical(switch):
         assert SnowballQuadEngine(params).price(product, _env(0.2)) == on
 
 
+#: The continuous-KI case keeps the 1001-node lattice its daily steps alias on: since continuous knock-in steps obey
+#: ``min_diffusion_stddev_cells`` (they were sized for none), its default lattice resolves them (3265 nodes) and the
+#: switch-off arm has no alias left to show. ``min_diffusion_stddev_cells=0`` is exactly the lattice it had before.
 AC6_CASES = {**{name: (case[0], case[1], case[2]) for name, case in CASES.items()},
-             "daily_ko_2y_vol10_continuous_ki": (lambda: _daily_ko(2.0, True), 0.10, None)}
+             "daily_ko_2y_vol10_continuous_ki": (lambda: _daily_ko(2.0, True), 0.10,
+                                                 QuadParams(min_diffusion_stddev_cells=0.0))}
 
 
 @pytest.mark.parametrize("name", list(AC6_CASES))
