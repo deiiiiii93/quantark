@@ -7,6 +7,52 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Five more autocallable payoffs: a knock-in that ends the note, a separate reset trigger, and package helpers
+
+#### Added
+
+- `KnockInTerminationSnowballOption`: a snowball whose discrete knock-in, strictly before any knock-out, ends the
+  note. It pays the snowball's knocked-in redemption evaluated at the knock-in close
+  (`get_knock_in_settlement`), at that record's own settlement. A knock-out on the same close wins.
+  - Priced on MC, PDE (`KITerminationSnowballPDESolver`), QUAD V1 (`KITerminationSnowballQuadEngine`) and QUAD
+    V2 (`KITerminationSnowballQuadEngineV2`), with `EventStatistics` family `"ki_termination"` (a termination
+    row per knock-in record).
+  - Discrete knock-in only; `is_reverse`, `disable_ko_after_ki` and `knocked_in_at_valuation` are refused.
+  - Desk integration: Greeks (BUMP and AUTO), lifecycle (a knock-in fixing books the settlement), intraday
+    (PDE, MC, QUAD V2 rows), replay, RFQ, scenario grid, cash-leg TOTAL folding (DRILLDOWN refused).
+- `KnockOutResetSnowballOption` takes an optional separate reset trigger: `reset_trigger_barrier` (observed on
+  the knock-in records, at or above the knock-in level), `post_trigger_rebate_rate` and `triggered_at_valuation`.
+  - Three states: before the trigger (schedule 1), triggered (schedule 2 from the trigger close, included), and
+    knocked in.
+  - ABSOLUTE mode only; schedule 2 must end on schedule 1's last observation.
+  - Priced on MC, PDE, QUAD V1 and QUAD V2. Family stays `"ko_reset"`; `trigger_probability` is reported as
+    unavailable, and so are the knock-in path statistics on PDE and QUAD V1.
+  - Cash-leg folding of a triggered contract raises `CapabilityError`.
+  - Without a trigger, the contract, its `cache_key` and every price are byte-identical to before.
+- `autocallable_package_helpers`: `ProductLeg(product, quantity)` and five builders from existing products:
+  - `create_ki_termination_snowball` (floored knock-in settlement);
+  - `create_ki_fixed_loss_snowball` (a fixed loss L at the knock-in);
+  - `create_ki_rebate_snowball_legs` (a knocked-in note pays a small rebate, optionally only below a strike K;
+    two snowball legs);
+  - `create_conditional_snowball` (the KO-reset with a separate trigger);
+  - `create_booster_legs` (participation p above S0, full downside below, no knock-in; two snowball legs).
+  - Each package is checked against an independent daily-close reference on all four engines, and its legs'
+    cash against the target payoff pointwise.
+
+#### Fixed
+
+- P&L explain treats a reset trigger and a knock-in termination as lifecycle events, so a step across one needs
+  a transition instead of booking the jump as market P&L. Existing lifecycle fingerprints are unchanged.
+
+#### Notes
+
+- Intraday implementation fingerprints (whole-tree hashes) move, by design. Banked certificates, their identity
+  hashes and `assert_anchors` numbers are unchanged.
+- Open items: neither feature is covered on the vol-model engines (Local Vol, Heston, SLV). Their MC engines run
+  the new kernels untested, and their 2D PDE solvers price `KnockInTerminationSnowballOption` as a plain snowball
+  if handed one. Engine-level cash-leg folding of
+  either feature, and knock-in records sharing one instant, raise `NotImplementedError`.
+
 ### Theta has a second view: the pricing equation's terms
 
 #### Added
