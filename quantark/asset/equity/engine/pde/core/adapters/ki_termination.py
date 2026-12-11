@@ -5,7 +5,9 @@ Every hook is ``SnowballAdapter``'s except three:
 
 * ``terminal_outcome``: a knock-in decided at the valuation instant (the product's
   ``decide_observations_at_valuation``, a knock-out winning the tie) terminates the note: its settlement discounted
-  from the record's settlement, a terminal outcome like the knock-out at valuation (no grid, delta and gamma 0);
+  from the record's settlement, a terminal outcome like the knock-out at valuation (no grid). Unlike the knock-out's
+  fixed cash, the settlement is ``g(S)`` on the spot (the knock-in close): delta ``g'(S) DF(settlement)``, gamma 0,
+  also at zero time to maturity (the snowball's expired outcome reads delta 0);
 * ``_event_schedule``: at each interior knock-in record the target is seeded with the record's termination cash
   BEFORE the snowball's stages of that instant (knock-out, then the knock-in projection), so the knock-out wins a
   same-instant tie on both surfaces; an evidence row ``("ki_termination_seed", step, t, settlement, unit)`` per
@@ -39,11 +41,24 @@ class KITerminationSnowballAdapter(SnowballAdapter):
             decision = self._valuation_decision(product, env)
             if decision.terminated_at_knock_in:
                 return self._terminated_outcome(product, env, request, decision)
-        return super().terminal_outcome(product, env, request, lifecycle_state)
+        outcome = super().terminal_outcome(product, env, request, lifecycle_state)
+        if op is Operation.GREEKS and outcome is not None and outcome.reason == "expired":
+            # zero time to maturity: a knock-in decided on the spot settles g(S) as above (the snowball's expired
+            # outcome reads delta 0, right for its fixed knock-out and never-knocked-in cash only)
+            decision = self._valuation_decision(product, env)
+            if decision.terminated_at_knock_in:
+                return TerminalOutcome(outcome.reason, self._terminated_greeks(product, env, decision,
+                                                                               outcome.outputs["price"]))
+        return outcome
+
+    def _terminated_greeks(self, product, env, decision, value):
+        """The note's value is ``g(S) DF(settlement)`` with ``S`` the spot: delta ``g'(S) DF``, gamma 0 (``g`` is
+        piecewise affine; a kink at the spot reads the flat side, ``get_knock_in_settlement_delta``)."""
+        return {"price": value, "delta": self.solver._termination_delta_now(product, decision, env), "gamma": 0.0}
 
     def _terminated_outcome(self, product, env, request, decision):
         """A knock-in at the valuation instant settled the note (no grid; the snowball's knock-out-at-valuation
-        handling, operation by operation)."""
+        handling, operation by operation, except that its delta follows the settlement: ``_terminated_greeks``)."""
         solver, op = self.solver, request.operation
         if op is Operation.LIFE_SURFACE:
             raise ValidationError("a life surface needs a product that is alive at valuation")
@@ -57,6 +72,8 @@ class KITerminationSnowballAdapter(SnowballAdapter):
         if op is Operation.SESSION_OUTPUTS and request.event_stats:
             stats = self._terminated_statistics(product, env, request, decision, pv=value)
             return TerminalOutcome("terminated_at_valuation", self._session_outputs(value, None, stats))
+        if op is Operation.GREEKS:
+            return TerminalOutcome("terminated_at_valuation", self._terminated_greeks(product, env, decision, value))
         return self._outcome("terminated_at_valuation", op, value)
 
     def _terminated_statistics(self, product, env, request, decision, pv=None):

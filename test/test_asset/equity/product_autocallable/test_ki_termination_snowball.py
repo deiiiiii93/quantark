@@ -404,6 +404,8 @@ def test_pde_knock_in_at_the_valuation_instant_pays_the_settlement_discounted():
     expected = p.get_knock_in_settlement(70.0, e) * e.get_discount_factor(0.02)
     assert n1_solver().price(p, e) == pytest.approx(expected, rel=1e-12, abs=0.0)
     greeks = n1_solver().calculate_greeks(p, e)
+    # spot 70 is the floor reach (100 - 30): the settlement's kink, read on its flat side (delta 0); off the kink the
+    # delta follows the settlement (test_greeks_of_a_note_terminated_at_valuation_follow_the_settlement)
     assert greeks["delta"] == 0.0 and greeks["gamma"] == 0.0
 
 
@@ -1076,3 +1078,136 @@ def test_observation_survival_of_a_note_terminated_at_valuation_is_zero(engine):
     stats = SURVIVAL_ENGINES[engine]().calculate_event_stats(p, flat_env(70.0))
     assert stats.termination.probability.tolist() == [1.0, 0.0, 0.0]
     assert stats.observations.survival.tolist() == [0.0, 0.0]
+
+
+# =====================================================================================================================
+# delta / gamma of a note decided at the valuation instant: a termination follows its settlement g(S) DF(settlement)
+# (the spot IS the knock-in close), a knock-out pays fixed cash
+from quantark.asset.equity.product.option.snowball_config import AirbagConfig  # noqa: E402
+from quantark.asset.equity.riskmeasures import GreeksCalculator  # noqa: E402
+from quantark.util.enum import GreeksCalculationMode  # noqa: E402
+
+DECIDED_NOW_ENGINES = {
+    "mc": lambda: SnowballMCEngine(params=MCParams(seed=7, num_paths=4096, use_qmc=False, use_antithetic=True)),
+    "pde": n1_solver, "quad_v1": quad_v1, "quad_v2": quad_v2,
+}
+#: participation 0.8, strike 100, floor 30 %: the settlement is 100 + 0.8 (S - 100) on (62.5, 100), 70 below 62.5
+PARTICIPATION = 0.8
+FLOOR_REACH = 100.0 - 30.0 / PARTICIPATION
+
+
+def _decided_now(*, ko_now=False, expiring=False):
+    """Knock-in 80 at t = 0 (paid at 0.02) and quarterly; knock-out 103 quarterly (and at t = 0 with ``ko_now``).
+    ``expiring``: the same note aged to its maturity instant, both legs observed at t = 0 only."""
+    later = () if expiring else (0.25, 0.5, 0.75, 1.0)
+    ko_times = ((0.0,) if ko_now or expiring else ()) + later
+    bc = BarrierConfig(ko_barrier=103.0, ko_rate=0.15, ko_observation_type=ObservationType.DISCRETE,
+                       ko_observation_schedule=_records(103.0, ko_times), ki_barrier=80.0,
+                       ki_observation_type=ObservationType.DISCRETE,
+                       ki_observation_schedule=_records(80.0, (0.0,) + later, {0.0: 0.02}))
+    p = KnockInTerminationSnowballOption(
+        initial_price=100.0, strike=100.0, maturity=1.0, barrier_config=bc,
+        payoff_config=PayoffConfig(protection_type=ProtectionType.PARTIAL, protection_rate=0.3,
+                                   participation_rate=PARTICIPATION))
+    if expiring:
+        p.maturity = 0.0
+    return p
+
+
+def _decided_now_greeks(engine, mode, p, e):
+    return GreeksCalculator(greeks_mode=mode).calculate(product=p, pricing_env=e, engine=DECIDED_NOW_ENGINES[engine](),
+                                                        greeks=["delta", "gamma"])
+
+
+@pytest.mark.parametrize("spot, slope", [(72.0, PARTICIPATION), (55.0, 0.0)])
+@pytest.mark.parametrize("expiring", [False, True], ids=["alive", "expiring"])
+@pytest.mark.parametrize("mode", [GreeksCalculationMode.AUTO, GreeksCalculationMode.BUMP])
+@pytest.mark.parametrize("engine", list(DECIDED_NOW_ENGINES))
+def test_greeks_of_a_note_terminated_at_valuation_follow_the_settlement(engine, mode, expiring, spot, slope):
+    """A knock-in at t = 0 on the spot settles g(S) at 0.02: delta = g'(S) DF(0.02) exactly (0.8 in the participation
+    region, 0 on the floor), gamma 0. The 1 % central bump stays inside one affine piece and below the knock-in level,
+    so BUMP reads the same derivative to round-off; AUTO is the engine's own readout (the PDE's) or the bump."""
+    p, e = _decided_now(expiring=expiring), flat_env(spot)
+    assert p.decide_observations_at_valuation(spot, e).terminated_at_knock_in
+    want = slope * float(e.get_discount_factor(0.02))
+    greeks = _decided_now_greeks(engine, mode, p, e)
+    assert greeks["delta"] == pytest.approx(want, rel=0.0, abs=1e-8)
+    assert greeks["gamma"] == pytest.approx(0.0, rel=0.0, abs=1e-8)
+
+
+@pytest.mark.parametrize("spot", [72.0, 55.0])
+@pytest.mark.parametrize("expiring", [False, True], ids=["alive", "expiring"])
+def test_pde_engine_greeks_of_a_note_terminated_at_valuation_are_the_discounted_settlement_slope(expiring, spot):
+    """The solver's own readout to round-off: g'(S) from the product's settlement arithmetic, discounted as the price."""
+    p, e = _decided_now(expiring=expiring), flat_env(spot)
+    greeks = n1_solver().calculate_greeks(p, e)
+    df = float(e.get_discount_factor(0.02))
+    assert greeks["price"] == p.get_knock_in_settlement(spot, e) * df
+    assert greeks["delta"] == pytest.approx(p.get_knock_in_settlement_delta(spot, e) * df, rel=1e-15, abs=0.0)
+    assert greeks["gamma"] == 0.0
+
+
+@pytest.mark.parametrize("spot", [FLOOR_REACH, 100.0 * 0.8])
+def test_pde_delta_of_a_termination_on_a_settlement_kink_is_the_flat_side(spot):
+    """On the floor reach the settlement has a kink: the PDE reads the flat side (0), the intrinsic-delta convention
+    of its expired payoffs (``BasePDESolver._intrinsic_delta``: strict inequalities)."""
+    p, e = _decided_now(), flat_env(spot)
+    if spot == FLOOR_REACH:
+        assert n1_solver().calculate_greeks(p, e)["delta"] == 0.0
+    else:   # the knock-in level itself: inside the participation region, the record breached (S <= level)
+        assert n1_solver().calculate_greeks(p, e)["delta"] == pytest.approx(
+            PARTICIPATION * float(e.get_discount_factor(0.02)), rel=1e-15, abs=0.0)
+
+
+@pytest.mark.parametrize("mode", [GreeksCalculationMode.AUTO, GreeksCalculationMode.BUMP])
+@pytest.mark.parametrize("engine", list(DECIDED_NOW_ENGINES))
+def test_greeks_of_a_note_knocked_out_at_valuation_are_zero(engine, mode):
+    """A knock-out at t = 0 (spot 110, level 103; the 1 % bump stays above it) pays fixed cash: delta and gamma 0."""
+    p, e = _decided_now(ko_now=True), flat_env(110.0)
+    assert p.decide_observations_at_valuation(110.0, e).knocked_out
+    greeks = _decided_now_greeks(engine, mode, p, e)
+    assert greeks["delta"] == pytest.approx(0.0, rel=0.0, abs=1e-12)
+    assert greeks["gamma"] == pytest.approx(0.0, rel=0.0, abs=1e-12)
+
+
+def _settlement_variants():
+    ki = _decided_now().barrier_config
+    base = dict(initial_price=100.0, strike=100.0, maturity=1.0, barrier_config=ki)
+    return {
+        "partial": KnockInTerminationSnowballOption(**base, payoff_config=PayoffConfig(
+            protection_type=ProtectionType.PARTIAL, protection_rate=0.3, participation_rate=0.8)),
+        "no_floor": KnockInTerminationSnowballOption(**base, payoff_config=PayoffConfig(participation_rate=1.3)),
+        "full": KnockInTerminationSnowballOption(**base, payoff_config=PayoffConfig(protection_type=ProtectionType.FULL)),
+        "no_principal_multiplier": KnockInTerminationSnowballOption(
+            **base, contract_multiplier=3.0, payoff_config=PayoffConfig(
+                include_principal=False, protection_type=ProtectionType.PARTIAL, protection_rate=0.25)),
+        "airbag": KnockInTerminationSnowballOption(
+            **base, airbag_config=AirbagConfig(airbag_barrier=60.0, airbag_participation_rate=0.5, airbag_strike=90.0),
+            payoff_config=PayoffConfig(protection_type=ProtectionType.PARTIAL, protection_rate=0.4)),
+        "annualized": KnockInTerminationSnowballOption(
+            **base, accrual_config=AccrualConfig(is_annualized_ki=True), payoff_config=PayoffConfig(
+                protection_type=ProtectionType.PARTIAL, protection_rate=0.3, participation_rate=0.9)),
+    }
+
+
+@pytest.mark.parametrize("variant", list(_settlement_variants()))
+def test_knock_in_settlement_delta_is_the_slope_of_the_settlement(variant):
+    """``get_knock_in_settlement_delta`` against the central chord of ``get_knock_in_settlement`` (piecewise affine:
+    exact to round-off) on every spot whose chord stays inside one piece; the kinks themselves read the flat side."""
+    p, e = _settlement_variants()[variant], flat_env(100.0)
+    h = 1e-4
+    checked = 0
+    for s in np.linspace(1.0, 130.0, 1291):
+        lo, mid, hi = (p.get_knock_in_settlement(x, e) for x in (s - h, s, s + h))
+        if abs((hi - mid) - (mid - lo)) > 1e-9:   # the chord straddles a kink or a jump
+            continue
+        assert p.get_knock_in_settlement_delta(s, e) == pytest.approx((hi - lo) / (2 * h), rel=1e-6, abs=1e-8), s
+        checked += 1
+    assert checked > 1200
+    assert p.get_knock_in_settlement_delta(100.0, e) == 0.0
+
+
+def test_knock_in_settlement_delta_on_the_floor_reach_is_the_flat_side():
+    p, e = _decided_now(), flat_env(100.0)
+    assert p.get_knock_in_settlement_delta(FLOOR_REACH, e) == 0.0
+    assert p.get_knock_in_settlement_delta(np.nextafter(FLOOR_REACH, 100.0), e) == PARTICIPATION

@@ -114,6 +114,16 @@ class KITerminationSnowballPDESolver(SnowballPDESolver):
             return amount * float(pricing_env.get_discount_factor(settlement_time))
         return amount
 
+    def _termination_delta_now(self, product, decision, pricing_env) -> float:
+        """Spot delta of ``_termination_value_now``: the spot IS the knock-in close, so the value is
+        ``g(S) DF(settlement)`` and its delta ``g'(S) DF(settlement)`` (``get_knock_in_settlement_delta``, the flat
+        side on a kink); gamma is 0 (``g`` is piecewise affine). No grid is solved: the readout is exact."""
+        settlement_time = decision.ki_record.settlement_time
+        slope = float(product.get_knock_in_settlement_delta(float(pricing_env.spot), pricing_env))
+        if settlement_time is not None and settlement_time > 0.0:
+            return slope * float(pricing_env.get_discount_factor(settlement_time))
+        return slope
+
     def _calculate_terminal_value(self, product, spot: float, pricing_env: PricingEnvironment) -> float:
         """Zero time to maturity: the pending observations decided on the spot (``decide_observations_at_valuation``):
         a knock-out (it wins a tie), else a knock-in that terminates the note, else the never-knocked-in payoff."""
