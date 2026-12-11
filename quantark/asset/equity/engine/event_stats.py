@@ -63,6 +63,13 @@ SCHEDULE_TAGS = ("pre", "post")
 OFFSET_KINDS = ("ko_post", "ki_settlement")
 TERMINATION_EVENTS = ("ko_pre", "ko_post", "maturity", "ki_settlement")
 RECEIVABLE_SOURCES = ("ko", "coupon", "maturity", "ki_settlement", "dcn_loss")
+#: statistics with no field of their own that a family names in ``unavailable`` as not reported (spec 2026-12-10
+#: D13: a KO-reset with a separate reset trigger does not report the trigger probability)
+UNREPORTED_STATISTICS = frozenset({"trigger_probability"})
+TRIGGER_PROBABILITY_NOT_REPORTED = (
+    "not reported: the reset trigger switches schedule 2 and the maturity rebate; its probability is not a "
+    "statistic of the ko_reset family"
+)
 
 # Probabilities and survival may undershoot 0 / overshoot monotonicity by this much (grid
 # round-off); the same slack ``EventDistribution`` applies to the distributions built from them.
@@ -716,7 +723,9 @@ class EventStatistics:
         provenance: required.
         unavailable: field path -> reason for every value that is ``None`` because it was pruned
             (``"not requested"``) or is undefined (``"undefined: ..."``). Keys are dotted field
-            paths (``"knock_in.expected_time"``) or ``"standard_errors.<path>"``.
+            paths (``"knock_in.expected_time"``) or ``"standard_errors.<path>"``, or the name of a
+            statistic the family does not report (``UNREPORTED_STATISTICS``, e.g. a KO-reset reset
+            trigger's ``"trigger_probability"``).
         standard_errors: MC only; dotted field path -> SE (array values align with their table).
             ``None`` on grid engines and on a single-batch MC run (with
             ``unavailable["standard_errors"] = "undefined: single batch"``).
@@ -988,6 +997,8 @@ def _is_field_path(path: str) -> bool:
 
 
 def _is_unavailable_key(path: str) -> bool:
+    if path in UNREPORTED_STATISTICS:
+        return True
     if path.startswith(_STANDARD_ERRORS_PREFIX):
         return _is_field_path(path[len(_STANDARD_ERRORS_PREFIX):])
     return _is_field_path(path)
@@ -1211,7 +1222,9 @@ __all__ = [
     "StatisticsRefused",
     "StatisticUnavailable",
     "TERMINATION_EVENTS",
+    "TRIGGER_PROBABILITY_NOT_REPORTED",
     "TerminationDistribution",
+    "UNREPORTED_STATISTICS",
     "build_cash_ledger",
     "build_ki_termination_cash_ledger",
     "build_rebased_cash_ledger",

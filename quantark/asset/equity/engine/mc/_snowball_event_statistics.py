@@ -32,6 +32,7 @@ from quantark.asset.equity.engine.event_stats import (
     OutcomeRow,
     PostKIOffsetTable,
     ReceivablesTable,
+    TRIGGER_PROBABILITY_NOT_REPORTED,
     StatisticsProvenance,
     TerminationDistribution,
     build_cash_ledger,
@@ -131,8 +132,12 @@ class _Assembly:
             "_ki_rows": (times, dates, interpolated),
         }
 
+    def unreported(self) -> Dict[str, str]:
+        """Statistics this family does not report, by name (``event_stats.UNREPORTED_STATISTICS``) -> reason."""
+        return {}
+
     def finish(self, *, pv: float, totals: Mapping, records, fields: Dict[str, object], tables: dict) -> EventStatistics:
-        unavailable: Dict[str, str] = {}
+        unavailable: Dict[str, str] = self.unreported()
         knocked_in = float(totals["ki_before_ko_count"]) if fields["knock_in.probability"] > 0.0 else 0.0
         expected_time = float(totals["ki_time_sum"]) / knocked_in if knocked_in > 0.0 else None
         if expected_time is None:
@@ -410,6 +415,13 @@ class _KOResetAssembly(_Assembly):
         self.layout = self.knock_in_layout(
             totals["ki_row_times"], bool(grid["ki_continuous"]), self.carried, self.pre_maturity, discrete_dates)
 
+    def unreported(self) -> Dict[str, str]:
+        if not self.product.has_reset_trigger:
+            return {}
+        # spec 2026-12-10 D13: the family stays "ko_reset"; the trigger shows through schedule-2 knock-outs and the
+        # post-trigger maturity cash, not as a probability of its own
+        return {"trigger_probability": TRIGGER_PROBABILITY_NOT_REPORTED}
+
     def _schedule_payment_dates(self, times: np.ndarray, records, maturity: float, *,
                                 knocked_in: bool = False) -> Optional[tuple]:
         """Settlement dates of a schedule's knock-outs, as ``_compute_ko_schedule_payoffs`` settles them
@@ -595,6 +607,11 @@ class _KOResetAssembly(_Assembly):
             fields["total_cash_to_pay"] = float(np.sum(cash)) + fields["maturity.cash_to_pay"] + fields[
                 "ki_settlement.cash_to_pay"]
             clean_times, clean_counts = self.pre_times, pre_count
+            if "post_clean_count" in sums:
+                # a separate reset trigger: schedule 2 is in force from the trigger, so its knock-outs can come
+                # before any knock-in too (the batch record's ``post_clean_count``)
+                clean_times = np.concatenate([self.pre_times, self.post_times])
+                clean_counts = np.concatenate([pre_count, np.asarray(sums["post_clean_count"], dtype=float)])
         # a first-schedule knock-out has no knock-in before it (a knock-in replaces that schedule for good)
         fields.update(self.knock_in_fields(sums, self.layout, knocked_out_now=knocked_out_now,
                                            clean_ko_times=clean_times, clean_ko_counts=clean_counts))

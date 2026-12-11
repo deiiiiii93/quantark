@@ -385,3 +385,207 @@ def test_time_shift_keep_landing_keeps_the_landing_record_aligned():
     ki = p.resolve_ki_observations(pricing_env)
     assert ki[0].observation_time == 0.0
     assert p.resolve_reset_trigger_levels(pricing_env) == levels[4:]
+
+
+# =====================================================================================================================
+# MC engine (T8: AC4 Monte Carlo parts, A5, A16)
+import numpy as np  # noqa: E402
+
+from autocall_path_reference import check_mc  # noqa: E402
+from autocall_reference_builders import ko_schedule  # noqa: E402
+
+from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine  # noqa: E402
+from quantark.asset.equity.param import MCParams  # noqa: E402
+from quantark.asset.equity.product.option.snowball_option import SnowballOption  # noqa: E402
+from quantark.util.enum import ProtectionType  # noqa: E402
+from quantark.util.enum.engine_enums import MonteCarloMethod  # noqa: E402
+
+REFERENCE_CELLS = (("conditional", "1y_flat"), ("conditional", "1y_term"), ("conditional", "2y_flat"),
+                   ("conditional", "2y_term"), ("conditional_triggered", "1y_flat"))
+
+
+def mc_engine(seed=11, num_paths=32768, **kw):
+    return SnowballMCEngine(params=MCParams(seed=seed, num_paths=num_paths, use_qmc=False, use_antithetic=True), **kw)
+
+
+@pytest.mark.parametrize("contract, market", REFERENCE_CELLS, ids=["|".join(c) for c in REFERENCE_CELLS])
+def test_mc_matches_the_path_reference(contract, market):
+    """AC4 (A3): every pinned conditional cell within 3 combined standard errors."""
+    m = MARKETS[market]
+    mc = mc_engine(num_paths=65536)
+    price = mc.price(ko_reset_trigger(CONTRACTS[contract], m), env(m))
+    check_mc(price, mc.get_last_std_error(), contract, market)
+
+
+def test_mc_trigger_at_the_knock_in_level_is_the_untriggered_ko_reset():
+    """AC4(a) (A5): a trigger equal to the knock-in barrier is the KO-reset without a trigger, same seed. (The
+    post-trigger rebate is kept: no note is triggered without being knocked in, so it never pays.)"""
+    triggered = conditional(reset_trigger_barrier=CONTRACT.ki_barrier)
+    plain = conditional(reset_trigger_barrier=None, post_trigger_rebate_rate=None, triggered_at_valuation=False)
+    assert triggered.has_reset_trigger and not plain.has_reset_trigger
+    a = mc_engine(num_paths=16384).price(triggered, env(MARKET))
+    b = mc_engine(num_paths=16384).price(plain, env(MARKET))
+    assert a == pytest.approx(b, rel=1e-10, abs=0.0)
+
+
+def test_mc_knocked_in_at_valuation_ignores_the_trigger():
+    """A carried knock-in is a trigger: schedule 2 and V1, as the KO-reset without a trigger (same seed)."""
+    triggered = conditional(knocked_in_at_valuation=True)
+    plain = conditional(reset_trigger_barrier=None, post_trigger_rebate_rate=None, knocked_in_at_valuation=True)
+    a = mc_engine(num_paths=8192).price(triggered, env(MARKET))
+    b = mc_engine(num_paths=8192).price(plain, env(MARKET))
+    assert a == pytest.approx(b, rel=1e-12, abs=0.0)
+
+
+def _schedule_one_as_schedule_two():
+    kos = ko_schedule(CONTRACT.ko_barrier, MARKET)
+    return BarrierConfig(ko_barrier=[r.barrier for r in kos.records], ko_rate=CONTRACT.coupon,
+                         ko_observation_type=ObservationType.DISCRETE, ko_observation_schedule=kos)
+
+
+def test_mc_triggered_with_schedule_two_equal_to_schedule_one_is_the_plain_snowball():
+    """AC4(c): already triggered, schedule 2 = schedule 1 and the post-trigger rebate = the rebate: the snowball
+    (same seed; both grids hold the same nodes, so the paths are the same draws)."""
+    p = conditional(triggered_at_valuation=True, post_barrier_config=_schedule_one_as_schedule_two(),
+                    post_trigger_rebate_rate=CONTRACT.rebate)
+    plain = SnowballOption(initial_price=S0, strike=CONTRACT.strike, maturity=1.0,
+                           barrier_config=barrier_config(CONTRACT, MARKET), payoff_config=p.payoff_config,
+                           accrual_config=AccrualConfig())
+    a = mc_engine(num_paths=16384).price(p, env(MARKET))
+    b = mc_engine(num_paths=16384).price(plain, env(MARKET))
+    assert a == pytest.approx(b, rel=1e-10, abs=0.0)
+
+
+def _one_instant(trigger=85.0, post_ko=80.0, post_rebate=0.02, at=(0.5,), maturity=0.5):
+    """All schedules observed once, at ``at`` (the maturity): schedule 1 knocks out at 103 (pays 15), schedule 2 at
+    ``post_ko`` (pays 3), the trigger at ``trigger``, the knock-in at 75 (FULL protection: the knocked-in note pays
+    0); the rebate is 5, the post-trigger rebate ``post_rebate`` * 100. No principal."""
+    return KnockOutResetSnowballOption(
+        initial_price=100.0, strike=100.0, maturity=maturity,
+        barrier_config=BarrierConfig(ko_barrier=103.0, ko_rate=0.15, ko_observation_type=ObservationType.DISCRETE,
+                                     ko_observation_schedule=_sched(103.0, at), ki_barrier=75.0,
+                                     ki_observation_type=ObservationType.DISCRETE,
+                                     ki_observation_schedule=_sched(75.0, at)),
+        post_barrier_config=BarrierConfig(ko_barrier=post_ko, ko_rate=0.03, ko_observation_type=ObservationType.DISCRETE,
+                                          ko_observation_schedule=_sched(post_ko, at)),
+        accrual_config=AccrualConfig(is_annualized=False),
+        payoff_config=PayoffConfig(rebate_rate=0.05, include_principal=False, protection_type=ProtectionType.FULL),
+        reset_trigger_barrier=trigger, post_trigger_rebate_rate=post_rebate)
+
+
+def test_mc_same_instant_trigger_and_knock_outs_semi_analytic():
+    """A16 / D12: one instant holds a schedule-1 knock-out (103), the trigger (85), a schedule-2 knock-out (80) and the
+    knock-in (75). (i) S >= 103: the schedule-1 knock-out wins (15, not schedule 2's 3); (ii) 80 <= S <= 85: the
+    trigger puts schedule 2 in force at its own observation, so its knock-out pays (3, not the post-trigger rebate 2);
+    75 < S < 80 triggered and alive: 2; 85 < S < 103: the rebate 5; S <= 75 knocked in: 0. One lognormal fixing."""
+    from scipy.stats import norm
+
+    spot, rate, div, vol, t = 90.0, 0.03, 0.01, 0.25, 0.5
+    e = flat_env(spot)
+    p = _one_instant()
+    mu, sd = math.log(spot) + (rate - div - 0.5 * vol * vol) * t, vol * math.sqrt(t)
+
+    def cdf(level):
+        return norm.cdf((math.log(level) - mu) / sd)
+
+    expected = math.exp(-rate * t) * (
+        15.0 * (1.0 - cdf(103.0)) + 5.0 * (cdf(103.0) - cdf(85.0)) + 3.0 * (cdf(85.0) - cdf(80.0))
+        + 2.0 * (cdf(80.0) - cdf(75.0)))
+    mc = mc_engine(num_paths=400_000)
+    price = mc.price(p, e)
+    se = mc.get_last_std_error()
+    assert abs(price - expected) <= 3.0 * se, (price, expected, se)
+    # the wrong tie rules move the value by many standard errors
+    wrong_i = expected - math.exp(-rate * t) * 12.0 * (1.0 - cdf(103.0))   # schedule 2 at the schedule-1 instant
+    wrong_ii = expected - math.exp(-rate * t) * 1.0 * (cdf(85.0) - cdf(80.0))   # schedule 2 not yet in force
+    assert abs(price - wrong_i) > 6.0 * se and abs(price - wrong_ii) > 6.0 * se
+
+
+@pytest.mark.parametrize("spot, cash", [(104.0, 15.0), (90.0, 5.0), (82.0, 3.0), (78.0, 2.0), (70.0, 0.0)],
+                         ids=["ko_pre", "rebate", "ko_post", "triggered", "knocked_in"])
+def test_mc_expired_note_is_decided_on_the_spot(spot, cash):
+    """Zero time to maturity: the instant's observations decided on the known spot by the trigger rules."""
+    p = _one_instant(at=(0.0,), maturity=1.0)
+    p.maturity = 0.0
+    price = mc_engine(num_paths=64).price(p, flat_env(spot))
+    assert price == pytest.approx(cash, rel=1e-12, abs=1e-12)
+
+
+def test_mc_parallel_and_rqmc_routes_price_the_trigger():
+    """The Dask batch and adaptive RQMC routes run the same kernel: they agree with the serial route."""
+    serial = mc_engine(num_paths=16384)
+    batched = mc_engine(seed=29, num_paths=16384, use_dask=True, num_batches=2)
+    p, e = conditional(), env(MARKET)
+    a, b = serial.price(p, e), batched.price(p, e)
+    assert abs(a - b) <= 4.0 * math.hypot(serial.get_last_std_error(), batched.get_last_std_error())
+    rqmc = SnowballMCEngine(params=MCParams(seed=3, num_paths=4096), method=MonteCarloMethod.RANDOMIZED_QUASI)
+    c = rqmc.price(p, e)
+    assert abs(a - c) <= 4.0 * math.hypot(serial.get_last_std_error(), rqmc.get_last_std_error())
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# MC event statistics (D13)
+def _stats(product=None, num_paths=16384, **kw):
+    p, e = product or conditional(), env(MARKET)
+    stats = mc_engine(seed=5, num_paths=num_paths, **kw).calculate_event_stats(p, e)
+    return stats, mc_engine(seed=5, num_paths=num_paths, **kw).price(p, e)
+
+
+def test_mc_event_statistics_family_pv_and_unavailable_trigger_probability():
+    stats, price = _stats()
+    assert stats.product_family == "ko_reset"
+    assert stats.pv == price
+    assert "trigger_probability" in stats.unavailable
+    assert abs(stats.probability_residual) <= 1e-12
+    assert abs(stats.reconciliation_error) <= 1e-9 * abs(stats.pv)
+
+
+def test_mc_event_statistics_untriggered_ko_reset_reports_no_trigger_probability():
+    plain = conditional(reset_trigger_barrier=None, post_trigger_rebate_rate=None, triggered_at_valuation=False)
+    stats, _ = _stats(plain)
+    assert "trigger_probability" not in stats.unavailable
+
+
+def test_mc_event_statistics_switch_at_the_trigger():
+    """The pre/post observation rows follow the trigger: schedule-2 knock-outs with no knock-in before them exist
+    (a triggered note knocks out on 100 while above 75), and the knock-in table's survival leaves by them too: at its
+    last row (the maturity, a knock-out there wins the tie) only the never-knocked-out, never-knocked-in mass is left."""
+    stats, _ = _stats()
+    obs = stats.observations
+    post = np.array([tag == "post" for tag in obs.schedule])
+    assert float(obs.probability[post].sum()) > 0.05
+    # more schedule-2 knock-outs than knocked-in-then-out notes: most follow a trigger without a knock-in
+    knocked_in_then_out = stats.knock_in.probability - stats.knock_in.probability_no_ko
+    assert float(obs.probability[post].sum()) > 2.0 * knocked_in_then_out
+    assert stats.ki_table.survival[-1] == pytest.approx(stats.maturity.probability, rel=1e-12, abs=1e-12)
+    assert np.all(np.diff(stats.ki_table.survival) <= 1e-15)
+    assert np.all(np.diff(obs.survival) <= 1e-15)
+
+
+def test_mc_event_statistics_trigger_at_the_knock_in_level_is_the_untriggered_ko_reset():
+    """AC4(a) on the statistics: the same outcome tables, same seed."""
+    a, _ = _stats(conditional(reset_trigger_barrier=CONTRACT.ki_barrier), num_paths=8192)
+    b, _ = _stats(conditional(reset_trigger_barrier=None, post_trigger_rebate_rate=None,
+                              triggered_at_valuation=False), num_paths=8192)
+    assert a.pv == pytest.approx(b.pv, rel=1e-10, abs=0.0)
+    np.testing.assert_allclose(a.observations.probability, b.observations.probability, rtol=0, atol=1e-15)
+    np.testing.assert_allclose(a.ki_table.survival, b.ki_table.survival, rtol=0, atol=1e-15)
+    assert a.knock_in.probability == b.knock_in.probability
+    assert a.maturity.probability == b.maturity.probability
+
+
+def test_mc_event_statistics_already_triggered():
+    stats, price = _stats(conditional(triggered_at_valuation=True))
+    obs = stats.observations
+    pre = np.array([tag == "pre" for tag in obs.schedule])
+    assert stats.pv == price
+    assert float(obs.probability[pre].sum()) == 0.0
+    assert abs(stats.probability_residual) <= 1e-12
+    assert "trigger_probability" in stats.unavailable
+
+
+def test_mc_event_statistics_on_parallel_batches():
+    stats, price = _stats(use_dask=True, num_batches=4)
+    assert stats.pv == price
+    assert stats.standard_errors is not None
+    assert abs(stats.probability_residual) <= 1e-12

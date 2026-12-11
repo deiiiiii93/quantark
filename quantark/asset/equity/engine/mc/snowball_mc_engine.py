@@ -468,9 +468,18 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
                         product, pricing_env, decision, float(T)
                     )
                 knocked_in = decision.knocked_in
-            payoff = product.get_payoff(
-                S, pricing_env, knocked_in=knocked_in
-            )
+            if (
+                isinstance(product, KnockOutResetSnowballOption)
+                and product.has_reset_trigger
+                and decision.triggered
+                and not knocked_in
+            ):
+                # triggered (carried or now), never knocked in: the post-trigger maturity cash, paid as V0 is
+                payoff = product.get_maturity_payoff_v0_triggered(S, pricing_env)
+            else:
+                payoff = product.get_payoff(
+                    S, pricing_env, knocked_in=knocked_in
+                )
             if self._payment_timings is None:
                 payment_time = self._resolve_payment_time(
                     product,
@@ -933,15 +942,23 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
         breached_at_valuation: bool,
         rebased: bool,
         principal: float,
+        post_ko_time: Optional[np.ndarray] = None,
     ) -> dict:
         """One KO-reset batch's outcome sums (read-only on the kernel's finished arrays). Second-schedule
         knock-outs count per schedule-2 record (an offset under REBASED). A knock-in counts only before any
         knock-out: knocked in and not knocked out on the first schedule (a second-schedule knock-out follows a
         knock-in). REBASED: the path-dependent outcomes (second-schedule knock-outs, both maturity branches)
-        are also grouped by their actual (determination, payment) for the absolute termination distribution."""
+        are also grouped by their actual (determination, payment) for the absolute termination distribution.
+
+        ``post_ko_time`` (a separate reset trigger only, spec 2026-12-10 D13): schedule 2 is in force from the
+        trigger, so a second-schedule knock-out can come before any knock-in; a knock-in after it does not count
+        (one at the knock-out's own instant does, as without a trigger), and such a knock-out is clean: it leaves
+        the knock-in table's survival (``post_clean_count``)."""
         dfs = np.asarray(self._df(settlement_times), dtype=float)
         discounted = payoffs * dfs
         ki_before_ko = ki_triggered & ~is_pre_ko
+        if post_ko_time is not None:
+            ki_before_ko &= ~(is_post_ko & (post_ko_time < ki_time - 1e-12))
         first_ki_time = np.zeros(len(payoffs), dtype=float) if carried_knock_in else np.where(
             ki_before_ko, ki_time, 0.0
         )
@@ -970,6 +987,8 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
             "ki_row_times": np.asarray(ki_row_times, dtype=float),
             "ki_breached_at_valuation": bool(breached_at_valuation),
         }
+        if post_ko_time is not None:
+            record["post_clean_count"] = row_sums(first_post_idx, n_post, is_post_ko & ~ki_before_ko)
         if rebased:
             ledger = grouped_sums("post", is_post_ko, ko_time, settlement_times, discounted, payoffs)
             ledger.update(grouped_sums("maturity", is_v0, terminal_determination, settlement_times, discounted,
@@ -1159,6 +1178,8 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
         # schedule: each path's knock-in anchor (accrual time spec §5.1)
         ki_records: List[ObservationRecord] = []
         ki_record_indices: List[int] = []
+        # a separate reset trigger (spec 2026-12-10 D11): its level on each kept knock-in record; None without one
+        trigger_barriers: Optional[List[float]] = None
         if carried_knock_in:
             pass
         elif ki_continuous:
@@ -1181,6 +1202,10 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
             ki_source_indices = product.active_ki_source_indices(pricing_env)
             ki_record_indices = [ki_source_indices[index] for index in in_horizon]
             ki_records = [ki_schedule_records[index] for index in ki_record_indices]
+            if product.has_reset_trigger:
+                # the reset trigger rides the knock-in records (one level per resolved record, same order)
+                trigger_levels = product.resolve_reset_trigger_levels(pricing_env)
+                trigger_barriers = [trigger_levels[index] for index in in_horizon]
 
         # the knocked-in note's end, on every layout (owner ruling 2026-11-27, run 9): a live put to the product's
         # exercise date, read on this node (a pinned node: owner ruling O1 puts every schedule end at or before it)
@@ -1313,6 +1338,9 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
 
         return {
             "carried_knock_in": carried_knock_in,
+            # a reset trigger carried into valuation (a carried knock-in is one): schedule 2 in force on every path
+            "carried_trigger": bool(product.has_reset_trigger and product.is_triggered_at_valuation),
+            "trigger_barriers": None if trigger_barriers is None else np.array(trigger_barriers, dtype=float),
             "ki_barriers": np.array(ki_barriers, dtype=float),
             "ki_records": ki_records,
             "ki_record_indices": ki_record_indices,
@@ -2143,6 +2171,26 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
         dropped its past knock-in records and keeps no count of them (see ``KnockInAnchor.source_index``)."""
         return [knock_in_anchor_for(rec, index) for index, rec in zip(grid["ki_record_indices"], grid["ki_records"])]
 
+    def _reset_trigger_switch(self, paths: np.ndarray, grid: Dict[str, object],
+                              num_paths: int) -> Tuple[np.ndarray, np.ndarray]:
+        """``(triggered, switch_time)`` per path of a KO-reset with a separate reset trigger (spec 2026-12-10 D11):
+        the first knock-in record whose close is at or below its trigger level (standard direction, discrete records
+        only, as the product validates), at that record's time; a trigger carried into valuation (or a carried
+        knock-in) switches every path before the first observation (``-inf``)."""
+        if grid["carried_trigger"]:
+            return np.ones(num_paths, dtype=bool), np.full(num_paths, -np.inf, dtype=float)
+        levels = grid["trigger_barriers"]
+        if levels is None:
+            raise ValidationError(
+                "KO-reset reset trigger: the knock-in records carry no trigger levels (discrete knock-in monitoring "
+                "is required)"
+            )
+        triggered, first = self._check_ki_barriers(paths, grid["ki_indices"], levels, False)
+        switch_time = np.full(num_paths, np.inf, dtype=float)
+        if triggered.any():
+            switch_time[triggered] = np.asarray(grid["ki_times"], dtype=float)[first[triggered]]
+        return triggered, switch_time
+
     def _compute_payoffs_ko_reset(
         self,
         product: KnockOutResetSnowballOption,
@@ -2286,6 +2334,14 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
             if valid.any():
                 ki_time[valid] = ki_times[first_ki_idx[valid]]
 
+        # The schedule switch: at the first knock-in, or with a separate reset trigger at the first trigger hit on
+        # the knock-in records (spec 2026-12-10 D11/D12; a knock-in is always a trigger, its level is at or below)
+        reset_trigger = product.has_reset_trigger
+        if reset_trigger:
+            triggered, switch_time = self._reset_trigger_switch(paths, grid, num_paths)
+        else:
+            triggered, switch_time = ki_triggered, ki_time
+
         # Pre-KO hits
         pre_ko_triggered = np.zeros(num_paths, dtype=bool)
         first_pre_idx = np.full(num_paths, -1, dtype=int)
@@ -2303,14 +2359,15 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
         # A first-schedule knock-out and a knock-in observed at the SAME instant: the knock-out wins, so
         # the knock-in observed with it does not replace the schedule that knock-out belongs to. (A
         # continuously monitored knock-in found inside a step happened BEFORE the observation closing it.)
-        pre_valid = pre_ko_triggered & _knock_out_first(pre_ko_time, ki_time, ki_continuous)
+        # (With a reset trigger: the knock-out and the trigger at one instant, the knock-out wins, D12a.)
+        pre_valid = pre_ko_triggered & _knock_out_first(pre_ko_time, switch_time, ki_continuous)
 
         # Post-KO hits
         post_ko_triggered = np.zeros(num_paths, dtype=bool)
         first_post_idx = np.full(num_paths, -1, dtype=int)
         post_ko_time = np.full(num_paths, np.inf, dtype=float)
 
-        post_allowed = ki_triggered & ~pre_valid
+        post_allowed = triggered & ~pre_valid
         if product.barrier_config.disable_ko_after_ki:
             post_allowed = np.zeros(num_paths, dtype=bool)
 
@@ -2325,8 +2382,9 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
                 # observation included -- the rule of the PDE and QUAD engines, and of this engine's own
                 # REBASED branch, which tests an offset of zero at the knock-in instant. Counting it
                 # strictly after the knock-in left a path knocked in and out at one instant alive
-                # until the next date. (The tolerance only absorbs two spellings of one time.)
-                time_mask = post_times[None, :] >= ki_time[:, None] - 1e-12
+                # until the next date. (The tolerance only absorbs two spellings of one time.) With a
+                # reset trigger, from the trigger observation, that observation included (D12b).
+                time_mask = post_times[None, :] >= switch_time[:, None] - 1e-12
                 post_hit_filtered = post_hit & time_mask
                 post_triggered = post_hit_filtered.any(axis=1)
                 post_triggered &= post_allowed
@@ -2452,6 +2510,14 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
                 ],
                 dtype=float,
             )
+            if reset_trigger:
+                # triggered, never knocked in: the post-trigger maturity cash, on schedule 1's end as V0 (D11)
+                post_trigger = triggered[is_v0]
+                if post_trigger.any():
+                    v0_payoffs[post_trigger] = [
+                        product.get_maturity_payoff_v0_triggered(spot, pricing_env)
+                        for spot in terminal_spots[post_trigger]
+                    ]
             payoffs[is_v0] = v0_payoffs if fold is None else v0_payoffs + fold[1]
             # the note that ends with schedule 1: its explicit payment when booked (spec D33, D34), else the delay
             settlement_times[is_v0] = float(first_schedule_terminal_timing(
@@ -2541,6 +2607,7 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
                     first_ki_idx=first_ki_idx,
                     ki_row_times=ki_row_times,
                     ki_time=ki_time,
+                    post_ko_time=post_ko_time if reset_trigger else None,
                     carried_knock_in=carried_knock_in,
                     breached_at_valuation=breached_now,
                     rebased=post_mode != PostKOScheduleMode.ABSOLUTE,
