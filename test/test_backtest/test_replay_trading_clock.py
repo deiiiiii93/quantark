@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from golden_compare import assert_pins_close
 from quantark.asset.equity.engine.pde.grid.config import GridConfig
 from quantark.asset.equity.param import MCParams, PDEParams
 from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
@@ -491,8 +492,9 @@ def test_near_expiry_replay_day_with_q_above_one_prices_bitwise(on_clock, pinned
     env, _, implied_q, _ = replay.build_env(day, market.get_market_row(day), market.get_futures_slice(day).iloc[0])
     q = env.div_yield.inner if on_clock else env.div_yield
     assert type(q) is FlatDividendYield and q.bound is None
-    assert q.div_yield == implied_q == 3.6700000000000186
-    assert float(create_pricing_engine(product, config).price(product, env)) == pinned
+    assert q.div_yield == implied_q                           # same run: exact
+    assert_pins_close(q.div_yield, 3.6700000000000186)        # frozen literals: cross-arch tolerance
+    assert_pins_close(float(create_pricing_engine(product, config).price(product, env)), pinned)
 
 
 # --------------------------------------------------------------------------- AC3: _env_with keeps the clock

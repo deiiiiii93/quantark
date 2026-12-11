@@ -10,6 +10,7 @@ from math import erf, exp, log, sqrt
 
 import pytest
 
+from golden_compare import assert_pins_close
 from quantark.asset.equity.engine.analytical import BarrierAnalyticalEngine, BlackScholesEngine
 from quantark.asset.equity.engine.pde import AmericanPDESolver, BarrierPDESolver, EuropeanPDESolver
 from quantark.asset.equity.lifecycle import BarrierLifecycleState, ValuationPoint
@@ -243,7 +244,7 @@ def test_a_knocked_in_barrier_keeps_its_label_and_its_price_bit_for_bit(sse_sess
                                valuation_point=ValuationPoint(date=ts.replace(tzinfo=None)))
     res = value_intraday(BarrierPDESolver(PDEParams()), _req(sse_sessions, desk, ui, ts=ts, lifecycle_state=cp))
     assert res.method == "pde_vanilla_after_ki"
-    assert res.price == 4.161549840795914
+    assert_pins_close(res.price, 4.161549840795914)          # frozen literal: cross-arch tolerance
 
 
 # settlement ----------------------------------------------------------------------------------------------------

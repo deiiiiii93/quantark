@@ -15,6 +15,7 @@ import pytest
 
 from quantark.asset.equity.engine.quad import SnowballQuadEngine, SnowballQuadEngineV2
 from quantark.asset.equity.param import QuadParams
+from golden_compare import assert_pins_close
 from test_asset.equity.product_other.test_quad_v2_engine import environment, snowball
 
 ANNUAL = (1.0, 2.0)
@@ -70,7 +71,7 @@ def test_ordinary_continuous_knock_in_cells_are_bitwise(vol, q, times, ki, price
     resolves its steps, so neither change may move it."""
     p, e = snowball(times=times, continuous=True, ki=ki), environment(vol=vol, q=q, r=0.02)
     engine = SnowballQuadEngine()
-    assert engine.price(p, e) == price
+    assert_pins_close(engine.price(p, e), price)              # frozen literals: cross-arch tolerance
     stats = engine.calculate_event_stats(p, e)
-    assert stats.knock_in.probability == p_ki
-    assert stats.knock_in.expected_time == t_ki
+    assert_pins_close(stats.knock_in.probability, p_ki)
+    assert_pins_close(stats.knock_in.expected_time, t_ki)

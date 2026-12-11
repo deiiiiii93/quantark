@@ -7,6 +7,17 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-11
+
+The first release published to PyPI since 0.17.1. Versions 0.18.0, 0.18.1, 0.19.0 and 0.19.1 below were recorded
+here but never tagged or published; installing 0.20.0 brings all of them.
+
+#### Tests
+
+- Four frozen float literals added since 0.17.1 (the QUAD V1 continuous-KI ordinary cells, an intraday PDE vanilla
+  after knock-in, a replay day with q above one) compared with `==`; they now go through
+  `golden_compare.assert_pins_close`, so they hold across x86_64 and arm64.
+
 ### Fixed: the American put's lower far-field row, and three scenario-grid / HEDGE display defects
 
 #### Fixed
