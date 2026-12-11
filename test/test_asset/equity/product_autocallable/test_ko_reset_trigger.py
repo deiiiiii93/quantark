@@ -13,7 +13,7 @@ import json
 import math
 import sys
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -820,3 +820,271 @@ def test_pde_event_statistics_agree_with_mc_within_three_standard_errors():
         check(float(po.probability[sel].sum()), float(mo.probability[sel].sum()), tag)
     check(pde_stats.maturity.probability, mc_stats.maturity.probability, "maturity")
     check(pde_stats.ki_settlement.probability, mc_stats.ki_settlement.probability, "ki_settlement")
+
+
+# =====================================================================================================================
+# QUAD V1 engine (T10: AC4 QUAD V1 parts, A5, A16) -- the triggered, not-knocked-in state as a third array
+from quantark.asset.equity.engine.pde.core.statistics.ko_reset import TRIGGER_KNOCK_IN_PATH_UNAVAILABLE  # noqa: E402
+from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine  # noqa: E402
+from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine  # noqa: E402
+
+
+def quad():
+    return KOResetSnowballQuadEngine()
+
+
+@pytest.mark.parametrize("contract, market", REFERENCE_CELLS, ids=["|".join(c) for c in REFERENCE_CELLS])
+def test_quad_v1_matches_the_path_reference(contract, market):
+    """AC4 (A3): every pinned conditional cell within 3 reference standard errors + 3 bp, default QuadParams."""
+    m = MARKETS[market]
+    check_grid(quad().price(ko_reset_trigger(CONTRACTS[contract], m), env(m)), contract, market)
+
+
+def test_quad_v1_trigger_at_the_knock_in_level_is_the_untriggered_ko_reset():
+    """AC4(a) (A5): a trigger equal to the knock-in barrier is the KO-reset without a trigger to 1e-10 relative: each
+    knock-in record's transition is the plain knock-in and the triggered state is never entered."""
+    triggered = conditional(reset_trigger_barrier=CONTRACT.ki_barrier)
+    plain = conditional(reset_trigger_barrier=None, post_trigger_rebate_rate=None, triggered_at_valuation=False)
+    a, b = quad().price(triggered, env(MARKET)), quad().price(plain, env(MARKET))
+    assert a == pytest.approx(b, rel=1e-10, abs=0.0)
+
+
+def test_quad_v1_knocked_in_at_valuation_ignores_the_trigger():
+    """A carried knock-in is a trigger: the knocked-in surface, as the KO-reset without a trigger."""
+    triggered = conditional(knocked_in_at_valuation=True)
+    plain = conditional(reset_trigger_barrier=None, post_trigger_rebate_rate=None, knocked_in_at_valuation=True)
+    assert quad().price(triggered, env(MARKET)) == pytest.approx(quad().price(plain, env(MARKET)), rel=1e-12, abs=0.0)
+
+
+def test_quad_v1_triggered_with_schedule_two_equal_to_schedule_one_is_the_plain_snowball():
+    """AC4(c): already triggered, schedule 2 = schedule 1 and the post-trigger rebate = the rebate: the triggered state
+    is the snowball's not-knocked-in surface on the same lattice (same barrier logs and alignment: the lattice is
+    pinned to the schedule in force, schedule 2, whose levels are schedule 1's; the trigger level is not a lattice
+    level), so the plain snowball on SnowballQuadEngine to 1e-10 relative."""
+    p = conditional(triggered_at_valuation=True, post_barrier_config=_schedule_one_as_schedule_two(),
+                    post_trigger_rebate_rate=CONTRACT.rebate)
+    plain = SnowballOption(initial_price=S0, strike=CONTRACT.strike, maturity=1.0,
+                           barrier_config=barrier_config(CONTRACT, MARKET), payoff_config=p.payoff_config,
+                           accrual_config=AccrualConfig())
+    a, b = quad().price(p, env(MARKET)), SnowballQuadEngine().price(plain, env(MARKET))
+    assert a == pytest.approx(b, rel=1e-10, abs=0.0)
+
+
+@pytest.mark.parametrize("maturity", [0.5, 1.0], ids=["instant_at_maturity", "instant_interior_staged"])
+def test_quad_v1_same_instant_trigger_and_knock_outs_semi_analytic(maturity):
+    """A16 / D12 on QUAD V1: one instant holds the schedule-1 knock-out (103), the trigger (85), the schedule-2
+    knock-out (80) and the knock-in (75); at the maturity instant, and interior with the knocked-in note running on to
+    1.0 (it pays 0), the not-knocked-in and triggered states seeded at 0.5. Within 3 bp of notional (the grid
+    tolerance); the wrong tie rules are > 0.1 away."""
+    expected, wrong_i, wrong_ii = _one_instant_expected()
+    price = quad().price(_one_instant(maturity=maturity), flat_env(90.0))
+    assert abs(price - expected) <= 0.03, (price, expected)
+    assert abs(price - wrong_i) > 0.1 and abs(price - wrong_ii) > 0.1
+
+
+@pytest.mark.parametrize("spot, cash", [(104.0, 15.0), (90.0, 5.0), (82.0, 3.0), (78.0, 2.0), (70.0, 0.0)],
+                         ids=["ko_pre", "rebate", "ko_post", "triggered", "knocked_in"])
+def test_quad_v1_expired_note_is_decided_on_the_spot(spot, cash):
+    """Zero time to maturity: the instant's observations decided on the known spot by the trigger rules."""
+    p = _one_instant(at=(0.0,), maturity=1.0)
+    p.maturity = 0.0
+    assert quad().price(p, flat_env(spot)) == pytest.approx(cash, rel=1e-12, abs=1e-12)
+
+
+def test_quad_v1_trigger_decided_at_valuation_reads_the_triggered_state():
+    """A knock-in record at t = 0 whose trigger the spot breaches (not the knock-in) triggers the note now: the price is
+    the triggered state's, the very march the carried state reads. Far from the note whose trigger is its knock-in
+    level (not triggered at 80)."""
+    e = flat_env(80.0)
+    fresh = quad().price(small(), e)
+    carried = quad().price(small(triggered_at_valuation=True), e)
+    assert fresh == pytest.approx(carried, rel=1e-12, abs=0.0)
+    assert abs(fresh - quad().price(small(trigger=75.0), e)) > 0.1
+
+
+def test_quad_v1_knock_in_records_sharing_an_instant_are_not_implemented():
+    """Two knock-in records at one env instant (0.16.0 zero-gap rule) with a trigger: not implemented on QUAD V1."""
+    p = KnockOutResetSnowballOption(
+        initial_price=100.0, strike=100.0, maturity=1.0,
+        barrier_config=BarrierConfig(ko_barrier=103.0, ko_rate=0.15, ko_observation_type=ObservationType.DISCRETE,
+                                     ko_observation_schedule=_sched(103.0, (0.5, 1.0)), ki_barrier=75.0,
+                                     ki_observation_type=ObservationType.DISCRETE,
+                                     ki_observation_schedule=_sched(75.0, (0.5, 0.5, 1.0))),
+        post_barrier_config=BarrierConfig(ko_barrier=98.0, ko_rate=0.03, ko_observation_type=ObservationType.DISCRETE,
+                                          ko_observation_schedule=_sched(98.0, (0.5, 1.0))),
+        accrual_config=AccrualConfig(is_annualized=False),
+        payoff_config=PayoffConfig(rebate_rate=0.05, include_principal=False), reset_trigger_barrier=85.0)
+    with pytest.raises(NotImplementedError):
+        quad().price(p, flat_env(90.0))
+    with pytest.raises(NotImplementedError):
+        quad().calculate_event_stats(p, flat_env(90.0))
+
+
+def _trigger_with_same_instant_pairs():
+    """A dated note (US business days: 2025-07-04 sits on 07-03's env instant) with a trigger at 85: schedule 1 KO 103
+    (15%) on 03-03 / 05-05 / 07-03 plus 07-04 stepped down to 100 (10%), schedule 2 KO 95 (3%) with 96 on 07-03 and
+    94 on 07-04 -- one instant holding two schedule-1 records, the knock-in / trigger record and two schedule-2
+    records -- knock-in 75; 5% rebate, 2% post-trigger rebate, no principal."""
+    from test_asset.equity.engine_quad.test_same_instant_ko_quad import JUL3, JUL4, KOR_PRE, _kor_schedule
+
+    pre = [(d, 103.0) for d in KOR_PRE] + [(JUL4, 100.0, 0.10)]
+    post = [(d, 95.0) for d in KOR_PRE[:2]] + [(JUL3, 96.0), (JUL4, 94.0)]
+    return KnockOutResetSnowballOption(
+        initial_price=100.0, strike=100.0, maturity=None, initial_date=datetime(2025, 1, 3),
+        exercise_date=datetime(2026, 1, 5),
+        barrier_config=BarrierConfig(ko_barrier=103.0, ko_rate=0.15, ko_observation_type=ObservationType.DISCRETE,
+                                     ko_observation_schedule=_kor_schedule(pre), ki_barrier=75.0,
+                                     ki_observation_type=ObservationType.DISCRETE,
+                                     ki_observation_schedule=_kor_schedule([(d, 75.0) for d in KOR_PRE])),
+        post_barrier_config=BarrierConfig(ko_barrier=95.0, ko_rate=0.03, ko_observation_type=ObservationType.DISCRETE,
+                                          ko_observation_schedule=_kor_schedule(post)),
+        accrual_config=AccrualConfig(is_annualized=False),
+        payoff_config=PayoffConfig(rebate_rate=0.05, include_principal=False), reset_trigger_barrier=85.0,
+        post_trigger_rebate_rate=0.02)
+
+
+def test_quad_v1_trigger_with_same_instant_knock_out_pairs():
+    """D14 zero-gap instant with a trigger: each schedule's records as one unit around the trigger transition. QUAD V1
+    within 0.01 of the PDE (measured 9e-4) and 3 SE of MC (200k paths); the statistics reconcile, pv == price."""
+    from test_asset.equity.engine_quad.test_same_instant_ko_quad import env as dated_env
+
+    p, e = _trigger_with_same_instant_pairs(), dated_env()
+    engine = quad()
+    value = engine.price(p, e)
+    assert any(len(i.pre) == 2 and len(i.post) == 2 and len(i.ki) == 1 for i in engine._reset_instants(
+        p, engine._schedule_records(p, e, p.barrier_config, 1.0),
+        engine._schedule_records(p, e, p.post_barrier_config, 1.0), p.resolve_ki_observations(e)))
+    assert abs(value - KOResetSnowballPDESolver().price(p, e)) <= 0.01
+    mc = mc_engine(seed=7, num_paths=200_000)
+    ref = mc.price(p, e)
+    assert abs(value - ref) <= 3.0 * mc.get_last_std_error(), (value, ref, mc.get_last_std_error())
+    stats = quad().calculate_event_stats(p, e)
+    assert stats.pv == value
+    assert abs(stats.probability_residual) <= 1e-9 and abs(stats.reconciliation_error) <= 1e-9
+
+
+def test_quad_v1_nodal_events_price_the_trigger():
+    """NODAL event weights (nested trigger / knock-in masks) price the pinned cell within the grid tolerance (measured
+    0.022 below the reference); their statistics reconcile, pv == price."""
+    from quantark.asset.equity.param import QuadParams
+    from quantark.util.enum.engine_enums import EventProjectionMode
+
+    engine = KOResetSnowballQuadEngine(params=QuadParams(event_projection=EventProjectionMode.NODAL))
+    value = engine.price(conditional(), env(MARKET))
+    check_grid(value, "conditional", "1y_flat")
+    stats = KOResetSnowballQuadEngine(
+        params=QuadParams(event_projection=EventProjectionMode.NODAL)).calculate_event_stats(conditional(), env(MARKET))
+    assert stats.pv == value and abs(stats.probability_residual) <= 1e-9
+
+
+def test_quad_v1_cash_leg_folding_of_a_trigger_is_not_implemented():
+    with pytest.raises(NotImplementedError):
+        quad().price_folded(conditional(), env(MARKET), SimpleNamespace(is_empty=False))
+
+
+def test_quad_v1_recorded_backward_grids_of_a_trigger_are_not_implemented():
+    """The exposure layer's recorded surfaces hold two states; the triggered third is not recorded (an open item)."""
+    engine = quad()
+    engine.record_backward_grids = True
+    with pytest.raises(NotImplementedError):
+        engine.price(conditional(), env(MARKET))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# QUAD V1 event statistics (D13)
+def _quad_stats(product=None, market=MARKET):
+    p, e = product or conditional(), env(market)
+    return quad().calculate_event_stats(p, e), quad().price(p, e)
+
+
+def test_quad_v1_event_statistics_family_pv_and_unavailable_trigger_probability():
+    stats, price = _quad_stats()
+    assert stats.product_family == "ko_reset"
+    assert stats.pv == price
+    assert stats.unavailable["trigger_probability"] == TRIGGER_PROBABILITY_NOT_REPORTED
+    assert abs(stats.probability_residual) <= 1e-9
+    assert abs(stats.reconciliation_error) <= 1e-9 * abs(stats.pv)
+
+
+def test_quad_v1_event_statistics_untriggered_ko_reset_reports_no_trigger_probability():
+    stats, _ = _quad_stats(conditional(reset_trigger_barrier=None, post_trigger_rebate_rate=None,
+                                       triggered_at_valuation=False))
+    assert "trigger_probability" not in stats.unavailable
+    assert stats.knock_in.probability is not None
+
+
+def test_quad_v1_event_statistics_knock_in_path_is_reported_unavailable_with_a_trigger():
+    """The forward adjoint pass follows two states; the trigger's third is not transposed (an open item): the knock-in
+    path statistics are named in ``unavailable`` with the PDE's reason, never approximated."""
+    stats, _ = _quad_stats()
+    assert stats.knock_in.probability is None and stats.ki_table is None
+    assert stats.unavailable["ki_table"] == TRIGGER_KNOCK_IN_PATH_UNAVAILABLE
+    assert stats.knock_in.probability_no_ko == pytest.approx(stats.ki_settlement.probability, rel=1e-12)
+
+
+def test_quad_v1_event_statistics_switch_at_the_trigger():
+    """The pre/post rows follow the trigger: schedule-2 knock-outs with no knock-in before them are most of the post
+    mass (the KO-reset without a trigger has a fraction of it); the observation survival never rises."""
+    stats, _ = _quad_stats()
+    plain, _ = _quad_stats(conditional(reset_trigger_barrier=None, post_trigger_rebate_rate=None,
+                                       triggered_at_valuation=False))
+    post = np.array([tag == "post" for tag in stats.observations.schedule])
+    post_mass = float(stats.observations.probability[post].sum())
+    plain_post = float(plain.observations.probability[post].sum())
+    assert post_mass > 0.05 and post_mass > 2.0 * plain_post
+    assert np.all(np.diff(stats.observations.survival) <= 1e-12)
+
+
+def test_quad_v1_event_statistics_trigger_at_the_knock_in_level_is_the_untriggered_ko_reset():
+    """AC4(a) on the statistics: the same outcome tables (the trigger's columns marched backward, the untriggered
+    ones read off the forward pass: two exact transposes of one march, equal to round-off)."""
+    a, _ = _quad_stats(conditional(reset_trigger_barrier=CONTRACT.ki_barrier))
+    b, _ = _quad_stats(conditional(reset_trigger_barrier=None, post_trigger_rebate_rate=None,
+                                   triggered_at_valuation=False))
+    assert a.pv == pytest.approx(b.pv, rel=1e-10, abs=0.0)
+    np.testing.assert_allclose(a.observations.probability, b.observations.probability, rtol=0, atol=1e-12)
+    assert a.maturity.probability == pytest.approx(b.maturity.probability, rel=1e-10, abs=1e-14)
+    assert a.ki_settlement.probability == pytest.approx(b.ki_settlement.probability, rel=1e-10, abs=1e-14)
+    assert a.ki_settlement.discounted_cash == pytest.approx(b.ki_settlement.discounted_cash, rel=1e-10, abs=1e-12)
+
+
+def test_quad_v1_event_statistics_already_triggered():
+    stats, price = _quad_stats(conditional(triggered_at_valuation=True))
+    obs = stats.observations
+    pre = np.array([tag == "pre" for tag in obs.schedule])
+    assert stats.pv == price
+    assert abs(float(obs.probability[pre].sum())) <= 1e-12
+    assert abs(stats.probability_residual) <= 1e-9
+    assert "trigger_probability" in stats.unavailable
+
+
+def test_quad_v1_event_statistics_knocked_out_at_valuation_names_the_trigger_probability():
+    p, e = small(), flat_env(104.0)
+    stats = quad().calculate_event_stats(p, e)
+    assert stats.product_family == "ko_reset" and stats.pv == quad().price(p, e)
+    assert "trigger_probability" in stats.unavailable
+
+
+def test_quad_v1_event_statistics_knocked_in_at_valuation_names_the_trigger_probability():
+    stats, price = _quad_stats(conditional(knocked_in_at_valuation=True))
+    assert stats.pv == price and "trigger_probability" in stats.unavailable
+
+
+def test_quad_v1_event_statistics_close_to_the_pde():
+    """The outcome tables of conditional|1y_flat against the PDE's (T9): every observation row and its survival, each
+    schedule's knock-out mass, the maturity (never knocked out, never knocked in: triggered or not) and the knocked-in
+    settlement within 5e-4 of probability, their cash within 5e-4 x 120 (the redemption per unit is ~108). Measured:
+    worst row 2.0e-4, maturity 1.4e-4 (cash 0.015), knocked-in settlement 4.2e-5 (cash 0.0033); prices 0.003 apart."""
+    q, _ = _quad_stats()
+    p, _ = _pde_stats()
+    assert list(q.observations.schedule) == list(p.observations.schedule)
+    np.testing.assert_allclose(q.observations.times, p.observations.times, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(q.observations.probability, p.observations.probability, rtol=0, atol=5e-4)
+    np.testing.assert_allclose(q.observations.survival, p.observations.survival, rtol=0, atol=5e-4)
+    for tag in ("pre", "post"):
+        sel = np.array([s == tag for s in q.observations.schedule])
+        assert abs(float(q.observations.probability[sel].sum()) - float(p.observations.probability[sel].sum())) <= 5e-4
+    assert q.maturity.probability == pytest.approx(p.maturity.probability, abs=5e-4)
+    assert q.ki_settlement.probability == pytest.approx(p.ki_settlement.probability, abs=5e-4)
+    assert q.maturity.discounted_cash == pytest.approx(p.maturity.discounted_cash, abs=0.06)
+    assert q.ki_settlement.discounted_cash == pytest.approx(p.ki_settlement.discounted_cash, abs=0.06)

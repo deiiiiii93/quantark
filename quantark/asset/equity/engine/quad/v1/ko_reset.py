@@ -4,6 +4,18 @@ Quadrature pricing engine for KO-reset Snowball options.
 Uses two value surfaces (V_out/V_in) with separate KO schedules:
 - V_out uses pre-KI KO observations
 - V_in uses post-KI KO observations
+
+A separate reset trigger (``product.has_reset_trigger``, spec 2026-12-10 N4) adds a third state ``v_trig``: triggered,
+not knocked in, on schedule 2, maturing with schedule 1 and paying ``get_maturity_payoff_v0_triggered`` there (seeded
+with V_out at the first schedule's end, the same settlement factor). The trigger is observed on the knock-in records: at
+each one, while the first schedule lives, V_out takes -- in ONE cell-average projection (``_project_quad_piecewise``,
+the same-instant knock-out groups' map) -- V_in below the knock-in level, ``v_trig`` between the knock-in and the
+trigger level and itself above (``_trigger_transition``); ``v_trig`` then knocks in to V_in (the KI projection).
+Schedule 2 fires on V_in and ``v_trig`` before the transition (in force from the trigger observation included, D12b),
+schedule 1 on V_out after it (its knock-out wins the instant, D12a). A record whose trigger is its knock-in level takes
+the plain knock-in, so ``v_trig`` is never entered from it. The exact first step and the statistics columns carry the
+third state the same way (``_first_step_three_state``; the statistics march the columns backward on all three states,
+the forward adjoint pass transposing two). Without a trigger nothing of this runs.
 """
 
 from __future__ import annotations
@@ -13,7 +25,8 @@ from typing import List, Optional, Sequence
 
 import numpy as np
 
-from quantark.asset.equity.engine.event_stats import EventStatistics
+from quantark.asset.equity.engine.event_stats import TRIGGER_PROBABILITY_NOT_REPORTED, EventStatistics
+from quantark.asset.equity.engine.quad.v1.march import _node_sweep
 from quantark.asset.equity.engine.settlement_support import (
     first_schedule_payment_time,
     first_schedule_settlement,
@@ -40,6 +53,7 @@ from quantark.util.exceptions import PricingError, ValidationError
 from quantark.util.numerical import (
     Tolerance,
     is_close,
+    safe_log,
     same_instant,
     validate_positive,
 )
@@ -98,6 +112,12 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
 
     def _folded_solve(self, product, pricing_env, fold) -> float:
         """``price`` never auto-converges on this engine, so neither does the folded solve."""
+        if getattr(product, "has_reset_trigger", False):
+            # TODO(owner): bind folded cash to the triggered state (its schedule-2 knock-outs and its maturity at the
+            # first-schedule terminal); spec 2026-12-10 A14 refuses the fold in the cash-leg layer.
+            raise NotImplementedError(
+                "cash-leg folding onto a KnockOutResetSnowballOption with a reset trigger is not implemented on QUAD V1"
+            )
         return self._converging(lambda: self._price_once(product, pricing_env, fold=fold), None)
 
     def _auto_converges(self) -> bool:
@@ -132,6 +152,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             raise PricingError("PricingEnvironment is required for KOResetSnowballQuadEngine.")
 
         self._validate_product(product)
+        has_trigger = product.has_reset_trigger
 
         # Opt-in backward-grid capture for the CVA exposure layer (see SnowballQuadEngine).
         # Reset BEFORE any early return so a terminated bumped re-price cannot leave a
@@ -139,6 +160,12 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         record_grids = getattr(self, "record_backward_grids", False)
         if record_grids:
             self._backward_grids = {}
+            if has_trigger:
+                # TODO(owner): the exposure layer reads two states per node; the triggered third is not recorded.
+                raise NotImplementedError(
+                    "recorded backward grids of a KnockOutResetSnowballOption with a reset trigger are not implemented "
+                    "on QUAD V1 (the triggered state has no exposure slab)"
+                )
 
         # The contract's two rules (see KnockOutResetSnowballOption): a knock-in carried from an earlier
         # day has replaced the first schedule by the second for good, so the price is read off the
@@ -189,7 +216,11 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         self._require_resolvable_time(maturity)
         if maturity <= 0.0:
             # the redemption is cash at its payment time, which a settlement lag puts after this instant
-            redemption = product.get_payoff(spot, pricing_env, knocked_in=decision.knocked_in)
+            if has_trigger and decision.triggered and not decision.knocked_in:
+                # triggered, never knocked in: the post-trigger rebate (spec 2026-12-10 D11)
+                redemption = product.get_maturity_payoff_v0_triggered(spot, pricing_env)
+            else:
+                redemption = product.get_payoff(spot, pricing_env, knocked_in=decision.knocked_in)
             return float(redemption) * float(resolve_terminal_timing(product, pricing_env).payment_df)
         discrete_ki = not (
             product.barrier_config.ki_continuous
@@ -199,6 +230,10 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             # a knock-in observed now replaces the first schedule from here on; a continuously
             # monitored level below the spot stays with the surfaces, which already carry it
             carried_knock_in = decision.knocked_in
+        if has_trigger and not carried_knock_in:
+            # the reset trigger's three states (a knocked-in note is the two-state march: the trigger is behind it)
+            return self._price_triggered(product, pricing_env, triggered_now=bool(decision.triggered), spot=spot,
+                                         maturity=float(maturity))
 
         rate, div, vol = self._market_inputs(pricing_env, product, maturity, finite_div=False)
 
@@ -574,27 +609,10 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         barrier is breached takes the value); a schedule with one record is ``_project_reset_knock_out``."""
         disable = product.barrier_config.disable_ko_after_ki
         reverse = bool(product.is_reverse)
-        projected = self._projected_knock_outs()
-
-        def knock_out(surface, record):
-            weight = self._smooth_step_weight(grid, record.barrier, spot, width, trigger_is_down=reverse)
-            if weight is None:
-                weight = (spot_grid <= record.barrier if reverse else spot_grid >= record.barrier).astype(float)
-            return weight * values[id(record)] + (1.0 - weight) * surface
 
         def knock_out_schedule(surface, records):
-            records = [record for record in records if self._reachable_record(record, unreachable) is not None]
-            if not records:
-                return surface
-            if not projected:
-                for record in reversed(records):
-                    surface = knock_out(surface, record)
-                return surface
-            if len(records) == 1:
-                return self._project_reset_knock_out(grid, spot, surface, records[0].barrier, values[id(records[0])],
-                                                     reverse)
-            return self._knock_out_group(grid, spot, width, surface,
-                                         tuple((None, record, values[id(record)]) for record in records), reverse)
+            return self._reset_knock_out_schedule(grid, spot_grid, spot, width, surface, records, values, reverse,
+                                                  unreachable)
 
         if not disable:
             v_in = knock_out_schedule(v_in, instant.post)
@@ -612,6 +630,27 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             )
             v_out[..., ki_mask] = v_in[..., ki_mask]
         return v_out, v_in
+
+    def _reset_knock_out_schedule(self, grid, spot_grid, spot, width, surface, records, values, reverse: bool,
+                                  unreachable):
+        """One schedule's knock-out records of a zero-gap instant on ``surface`` (``_apply_reset_instant``): the
+        reachable records, nodal weights in reverse contract order, or (projected knock-outs) one pass of Snowball's
+        piecewise group projection; ``values``: ``{id(record): knock-out value}``."""
+        records = [record for record in records if self._reachable_record(record, unreachable) is not None]
+        if not records:
+            return surface
+        if not self._projected_knock_outs():
+            for record in reversed(records):
+                weight = self._smooth_step_weight(grid, record.barrier, spot, width, trigger_is_down=reverse)
+                if weight is None:
+                    weight = (spot_grid <= record.barrier if reverse else spot_grid >= record.barrier).astype(float)
+                surface = weight * values[id(record)] + (1.0 - weight) * surface
+            return surface
+        if len(records) == 1:
+            return self._project_reset_knock_out(grid, spot, surface, records[0].barrier, values[id(records[0])],
+                                                 reverse)
+        return self._knock_out_group(grid, spot, width, surface,
+                                     tuple((None, record, values[id(record)]) for record in records), reverse)
 
     def _reset_instants(self, product, pre_ko_records, post_ko_records, ki_records) -> list:
         """The env instants holding two or more effective records of one kind (``_ResetInstant``, 0.16.0 D14), in
@@ -744,10 +783,11 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         ]
 
     def _reset_march(self, pricing_env, product, pre_ko_records, post_ko_records, ki_records, *, spot, maturity,
-                     rate, div, vol, ki_continuous, carried_knock_in, settlement_records=None):
+                     rate, div, vol, ki_continuous, carried_knock_in, settlement_records=None, extra_levels=()):
         """The march of both schedules (``_march_times`` + ``_march_setup``): every record's instant, the lattice
-        pinned to the knock-out level in force (``_align_to_the_level_in_force``). ``settlement_records``: the
-        exposure layer's delayed-settlement nodes (``None``: none)."""
+        pinned to the knock-out level in force (``_align_to_the_level_in_force``; ``carried_knock_in``: schedule 2 is
+        in force). ``settlement_records``: the exposure layer's delayed-settlement nodes (``None``: none).
+        ``extra_levels``: further ``(time, level)`` observations for the kernel guard (the reset trigger's levels)."""
         ki_times = [rec.observation_time for rec in ki_records]
         times = self._march_times(
             pricing_env,
@@ -785,7 +825,8 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         march = self._march_setup(
             pricing_env, product, times, spot=spot, maturity=maturity, rate=rate, div=div, vol=vol,
             ki_times=ki_times, lattice_targets=lattice_targets,
-            level_groups=(pre_ko_records, post_ko_records, ki_records),
+            level_groups=((pre_ko_records, post_ko_records, ki_records)
+                          + ((tuple(extra_levels),) if extra_levels else ())),
             reachability_records=records, record_ignored=True,
         )
         self._unreachable_ko_ids = frozenset(
@@ -826,6 +867,452 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                 product.barrier_config.ki_barrier if bridged else None,
             ) if level is not None
         ]
+
+    # --- the reset trigger's third state (spec 2026-12-10 N4) --------------------------------------------------------
+
+    @staticmethod
+    def _trigger_unavailable(product) -> dict:
+        """``unavailable`` seeded for a contract with a reset trigger: its probability is not a statistic of the family
+        (D13, ``TRIGGER_PROBABILITY_NOT_REPORTED``); empty without one."""
+        if getattr(product, "has_reset_trigger", False):
+            return {"trigger_probability": TRIGGER_PROBABILITY_NOT_REPORTED}
+        return {}
+
+    @staticmethod
+    def _reset_trigger_levels(product, pricing_env, ki_records) -> dict:
+        """``{id(record): trigger level}`` for every knock-in record (``resolve_reset_trigger_levels``: one level per
+        ``resolve_ki_observations`` record, same order; ``ki_records`` is that resolution).
+
+        Raises:
+            NotImplementedError: two knock-in records at one env instant (the zero-gap rule) -- not implemented with
+                a trigger.
+        """
+        levels = product.resolve_reset_trigger_levels(pricing_env)
+        if len(levels) != len(ki_records):   # pragma: no cover - the product aligns them one to one
+            raise PricingError("reset trigger levels do not align with the knock-in records")
+        timed = sorted(float(r.observation_time) for r in ki_records
+                       if r.observation_time is not None
+                       and (float(r.observation_time) > 0.0 or same_instant(float(r.observation_time), 0.0)))
+        for earlier, later in zip(timed, timed[1:]):
+            if same_instant(earlier, later):
+                # TODO(owner): knock-in records sharing an env instant (0.16.0 zero-gap rule) each carry a trigger
+                # level: the instant triggers on the widest one and knocks in on the widest knock-in level, with the
+                # statistics' per-record split.
+                raise NotImplementedError(
+                    "knock-in records sharing one instant are not implemented for a KnockOutResetSnowballOption with "
+                    "a reset trigger on QUAD V1"
+                )
+        return {id(record): float(level) for record, level in zip(ki_records, levels)}
+
+    @staticmethod
+    def _trigger_observations(ki_records, trigger_of: dict) -> tuple:
+        """``(time, level)`` of every trigger observation: the kernel guard's observed levels (``_observed_levels``)."""
+        return tuple((record.observation_time, trigger_of[id(record)]) for record in ki_records)
+
+    def _maturity_payoff_v0_triggered_cash(self, product, pricing_env, spot_values) -> np.ndarray:
+        """The triggered, never-knocked-in maturity redemption ``product.get_maturity_payoff_v0_triggered`` at each of
+        ``spot_values``."""
+        return self._terminal_cash("v0_triggered", product, pricing_env, spot_values, {}, lambda: _node_sweep(
+            product, spot_values,
+            lambda spot_value: product.get_maturity_payoff_v0_triggered(spot_value, pricing_env=pricing_env),
+        ))
+
+    def _trigger_transition(self, grid, spot_grid, spot, width, v_out, v_in, v_trig, ki_level: float,
+                            trigger_level: float):
+        """The not-triggered state at a knock-in record (standard direction: the product refuses a reverse trigger):
+        V_in at or below the knock-in level, ``v_trig`` between it and the trigger level, ``v_out`` above -- the
+        record's complete event function, one pass of the piecewise cell-average projection on the lattice (the
+        same-instant knock-out groups' map); nodal weights (nested: the knock-in region inside the trigger's), or
+        pointwise on the exact first step's nodes, otherwise. ``v_trig`` enters BEFORE its own knock-in. A trigger at
+        the record's knock-in level is the plain knock-in (``_blend_ki_transition``): ``v_trig`` is never entered."""
+        if is_close(trigger_level, ki_level):
+            return self._blend_ki_transition(v_out, v_in, grid, spot_grid, ki_level, spot, width, False)
+        if self._use_cell_average_events() and not self._pointwise_events:
+            breaks = [safe_log(float(ki_level) / float(spot)), safe_log(float(trigger_level) / float(spot))]
+            return self._project_quad_piecewise(grid, breaks, [v_in, v_trig, v_out])
+        w_trigger = self._event_weight(grid, trigger_level, spot, width, trigger_is_down=True)
+        w_ki = self._event_weight(grid, ki_level, spot, width, trigger_is_down=True)
+        v_out = w_trigger * v_trig + (1.0 - w_trigger) * v_out
+        return w_ki * v_in + (1.0 - w_ki) * v_out
+
+    def _apply_trigger_observation(self, product, grid, spot_grid, spot, width, states, obs_time, out_live,
+                                   pre_ko_records, post_ko_records, ki_records, trigger_of, pre_value, post_value, *,
+                                   instant=None, instant_values=None, unreachable=None):
+        """``_apply_reset_observation`` with the triggered state: ``states`` = ``(v_out, v_in, v_trig)``, returned
+        updated. Backward: schedule 2 on V_in and (while the first schedule lives) ``v_trig`` -- in force from the
+        trigger observation included (D12b); at a knock-in record the trigger transition on V_out
+        (``_trigger_transition``), then ``v_trig`` knocks in (the KI projection); schedule 1 on V_out last -- forward
+        its knock-out wins the instant (D12a). A zero-gap instant (``_ResetInstant``; at most one knock-in record with
+        a trigger) applies each schedule's records as one unit (``_reset_knock_out_schedule``, ``instant_values``).
+        Knock-out values: scalars, or one column per row (the statistics); ``None`` for a record not observed.
+        ``unreachable``: as ``_apply_reset_observation``'s."""
+        if unreachable is None:
+            unreachable = self._unreachable_ko_ids
+        v_out, v_in, v_trig = states
+        reverse = bool(product.is_reverse)
+        projected = self._projected_knock_outs()
+
+        def knock_out(surface, record, value):
+            if projected:
+                return self._project_reset_knock_out(grid, spot, surface, record.barrier, value, reverse)
+            weight = self._smooth_step_weight(grid, record.barrier, spot, width, trigger_is_down=reverse)
+            if weight is None:
+                weight = (spot_grid <= record.barrier if reverse else spot_grid >= record.barrier).astype(float)
+            return weight * value + (1.0 - weight) * surface
+
+        if instant is not None:
+            def schedule_2(surface):
+                return self._reset_knock_out_schedule(grid, spot_grid, spot, width, surface, instant.post,
+                                                      instant_values, reverse, unreachable)
+
+            def schedule_1(surface):
+                return self._reset_knock_out_schedule(grid, spot_grid, spot, width, surface, instant.pre,
+                                                      instant_values, reverse, unreachable)
+
+            ki_record = instant.ki[-1] if instant.ki else None
+        else:
+            pre_record = self._reachable_record(self._match_record(obs_time, pre_ko_records), unreachable)
+            post_record = self._reachable_record(self._match_record(obs_time, post_ko_records), unreachable)
+
+            def schedule_2(surface):
+                return surface if post_record is None else knock_out(surface, post_record, post_value)
+
+            def schedule_1(surface):
+                return surface if pre_record is None else knock_out(surface, pre_record, pre_value)
+
+            ki_record = self._match_record(obs_time, ki_records) if ki_records else None
+
+        v_in = schedule_2(v_in)
+        if out_live:
+            v_trig = schedule_2(v_trig)
+            if ki_record is not None:
+                ki_level = float(ki_record.barrier)
+                v_out = self._trigger_transition(grid, spot_grid, spot, width, v_out, v_in, v_trig, ki_level,
+                                                 trigger_of[id(ki_record)])
+                v_trig = self._blend_ki_transition(v_trig, v_in, grid, spot_grid, ki_level, spot, width, reverse)
+            v_out = schedule_1(v_out)
+        return v_out, v_in, v_trig
+
+    def _trigger_first_levels(self, obs_time, out_live, triggered_now, pre_record, post_record, ki_records,
+                              trigger_of, instant) -> list:
+        """The exact first step's breakpoints with a trigger: schedule 2's levels (V_in, ``v_trig``), the knock-in level
+        while the first schedule lives, and -- unless the price reads ``v_trig`` (``triggered_now``) -- the trigger
+        level and schedule 1's levels (V_out's alone)."""
+        if instant is not None:
+            pre_levels = [rec.barrier for rec in instant.pre]
+            levels = [rec.barrier for rec in instant.post]
+            ki_record = instant.ki[-1] if instant.ki else None
+        else:
+            pre_levels = [pre_record.barrier] if pre_record is not None else []
+            levels = [post_record.barrier] if post_record is not None else []
+            ki_record = self._match_record(obs_time, ki_records) if ki_records else None
+        if out_live and ki_record is not None:
+            levels.append(ki_record.barrier)
+            trigger = trigger_of[id(ki_record)]
+            if not triggered_now and not is_close(trigger, float(ki_record.barrier)):
+                levels.append(trigger)
+        if not triggered_now:
+            levels += pre_levels
+        return [float(level) for level in levels if level is not None]
+
+    def _trigger_event_at(self, product, spot, obs_time, out_live, pre_ko_records, post_ko_records, ki_records,
+                          trigger_of, pre_value, post_value, instant, instant_values):
+        """The node's event map on any points (the exact first step's quadrature nodes): ``event(y, spots_y, out_y,
+        in_y, trig_y)``, the lattice knock-out values (constant along the lattice) moved onto the points."""
+        def event(y, spots_y, out_y, in_y, trig_y):
+            n = int(np.size(y))
+
+            def on_nodes(value):
+                return None if value is None else self._node_constant_on(value, n)
+
+            values = None if instant_values is None else {key: on_nodes(v) for key, v in instant_values.items()}
+            return self._apply_trigger_observation(
+                product, y, spots_y, spot, 0.0, (out_y, in_y, trig_y), obs_time, out_live, pre_ko_records,
+                post_ko_records, ki_records, trigger_of, on_nodes(pre_value), on_nodes(post_value),
+                instant=instant, instant_values=values,
+            )
+        return event
+
+    def _first_step_three_state(self, math_utils, spot, coefficients, levels, pre, terminal_fn, first_event, *,
+                                product, pricing_env, band: bool):
+        """The exact first step (S3b) on the three states: ``pre`` = the pre-event ``(out, in, trig)`` lattice states
+        at the first event, ``None`` for a state holding its maturity seed there (``terminal_fn(spot values) -> (out,
+        in, trig)`` evaluates it exactly at the nodes); ``first_event`` the node's event map
+        (``_trigger_event_at``), evaluated pointwise. Returns ``(quadrature, (E out, E in, E trig))``: each state's
+        expectation at the spot (index 0) and, with ``band``, at the band nodes."""
+        tau1, alpha1, beta1 = coefficients
+        seeded = any(state is None for state in pre)
+        fs = self._first_step_quadrature(math_utils, spot, tau1, alpha1, beta1, levels, band=band,
+                                         terminal=product if seeded else None, pricing_env=pricing_env)
+        spots_y = spot * np.exp(fs.y)
+        terminal = terminal_fn(spots_y) if seeded else (None, None, None)
+        states_y = tuple(terminal[k] if pre[k] is None else fs.lift(pre[k]) for k in range(3))
+        with self._pointwise():
+            states_y = first_event(fs.y, spots_y, *states_y)
+        return fs, tuple(fs.expect(state) for state in states_y)
+
+    def _trigger_march(self, product, pricing_env, pre_ko_records, post_ko_records, *, spot, maturity, rate, div, vol,
+                       triggered_now: bool):
+        """``(ki_records, trigger_of, instants, march)`` of a contract with a trigger: the knock-in records with their
+        trigger levels, the zero-gap instants and the march, its lattice pinned to the schedule in force (schedule 2
+        once triggered)."""
+        ki_records = product.resolve_ki_observations(pricing_env)
+        trigger_of = self._reset_trigger_levels(product, pricing_env, ki_records)
+        instants = self._reset_instants(product, pre_ko_records, post_ko_records, ki_records)
+        march = self._reset_march(
+            pricing_env, product, pre_ko_records, post_ko_records, ki_records, spot=spot, maturity=maturity,
+            rate=rate, div=div, vol=vol, ki_continuous=False, carried_knock_in=triggered_now,
+            extra_levels=self._trigger_observations(ki_records, trigger_of),
+        )
+        return ki_records, trigger_of, instants, march
+
+    def _trigger_diffuse(self, math_utils, pre_maturity: float):
+        """The three-state march's ``diffuse`` hook: ``(v_out, v_in)`` as ``_reset_diffuse`` rolls them (no bridge:
+        a trigger's knock-in is discrete), ``v_trig`` with V_out (held once the first schedule has ended)."""
+        def diffuse(step_index, obs_time, step, state):
+            v_out, v_in, v_trig = state
+            live = self._first_schedule_live(obs_time, pre_maturity)
+            v_out, v_in = self._diffuse_two_state(v_out, v_in, step, math_utils, None, diffuse_out=live)
+            if live:
+                v_trig = self._diffuse_fft(v_trig, math_utils, step.omega, step.prefactor, step.alpha, step.beta,
+                                           step.tau)
+            return v_out, v_in, v_trig
+        return diffuse
+
+    def _price_triggered(self, product, pricing_env, *, triggered_now: bool, spot: float, maturity: float) -> float:
+        """``price`` of a contract with a reset trigger not knocked in at valuation: the three-state march (``v_out``,
+        ``v_in``, ``v_trig``). ``triggered_now``: triggered at the valuation instant (carried, or decided on the known
+        spot), so the price is read off ``v_trig``."""
+        rate, div, vol = self._market_inputs(pricing_env, product, maturity, finite_div=False)
+        pre_ko_records = self._schedule_records(product, pricing_env, product.barrier_config, maturity)
+        if not pre_ko_records:
+            raise PricingError("Pre-KO observation schedule is empty for KOResetSnowballQuadEngine.")
+        post_ko_records = self._schedule_records(product, pricing_env, product.post_barrier_config, maturity)
+        all_ko_records = [*pre_ko_records, *post_ko_records]
+        payment_timings = resolve_structured_payment_timings(product, pricing_env, all_ko_records)
+        event_delay_by_record = {
+            id(record): float(delay_df) for record, delay_df in zip(all_ko_records, payment_timings.event_delay_dfs)
+        }
+        ki_records, trigger_of, instants, march = self._trigger_march(
+            product, pricing_env, pre_ko_records, post_ko_records, spot=spot, maturity=maturity, rate=rate, div=div,
+            vol=vol, triggered_now=triggered_now,
+        )
+        times = march.times
+        math_utils, grid, spot_grid = march.math_utils, march.grid, march.spot_grid
+        terminal = payment_timings.terminal
+        pre_maturity = float(product.get_pre_maturity_time(pricing_env))
+        # the note ending with schedule 1 (never knocked in, triggered or not) is paid as V_out is (spec D33)
+        first_schedule = first_schedule_settlement(product, pricing_env, terminal)
+        out_delay = first_schedule.delay_df if first_schedule.settlement_date_governs else terminal.delay_df
+
+        def terminal_states(spot_values):
+            return (self._maturity_payoff_v0_cash(product, pricing_env, spot_values) * out_delay,
+                    self._maturity_payoff_v1_cash(product, pricing_env, spot_values) * terminal.delay_df,
+                    self._maturity_payoff_v0_triggered_cash(product, pricing_env, spot_values) * out_delay)
+
+        seed_out, v_in, seed_trig = terminal_states(spot_grid)
+        v_out, v_trig = np.zeros_like(seed_out), np.zeros_like(seed_trig)
+        seeded = False
+        first_exact = self._first_step_exact(float(march.tau[1]), math_utils.h)
+        first = None
+        width = self._resolve_event_smoothing_width(math_utils, product)
+
+        def ko_cash(record):
+            return None if record is None else record.payoff * event_delay_by_record[id(record)]
+
+        def observe(step_index, obs_time, state):
+            nonlocal seeded, first
+            v_out, v_in, v_trig = state
+            out_live = self._first_schedule_live(obs_time, pre_maturity)
+            seed_now = out_live and not seeded
+            if seed_now:
+                v_out, v_trig = seed_out.copy(), seed_trig.copy()
+                seeded = True
+            pre_record = self._match_record(obs_time, pre_ko_records)
+            post_record = self._match_record(obs_time, post_ko_records)
+            instant = self._reset_instant_at(obs_time, instants)
+            group_values = (None if instant is None else
+                            {id(rec): ko_cash(rec) for rec in instant.pre_records + instant.post_records})
+            if step_index == 1 and first_exact:
+                held = seed_now or not out_live         # a state seeded here holds its maturity seed exactly
+                pre = (None if held else v_out.copy(), None if len(times) == 1 else v_in.copy(),
+                       None if held else v_trig.copy())
+                levels = self._trigger_first_levels(obs_time, out_live, triggered_now, pre_record, post_record,
+                                                    ki_records, trigger_of, instant)
+                event = self._trigger_event_at(product, spot, obs_time, out_live, pre_ko_records, post_ko_records,
+                                               ki_records, trigger_of, ko_cash(pre_record), ko_cash(post_record),
+                                               instant, group_values)
+                first = (levels, pre, event, out_live)
+            return self._apply_trigger_observation(
+                product, grid, spot_grid, spot, width, (v_out, v_in, v_trig), obs_time, out_live, pre_ko_records,
+                post_ko_records, ki_records, trigger_of, ko_cash(pre_record), ko_cash(post_record),
+                instant=instant, instant_values=group_values,
+            )
+
+        v_out, v_in, v_trig = self._march_backward(
+            march, (v_out, v_in, v_trig), observe=observe, diffuse=self._trigger_diffuse(math_utils, pre_maturity),
+        )
+
+        first_value = None
+        if first is not None:
+            levels, pre, event, live = first
+            fs, (e_out, e_in, e_trig) = self._first_step_three_state(
+                math_utils, spot, march.first_coefficients, levels, pre, terminal_states, event, product=product,
+                pricing_env=pricing_env, band=True,
+            )
+            self._last_first_step = fs
+            v_in = np.array(v_in, dtype=float, copy=True)
+            v_in[fs.band] = e_in[1:]
+            if live:
+                v_out = np.array(v_out, dtype=float, copy=True)
+                v_trig = np.array(v_trig, dtype=float, copy=True)
+                v_out[fs.band] = e_out[1:]
+                v_trig[fs.band] = e_trig[1:]
+                first_value = float((e_trig if triggered_now else e_out)[0])
+            else:
+                v_out, v_trig = np.zeros_like(v_out), np.zeros_like(v_trig)   # never seeded: schedule 1 had ended
+
+        if not seeded:
+            # schedule 1 ends at the valuation instant (no step of its own): the note not knocked in has matured on
+            # the known spot, triggered or not, paid as Monte Carlo pays it
+            timing = first_schedule_terminal_timing(product, pricing_env, determination_time=pre_maturity)
+            redemption = (product.get_maturity_payoff_v0_triggered(spot, pricing_env) if triggered_now
+                          else product.get_maturity_payoff_v0(spot, pricing_env=pricing_env))
+            return float(redemption) * float(timing.payment_df)
+
+        value_surface = v_trig if triggered_now else v_out
+        self._last_spot_greeks_grid = (spot_grid.copy(), value_surface.copy())
+        if first_value is not None:
+            return first_value
+        return math_utils.interpolate(value_surface, x=0.0)
+
+    def _triggered_event_stats(self, product, pricing_env, pre_ko_records, post_ko_records, *, triggered_now: bool,
+                               spot: float, maturity: float, rate, div, vol, streams, pv) -> EventStatistics:
+        """``EventStatistics`` of a contract with a reset trigger not knocked in at valuation: one backward column per
+        outcome (each knock-out record's discounted unit, the maturity unit and cash -- never knocked out, never
+        knocked in, triggered (post-trigger rebate) or not -- the knocked-in settlement unit and cash) marched on the
+        three states with the price's own event map (``_apply_trigger_observation``) and exact first step. The forward
+        adjoint pass transposes two states: the knock-in path statistics are reported unavailable
+        (``TRIGGER_KNOCK_IN_PATH_UNAVAILABLE``), the trigger probability is not a statistic of the family (D13)."""
+        from quantark.asset.equity.engine.pde.core.statistics import event_statistics as es
+        from quantark.asset.equity.engine.pde.core.statistics.ko_reset import TRIGGER_KNOCK_IN_PATH_UNAVAILABLE
+        from quantark.asset.equity.engine.quad.v1 import statistics as v1_statistics
+
+        ki_records, trigger_of, instants, march = self._trigger_march(
+            product, pricing_env, pre_ko_records, post_ko_records, spot=spot, maturity=maturity, rate=rate, div=div,
+            vol=vol, triggered_now=triggered_now,
+        )
+        times = march.times
+        math_utils, grid, spot_grid = march.math_utils, march.grid, march.spot_grid
+        df_local = make_df_fn(pricing_env)
+        n_pre, n_post = len(pre_ko_records), len(post_ko_records)
+        n_ko = n_pre + n_post
+        m_unit, m_cash, kis_unit, kis_cash = n_ko, n_ko + 1, n_ko + 2, n_ko + 3
+        n_rows = n_ko + 4
+
+        timings = resolve_structured_payment_timings(product, pricing_env, [*pre_ko_records, *post_ko_records])
+        terminal = timings.terminal
+        first_schedule = first_schedule_settlement(product, pricing_env, terminal)
+        out_delay = first_schedule.delay_df if first_schedule.settlement_date_governs else terminal.delay_df
+        pre_maturity = float(product.get_pre_maturity_time(pricing_env))
+
+        def terminal_columns(spot_values):
+            n = int(np.size(spot_values))
+            out, inn, trig = (np.zeros((n_rows, n), dtype=float) for _ in range(3))
+            out[m_unit] = 1.0
+            out[m_cash] = self._maturity_payoff_v0_cash(product, pricing_env, spot_values) * out_delay
+            inn[kis_unit] = 1.0
+            inn[kis_cash] = self._maturity_payoff_v1_cash(product, pricing_env, spot_values) * terminal.delay_df
+            trig[m_unit] = 1.0
+            trig[m_cash] = self._maturity_payoff_v0_triggered_cash(product, pricing_env, spot_values) * out_delay
+            return out, inn, trig
+
+        seed_out, v_in, seed_trig = terminal_columns(spot_grid)
+        v_out, v_trig = np.zeros_like(seed_out), np.zeros_like(seed_trig)
+        seeded = False
+        first_exact = self._first_step_exact(float(march.tau[1]), math_utils.h)
+        first = None
+        width = self._resolve_event_smoothing_width(math_utils, product)
+
+        def unit_column(obs_time, record, row):
+            value = np.zeros((n_rows, grid.size), dtype=float)
+            value[row] = float(self._ko_discount(obs_time, record.settlement_time, df_local))
+            return value
+
+        def observe(step_index, obs_time, state):
+            nonlocal seeded, first
+            v_out, v_in, v_trig = state
+            out_live = self._first_schedule_live(obs_time, pre_maturity)
+            seed_now = out_live and not seeded
+            if seed_now:
+                v_out, v_trig = seed_out.copy(), seed_trig.copy()
+                seeded = True
+            pre_record = self._match_record(obs_time, pre_ko_records)
+            post_record = self._match_record(obs_time, post_ko_records)
+            pre_value = (None if pre_record is None
+                         else unit_column(obs_time, pre_record, self._index_of(pre_record, pre_ko_records)))
+            post_value = (None if post_record is None
+                          else unit_column(obs_time, post_record, n_pre + self._index_of(post_record, post_ko_records)))
+            instant = self._reset_instant_at(obs_time, instants)
+            group_values = None
+            if instant is not None:
+                group_values = {id(rec): unit_column(obs_time, rec, self._index_of(rec, pre_ko_records))
+                                for rec in instant.pre_records}
+                group_values.update({id(rec): unit_column(obs_time, rec, n_pre + self._index_of(rec, post_ko_records))
+                                     for rec in instant.post_records})
+            if step_index == 1 and first_exact:
+                held = seed_now or not out_live
+                pre = (None if held else v_out.copy(), None if len(times) == 1 else v_in.copy(),
+                       None if held else v_trig.copy())
+                levels = self._trigger_first_levels(obs_time, out_live, triggered_now, pre_record, post_record,
+                                                    ki_records, trigger_of, instant)
+                event = self._trigger_event_at(product, spot, obs_time, out_live, pre_ko_records, post_ko_records,
+                                               ki_records, trigger_of, pre_value, post_value, instant, group_values)
+                first = (levels, pre, event)
+            return self._apply_trigger_observation(
+                product, grid, spot_grid, spot, width, (v_out, v_in, v_trig), obs_time, out_live, pre_ko_records,
+                post_ko_records, ki_records, trigger_of, pre_value, post_value,
+                instant=instant, instant_values=group_values,
+            )
+
+        v_out, v_in, v_trig = self._march_backward(
+            march, (v_out, v_in, v_trig), observe=observe, diffuse=self._trigger_diffuse(math_utils, pre_maturity),
+        )
+        if first is not None:
+            levels, pre, event = first
+            _, expectations = self._first_step_three_state(
+                math_utils, spot, march.first_coefficients, levels, pre, terminal_columns, event, product=product,
+                pricing_env=pricing_env, band=False,
+            )
+            values_at_spot = np.array(expectations[2 if triggered_now else 0][..., 0], dtype=float)
+        else:
+            surface = v_trig if triggered_now else v_out
+            values_at_spot = np.array([math_utils.interpolate(surface[i], x=0.0) for i in range(n_rows)], dtype=float)
+        self._last_v1_march = None              # no adjoint log: the columns were marched backward
+
+        if pv is None:
+            pv = float(self.price(product, pricing_env))
+        if not seeded:
+            # schedule 1 ended at the valuation instant: ``price`` decides the maturity on the known spot
+            return self._matured_at_valuation_statistics(
+                product, pricing_env, pre_ko_records, post_ko_records, pv=pv, pre_maturity=pre_maturity,
+                streams=streams,
+            )
+        observations, maturity_row, ki_settlement = self._reset_rows(
+            product, pricing_env, pre_ko_records, post_ko_records, values_at_spot[:n_ko], terminal,
+            maturity_unit=float(values_at_spot[m_unit]), maturity_cash=float(values_at_spot[m_cash]),
+            ki_unit=float(values_at_spot[kis_unit]), ki_cash=float(values_at_spot[kis_cash]),
+            pre_maturity=pre_maturity, maturity=float(maturity),
+        )
+        rule = es.knock_in_rule(product, knocked_out_now=False, knocked_in_now=False)
+        return v1_statistics.statistics(
+            product, pricing_env, family=self._statistics_family, pv=pv, observations=observations, coupons=None,
+            maturity=maturity_row, ki_settlement=ki_settlement, rule=rule, want_knock_in=es.want_knock_in_path(streams),
+            forward=None, unavailable=self._trigger_unavailable(product),
+            # TODO(owner): a three-state forward pass (alive -> triggered -> knocked in, the transition's piecewise
+            # projection transposed) gives the knock-in path statistics.
+            knock_in_refusal=TRIGGER_KNOCK_IN_PATH_UNAVAILABLE,
+        )
 
     def calculate_event_stats(
         self,
@@ -900,6 +1387,11 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         # as no records on that side.
         if not pre_ko_records and not carried_knock_in:
             return None
+        if product.has_reset_trigger and not carried_knock_in:
+            return self._triggered_event_stats(
+                product, pricing_env, pre_ko_records, post_ko_records, triggered_now=bool(decision.triggered),
+                spot=spot, maturity=float(maturity), rate=rate, div=div, vol=vol, streams=streams, pv=pv,
+            )
 
         ki_continuous = self._ki_continuous(product)
         ki_records: Sequence = []
@@ -1122,7 +1614,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                 product, pricing_env, log, horizon=pre_maturity, continuous=bool(ki_continuous),
                 ki_records=product_ki_records, result=forward,
             ),
-            unavailable={},
+            unavailable=self._trigger_unavailable(product),
         )
 
     def _reset_first_step_statistics(self, product, pricing_env, math_utils, spot, tau1, alpha1, beta1, obs_time,
@@ -1308,7 +1800,8 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         return v1_statistics.statistics(
             product, pricing_env, family=self._statistics_family, pv=pv, observations=observations, coupons=None,
             maturity=maturity_row, ki_settlement=ki_settlement, rule=rule,
-            want_knock_in=es.want_knock_in_path(streams), forward=None, unavailable={},
+            want_knock_in=es.want_knock_in_path(streams), forward=None,
+            unavailable=self._trigger_unavailable(product),
         )
 
     def _matured_at_valuation_statistics(self, product, pricing_env, pre_ko_records, post_ko_records, *, pv,
@@ -1333,7 +1826,8 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         return v1_statistics.statistics(
             product, pricing_env, family=self._statistics_family, pv=pv, observations=observations, coupons=None,
             maturity=maturity_row, ki_settlement=ki_settlement, rule=rule,
-            want_knock_in=es.want_knock_in_path(streams), forward=None, unavailable={},
+            want_knock_in=es.want_knock_in_path(streams), forward=None,
+            unavailable=self._trigger_unavailable(product),
         )
 
     def _validate_product(self, product: KnockOutResetSnowballOption) -> None:
