@@ -224,6 +224,18 @@ def _outcome(position, states: Tuple[str, ...], default_state: str) -> Optional[
     return None
 
 
+def _ended_after_build(position, spec, at: datetime, built_at: datetime) -> bool:
+    """True when the position's lifecycle checkpoint is after the build instant (O5). A checkpoint that cannot be
+    read is not "after the build" here: the regular path below reports it."""
+    from quantark.execution.scenario_grid.fingerprint import checkpoint_instant_of
+
+    try:
+        later = checkpoint_instant_of(position, spec, at)
+    except Exception:
+        return False
+    return later is not None and _utc(later) > _utc(built_at)
+
+
 def _diff(grid: UnderlyingScenarioGrid, positions, env, spec, at: datetime) -> _Plan:
     from quantark.execution.scenario_grid.fingerprint import (checkpoint_instant_of, state_fingerprint,
                                                               terms_fingerprint)
@@ -244,6 +256,9 @@ def _diff(grid: UnderlyingScenarioGrid, positions, env, spec, at: datetime) -> _
             if q == 0.0:
                 plan.unwound.append(pid)
                 continue
+            if _terminated(position) and _ended_after_build(position, spec, at, grid.built_at):
+                plan.events[pid] = "ended"          # A7 before the terms: after a knock-out the claim is 0 whatever
+                continue                            # the (possibly amended) terms say, so nothing is solved
             try:
                 terms = terms_fingerprint(position, env, spec)
             except Exception:                                            # cannot even be described: re-solve

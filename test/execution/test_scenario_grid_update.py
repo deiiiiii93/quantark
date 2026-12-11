@@ -505,6 +505,23 @@ def test_a_knock_out_closes_at_zero_claim_and_flags_cash(built, monkeypatch):
     assert grid.pnl(S1, AT).cash_events_between is True
 
 
+def test_an_amended_trade_that_knocked_out_after_the_build_closes_at_zero_claim_without_a_solve(built, monkeypatch):
+    """A7 edge: new terms AND a knock-out checkpoint after the build in one update. The claim after a knock-out is 0
+    whatever the terms say, so the old segment closes at 0 with the cash flag and nothing is solved."""
+    spec, book = built
+    _no_solve(monkeypatch)
+    amended = _position("sb", dated_snowball(sse_calendar(), T0, months=7, ki=74.0), QUANTITIES["sb"],
+                        SnowballPDESolver(PDEParams()))
+    amended.lifecycle_state = AutocallableLifecycleState(alive=False, knocked_out=True,
+                                                         ko_date=datetime(2026, 9, 15), valuation_point=TIMED)
+    new_book, report = update_scenario_grid(book, _portfolio(extra=(amended,)), spec, at=AT, spots={"IDX": S1})
+    grid = new_book["IDX"]
+    update = report.underlyings["IDX"]
+    assert update.state_changed == {"sb": "ended"} and update.amended == () and "sb" not in _by_id(grid)
+    (closed,) = grid.realized
+    assert closed.cash_outside and closed.amount == QUANTITIES["sb"] * (0.0 - _by_id(book["IDX"])["sb"].opened_value)
+
+
 def test_a_knocked_in_barrier_without_a_ki_branch_is_uncovered(built, monkeypatch):
     spec, book = built
     _no_solve(monkeypatch)
