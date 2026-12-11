@@ -74,6 +74,7 @@ class AmericanPDESolver(BasePDESolver):
         super().__init__(params)
         self._exercise_timings: Optional[AmericanExerciseTimings] = None
         self._exercise_boundary_delay_dfs: Optional[np.ndarray] = None
+        self._exercise_boundary_put_rows: Optional[np.ndarray] = None
         self._exercise_dates: Optional[tuple[datetime, ...]] = None
         self._exercise_date_times: Optional[np.ndarray] = None
 
@@ -85,6 +86,7 @@ class AmericanPDESolver(BasePDESolver):
         """Resolve authoritative exercise dates before binding the PDE grid."""
         self._exercise_timings = None
         self._exercise_boundary_delay_dfs = None
+        self._exercise_boundary_put_rows = None
         self._exercise_dates = None
         self._exercise_date_times = None
         if american_exercise_requires_dates(product):
@@ -143,9 +145,11 @@ class AmericanPDESolver(BasePDESolver):
         Set boundary conditions at spatial edges.
         
         For American options:
-            Lower boundary (S → 0):
+            Lower boundary (the mesh edge S_min, far above 0):
                 Call: V → 0
-                Put:  V → K (immediate exercise value)
+                Put:  the best deterministic exercise from the eligible
+                      nodes ahead, evaluated at S_min (K - S_min when
+                      exercising now is optimal), not the S → 0 limit K
             
             Upper boundary (S → ∞):
                 Call: V → S - K (immediate exercise value)
@@ -177,8 +181,11 @@ class AmericanPDESolver(BasePDESolver):
                 max(s_vec[-1] - K, 0.0) * multiplier * delay_df
             )
         else:  # put
-            # Lower boundary: put worth K when S = 0 (immediate exercise)
-            grid[0, t_idx] = K * multiplier * delay_df
+            # Lower boundary: the best deterministic exercise at the mesh edge S_min (AmericanAdapter
+            # ._put_lower_rows). The S -> 0 limit K sat ~S_min above the exercise value there.
+            if self._exercise_boundary_put_rows is None:
+                raise PricingError("American put boundary rows must be resolved before stepping")
+            grid[0, t_idx] = float(self._exercise_boundary_put_rows[t_idx])
             # Upper boundary: put worth 0 when S is very large
             grid[-1, t_idx] = 0.0
     

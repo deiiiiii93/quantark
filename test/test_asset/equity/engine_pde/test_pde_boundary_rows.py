@@ -94,12 +94,11 @@ def _unmoved_cases(shape):
     return env, {
         "european_call": (EuropeanPDESolver, EuropeanVanillaOption(strike=100.0, option_type=OptionType.CALL,
                                                                    maturity=1.0)),
-        "american_put": (AmericanPDESolver, AmericanOption(100.0, OptionType.PUT, maturity=1.0)),
     }
 
 
 @pytest.mark.parametrize("shape", ["flat", "up", "down", "kinked"])
-def test_calls_and_the_american_put_do_not_move(shape):
+def test_calls_do_not_move(shape):
     import platform
     env, cases = _unmoved_cases(shape)
     for name, (cls, product) in cases.items():
@@ -108,6 +107,22 @@ def test_calls_and_the_american_put_do_not_move(shape):
         assert_close(got, banked)
         if platform.machine() == BEFORE_G["machine"]:
             assert got == banked                           # same machine: exact (F5)
+
+
+#: The American put's lower row became the exercise envelope at the mesh edge (2026-12-11; the S -> 0 limit K sat
+#: ~S_min too high there, test_american_put_far_field.py). On these 1y ATM cells the edge is deep in the exercise
+#: region, where the obstacle already overwrote most of the old row: measured moves -8.5e-13 (flat), -3.9e-11 (up),
+#: -1.3e-6 (down), -1.8e-15 (kinked). Short tenors moved by up to 5e-3, toward an independent tree.
+AMERICAN_PUT_ENVELOPE_MOVE = 2e-6
+
+
+@pytest.mark.parametrize("shape", ["flat", "up", "down", "kinked"])
+def test_the_american_put_moves_only_by_its_envelope_row(shape):
+    env = make_term_env(shape)
+    got = AmericanPDESolver(PDEParams()).price(AmericanOption(100.0, OptionType.PUT, maturity=1.0), env)
+    before = float.fromhex(BEFORE_G["values"][shape]["american_put"])
+    assert got <= before + 1e-12                          # the envelope never exceeds the old (too high) row
+    assert abs(got - before) <= AMERICAN_PUT_ENVELOPE_MOVE
 
 
 def test_a_flat_barrier_call_moves_by_rounding_only():

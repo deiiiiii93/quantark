@@ -118,7 +118,39 @@ class AmericanAdapter(FamilyAdapter):
                 / env.get_discount_factor(float(node_time))
             )
         solver._exercise_boundary_delay_dfs = boundary_delay_dfs
+        solver._exercise_boundary_put_rows = (
+            None if product.is_call()
+            else self._put_lower_rows(product, env, t_vec, timings, eligible_indices, float(layout.spatial.s[0]))
+        )
         return ()
+
+    @staticmethod
+    def _put_lower_rows(product, env, t_vec, timings, eligible_indices, s_min: float) -> np.ndarray:
+        """The put's lower far-field row at every time node: the best deterministic exercise from the eligible nodes
+        still ahead (spec 2026-10-01 pde-1d numerical policy, section 5.10).
+
+        Row_j = m * max(0, max over eligible i >= j of [K * P(t_j, pay_i) - S_min * CF(t_j, t_i) * P(t_i, pay_i)]),
+        P(t_j, pay_i) = payment_dfs[i] / DF(0, t_j), CF(t_j, t_i) = exp(W(t_j) - W(t_i)) with W(t) = q(t) t (the
+        solver's ``_carry_df_between_times``), P(t_i, pay_i) = delay_dfs[i]. The mesh edge sits far above S = 0, so
+        the S -> 0 limit K is ~S_min too high there. Exercising at one fixed node is a lower bound of the American
+        value; deep in the money at the edge it is the exercise value itself on a positive curve, and it stays a
+        bound (never the old overshoot) on a negative-rate curve where waiting is worth something.
+        """
+        strike, multiplier = float(product.strike), float(product.contract_multiplier)
+        times = np.asarray(t_vec, dtype=float)
+        carry_w = np.array([float(env.get_div_yield(t)) * t if t > 0.0 else 0.0 for t in times])
+        df0 = np.array([float(env.get_discount_factor(t)) for t in times])
+        cash = strike * timings.payment_dfs[eligible_indices]                 # K * DF(0, pay_i)
+        stock = np.exp(-carry_w[eligible_indices]) * timings.delay_dfs[eligible_indices]
+        rows = np.empty(times.size, dtype=float)
+        start = 0
+        for j in range(times.size):
+            while start < eligible_indices.size and eligible_indices[start] < j:
+                start += 1
+            ahead = slice(start, None) if start < eligible_indices.size else slice(-1, None)
+            best = np.max(cash[ahead] / df0[j] - s_min * np.exp(carry_w[j]) * stock[ahead])
+            rows[j] = multiplier * max(0.0, float(best))
+        return rows
 
     def read(self, prepared, result):
         value = super().read(prepared, result)
