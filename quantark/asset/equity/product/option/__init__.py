@@ -35,6 +35,14 @@ from .snowball_helpers import (
     generate_ko_observation_dates,
     generate_stepdown_barriers,
 )
+from .autocallable_package_helpers import (
+    ProductLeg,
+    create_ki_termination_snowball,
+    create_ki_fixed_loss_snowball,
+    create_ki_rebate_snowball_legs,
+    create_conditional_snowball,
+    create_booster_legs,
+)
 from .phoenix_option import PhoenixOption
 from .phoenix_config import CouponBarrierConfig
 from .phoenix_helpers import (
@@ -95,6 +103,13 @@ __all__ = [
     "create_ko_reset_snowball",
     "generate_ko_observation_dates",
     "generate_stepdown_barriers",
+    # Autocallable package helpers
+    "ProductLeg",
+    "create_ki_termination_snowball",
+    "create_ki_fixed_loss_snowball",
+    "create_ki_rebate_snowball_legs",
+    "create_conditional_snowball",
+    "create_booster_legs",
     # Phoenix option
     "PhoenixOption",
     "CouponBarrierConfig",
