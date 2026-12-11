@@ -64,6 +64,8 @@ ALLOWLIST = {
         "exact-type: N1 not matched; overridden in KITerminationSnowballPDESolver with the plain-snowball rule",
     "quantark/asset/equity/engine/pde/snowball_pde_solver.py::SnowballPDESolver._calculate_terminal_value":
         "exact-type: N1 not matched; overridden in KITerminationSnowballPDESolver (the N1 decision at valuation)",
+    "quantark/asset/equity/engine/pde/snowball_pde_solver.py::SnowballPDESolver._calculate_terminal_delta":
+        "exact-type: N1 not matched; overridden in KITerminationSnowballPDESolver (the termination's slope)",
     "quantark/asset/equity/engine/pde/snowball_vol_pde_solvers.py::_Heston2DSnowballPDEBase.greek_time_grid_policy#1":
         "out of scope (Heston/SLV 2D PDE) -- N1 matched (maturity read only); " + _OPEN_N1_SNOWBALL,
     "quantark/asset/equity/engine/pde/snowball_vol_pde_solvers.py::_Heston2DSnowballPDEBase.greek_time_grid_policy#2":
@@ -98,7 +100,16 @@ ALLOWLIST = {
         "N1 has its own entry: the exact-type table maps N1 to KITerminationSnowballPDESolver",
     "quantark/asset/equity/report/autocallable_risk_report.py::_select_snowball_pricing_engine":
         "exact-type fallback: SnowballOption only when no product is given; N1's type routes to its own V2 engine, "
-        "and the V1/PDE branches build KITerminationSnowballQuadEngine / KITerminationSnowballPDESolver",
+        "and the V1/PDE/MC branches read the _V1_ENGINES / _PDE_ENGINES / _MC_ENGINES tables",
+    "quantark/asset/equity/report/autocallable_risk_report.py::<module>#1":
+        "N1 routed first: _V1_ENGINES lists KnockInTerminationSnowballOption (KITerminationSnowballQuadEngine) "
+        "before the SnowballOption row, KO-reset before both",
+    "quantark/asset/equity/report/autocallable_risk_report.py::<module>#2":
+        "N1 routed first: _PDE_ENGINES lists KnockInTerminationSnowballOption (KITerminationSnowballPDESolver) "
+        "before the SnowballOption row, KO-reset before both",
+    "quantark/asset/equity/report/autocallable_risk_report.py::<module>#3":
+        "N1 matched (subclass): the _MC_ENGINES SnowballOption row, SnowballMCEngine, which routes N1 to its "
+        "termination kernel internally",
     "quantark/asset/equity/report/autocallable_risk_report.py::main":
         "N1 matched (subclass): accepted; the report's engines come from _select_snowball_pricing_engine, which "
         "routes N1 to its own engines",

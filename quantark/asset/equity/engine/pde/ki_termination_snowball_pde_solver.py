@@ -124,6 +124,17 @@ class KITerminationSnowballPDESolver(SnowballPDESolver):
             return slope * float(pricing_env.get_discount_factor(settlement_time))
         return slope
 
+    def _calculate_terminal_delta(self, product, spot: float, pricing_env: PricingEnvironment) -> float:
+        """Spot delta of ``_calculate_terminal_value`` (the same decision): 0 for a knock-out, the termination's
+        ``_termination_delta_now``, else the never-knocked-in payoff's slope discounted as the value is."""
+        decision = product.decide_observations_at_valuation(spot, pricing_env)
+        if decision.knocked_out:
+            return 0.0
+        if decision.terminated_at_knock_in:
+            return self._termination_delta_now(product, decision, pricing_env)
+        slope = product.get_maturity_payoff_delta(spot, pricing_env, knocked_in=False)
+        return float(slope) * self._terminal_delay_df(product, pricing_env)
+
     def _calculate_terminal_value(self, product, spot: float, pricing_env: PricingEnvironment) -> float:
         """Zero time to maturity: the pending observations decided on the spot (``decide_observations_at_valuation``):
         a knock-out (it wins a tie), else a knock-in that terminates the note, else the never-knocked-in payoff."""

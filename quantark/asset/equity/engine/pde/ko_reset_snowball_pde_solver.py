@@ -208,6 +208,21 @@ class KOResetSnowballPDESolver(SnowballPDESolver):
             redemption = product.get_payoff(spot, pricing_env, knocked_in=decision.knocked_in)
         return float(redemption) * self._terminal_delay_df(product, pricing_env)
 
+    def _calculate_terminal_delta(self, product, spot: float, pricing_env: PricingEnvironment) -> float:
+        """Spot delta of ``_calculate_terminal_value`` (the same decision): with a reset trigger, 0 for a knock-out,
+        the triggered never-knocked-in payoff's slope, else the redemption's; without one, the snowball's."""
+        if not product.has_reset_trigger:
+            return super()._calculate_terminal_delta(product, spot, pricing_env)
+        carried = bool(getattr(product, "_otc_lifecycle_knocked_in", False))
+        decision = product.decide_observations_at_valuation(spot, pricing_env, knocked_in=carried)
+        if decision.knocked_out:
+            return 0.0
+        if decision.triggered and not decision.knocked_in:
+            slope = product.triggered_payoff_delta(spot, pricing_env)
+        else:
+            slope = product.get_maturity_payoff_delta(spot, pricing_env, knocked_in=decision.knocked_in)
+        return float(slope) * self._terminal_delay_df(product, pricing_env)
+
     def _decide_variant_at_valuation(self, product, spot, pricing_env, carried):
         """Zero time to maturity: the pending observations of the schedule in force are decided on the spot.
 

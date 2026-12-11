@@ -7,6 +7,36 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Fixed: the risk report's KO-reset / Phoenix engines and the PDE delta at the maturity instant
+
+#### Fixed
+
+- The autocallable risk report built the plain snowball engines on its QUAD V1, PDE and MC routes for every product.
+  A KO-reset priced there ignored schedule 2 (a 2Y monthly KO-reset read 20-83 bp of notional rich), and a Phoenix
+  failed. `_select_snowball_pricing_engine` now picks each product's own engine, most derived first (Phoenix,
+  KO-reset, knock-in termination, snowball), as the replay engine factory does. QUAD V2 (the default) and plain
+  snowballs are unchanged.
+- PDE delta at a note's maturity instant. The solvers read a scalar there (no grid) and returned delta 0 for every
+  note; a knocked-in snowball in its loss region read 0 where QUAD V1, QUAD V2, MC and the bump read the
+  participation. Delta is now the slope of the value read: the knocked-in put (participation or the airbag's, the
+  knock-in leg's tenor when annualized, negative on a reverse note, 0 on the protection floor), a call rebate in the
+  money, else 0; discounted as the value; gamma 0. Snowball, KO-reset (its own tenors and the triggered payoff),
+  Phoenix and the knock-in-termination snowball, on every PDE route that inherits the snowball adapter.
+
+#### Added
+
+- `get_maturity_payoff_delta(spot, pricing_env, knocked_in)` on `SnowballOption`, `KnockOutResetSnowballOption` and
+  `PhoenixOption` (`maturity_payoff_slope.py`; the flat side's 0 on a kink). The knock-in-termination snowball's
+  `get_knock_in_settlement_delta` now delegates to it (same numbers).
+
+#### Notes
+
+- Numbers move only where they were wrong: risk-report outputs of a KO-reset or Phoenix under `quad_engine="v1"`,
+  `"pde"` or `"mc"`, and PDE delta (ENGINE / AUTO) at a maturity instant where the payoff has a slope.
+- A KO-reset its own V1 / PDE engine refuses (for example a REBASED schedule 2 on the PDE) now fails the report
+  with that engine's error instead of being priced, wrongly, by the plain snowball engine. The preference list
+  falls through only when an engine cannot be built, not when it refuses to price.
+
 ### Five more autocallable payoffs: a knock-in that ends the note, a separate reset trigger, and package helpers
 
 #### Added

@@ -96,8 +96,14 @@ class SnowballAdapter(FamilyAdapter):
         if tau <= 0:
             if request.fold is not None:
                 solver._refuse_expired_fold()
-            # Expired: return terminal payoff (Greeks zero)
-            return self._outcome("expired", op, solver._calculate_terminal_value(product, spot, env))
+            # Expired: the pending observations decided on the spot; the value is piecewise affine in the spot, so
+            # delta is its slope (a knocked-in put, a call rebate; 0 once knocked out) and gamma 0
+            value = solver._calculate_terminal_value(product, spot, env)
+            if op is Operation.GREEKS:
+                return TerminalOutcome("expired", {"price": value,
+                                                   "delta": solver._calculate_terminal_delta(product, spot, env),
+                                                   "gamma": 0.0})
+            return self._outcome("expired", op, value)
         # Knocked out at valuation by the contract's own decision (the payoff is fixed: delta, gamma 0)
         decision = self._valuation_decision(product, env)
         if decision.knocked_out:

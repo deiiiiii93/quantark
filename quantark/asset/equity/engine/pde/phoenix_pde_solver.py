@@ -131,6 +131,23 @@ class PhoenixPDESolver(SnowballPDESolver):
         whichever observation of the schedule the valuation date is."""
         return float(self._valuation_decision(product, pricing_env).coupon)
 
+    def _calculate_terminal_delta(
+        self, product: PhoenixOption, spot: float, pricing_env: PricingEnvironment
+    ) -> float:
+        """Spot delta of ``_calculate_terminal_value`` (the same decision on the same spot): 0 for a knock-out decided
+        now; else the redemption's slope ``get_maturity_payoff_delta`` discounted to its payment time. The coupon legs
+        are cash fixed by the decision (a step in the spot, flat on either side), so they add 0; the flat side's 0 on a
+        kink; gamma is 0."""
+        carried = bool(getattr(product, "_otc_lifecycle_knocked_in", False))
+        decision = product.decide_observations_at_valuation(spot, pricing_env, knocked_in=carried)
+        if decision.knocked_out:
+            return 0.0
+        slope = float(product.get_maturity_payoff_delta(spot, pricing_env, knocked_in=decision.knocked_in))
+        payment_time = self._terminal_payment_time(product, pricing_env)
+        if payment_time is not None and payment_time > 0.0:
+            return slope * float(pricing_env.get_discount_factor(payment_time))
+        return slope
+
     def _calculate_terminal_value(
         self, product: PhoenixOption, spot: float, pricing_env: PricingEnvironment
     ) -> float:

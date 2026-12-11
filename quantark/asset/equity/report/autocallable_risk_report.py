@@ -28,8 +28,11 @@ from quantark.asset.equity.analysis.autocallable_path_analyzer import (
 from quantark.asset.equity.engine.event_stats import checked_event_statistics
 from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.engine.event_stats import EventStatistics
+from quantark.asset.equity.engine.mc.phoenix_mc_engine import PhoenixMCEngine
 from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
 from quantark.asset.equity.engine.pde.ki_termination_snowball_pde_solver import KITerminationSnowballPDESolver
+from quantark.asset.equity.engine.pde.ko_reset_snowball_pde_solver import KOResetSnowballPDESolver
+from quantark.asset.equity.engine.pde.phoenix_pde_solver import PhoenixPDESolver
 from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver
 from quantark.asset.equity.engine.quad.engine_switch import (
     QuadEngineChoice,
@@ -38,10 +41,14 @@ from quantark.asset.equity.engine.quad.engine_switch import (
     quad_v2_refusal_hint,
 )
 from quantark.asset.equity.engine.quad.v1.ki_termination import KITerminationSnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
 from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.param import MCParams, PDEParams, QuadParams
 from quantark.asset.equity.param.quad_v2_params import QuadV2Params
 from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
+from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
+from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.asset.equity.report.plotting import save_heatmap, save_line_plot
 from quantark.asset.equity.report.surfaces import (
@@ -183,6 +190,27 @@ def _scale_vol_surface(base_surface: object, scale: float) -> object:
     return base_surface.adjusted(scale=scale)
 
 
+#: (product class, engine class) in match order, most derived first; the replay engine factory's routing. A KO-reset
+#: and a knock-in-termination snowball ARE SnowballOptions, so they precede it (the plain snowball's engines ignore
+#: schedule 2 and the termination: a 2Y monthly KO-reset read 20-83 bp of notional rich on them).
+_V1_ENGINES = ((PhoenixOption, PhoenixQuadEngine), (KnockOutResetSnowballOption, KOResetSnowballQuadEngine),
+               (KnockInTerminationSnowballOption, KITerminationSnowballQuadEngine), (SnowballOption, SnowballQuadEngine))
+_PDE_ENGINES = ((PhoenixOption, PhoenixPDESolver), (KnockOutResetSnowballOption, KOResetSnowballPDESolver),
+                (KnockInTerminationSnowballOption, KITerminationSnowballPDESolver), (SnowballOption, SnowballPDESolver))
+#: one MC engine prices the snowball family (KO-reset and knock-in termination included); Phoenix has its own
+_MC_ENGINES = ((PhoenixOption, PhoenixMCEngine), (SnowballOption, SnowballMCEngine))
+
+
+def _own_engine(product: Any, table) -> type:
+    """``product``'s engine class from ``table`` (first match); no product is a plain snowball."""
+    if product is None:
+        return table[-1][1]
+    for product_class, engine_class in table:
+        if isinstance(product, product_class):
+            return engine_class
+    raise ValidationError(f"the autocallable risk report has no engine for {type(product).__name__}")
+
+
 def _select_snowball_pricing_engine(
     *,
     preference: Sequence[str],
@@ -197,11 +225,12 @@ def _select_snowball_pricing_engine(
 
     "quad" is QUAD V2 by default (0.19.1, spec D2/D3): ``product``'s own V2 engine (Snowball / Phoenix / KO-reset;
     a plain Snowball when no product is given) from ``quad_v2_params`` (default ``QuadV2Params()``). Under
-    ``quad_engine="v1"`` it is today's ``SnowballQuadEngine`` for every type, from ``quad_params`` (default
-    ``QuadParams(grid_points=301)``); a ``KnockInTerminationSnowballOption`` gets its own QUAD V1 and PDE engines
-    (``KITerminationSnowballQuadEngine`` / ``KITerminationSnowballPDESolver``). A control of the family the switch
-    does not build raises naming the switch, checked BEFORE the preference loop so it is never swallowed into another
-    engine.
+    ``quad_engine="v1"`` it is ``product``'s own QUAD V1 engine, from ``quad_params`` (default
+    ``QuadParams(grid_points=301)``). "pde" and "mc" are likewise ``product``'s own: a Phoenix, a KO-reset and a
+    ``KnockInTerminationSnowballOption`` never get the plain snowball's engines (those ignore schedule 2, the coupon
+    legs and the termination). The routing is the replay engine factory's (``create_autocallable_engine``); only a
+    plain snowball, or no product, builds the plain snowball's. A control of the family the switch does not build raises naming the switch, checked
+    BEFORE the preference loop so it is never swallowed into another engine.
     """
     check_quad_engine_params(quad_engine, quad_params, quad_v2_params, owner="the autocallable risk report")
     if quad_params is None:
@@ -223,16 +252,11 @@ def _select_snowball_pricing_engine(
             return create_quad_v2_engine_for_type(product_type, quad_v2_params), "quad"
         try:
             if engine_name == "quad":
-                if isinstance(product, KnockInTerminationSnowballOption):
-                    # the knock-in terminates the note: its own engine, never the plain snowball's (2026-12-10 N1)
-                    return KITerminationSnowballQuadEngine(params=quad_params), "quad"
-                return SnowballQuadEngine(params=quad_params), "quad"
+                return _own_engine(product, _V1_ENGINES)(params=quad_params), "quad"
             if engine_name == "pde":
-                if isinstance(product, KnockInTerminationSnowballOption):
-                    return KITerminationSnowballPDESolver(params=pde_params), "pde"
-                return SnowballPDESolver(params=pde_params), "pde"
+                return _own_engine(product, _PDE_ENGINES)(params=pde_params), "pde"
             if engine_name == "mc":
-                return SnowballMCEngine(params=mc_params), "mc"
+                return _own_engine(product, _MC_ENGINES)(params=mc_params), "mc"
         except Exception:
             continue
 

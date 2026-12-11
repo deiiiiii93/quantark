@@ -1221,6 +1221,26 @@ class SnowballPDESolver(BasePDESolver):
         redemption = product.get_payoff(spot, pricing_env, knocked_in=carried)
         return float(redemption) * self._terminal_delay_df(product, pricing_env)
 
+    def _calculate_terminal_delta(
+        self, product: SnowballOption, spot: float, pricing_env: PricingEnvironment
+    ) -> float:
+        """Spot delta of ``_calculate_terminal_value`` (the same decision on the same spot): 0 for a knock-out decided
+        now (fixed cash), else the redemption's slope ``get_maturity_payoff_delta`` (the knocked-in put, or a call
+        rebate) discounted as the value is. The value is piecewise affine in the spot, so this is exact (the flat
+        side's 0 on a kink); gamma is 0."""
+        carried = bool(getattr(product, "_otc_lifecycle_knocked_in", False))
+        if type(product) is SnowballOption:
+            decision = product.decide_observations_at_valuation(spot, pricing_env, knocked_in=carried)
+            if decision.knocked_out:
+                return 0.0
+            carried = decision.knocked_in
+        else:
+            decided, carried = self._decide_variant_at_valuation(product, spot, pricing_env, carried)
+            if decided is not None:
+                return 0.0
+        slope = product.get_maturity_payoff_delta(spot, pricing_env, knocked_in=carried)
+        return float(slope) * self._terminal_delay_df(product, pricing_env)
+
     def _decide_variant_at_valuation(
         self, product, spot: float, pricing_env: PricingEnvironment, carried: bool
     ) -> Tuple[Optional[float], bool]:

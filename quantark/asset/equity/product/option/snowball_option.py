@@ -48,6 +48,7 @@ from .observation_schedule import (
     ResolvedObservationRecord,
 )
 from .snowball_config import AccrualConfig, AirbagConfig, BarrierConfig, PayoffConfig
+from .maturity_payoff_slope import call_rebate_slope, knocked_in_put_slope
 from ..base_equity_product import ordered_step_events
 
 
@@ -845,6 +846,34 @@ class SnowballOption(BaseEquityOption):
             downside = max(downside, -floor)
 
         return principal + downside
+
+    def get_maturity_payoff_delta(
+        self, spot: float, pricing_env: PricingEnv = None, knocked_in: bool = False
+    ) -> float:
+        """``d get_payoff(spot, knocked_in=...) / dS``: the slope of the maturity payoff's affine piece at ``spot``.
+
+        Knocked in: the put of ``get_maturity_payoff_v1`` (participation or the airbag's, the knock-in leg's tenor when
+        annualized, -slope on a reverse note), 0 outside the loss region or on the protection floor. Never knocked in:
+        the call rebate's slope strictly in the money (``get_maturity_payoff_v0``), else 0 (a fixed rebate). A kink reads
+        the flat side's 0 (``maturity_payoff_slope``).
+        """
+        if knocked_in:
+            return knocked_in_put_slope(
+                spot, strike=self.strike, participation_rate=self.payoff_config.participation_rate,
+                airbag_config=self.airbag_config, is_reverse=self.is_reverse,
+                contract_multiplier=self.contract_multiplier, initial_price=self.initial_price,
+                protection_type=self.payoff_config.protection_type,
+                protection_rate=self.payoff_config.protection_rate,
+                contract_tenor=self.get_contract_tenor(pricing_env) if leg_annualized(self, "knock_in") else None,
+            )
+        if self.payoff_config.call_rebate_enabled and self.payoff_config.call_strike is not None:
+            return call_rebate_slope(
+                spot, call_strike=self.payoff_config.call_strike,
+                call_participation_rate=self.payoff_config.call_participation_rate,
+                contract_multiplier=self.contract_multiplier,
+                contract_tenor=self.get_contract_tenor(pricing_env) if leg_annualized(self, "rebate") else None,
+            )
+        return 0.0
 
     def is_ko_triggered(self, spot: float, observation_idx: int = 0) -> bool:
         """

@@ -1,7 +1,7 @@
 """The autocallable risk reports build QUAD V2 by default and QUAD V1 by the ``quad_engine`` switch (0.19.1, #4 B).
 
 Spec 2026-11-30 follow-ups D2 (same keywords and mismatch rule as the replay, checked BEFORE the preference loop so it
-is never swallowed into PDE), D3 (V2 route per product type; V1 keeps today's ``SnowballQuadEngine`` for every type),
+is never swallowed into PDE), D3 (V2 route per product type; V1 routes each product to its own QUAD V1 engine, 2026-12-11),
 D4 / D4a (a V2 refusal fails closed naming the switch), AC1.
 """
 from datetime import datetime
@@ -11,6 +11,8 @@ import pytest
 from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
 from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver
 from quantark.asset.equity.engine.quad.engine_switch import is_quad_v2_refusal
+from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
 from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
 from quantark.asset.equity.engine.quad.v2 import KOResetSnowballQuadEngineV2, PhoenixQuadEngineV2, SnowballQuadEngineV2
 from quantark.asset.equity.param import PDEParams, QuadParams
@@ -66,10 +68,12 @@ def test_the_report_carries_quad_v2_params():
     assert engine.params == params
 
 
-@pytest.mark.parametrize("make", [_snowball, _phoenix, kr], ids=["snowball", "phoenix", "ko_reset"])
-def test_the_v1_switch_keeps_todays_snowball_quad_engine_for_every_type(make):
+@pytest.mark.parametrize("make, cls", [(_snowball, SnowballQuadEngine), (_phoenix, PhoenixQuadEngine),
+                                       (kr, KOResetSnowballQuadEngine)], ids=["snowball", "phoenix", "ko_reset"])
+def test_the_v1_switch_builds_each_products_own_quad_v1_engine(make, cls):
+    """V1 used to build SnowballQuadEngine for every type: a KO-reset there ignored schedule 2, a Phoenix failed."""
     engine, name = _select(make(), quad_engine="v1")
-    assert (type(engine), name) == (SnowballQuadEngine, "quad") and engine.params == QuadParams(grid_points=301)
+    assert (type(engine), name) == (cls, "quad") and engine.params == QuadParams(grid_points=301)
     engine, _ = _select(make(), quad_engine="v1", quad_params=QuadParams(grid_points=101))
     assert engine.params == QuadParams(grid_points=101)
 

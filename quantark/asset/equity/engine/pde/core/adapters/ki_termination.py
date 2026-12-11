@@ -41,15 +41,9 @@ class KITerminationSnowballAdapter(SnowballAdapter):
             decision = self._valuation_decision(product, env)
             if decision.terminated_at_knock_in:
                 return self._terminated_outcome(product, env, request, decision)
-        outcome = super().terminal_outcome(product, env, request, lifecycle_state)
-        if op is Operation.GREEKS and outcome is not None and outcome.reason == "expired":
-            # zero time to maturity: a knock-in decided on the spot settles g(S) as above (the snowball's expired
-            # outcome reads delta 0, right for its fixed knock-out and never-knocked-in cash only)
-            decision = self._valuation_decision(product, env)
-            if decision.terminated_at_knock_in:
-                return TerminalOutcome(outcome.reason, self._terminated_greeks(product, env, decision,
-                                                                               outcome.outputs["price"]))
-        return outcome
+        # zero time to maturity: the snowball's expired outcome, whose delta is the solver's
+        # _calculate_terminal_delta (a knock-in decided on the spot settles g(S): g'(S) DF)
+        return super().terminal_outcome(product, env, request, lifecycle_state)
 
     def _terminated_greeks(self, product, env, decision, value):
         """The note's value is ``g(S) DF(settlement)`` with ``S`` the spot: delta ``g'(S) DF``, gamma 0 (``g`` is

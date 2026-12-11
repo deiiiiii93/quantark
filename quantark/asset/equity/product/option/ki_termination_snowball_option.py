@@ -18,10 +18,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
-from quantark.util.enum import ObservationType, ProtectionType
+from quantark.util.enum import ObservationType
 from quantark.util.exceptions import ValidationError
 
-from .accrual import leg_annualized
 from .observation_schedule import (
     LIFECYCLE_KNOCKED_IN,
     ObservationsAtValuation,
@@ -112,38 +111,9 @@ class KnockInTerminationSnowballOption(SnowballOption):
         return self.get_maturity_payoff_v1(spot, pricing_env=pricing_env)
 
     def get_knock_in_settlement_delta(self, spot: float, pricing_env: PricingEnv = None) -> float:
-        """``d get_knock_in_settlement / dS`` at ``spot``: the slope of the affine piece the settlement selects there.
-
-        The settlement's own arithmetic (``get_maturity_payoff_v1``, standard direction): participation (the airbag's
-        below its barrier) x multiplier (x the contract tenor under ``is_annualized_ki``) strictly inside the loss
-        region and strictly above the protection floor, else 0. At a kink (the spot ON the effective strike or ON the
-        floor reach) it is the flat side's 0: strict inequalities, as ``BasePDESolver._intrinsic_delta`` reads an
-        expired payoff's kink.
-        """
-        participation_rate = self.payoff_config.participation_rate
-        effective_strike = self.strike
-        airbag_barrier = self.airbag_config.airbag_barrier
-        if airbag_barrier is not None and spot < airbag_barrier:
-            participation_rate = self.airbag_config.airbag_participation_rate
-            if self.airbag_config.airbag_strike is not None:
-                effective_strike = self.airbag_config.airbag_strike
-        raw_diff = spot - effective_strike
-        if not raw_diff < 0.0:
-            return 0.0
-        slope = participation_rate * self.contract_multiplier
-        downside = participation_rate * raw_diff * self.contract_multiplier
-        if leg_annualized(self, "knock_in"):
-            contract_tenor = self.get_contract_tenor(pricing_env)
-            slope *= contract_tenor
-            downside *= contract_tenor
-        protection = self.payoff_config.protection_type
-        if protection == ProtectionType.FULL:
-            floor = 0.0
-        elif protection == ProtectionType.PARTIAL:
-            floor = self.payoff_config.protection_rate * self.initial_price * self.contract_multiplier
-        else:
-            return float(slope)
-        return float(slope) if downside > -floor else 0.0
+        """``d get_knock_in_settlement / dS`` at ``spot``: the knocked-in maturity payoff's slope
+        (``SnowballOption.get_maturity_payoff_delta(knocked_in=True)``; the flat side's 0 on a kink)."""
+        return self.get_maturity_payoff_delta(spot, pricing_env, knocked_in=True)
 
     def resolve_ki_settlements(self, pricing_env) -> List[ResolvedObservationRecord]:
         """The knock-in records still ahead, each with the time its termination cash is paid: the record's own

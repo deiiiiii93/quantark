@@ -50,6 +50,7 @@ from .accrual import (AccrualKind, AccrualPeriod, KnockInAnchor, contract_tenor 
                       leg_annualized)
 from .accrual_build import _contract_terminal, _exercise_terminal, _Terms, snapshot_terms
 from .contract_clock import canonical_clock_after, canonicalize_contract_clock, contract_instants, snap_to_instants
+from .maturity_payoff_slope import call_rebate_slope, knocked_in_put_slope
 from .snowball_option import SnowballOption
 from ..base_equity_product import ordered_step_events
 
@@ -1457,6 +1458,41 @@ class KnockOutResetSnowballOption(SnowballOption):
             downside = max(downside, -floor)
 
         return principal + downside
+
+    def get_maturity_payoff_delta(
+        self, spot: float, pricing_env: PricingEnv = None, knocked_in: bool = False
+    ) -> float:
+        """``d get_payoff(spot, knocked_in=...) / dS`` with this product's own tenors: the knocked-in put annualized by
+        the post-knock-in tenor (``get_maturity_payoff_v1``), the call rebate by the pre-knock-in tenor
+        (``get_maturity_payoff_v0``); a kink reads the flat side's 0 (``maturity_payoff_slope``). A triggered note
+        never knocked in pays ``get_maturity_payoff_v0_triggered``: its slope is ``triggered_payoff_delta``."""
+        if knocked_in:
+            tenor = None
+            if leg_annualized(self, "knock_in"):
+                tenor = self._resolve_post_contract_tenor(
+                    pricing_env, knock_in=getattr(self, "_otc_lifecycle_knock_in_anchor", None))
+            return knocked_in_put_slope(
+                spot, strike=self.strike, participation_rate=self.payoff_config.participation_rate,
+                airbag_config=self.airbag_config, is_reverse=self.is_reverse,
+                contract_multiplier=self.contract_multiplier, initial_price=self.initial_price,
+                protection_type=self.payoff_config.protection_type,
+                protection_rate=self.payoff_config.protection_rate, contract_tenor=tenor,
+            )
+        if self.payoff_config.call_rebate_enabled and self.payoff_config.call_strike is not None:
+            return call_rebate_slope(
+                spot, call_strike=self.payoff_config.call_strike,
+                call_participation_rate=self.payoff_config.call_participation_rate,
+                contract_multiplier=self.contract_multiplier,
+                contract_tenor=self._resolve_pre_contract_tenor(pricing_env) if leg_annualized(self, "rebate") else None,
+            )
+        return 0.0
+
+    def triggered_payoff_delta(self, spot: float, pricing_env: PricingEnv = None) -> float:
+        """``d get_maturity_payoff_v0_triggered / dS``: V0's slope without a post-trigger rate, else 0 (a fixed rebate:
+        call rebates are refused with that rate)."""
+        if self.post_trigger_rebate_rate is None:
+            return self.get_maturity_payoff_delta(spot, pricing_env, knocked_in=False)
+        return 0.0
 
     def decide_observations_at_valuation(
         self,
