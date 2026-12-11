@@ -124,8 +124,16 @@ def test_fractional_opening_lots_are_refused(tmp_path):
         HedgeLedger(tmp_path / "h.json", opened_at=OPENED, multipliers=MULT, opening={"IM2612": (15.5, 7000.0)})
 
 
-@pytest.mark.parametrize("fill", [{"id": "b1"}, {"id": "b1", "contract": "IM2612", "lots": "2", "price": 1.0,
-                                                 "held_before": 0.0}, "junk"])
+_GOOD = {"id": "b1", "at": T.isoformat(), "contract": "IM2612", "lots": 2, "price": 7010.0, "held_before": 15.0,
+         "held_after": 17.0}
+
+
+@pytest.mark.parametrize("fill", [
+    {"id": "b1"}, {"id": "b1", "contract": "IM2612", "lots": "2", "price": 1.0, "held_before": 0.0}, "junk",
+    {**_GOOD, "price": float("nan")}, {**_GOOD, "price": float("inf")}, {**_GOOD, "price": -1.0},
+    {**_GOOD, "spot": "7000"}, {**_GOOD, "spot": float("nan")}, {**_GOOD, "spot": 0.0}, {**_GOOD, "spot": True},
+], ids=["no-keys", "str-lots", "junk", "nan-price", "inf-price", "neg-price",
+        "str-spot", "nan-spot", "zero-spot", "bool-spot"])
 def test_a_file_with_malformed_fills_is_refused(tmp_path, fill):
     ledger(tmp_path)
     record = json.loads((tmp_path / "hedge.json").read_text())
@@ -133,6 +141,24 @@ def test_a_file_with_malformed_fills_is_refused(tmp_path, fill):
     (tmp_path / "hedge.json").write_text(json.dumps(record))
     with pytest.raises(ValidationError):
         ledger(tmp_path)
+
+
+@pytest.mark.parametrize("spot", [None, 6990.5])
+def test_a_file_with_a_good_or_absent_spot_reads(tmp_path, spot):
+    ledger(tmp_path)
+    record = json.loads((tmp_path / "hedge.json").read_text())
+    record["fills"] = [{**_GOOD, "spot": spot}]
+    (tmp_path / "hedge.json").write_text(json.dumps(record))
+    assert ledger(tmp_path).quantity("IM2612") == 17
+
+
+@pytest.mark.parametrize("spot", [float("nan"), "6990", -5.0])
+def test_booking_with_a_bad_spot_is_refused_and_writes_nothing(tmp_path, spot):
+    book = ledger(tmp_path)
+    before = (tmp_path / "hedge.json").read_text()
+    with pytest.raises(ValidationError, match="spot"):
+        book.book("b1", "IM2612", 1, 7010.0, T, expected_held=15.0, extra={"spot": spot})
+    assert book.quantity("IM2612") == 15 and (tmp_path / "hedge.json").read_text() == before
 
 
 def test_find_returns_a_booked_fill(tmp_path):

@@ -42,6 +42,11 @@ def _check_fill(fill: Any) -> None:
     for key, kind in _FILL_KEYS.items():
         if not isinstance(fill.get(key), kind) or isinstance(fill.get(key), bool):
             raise TypeError(f"fill {fill.get('id')!r}: {key} missing or of the wrong type")
+    spot = fill.get("spot")             # optional: the index price at booking, the fill's basis entry (Δ BASIS)
+    if spot is not None and (isinstance(spot, bool) or not isinstance(spot, (int, float))
+                             or not math.isfinite(spot) or spot <= 0.0):
+        raise TypeError(f"fill {fill.get('id')!r}: spot must be absent, null or a finite positive number, "
+                        f"got {spot!r}")
 
 
 class HedgeLedger:
@@ -189,9 +194,13 @@ class HedgeLedger:
             if not is_close(held, float(expected_held)):
                 raise ValidationError(f"the holding moved: {contract} is {held:g} lots, the ticket was for "
                                       f"{float(expected_held):g}; refresh and book again")
-            self._trade(contract, lots, price)
             fill = {"id": booking_id, "at": at.isoformat(), "contract": contract, "lots": lots, "price": price,
                     "held_before": held, "held_after": held + lots, **dict(extra or {})}
+            try:
+                _check_fill(fill)       # never write a fill the next read would refuse (e.g. a NaN spot in extra)
+            except TypeError as exc:
+                raise ValidationError(str(exc)) from exc
+            self._trade(contract, lots, price)
             self._fills.append(fill)
             self._write()
             return dict(fill)
