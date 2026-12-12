@@ -1,27 +1,28 @@
 # Long-dated autocallable QUAD benchmark
 
-The 3- and 5-year daily knock-in cases exceeded 5× on both QUAD engines.
-Monthly and continuous knock-in cases improved by 1.60× to 2.71× and remain below that target.
+The 3- and 5-year daily knock-in cases exceed 5x on both QUAD engines.
+Monthly knock-in improves 1.65x to 2.69x, continuous knock-in 1.31x to 2.71x.
 
 ## Daily knock-in
 
 These are median milliseconds for a new engine and one public `price` call, compared with
-`2d0e38ab` on the same Apple M4 Pro. Each build ran one untimed warmup per case and seven
-timed calls. The memory-coupon rows used three timed calls. Product and market construction
-are outside the timer. Every timed call rebuilds the lattice or prepared context.
+`4526c495` (main with the exact V1 barrier events, 5283dc77) on the same Apple M4 Pro. Each
+build ran one untimed warmup per case and seven timed calls. The memory-coupon rows used three
+timed calls. Product and market construction are outside the timer. Every timed call rebuilds
+the lattice or prepared context.
 
 | Product | Years | Version | Before (ms) | After (ms) | Speedup | Absolute PV change |
 |---|---:|---|---:|---:|---:|---:|
-| Snowball | 3 | V1 | 140.821 | 24.282 | 5.80× | 2.02e-12 |
-| Snowball | 3 | V2 | 464.865 | 78.746 | 5.90× | 1.25e-11 |
-| Phoenix | 3 | V1 | 197.342 | 31.234 | 6.32× | 2.61e-12 |
-| Phoenix | 3 | V2 | 503.867 | 84.325 | 5.98× | 1.17e-11 |
-| Snowball | 5 | V1 | 446.265 | 46.139 | 9.67× | 1.07e-11 |
-| Snowball | 5 | V2 | 902.984 | 126.699 | 7.13× | 1.02e-11 |
-| Phoenix | 5 | V1 | 461.927 | 58.107 | 7.95× | 1.01e-11 |
-| Phoenix | 5 | V2 | 986.487 | 136.802 | 7.21× | 9.18e-12 |
-| Memory Phoenix | 3 | V1 | 2569.188 | 386.864 | 6.64× | 2.67e-12 |
-| Memory Phoenix | 3 | V2 | 17359.540 | 2604.568 | 6.67× | 1.14e-11 |
+| Snowball | 3 | V1 | 130.410 | 22.361 | 5.83x | 2.00e-12 |
+| Snowball | 3 | V2 | 446.968 | 69.443 | 6.44x | 1.25e-11 |
+| Phoenix | 3 | V1 | 226.803 | 27.033 | 8.39x | 2.67e-12 |
+| Phoenix | 3 | V2 | 470.714 | 79.889 | 5.89x | 1.17e-11 |
+| Snowball | 5 | V1 | 459.957 | 42.754 | 10.76x | 1.07e-11 |
+| Snowball | 5 | V2 | 829.457 | 131.479 | 6.31x | 1.02e-11 |
+| Phoenix | 5 | V1 | 468.082 | 61.151 | 7.65x | 1.01e-11 |
+| Phoenix | 5 | V2 | 895.448 | 144.213 | 6.21x | 9.18e-12 |
+| Memory Phoenix | 3 | V1 | 1880.783 | 227.242 | 8.28x | 2.66e-12 |
+| Memory Phoenix | 3 | V2 | 13986.056 | 1809.400 | 7.73x | 1.14e-11 |
 
 The benchmark uses flat volatility 22%, rate 2.5%, dividend yield 3.5%, spot and strike 100,
 KI 75, KO 103 monthly from month 3, and 252 KI observations per year. Snowball pays a
@@ -35,16 +36,16 @@ The same notes have only 34 or 58 KO dates. When KI is monthly on those dates or
 continuous between them, the engine needs far fewer transitions. Schedule resolution,
 event projection and first-step readout then account for more of the cost.
 
-| Product | Years | Version | Monthly before → after (ms) | Continuous before → after (ms) |
+| Product | Years | Version | Monthly before -> after (ms) | Continuous before -> after (ms) |
 |---|---:|---|---:|---:|
-| Snowball | 3 | V1 | 6.980 → 4.197 | 19.766 → 9.776 |
-| Snowball | 3 | V2 | 35.909 → 14.460 | 36.066 → 15.815 |
-| Phoenix | 3 | V1 | 8.753 → 5.474 | 22.212 → 10.765 |
-| Phoenix | 3 | V2 | 53.047 → 20.596 | 54.054 → 24.726 |
-| Snowball | 5 | V1 | 9.909 → 4.758 | 21.607 → 8.509 |
-| Snowball | 5 | V2 | 59.766 → 22.434 | 58.750 → 25.249 |
-| Phoenix | 5 | V1 | 13.342 → 7.807 | 25.833 → 10.400 |
-| Phoenix | 5 | V2 | 88.746 → 32.739 | 90.962 → 37.940 |
+| Snowball | 3 | V1 | 5.835 -> 3.335 | 18.829 -> 14.327 |
+| Snowball | 3 | V2 | 32.777 -> 12.584 | 31.828 -> 14.243 |
+| Phoenix | 3 | V1 | 7.694 -> 4.659 | 21.165 -> 15.718 |
+| Phoenix | 3 | V2 | 49.981 -> 19.226 | 48.727 -> 21.121 |
+| Snowball | 5 | V1 | 9.163 -> 5.032 | 22.955 -> 14.119 |
+| Snowball | 5 | V2 | 54.717 -> 21.158 | 52.874 -> 22.059 |
+| Phoenix | 5 | V1 | 12.320 -> 6.445 | 24.846 -> 15.748 |
+| Phoenix | 5 | V2 | 80.095 -> 29.769 | 84.474 -> 31.193 |
 
 ## Numerical checks
 
@@ -52,7 +53,9 @@ V1 forms the filtered response on the original FFT period. It uses a short convo
 only when the discarded absolute mass is at most 64 machine epsilons times the full
 absolute mass. Endpoint weights and the Gaussian tails stay in the operator and its
 transpose. The continuous bridge can use a small matrix when the states agree on the
-breached side.
+breached side. That matrix is read from the engine's bridge kernel stack, so it carries the
+exact endpoint correction at the barrier; it is used only when the region holds every corrected
+entry. Discrete knock-in events use the engine's exact jump projection unchanged.
 
 V2 retains exact interval keys. It uses the full cell kernel or a lower-rank matrix
 when the maximum absolute row sum of the reconstruction error is at most 64 machine
@@ -75,7 +78,7 @@ the printed import paths, especially when using an editable install.
 ```sh
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 baseline=$(mktemp -d)
-git archive 2d0e38ab quantark | tar -x -C "$baseline"
+git archive 4526c495 quantark | tar -x -C "$baseline"
 script=example/asset/equity/engines/benchmark_quad_autocall.py
 for monitoring in daily monthly continuous; do
     for build in "$baseline" "$PWD"; do

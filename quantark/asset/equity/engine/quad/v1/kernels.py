@@ -143,23 +143,24 @@ def _short_kernel(math_utils, omega, alpha, beta, tau, prefactor):
     return build()
 
 
-def _bridge_block(math_utils, region, centre, band, barrier, reverse, tau, alpha, variance):
-    """Bridge correction when the two states already agree on the breached side.
+def _bridge_block(kernels, region, size):
+    """The bridge stack's ``(target, source)`` entries inside ``region`` as one dense matrix.
 
-    An omitted pair inside the drift-centred band either has zero source
-    difference or both endpoints at least 20 step deviations from the barrier.
-    In the latter case the hit factor is at most exp(-800).
+    Used when the two states already agree on the breached side. The entries are read from the engine's kernel
+    stack (``_bridge_kernels``), so the block carries the exact endpoint correction at the barrier as built. An
+    omitted pair either has zero source difference or both endpoints at least 20 step deviations from the
+    barrier, where the hit factor is at most exp(-800). The caller keeps every corrected entry inside the region.
     """
-    grid = math_utils.grid[region]
-    distance = np.maximum(0.0, barrier - grid if reverse else grid - barrier)
-    indices = np.arange(grid.size)
-    offsets = indices[:, None] - indices
-    live = np.abs(offsets - centre) <= band
-    shift = offsets[live] * math_utils.h
-    exponent = -2.0 * distance[:, None] * distance / variance
-    block = np.zeros_like(exponent)
-    block[live] = np.exp(-shift ** 2 / (4.0 * tau) - alpha * shift) * np.exp(exponent[live])
-    return block * math_utils.simpson_weight_vector()[region]
+    lo, hi, _ = region.indices(size)
+    block = np.zeros((hi - lo, hi - lo))
+    for source, target, kernel in kernels:
+        start = max(lo, source.start, lo - (target.start - source.start))
+        stop = min(hi, source.stop, hi - (target.start - source.start))
+        if start < stop:
+            columns = np.arange(start - lo, stop - lo)
+            rows = columns + (target.start - source.start)
+            block[rows, columns] = kernel[start - source.start:stop - source.start]
+    return block
 
 
 class V1KernelMixin:
@@ -175,6 +176,10 @@ class V1KernelMixin:
     # Clear-all bound for _bridge_kernel_cache; each entry holds ~(2*band+1)
     # grid-length arrays (~1 MB at grid 1001 / band ~63).
     _BRIDGE_KERNEL_CACHE_MAX_ENTRIES = 64
+
+    # Test seam: the continuous bridge's dense block on the barrier's region (``_bridge_block``). Off runs the
+    # per-offset kernel loop everywhere; both apply the same corrected stack (``_bridge_kernels``).
+    _BRIDGE_BLOCK = True
 
     def _step_kernel(self, march, step_index: int) -> StepKernel:
         """Step ``step_index``'s kernel on ``march`` (a ``MarchGrid``): its coefficients, prefactor and ``omega``."""
@@ -334,18 +339,20 @@ class V1KernelMixin:
 
         band = self._bridge_band(tau_step, math_utils.h, grid.size)
         denom = vol * vol * dt
-        if delta.ndim == 1 and grid.size >= 512:
+        if self._BRIDGE_BLOCK and delta.ndim == 1 and grid.size >= 512:
             centre = self._bridge_centre(tau_step, alpha, math_utils.h)
             reach = abs(centre) + band
             width = reach + math.ceil(20 * math.sqrt(denom) / math_utils.h)
             split = int(np.searchsorted(grid, log_barrier))
             unsafe = delta[split:] if is_reverse else delta[:split]
-            if width <= 192 and not unsafe.any():
+            # the endpoint correction moves entries of the first ENDPOINT_DEGREE + 2 alive sources (one more when
+            # a node sits on the barrier) onto targets within ``reach`` of them: the region must hold all of them
+            if width <= 192 and width - reach > ENDPOINT_DEGREE + 2 and not unsafe.any():
                 region = (slice(max(0, split - width), split + reach) if is_reverse
                           else slice(max(0, split - reach), split + width))
-                key = ('bridge', tau_step, alpha, denom, band, log_barrier, is_reverse)
-                matrix = _step_cached(math_utils, key, lambda: _bridge_block(
-                    math_utils, region, centre, band, log_barrier, is_reverse, tau_step, alpha, denom))
+                key = ('bridge', tau_step, alpha, denom, band, log_barrier, is_reverse, bool(self._JUMP_QUADRATURE))
+                matrix = _step_cached(math_utils, key, lambda: _bridge_block(self._bridge_kernels(
+                    math_utils, band, tau_step, alpha, denom, log_barrier, is_reverse), region, grid.size))
                 base[region] += prefactor * (matrix @ delta[region])
                 return base
 

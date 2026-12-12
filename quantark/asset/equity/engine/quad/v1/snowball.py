@@ -2226,17 +2226,6 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             # In cell-average mode the complete survive/breach branches are
             # integrated over the threshold-straddling dual cell.  KO has
             # already been applied to both branches when it keeps precedence.
-            if not self._pointwise_events and v_out.ndim == 1:
-                level = safe_log(float(ki_barrier) / float(spot))
-                _, _, straddle, plans = self._event_geometry_entry(grid, level, is_reverse)
-                if straddle is not None:
-                    index, lower_edge, upper_edge = straddle
-                    lower, upper = (v_out, v_in) if is_reverse else (v_in, v_out)
-                    result = np.empty_like(v_out)
-                    result[:index] = lower[:index]
-                    result[index + 1:] = upper[index + 1:]
-                    result[index] = (pl_eval(plans[0], lower) + pl_eval(plans[1], upper)) / (upper_edge - lower_edge)
-                    return result
             return self._project_quad_event(
                 grid,
                 ki_barrier,
