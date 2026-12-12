@@ -7,6 +7,261 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Fixed: QUAD V1 projects a discrete event's jump as the next step's exact quadrature of it
+
+#### Fixed
+
+- `SnowballQuadEngine` (and every V1 march whose knock-out / discrete knock-in goes through `_project_quad_event`:
+  Phoenix, KO-reset) left an O(h^2) error at every observation: the next backward step integrates
+  `K (V_s + D 1_breach)`, `D = V_breach - V_survive` smooth across the barrier, and the dual-cell projection matched
+  only the jump's mass in the barrier's cell, not `K D`'s variation across it. Measured, default params, V1 - V2: the
+  error is the knock-out's -- with the knock-in made unreachable (KI 1) the monthly cells keep -0.24 .. -0.54 bp of
+  notional, and with the knock-out removed (KO 1000) they drop to |.| <= 0.009 bp. Under the projection alone (unit
+  level) the lattice integral of the projected jump against a Gaussian kernel was off 4.4e-5 .. 2.3e-4 (trapezoid) and
+  up to 1.4e-2 (Simpson) relative.
+- The projection is now `V_s + D q` (`v1/bridge_endpoint.breach_quadrature_weights`): `q` the breach indicator plus
+  the rule's exact Euler-Maclaurin endpoint weights (the `lambda -> inf` limit of the bridge's layer moments, Euler
+  polynomials for Simpson) for `K D` a cubic through the two nodes on each side of the barrier; `D` is smooth across
+  it, so the model interpolates (weights within 0.09 of the indicator; a one-sided cubic reached 2.6 on the aligned
+  barrier and left 20-50x more error). Unit error <= 2.3e-7 relative, converging as h^5. Every observation is followed
+  by a step that integrates its output with the lattice rule (`_march_backward`); the nodal blends' weights
+  (`_event_weight`, the dual-cell fractions) are unchanged.
+- The piecewise projection (`v1/projection_plans.project_piecewise_event`: the Phoenix joint coupon / knock-out /
+  knock-in observation, same-instant knock-out groups, the KO-reset trigger) is the same quadrature by superposition:
+  each node takes its region's branch, and each break's four model nodes add its jump times the weights' departure
+  from the indicator (nodes away from every break keep their branch bit for bit). It now takes the engine's
+  `integration_rule` (required). The Phoenix EXPIRY termination surface W is knocked out by the same projection in
+  `price` (was the dual-cell fraction): the EXPIRY statistics now reconcile with the price to round-off (|recon| / pv
+  6.7e-9 at 401 nodes -> 0.0; the coupon-cash closing residual -1.35e-8 at 4001 -> 1.5e-14).
+- Default params, V1 - V2 (bp of notional): the 12 monthly ordinary cells -0.52 .. +0.083 -> |.| <= 0.0052; the 12
+  annual cells move toward V2 by 0.016 .. 0.063 (a separate annual residual, -0.03 .. -0.42 bp, remains: not the
+  knock-out); the low-vol / high-carry bad cells are unchanged (their knock-out is unreachable). Simpson monthly
+  +0.77 -> -0.0014 bp. Runtime 0.92-1.00x (the straddling cell's PL integrals are gone).
+- Other references, V1 error before -> after: the five-products guard (V2) snowball -6.9e-4 -> -6.5e-5, continuous-KI
+  snowball -6.2e-4 -> -8e-6, KO-reset -7.2e-4 -> -6.5e-5, Phoenix -1.36e-3 -> -6.5e-5 (price units); the seven
+  KO-reset AC1 variants (V2) all within 8.1e-6 (were up to 1.36e-2; the two strict-xfail AC1 misses now pass); the
+  exact-mass daily-KO cases (32001-node lattice) -1.07 -> -0.21, +0.046 -> -0.005, -0.084 -> -0.014 bp; the event
+  statistics' L0 -> L1/L2 refinement gaps shrink (flat_ko_reset_absolute_dki pv 2.0e-3 -> 4.4e-4).
+- One measured move away: the local-step two-event case (two knock-in dates 8.8 h apart, `test_quad_v1_local_step`)
+  -0.033 -> -0.051 bp against 32001 nodes. The step after the first date is barely resolved (s/h ~1.05), where a cubic
+  model of `K D` over four cells is weak; the daily-KO cases (s/h 0.77-0.87) improve, so no resolution gate was added.
+- The V1 backtest anchor (`test_book_backtest`, continuous-KI snowball, 86 days, 4 trades) total P&L: -1357.60
+  (before either V1 fix) -> -1362.90 (bridge endpoint only) -> -1343.37 (both); V2 -1343.32. Arbiter on four replay
+  days (01-02, 01-15, 01-30, 02-29) against the 1D PDE refined to 12800 points / 128 steps a day (moves < 1e-4):
+  V2 within 0.0003 bp; V1 before -0.03 .. -0.09 bp, bridge-endpoint-only -0.05 .. -0.13 bp, now within 0.0004 bp, its
+  1 % bump delta within 2.5e-6 (was up to 2.2e-4).
+
+#### Tests
+
+- `test_quad_v1_event_quadrature.py`: the projected jump integrates a smooth kernel within 1e-6 relative at six
+  barrier phases x both sides x trapezoid / Simpson (24 failed before); three monthly cells and the Simpson cell within
+  0.02 bp of V2 (all failed before: -0.52, -0.26, +0.083, +0.77 bp).
+- `test_quad_v1_event_quadrature.py` also: the guard's Phoenix within 0.02 bp of V2 (-0.136 bp before).
+- `test_quad_v1_perf_levers.py`, `test_quad_v1_perf_levers_0181.py`: the cached projections replay the jump quadrature
+  bit for bit (were the shared dual-cell `project_event_values` / `project_piecewise_event`);
+  `test_phoenix_quad.py::test_joint_coupon_ko_projection_averages_coincident_threshold_once`: one jump of 3 as the
+  quadrature (was the 1.5 cell average); `test_ko_reset_v1_projection` AC1_MISSES emptied;
+  `test_quad_v1_event_statistics::test_expiry_reconciliation_closes_on_every_grid` (was `..._shrinks_under_refinement`)
+  and the coupon-cash EXPIRY closing bound 2.7e-8 -> 1e-12.
+
+#### Notes
+
+- Re-pinned (every V1 value with a discrete knock-out / knock-in event; hex literals and floats, old values in git):
+  `test_same_instant_ko_quad` SNOWBALL_PIN -0.1520239 -> -0.1514437, PHOENIX_PIN -1.4115270 -> -1.4111216, KOR_PINS
+  (base 8.869986 -> 8.870704, base_continuous_ki 7.898404 -> 7.898292, schedule2_base 8.867601 -> 8.868328) and their
+  report rows; `test_ko_reset_v1_projection` bitwise-base tuples (snowball_cki, snowball_dki,
+  phoenix_memory_instant_cki, phoenix_expiry_dki); `test_ko_reset_knocked_in_end` seven v1 prices and four v1 reports;
+  `test_v1_frozen_sizing` snowball_daily_ki, snowball_term_vol, snowball_continuous_2y, phoenix, ko_reset greeks and the
+  smile case; `test_quad_v1_continuous_ki_drift` ordinary cells (-0.687396 -> -0.686978, 8.125581 -> 8.130736, with
+  P(KI) / E[t_KI]); `test_replay_trading_clock` near-expiry (-58.23902901 -> -58.23902906, -58.23901816 ->
+  -58.23901822); `test_quad_v1_exact_mass` switch-off literals (101.633376 -> 101.643109, 99.257191 -> 99.257038,
+  101.163211 -> 101.163918, 101.494091 -> 101.494096); `test_quad_v1_local_step` resolved gap (98.918430 -> 98.918249,
+  off 98.918430 -> 98.918249); `test_futures_carry_identity_quad` legacy_linear (.5612113718 -> .5601438724,
+  -91.5114910203 -> -91.5282529502 hands); `five_products_bitwise_guard.json` quad_v1 snowball 99.037960 -> 99.038585,
+  snowball_continuous 98.736519 -> 98.737126, ko_reset 99.029718 -> 99.030377, phoenix 101.152354 -> 101.153652;
+  `allowances.json` quad_v1 flat_snowball_cki (pv 98.829507 -> 98.829701), flat_phoenix_memory_expiry_dki
+  (97.111781 -> 97.112342), flat_ko_reset_absolute_dki (94.538344 -> 94.537000), re-banked by entry with the bank
+  script's own code; `test_book_backtest` V1 anchor -1357.598561 -> -1343.374691.
+- Certificates (both V1 fixes): snowball-flat-bsm, phoenix-flat-bsm and ko-reset-flat-bsm amended from their
+  2026-12-09-2 parents, re-running only `equity.<family>.quad` and its `stretch_0.02` arm (PDE candidate and MC
+  benchmark carried); all ADMITTED, banked as `2026-12-12`, parents retired through `superseded_by`. The QUAD stretch
+  envelope fell with the projection (snowball cell 69: 2.5e-4 -> 1.4e-6).
+- Cash-leg baseline: new D9 cause (w), checked like (s) / (t) by recomputing every QUAD V1 record on the previous code
+  path (`SnowballQuadEngine._JUMP_QUADRATURE = False`: no bridge endpoint, the dual-cell projections, Phoenix's nodal
+  W -- the previous path bit for bit on all 644 V1 records); the moves themselves are bounded (max 1.11e-4 of scale on
+  price-type records, 5.8e-4 on legs) and the moved class is exactly the 9 V1 cases that price a remaining life.
+  The bank is unchanged.
+
+### Fixed: QUAD V1 continuous knock-in integrates the bridge's survival layer at the barrier exactly
+
+#### Fixed
+
+- `SnowballQuadEngine` (and every V1 march that bridges a continuous knock-in: Phoenix, KO-reset) priced the 2Y
+  snowball S0 = K = 100, continuous KI 60, vol 2 %, r 2 %, q 30 % (KO 103 unreachable) -26.85 bp of notional from V2
+  at default params, converging only O(h^2) (-8.97 / -2.31 / -0.63 / -0.155 bp at 2001 / 4001 / 8001 / 16001 nodes).
+  Root cause, measured: the bridged step integrates `K (1 - exp(-lambda u)) (V_out - V_in)` over the alive side, `u`
+  the distance past the barrier and `lambda = 2 d0 / (vol^2 dt)`; for the targets whose drift carries them onto the
+  barrier `lambda h = 2 |mu| h / vol^2 = 6.4`, so the survival weight rises within a fifth of a cell and the node-sampled
+  trapezoid misses it. The error per step is `h f(b+) (1/2 - 1/(lambda h) + 1/(e^{lambda h} - 1))`, whose ratios
+  across the N ladder (3.0, 3.6, 3.9, 4.0) match the measured ones (3.0, 3.9, 3.7, 4.1). A piecewise-linear "exact layer
+  everywhere" variant fixed the bad cell (+0.40 bp) but lost the trapezoid's spectral accuracy on the alive side
+  (healthy cells -0.04 .. -0.60 bp away from V2), so it was not taken.
+- The bridge kernel stack (`V1KernelMixin._bridge_kernels`) now adds the rule's exact endpoint error at the barrier
+  (`v1/bridge_endpoint.py`): for `f = K (V_out - V_in)` a cubic through the first four alive nodes, the trapezoid's
+  error on `f (1 - e^{-lambda u})` in closed form (Bernoulli-polynomial series for `lambda h < 1`, the geometric sums
+  above; Euler polynomials for Simpson's alternating weights), carried by each alive target's entries on those four
+  nodes. Every other entry, knocked targets and the transposed (adjoint) stack follow unchanged. A node within
+  round-off of the barrier (`is_zero` in cells) is the barrier's node, so the price no longer depends on which
+  alignment target left the barrier a few ulps inside.
+- Default params, V1 - V2: annual bad cell -26.85 -> +0.026 bp; monthly -3.53 -> -0.0001 bp; the mirrored reverse
+  cell (up-and-in 166.67, r 30 %, q 2 %) -22.82 -> +0.023 bp. Simpson: -14.74 -> +0.025 bp. Kernel level, the
+  survival-layer integral's error on the bad cell's step: 3.1e-2 -> 1.5e-4 of the kernel mass.
+- The 24 ordinary cells (vol 15/20/25 % x q 0/5 % x annual/monthly x KI 60/75, r 2 %): 6 move toward V2 (up to
+  +0.015 bp), 18 away by 0.001 .. 0.145 bp. The old kink error had partly cancelled the knock-out event's own O(h^2)
+  error: with KO removed (KO 1000) the same cells move toward V2 (-0.62 -> -0.31, -0.70 -> -0.29, -0.20 -> +0.0002 bp),
+  and over a band of lattices (N 941 .. 1061) the mean |V1 - V2| is 0.227 -> 0.234 bp while its per-cell spread
+  across barrier phases falls 0.055 -> 0.037 bp and its worst case 0.87 -> 0.59 bp.
+- Runtime (default params, one window, arms interleaved, best of 9): 1.05-1.12x on the 24 cells and the bad cells,
+  1.10-1.18x on calendar-month schedules (unequal steps: one stack build per step); the calendar bad cell -7.59 ->
+  -0.0001 bp.
+
+#### Tests
+
+- `test_quad_v1_continuous_ki_drift.py`: the annual, monthly and reverse bad cells within 0.1 bp of V2 at default
+  params, and the kernel-level survival-layer integral within 1e-3 of the kernel mass (all four failed before: -26.85,
+  -3.53, -22.82 bp; 3.1e-2).
+
+#### Notes
+
+- Re-pinned (continuous-KI V1 values, every move the bridge endpoint): `test_quad_v1_continuous_ki_drift`
+  ordinary cells (-0.68641 -> -0.68740, 8.125427 -> 8.125581, with their P(KI) / E[t_KI]); `test_same_instant_ko_quad`
+  SNOWBALL_PIN -0.1525388 -> -0.1520239, PHOENIX_PIN -1.4115970 -> -1.4115270, KOR base_continuous_ki 7.897457 ->
+  7.898404; `test_ko_reset_v1_projection` cert_ordinary, snowball_cki, phoenix_memory_instant_cki;
+  `test_ko_reset_knocked_in_end` (continuous, v1); `test_v1_frozen_sizing` snowball_continuous_2y price and greeks;
+  `five_products_bitwise_guard.json` snowball_continuous|quad_v1 98.736415 -> 98.736519 (V2 98.737134, PDE
+  98.737453); `allowances.json` flat_snowball_cki / quad_v1 re-banked by entry (pv 98.829466 -> 98.829507).
+
+### Fixed: the American PDE solves each step's exercise LCP instead of projecting after it
+
+#### Fixed
+
+- `AmericanPDESolver` advanced each Crank-Nicolson step without the exercise constraint and then projected,
+  V = max(V_cn, g): operator splitting, a right exercised only at the step's end, O(dt). The 1y r 3 % q 0 put
+  (S = K = 100, vol 22 %) left open with the far-field fix sat -3.26e-4 under the reference at the default grid (400
+  points, 4 steps a day), and refining space alone did not close it (-3.34e-4 at 800 points, -3.83e-4 at 3200); each
+  doubling of steps a day halved it. A continuously exercisable contract (no date-based settlement: every node
+  eligible) now solves every eligible step's linear complementarity problem min(M2 V - b, V - g) = 0 with the step's
+  own implicit matrix: a Brennan-Schwartz start, confirmed (or finished) by policy iteration, so the result is the
+  exact LCP solution whatever the shape of the exercise region. That put: +1.2e-5 at the default grid, +3.6e-7 at
+  3200 points / 64 a day. Reference 7.5151425: Leisen-Reimer N = 8001/16001 Richardson-extrapolated, Broadie-Detemple
+  BBSR and CRR extrapolated in 1/N agree within 2e-6, and a CN + exact-LCP PDE on a uniform S grid (to 16000
+  intervals, Aitken) gives 7.515140; the CRR 6000/6001 average the far-field test uses is itself +8.5e-5 high there.
+- Default grid, against those references: 1y puts K 85 / 100 / 115 at r 3 % q 0 -2.07e-4 / -3.26e-4 / -6.98e-4 ->
+  -8.8e-5 / +1.2e-5 / -7.3e-5, r 3 % q 2 % ATM -1.10e-4 -> +4.0e-5; 1m ATM r 3 % q 0 -3.74e-4 -> -1.20e-4, q 2 %
+  -1.09e-4 -> -2.2e-5. What remains is the mesh (K 85 / 115 stay -6.4e-5 / -4.7e-5 at 16 steps a day; the r -1 % put,
+  never exercised early, is +1.06e-4 at 400 points) and, at one month, the time grid near expiry (the 1m ATM error at
+  4 steps a day is -2.2e-4 in the fine-space limit, -3.7e-5 at 16 a day).
+- Unchanged: a step whose unconstrained solve is already at or above the exercise value (to a 1e-12 relative
+  round-off tie) is the LCP solution and is not touched, so calls with q = 0 on a positive curve, and puts on a
+  non-positive curve, are bitwise. Date-based exercise (a business- or calendar-day settlement lag) is a right at its
+  date nodes only, where the projection is exact: unchanged. A custom stepper's matrix is not known to the solver,
+  so it keeps the projection.
+- Runtime (default grid, one window, min of 15): 1y put 30.3 -> 50.4 ms (1.66x), 1m put 2.54 -> 4.32 ms (1.70x),
+  1y call q 2 % 1.74x, q = 0 calls 1.04-1.08x.
+
+#### Tests
+
+- `test_american_exercise_lcp.py`: five put cells against the frozen references (failed before: -3.26e-4 .. -6.98e-4),
+  convergence in space at 4 steps a day (failed before), the complementarity of every eligible step's column
+  (M2 x - b >= 0, x >= g, product 0; the projection left M2 x - b at -6.6e-3), and q = 0 calls bitwise with the LCP
+  stubbed out.
+- Policy iteration finishing a two-block exercise region that the Brennan-Schwartz start does not see (and with the
+  start unavailable), both orientations.
+- `test_pde_boundary_rows.py`: the far-field envelope guard (<= 2e-6 from the banked value) now runs with the LCP
+  stubbed out; the LCP's own move on those 1y ATM puts is pinned: +2.395e-4 (flat), +2.041e-4 (up), +1.766e-4 (down),
+  +4.802e-4 (kinked), all upward.
+- The segment-march / numba kernel / numba parity tests run their American MAX_COLUMN and singular-system cells on a
+  date-based American; continuous American runs its eligible steps in Python, bitwise the Python march, with the
+  reason recorded.
+
+#### Notes
+
+- NUMBA march: a continuously exercisable American now marches its eligible steps in Python ("the step's exercise
+  LCP is solved in Python"); no kernel op stands in for the LCP. Date-based American keeps its native steps.
+- Moves: every continuously exercisable American whose exercise binds (puts on a positive curve, calls with q > 0 or
+  r < 0), price and greeks; r = 0 q = 0 calls by <= 9e-11 (the discrete solve dipped up to 7e-10 under intrinsic deep
+  in the money, which the projection also clipped). PDE byte book: 26 of its 27
+  American rows move (american_tenor / american_dated / 3a fullstep / 3a farfield puts: price +1.2e-4 .. +4.8e-4,
+  grid delta 5.7e-6 .. 1.4e-5, bump rho up to 1.3e-4); `3c|mat|american|lag|greeks` (expired) is bitwise. No other
+  route's code changed (the adapter and solver are American-only).
+
+### Fixed: QUAD V2 continuous knock-in statistics where an interval's crossing law underflows
+
+#### Fixed
+
+- `SnowballQuadEngineV2().calculate_event_stats` raised "a QUAD V2 continuous knock-in interval has crossing mass but
+  no crossing law" on a 2Y snowball with monthly knock-out (103 %), continuous KI 60 %, sigma 2 %, q 30 % (`price()`
+  worked). In the first months the forward pass's crossing mass is round-off (|m| ~ 1e-16, the difference of two O(1)
+  masses), while every not-knocked-in node sits 40-70 interval sds above the barrier against a 28 % drift, so the
+  interval's first-passage law -- which only splits that mass over the interval's trading days -- underflows to exactly
+  0 (true value ~e^-800 .. e^-2500). The law's day ratios are now formed in log space there
+  (`continuous_ki_days.log_crossed_by`); an interval whose linear law is nonzero takes the old arithmetic, so every
+  ordinary cell is bitwise unchanged. The statistics: P(KI) 0.962441, E[t_KI] 1.81449 (the annual-KO note's, as knock-out
+  never happens); PDE 0.962452 / 1.81452 (high accuracy 0.962664 / 1.81456); MC 800k paths 0.96261 +- 0.00035,
+  E[t_KI] 1.81637 +- 0.00010 on day ends (1.81439 at day midpoints, QUAD's convention). The same refusal hit q 15 %
+  (P(KI) now zero to round-off, E[t_KI] unavailable with that reason; PDE and MC 0).
+
+#### Tests
+
+- The extreme-drift cells above, `log_crossed_by` against `crossed_by` and against the closed form where the linear
+  law underflows, and three ordinary continuous-KI cells (vol 15-25 %, q 0-5 %) pinned bitwise from before the fix.
+
+### Fixed: scenario-grid value surfaces away from spot0, across holidays, and the short-dated DCN
+
+#### Fixed
+
+- A value surface was solved on the mesh the intraday route builds at the build instant, whose edges sit `h`
+  (num_std x sigma sqrt(tau) plus drift) beyond spot0 and the strike; the route valuing at a reporting spot `S`
+  anchors on `S`. A snowball 7 weeks from maturity (KO 103 / KI 75) had its edge at 73.9, 2.6 std under S = 90,
+  and read 5.73 bp of notional and 27.5x the delta tolerance under the route there. `solve_value_surfaces` now
+  marches the route's own layout with edge-sized cells appended outward until each axis end has the route's reach
+  (`_auto_bounds` with the axis ends as anchors); no route node moves. Shared meshes do the same through the new
+  `intraday.bind_shared_surface_layouts` (the union mesh's nodes kept). The snowball at S = 90/95/100/105/110:
+  -5.731/-0.423/+0.000/-0.001/-0.001 bp -> +0.003/+0.005/+0.023/-0.000/-0.001 bp, worst delta 0.14x.
+- The pre-event refinement cut each interval into pieces uniform in calendar time, as if it were one day: the
+  09-30 15:00 -> 10-08 15:00 interval before a 10-08 observation (one trading day over the National Day holiday,
+  0.70 of its variance in 10-08's sessions) got 2-3 steps there, and the snowball's 09-30 close read 3.9x the delta
+  tolerance at S = 105. Hidden nodes are now equal in the solve's variance clock (`time_map.to_trading`; calendar
+  at `bus_days_in_year` without one), `ceil(mult x max(1, trading days))` pieces: 3.87x -> 0.10x.
+- A DCN's lower Dirichlet row is a certain knock-in at the next date (`DCNEvents.rows`), but a short tenor's
+  +/-10% floor put the edge at 90.65 over a 75 barrier: five trading days out, delta 215.60 against the exact
+  recursion's 203.56 (+5.9%), PV -0.089 bp. New `GridRequest.enclosed_prices` (auto-bounds reach past them by the
+  critical-price margin, reachable or not; omitted from identities while empty); the DCN encloses its KI and KO
+  barriers: 203.35 (-0.10%), -0.005 bp. Routes whose barriers were already in reach are bitwise (DCN fixtures A, B,
+  SA, SB; the 3-month test DCN at 06-18, 08-03, 09-01).
+
+#### Added
+
+- `GridGate.sample_pre_event_closes` (default on; `False` for a quicker gate): also sample the close before every
+  event inside the horizon. A spec gated with it has a new fingerprint; grids built before keep theirs.
+
+#### Tests
+
+- Every route node kept and column 0 at spot0 within 1e-12 of the route (4 families); the 09-30 holiday close;
+  the short DCN's domain and delta/PV against `dcn_exact`; column 0 against the route at every gate spot (snowball,
+  DCN, shared mesh); the field's sample picks and a seeded pre-observation failure only it flags.
+
+#### Notes
+
+- Column 0 at spot0 vs the route: <= 1e-11 relative on 16 test families, <= 1.1e-10 on 17 of 20 benchmark positions; p008
+  +0.037 bp, p004 +1.6e-4 bp, p009 +8e-5 bp, where the route's own far edge moves: on the 7-week snowball (+0.023 bp)
+  a lower edge at 50 and 3200 points reads +0.0205 bp, so the extension moves toward the refined value.
+- Benchmark book (20 positions, 21-day horizon), HEAD -> now: build 65.7 -> 65.4 s, shared mesh 400 -> 429 points,
+  0 gate failures; column 0 moves <= 1.5e-8 bp at spot0; refined pre-event columns move up to 1.61 bp (p015's
+  09-30 close, which failed at 1.61 bp before). With `sample_pre_event_closes`: 475 samples, gate 59.4 -> 104.7 s
+  (1.76x), 0 failures (4 before the holiday fix).
+- The three-day DCN of the gate tests now passes on the +/-10% and +/-5% axes without `min_num_std`.
+
 ## [0.20.0] - 2026-12-11
 
 The first release published to PyPI since 0.17.1. Versions 0.18.0, 0.18.1, 0.19.0 and 0.19.1 below were recorded
