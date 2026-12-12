@@ -36,14 +36,24 @@ def sample_spot_indices(spots: np.ndarray, spot0: float, gate: GridGate) -> Tupl
     return tuple(out)
 
 
-def sample_instants(instants: Sequence, live: np.ndarray, event_instants) -> Tuple[int, ...]:
+def sample_instants(instants: Sequence, live: np.ndarray, event_instants, *,
+                    pre_event_closes: bool = False) -> Tuple[int, ...]:
     """Instant indices the gate samples for one position (spec A5): now, the first and the last intraday instant,
-    and the latest close, each restricted to live instants that are not an event instant of the position."""
+    and the latest close, each restricted to live instants that are not an event instant of the position.
+
+    With ``pre_event_closes`` (``GridGate.sample_pre_event_closes``) also the last usable close before every live
+    event instant of the position, in instant order."""
     usable = [j for j in range(len(instants)) if bool(live[j]) and j not in event_instants]
     intraday = [j for j in usable if j > 0 and instants[j].kind == "intraday"]
     closes = [j for j in usable if j > 0 and instants[j].kind == "close"]
     picks = ([0] if 0 in usable else []) + intraday[:1] + intraday[-1:] + closes[-1:]
-    return tuple(dict.fromkeys(picks))
+    if not pre_event_closes:
+        return tuple(dict.fromkeys(picks))
+    for event in sorted(int(k) for k in event_instants if 0 <= int(k) < len(instants) and bool(live[int(k)])):
+        earlier = [j for j in closes if j < event]
+        if earlier:
+            picks.append(earlier[-1])
+    return tuple(sorted(dict.fromkeys(picks)))
 
 
 def _scenario(plan, request, timestamp, spot: float, at_build: bool):
@@ -95,7 +105,7 @@ def run_gate(*, plan, engine, request, instants: Sequence, live: np.ndarray, eve
     from quantark.intraday.service import value_intraday
 
     samples, reasons = [], []
-    for j in sample_instants(instants, live, event_instants):
+    for j in sample_instants(instants, live, event_instants, pre_event_closes=gate.sample_pre_event_closes):
         timestamp = instants[j].timestamp
         for i in sample_spot_indices(spots, plan.spot0, gate):
             spot = float(spots[i])

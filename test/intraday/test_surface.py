@@ -410,8 +410,11 @@ def test_unordered_or_negative_taus_and_bad_spots_are_refused(sse_calendar, sse_
     for spots in ((101.0, 100.0), (-1.0,), (), (float("nan"),)):
         with pytest.raises(ValidationError):
             solve_value_surfaces(plan, (0.0,), spots)
+    # the surface's own mesh reaches past any reporting spot; a frozen layout that does not is refused, never
+    # extrapolated
+    narrow = solve_value_surfaces(plan, (0.0,), (100.0,)).layouts
     with pytest.raises(ValidationError, match="domain"):
-        solve_value_surfaces(plan, (0.0,), (1.0,))
+        solve_value_surfaces(plan, (0.0,), (1.0,), frozen_layout=narrow)
 
 
 # --- the reading method -------------------------------------------------------------------------------------------
@@ -568,6 +571,133 @@ def test_two_positions_on_one_shared_mesh(sse_calendar, sse_sessions):
               f"points {surface.mesh_points}")
         assert abs(pv - point.contingent_pv) <= 1e-4 * notional
         assert abs(delta - ref_delta) <= max(0.01 * abs(ref_delta), 1e-3)
+
+
+# --- the reporting axis inside the route's reach (2026-12-12) -----------------------------------------------------
+
+GATE_MULTIPLES = (0.90, 0.95, 1.00, 1.05, 1.10)
+
+
+def _short_snowball(cal, ko=103.0):
+    """8 monthly observations from 2026-03-06: matures 2026-11-06, 7 weeks after TS. The build instant's own mesh
+    ends at 73.9 (the KI barrier's margin), 2.6 std under S=90, where the route at 90 puts its edge at 67.1."""
+    return dated_snowball(cal, datetime(2026, 3, 6), months=8, ko=ko)
+
+
+def _route_at(engine, request, spot):
+    env = request.pricing_env
+    quote = env.spot_quote
+    env = dataclasses.replace(env, spot_quote=dataclasses.replace(quote, spot=float(spot)))
+    return value_intraday(engine, dataclasses.replace(request, pricing_env=env, greeks=("delta",),
+                                                      greek_convention="point"))
+
+
+def _assert_column_zero_is_the_route(surface, state, engine, request, notional, multiples, label):
+    for m in multiples:
+        j = int(round((m - 0.90) / 0.0025))
+        spot = surface.spots[j]
+        ref = _route_at(engine, request, spot)
+        pv, delta = _claim(surface, "pre", state, "pv", 0, j), _claim(surface, "pre", state, "delta", 0, j)
+        ref_delta = ref.greek("delta").value
+        tol = max(0.01 * abs(ref_delta), 1e-3 * float(getattr(request.product, "contract_multiplier", 1.0)))
+        gap_bp = abs(pv - ref.contingent_pv) / notional * 1e4
+        print(f"AXIS {label} S={spot:g}: |dPV| {gap_bp:.4f} bp |dDelta|/tol {abs(delta - ref_delta) / tol:.3f}")
+        assert gap_bp <= 1.0, (label, spot)
+        assert abs(delta - ref_delta) <= tol, (label, spot)
+
+
+def test_column_zero_is_the_route_at_every_gate_spot_of_a_short_snowball(sse_calendar, sse_sessions):
+    # on the build instant's own mesh: 5.73 bp and 27.5x the delta tolerance at S=90, 0.42 bp and 2.4x at S=95
+    engine = SnowballPDESolver(PDEParams())
+    request = _req(_short_snowball(sse_calendar), sse_sessions)
+    plan = prepare_surface(engine, request)
+    surface = solve_value_surfaces(plan, (0.0,), SPOTS)
+    _assert_column_zero_is_the_route(surface, plan.default_state, engine, request, 100.0, GATE_MULTIPLES, "snowball")
+
+
+def _route_mesh_is_kept(narrow, wide):
+    """Every node of ``narrow`` (the route's own mesh) is a node of ``wide``, contiguously and bitwise, and the
+    cells appended past each edge have that edge cell's size."""
+    x, y = np.asarray(narrow.spatial.x), np.asarray(wide.spatial.x)
+    k = int(np.searchsorted(y, x[0]))
+    assert np.array_equal(y[k:k + len(x)], x) and np.array_equal(wide.spatial.s[k:k + len(x)], narrow.spatial.s)
+    assert np.allclose(np.diff(y[:k + 1]), x[1] - x[0], rtol=1e-12, atol=0.0)
+    assert np.allclose(np.diff(y[k + len(x) - 1:]), x[-1] - x[-2], rtol=1e-12, atol=0.0)
+    return k, len(y) - k - len(x)
+
+
+@pytest.mark.parametrize("name", ["european", "ko_discrete", "ki_discrete", "one_touch"])
+def test_the_reaching_mesh_keeps_every_route_node_so_spot0_is_the_route(name, sse_calendar, sse_sessions):
+    # the layout reaching past the axis ends is the route's own mesh with edge-sized cells appended outward: no
+    # interior node moves, so spot0 reads the route's nodes and stencil, and only the far boundary is further away
+    engine, request, notional = _family(name, sse_calendar, sse_sessions)
+    plan = prepare_surface(engine, request)
+    narrow = solve_value_surfaces(plan, (0.0,), (plan.spot0,))       # spot0 alone: the route's own layout(s)
+    wide = solve_value_surfaces(plan, (0.0,), SPOTS)
+    pairs = (zip(narrow.layouts, wide.layouts) if isinstance(wide.layouts, tuple)
+             else [(narrow.layouts, wide.layouts)])
+    appended = [_route_mesh_is_kept(a, b) for a, b in pairs]
+    assert any(below + above > 0 for below, above in appended)
+    j = SPOTS.index(100.0)
+    pv = _claim(wide, "pre", plan.default_state, "pv", 0, j)
+    assert abs(pv / plan.contingent_pv0 - 1.0) <= 1e-12, (name, pv, plan.contingent_pv0)
+
+
+def test_the_axis_ends_of_a_three_day_dcn_are_on_its_mesh_and_match_the_route(sse_calendar, sse_sessions):
+    # the build instant's own mesh was [90.65, 110.31] (the +/-10% floor): S=90 was outside it and refused
+    engine, request, notional = _family("dcn", sse_calendar, sse_sessions)
+    plan = prepare_surface(engine, request)
+    surface = solve_value_surfaces(plan, (0.0,), SPOTS)
+    lo, hi = surface.layouts.spatial.bounds
+    assert lo < 90.0 and hi > 110.0
+    # spot0 too: the route's own domain now reaches past its knock-in barrier (its edge row's premise), where the
+    # +/-10% floor had read delta 206.98 against 195.1
+    _assert_column_zero_is_the_route(surface, plan.default_state, engine, request, notional, GATE_MULTIPLES, "dcn")
+
+
+def test_a_shared_mesh_reaches_past_the_reporting_axis(sse_calendar, sse_sessions):
+    from quantark.intraday import bind_shared_surface_layouts
+
+    engine = SnowballPDESolver(PDEParams())
+    requests = [_req(_short_snowball(sse_calendar, ko=ko), sse_sessions) for ko in (103.0, 104.0)]
+    plans = [prepare_surface(engine, r) for r in requests]
+    taus = (0.0, 0.5 * HOUR, 29.0 * HOUR)
+    layouts = bind_shared_surface_layouts(plans, taus, SPOTS)
+    assert layouts[0].spatial is layouts[1].spatial and layouts[0].spatial.bounds[0] < 70.0
+    for k, (plan, request) in enumerate(zip(plans, requests)):
+        surface = solve_value_surfaces(plan, taus, SPOTS, frozen_layout=layouts[k])
+        assert surface.layouts.spatial is layouts[0].spatial
+        _assert_column_zero_is_the_route(surface, plan.default_state, engine, request, 100.0, GATE_MULTIPLES,
+                                         f"shared {k}")
+    # an axis inside every member's anchors adds no reach: the layouts are bind_shared_surface_layout's own
+    inner = bind_shared_surface_layouts(plans, taus, (100.0,))
+    plain = bind_shared_surface_layout([p.shared_member(taus) for p in plans])
+    assert [layout.spatial.bounds for layout in inner] == [layout.spatial.bounds for layout in plain]
+
+
+def test_the_close_before_a_holiday_gap_and_an_observation_is_refined_per_trading_day(sse_calendar, sse_sessions):
+    # 09-30 15:00 is the last close before the 10-08 KO observation, across the National Day holiday: one trading day
+    # of variance (the folded overnight and 10-08's sessions) over 8 calendar days. Refined as 8 calendar days in
+    # pieces uniform in calendar time, 10-08's sessions -- 0.70 of the interval's variance -- carried 2-3 steps, and
+    # the column at S=105 missed the route by 0.19 bp and 3.9x the delta tolerance
+    engine = SnowballPDESolver(PDEParams())
+    product = _short_snowball(sse_calendar)
+    request = _req(product, sse_sessions)
+    plan = prepare_surface(engine, request)
+    closes = [datetime(2026, 9, d, 15, 0, tzinfo=SHANGHAI) for d in (15, 16, 17, 18, 21, 22, 23, 24, 25, 28, 29, 30)]
+    closes.append(datetime(2026, 10, 8, 15, 0, tzinfo=SHANGHAI))
+    taus = (0.0, *((c - TS).total_seconds() / (365.0 * 86400.0) for c in closes))
+    surface = solve_value_surfaces(plan, taus, SPOTS)
+    k, j = taus.index((closes[-2] - TS).total_seconds() / (365.0 * 86400.0)), SPOTS.index(105.0)
+    later = _req(product, sse_sessions, ts=closes[-2], spot=105.0)
+    ref = value_intraday(engine, dataclasses.replace(later, greeks=("delta",), greek_convention="point"))
+    pv, delta = _claim(surface, "pre", plan.default_state, "pv", k, j), _claim(surface, "pre", plan.default_state,
+                                                                                "delta", k, j)
+    ref_delta = ref.greek("delta").value
+    gap_bp = abs(pv - ref.contingent_pv) / 100.0 * 1e4
+    print(f"09-30 S=105: |dPV| {gap_bp:.4f} bp |dDelta|/tol {abs(delta - ref_delta) / (0.01 * abs(ref_delta)):.3f}")
+    assert gap_bp <= 1.0
+    assert abs(delta - ref_delta) <= max(0.01 * abs(ref_delta), 1e-3)
 
 
 def test_a_hard_bounded_or_composite_position_never_joins_a_shared_mesh(sse_calendar, sse_sessions):

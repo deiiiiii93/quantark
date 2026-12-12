@@ -41,7 +41,8 @@ from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import PricingError, ValidationError
 from quantark.util.numerical import is_close, same_instant, snap_to_anchors
 
-__all__ = ["MEASURES", "IntradaySurface", "SurfaceEvent", "SurfacePlan", "prepare_surface", "solve_value_surfaces"]
+__all__ = ["MEASURES", "IntradaySurface", "SurfaceEvent", "SurfacePlan", "bind_shared_surface_layouts",
+           "prepare_surface", "solve_value_surfaces"]
 
 #: The measures of a surface slab, in array order (axis 0 of every ``pre`` / ``post`` array).
 MEASURES: Tuple[str, ...] = ("pv", "delta", "gamma")
@@ -631,6 +632,141 @@ def _solve(plan, env, nodes, frozen, hidden=()):
     return _surface_solver(plan).solve_value_surface(plan.twin, env, extra_times=times, frozen_layout=frozen)
 
 
+# --- the spatial domain: every reporting spot as far from the edge as the route puts its own spot -----------------
+
+def _axis_reach(request, market, config, spots: np.ndarray) -> Tuple[float, float]:
+    """``(x_lo, x_hi)`` in log spot: the route's own auto-bounds around the reporting axis ends.
+
+    The auto-bounds put a solve's domain edges ``h`` (``num_std x sigma sqrt(tau)`` plus the drift, floored at
+    +/-10%) beyond its lowest and highest anchor, then a few cells past every critical price within twice that reach
+    (a barrier the solve must hold); a solve's anchors are its spot and strike. The intraday route valuing the
+    contract at a reporting spot ``S`` anchors on ``S``. This is those bounds with the axis ends as the anchors, on
+    the request's own tau, critical prices, market snapshot and grid config (``space._auto_bounds``; hard bounds and
+    explicit ``GridConfig.bounds`` included, so a configured edge is kept). A 3-day DCN needs the critical-price
+    margin: from S = 90 its knock-in barrier 75 is in reach, and an edge at 81.6 (the envelope alone) read delta at
+    90 off by 23000x the tolerance."""
+    from dataclasses import replace
+
+    from quantark.asset.equity.engine.pde.grid.space import _auto_bounds
+
+    ends = replace(request, bound_anchors=(float(spots[0]), float(spots[-1])))
+    x_lo, x_hi, _, _ = _auto_bounds(ends, market, config, float(request.tau))
+    return float(x_lo), float(x_hi)
+
+
+def _extended_outward(spatial, x_lo: float, x_hi: float, hard_lower, hard_upper):
+    """``spatial`` with cells appended past its edges until they reach ``x_lo`` / ``x_hi``, or None when neither
+    edge moves.
+
+    Every node of ``spatial`` is kept exactly (``x`` and ``s``, its interior spacing and concentration untouched);
+    the appended cells have the size of the edge cell they continue, so the spacing ratio and every critical
+    price's local spacing are unchanged. A side with a hard bound (an absorbing edge) never moves. The new edge
+    passes the target by less than one cell."""
+    from dataclasses import replace
+
+    x, s = np.asarray(spatial.x, dtype=float), np.asarray(spatial.s, dtype=float)
+    below = 0 if hard_lower is not None or x_lo >= x[0] else int(ceil((x[0] - x_lo) / (x[1] - x[0])))
+    above = 0 if hard_upper is not None or x_hi <= x[-1] else int(ceil((x_hi - x[-1]) / (x[-1] - x[-2])))
+    if below == 0 and above == 0:
+        return None
+    x_below = x[0] - (x[1] - x[0]) * np.arange(below, 0, -1, dtype=float)
+    x_above = x[-1] + (x[-1] - x[-2]) * np.arange(1, above + 1, dtype=float)
+    new_x = np.concatenate([x_below, x, x_above])
+    new_s = np.concatenate([np.exp(x_below), s, np.exp(x_above)])
+    new_dx = np.diff(new_x)
+    for array in (new_x, new_s, new_dx):
+        array.setflags(write=False)
+    return replace(spatial, x=new_x, s=new_s, dx=new_dx, bounds=(float(new_s[0]), float(new_s[-1])))
+
+
+def _reaching_layout(layout, market, config, spots: np.ndarray):
+    """``layout`` with its spatial mesh extended outward to the reporting axis's reach (``_axis_reach``,
+    ``_extended_outward``), its time layout, request and config key kept; or None when it already reaches."""
+    from quantark.asset.equity.engine.pde.grid import Layout
+
+    request = layout.request
+    x_lo, x_hi = _axis_reach(request, market, config, spots)
+    spatial = _extended_outward(layout.spatial, x_lo, x_hi, request.hard_lower, request.hard_upper)
+    if spatial is None:
+        return None
+    return Layout(spatial=spatial, time=layout.time, request=request, config_key=layout.config_key)
+
+
+def _reporting_layout(plan, nodes: np.ndarray, spots: np.ndarray):
+    """The layout(s) the base solve marches on so that every reporting spot has the route's own reach: the layout
+    the solve binds itself (the route's grid at the build instant, each part's for a knock-in composite) with cells
+    appended outward past the axis ends (``_reaching_layout``). ``None`` when every layout already reaches: the
+    solve then binds its own layout.
+
+    Every node the route's mesh has is kept, so a reporting spot inside the route's mesh reads the same nodes, time
+    layout and stencil as the route; only the far boundary moves outward. The request is the solve's own, so the
+    layout is reused by identity."""
+    from quantark.asset.equity.engine.pde.core.prepare import Operation, OutputRequest, request_geometry
+
+    solver = _surface_solver(plan)
+    request = OutputRequest(Operation.VALUE_SURFACE, value_surface=True,
+                            extra_times=tuple(sorted(float(t) for t in nodes)))
+    composite = solver.adapter.value_surface_composite(plan.twin, plan.env, request, None)
+    if composite is not None:
+        parts = [(p.solver, p.layout, p.market) for p in composite.parts]
+    else:
+        geometry = request_geometry(solver, plan.twin, plan.env, request)
+        parts = [(solver, None if geometry is None else solver.grid_binder.bind(*geometry),
+                  None if geometry is None else geometry[1])]
+    layouts = tuple(None if layout is None else _reaching_layout(layout, market, part_solver.grid_binder.config, spots)
+                    for part_solver, layout, market in parts)
+    if all(layout is None for layout in layouts):
+        return None
+    if composite is not None:       # a part that already reaches marches the layout it would bind itself
+        return tuple(own if reach is None else reach for (_, own, _), reach in zip(parts, layouts))
+    return layouts[0]
+
+
+def bind_shared_surface_layouts(plans: Sequence[SurfacePlan], taus: Sequence[float], spots: Sequence[float], *,
+                                points: Optional[int] = None):
+    """One shared spatial mesh for ``plans`` (``bind_shared_surface_layout`` on their ``shared_member(taus)``) that
+    also reaches past the reporting axis ``spots`` as the route does past its own spot.
+
+    The members, the chosen grid config, the market snapshot, the union mesh and each member's own time layout are
+    ``bind_shared_surface_layout``'s; the union mesh is then extended outward (``_extended_outward``: every union
+    node kept, edge-sized cells appended) to the axis ends' envelope on the union geometry, and every member's layout
+    is re-validated against it. The union mesh is not any member's own route mesh (it concentrates on every member's
+    critical prices over the union domain), so a member's route nodes are not preserved by sharing itself; the
+    gate's own-mesh fallback covers a member the union serves worse. Returns one ``Layout`` per plan, in order.
+
+    Raises:
+        what ``bind_shared_surface_layout``, ``SurfacePlan.shared_member`` and the mesher raise.
+    """
+    from dataclasses import fields
+
+    from quantark.asset.equity.engine.pde.base_pde_solver import bind_shared_surface_layout
+    from quantark.asset.equity.engine.pde.core.prepare import Operation, OutputRequest, request_geometry
+    from quantark.asset.equity.engine.pde.grid import GridConfig, Layout, validate_external_layout
+    from quantark.asset.equity.engine.pde.grid.binder import union_request, widest_market
+
+    spots = _validated_spots(spots)
+    members = [plan.shared_member(taus) for plan in plans]
+    layouts = bind_shared_surface_layout(members, points=points)
+    requests = [layout.request for layout in layouts]
+    markets = []
+    for m in members:
+        request = OutputRequest(Operation.VALUE_SURFACE, value_surface=True,
+                                extra_times=tuple(sorted(float(t) for t in m.extra_times)))
+        markets.append(request_geometry(m.solver, m.product, m.pricing_env, request)[1])
+    # the union binder's resolved config is every returned layout's config key (GridConfig.key: fields in order)
+    config = GridConfig(**dict(zip((f.name for f in fields(GridConfig)), layouts[0].config_key)))
+    x_lo, x_hi = _axis_reach(union_request(requests), widest_market(requests, markets, config), config, spots)
+    spatial = _extended_outward(layouts[0].spatial, x_lo, x_hi, None, None)
+    if spatial is None:
+        return layouts
+    out = []
+    for layout, market in zip(layouts, markets):
+        rebuilt = Layout(spatial=spatial, time=layout.time, request=layout.request, config_key=layout.config_key)
+        validate_external_layout(rebuilt, layout.request, market)
+        out.append(rebuilt)
+    return tuple(out)
+
+
 def _layouts_of(sol):
     if hasattr(sol, "parts"):
         return tuple(part.layout for part in sol.parts)
@@ -680,6 +816,9 @@ def _solve_surfaces(plan: SurfacePlan, taus: Sequence[float], spots: Sequence[fl
         raise ValidationError(f"vol_bump must be a positive finite absolute vol, got {vol_bump!r}")
     solved = nodes[live]
     readout = plan.solver.params.readout
+    if frozen_layout is None:
+        marched = sorted({float(t) for t in solved} | {float(t) for t in hidden})
+        frozen_layout = _reporting_layout(plan, np.asarray(marched), spots)
     base = _solve(plan, plan.env, solved, frozen_layout, hidden)
     if plan.slab_keys[plan.default_state] != base.state_at_valuation:
         raise PricingError(f"the value surface's state at valuation {base.state_at_valuation!r} is not the "
@@ -747,7 +886,7 @@ def _pre_event_mult(plan) -> int:
 
 def _pre_event_intervals(plan, solved: np.ndarray) -> Tuple[Tuple[float, float], ...]:
     """The ``PRE_EVENT_REFINED_INTERVALS`` column intervals before every event of the plan inside the solved columns,
-    as ``(start, end)``; an interval starting at the build instant is never one (column 0 stays the route's grid)."""
+    as ``(start, end)``; an interval starting at the build instant is never one (column 0 stays the base solve's)."""
     horizon = float(np.max(solved))
     events = sorted({float(e.tau) for e in plan.events if 0.0 < float(e.tau) <= horizon})
     if not events:
@@ -758,6 +897,40 @@ def _pre_event_intervals(plan, solved: np.ndarray) -> Tuple[Tuple[float, float],
         k = points.index(tau)
         chosen.update(i for i in range(max(0, k - PRE_EVENT_REFINED_INTERVALS), k) if points[i] > 0.0)
     return tuple((points[i], points[i + 1]) for i in sorted(chosen))
+
+
+def _pre_event_hidden(plan, intervals, mult: int) -> Tuple[float, ...]:
+    """The hidden nodes cutting each refined interval so that it carries at least ``PRE_EVENT_STEPS_PER_DAY`` steps
+    per trading day of the clock the solve marches on.
+
+    The time builder fills every node interval with ``max(1, its length in days) x steps_per_day`` steps, uniform in
+    the solve's calendar time. An interval of ``n`` trading days is therefore cut into ``ceil(mult x max(1, n))``
+    pieces, each holding ``1 / (mult x max(1, n))`` of the interval's trading time, so each gets at least
+    ``steps_per_day`` steps over at most ``1 / mult`` of a trading day. On the intraday variance clock (a vol surface
+    with a ``time_map``: trading time ``u = time_map.to_trading(tau)``, ``days_per_year`` trading days a year) the
+    pieces are equal in ``u`` and placed by ``time_map.to_calendar``; this is where the variance accrues, so a holiday
+    folded into one overnight gets few steps and the sessions after it many. On a calendar clock (no ``time_map``)
+    trading time is calendar time at the environment's ``bus_days_in_year``.
+
+    Cut uniformly in calendar time instead, the 09-30 15:00 -> 10-08 15:00 interval before a snowball's 10-08
+    observation (one trading day over 8 calendar days, 0.70 of its variance in 10-08's sessions) put 2-3 steps in
+    those sessions and missed the route at S=105 by 3.9x the delta tolerance."""
+    time_map = getattr(plan.env.vol_surface, "time_map", None)
+    hidden = []
+    for a, b in intervals:
+        clock = time_map
+        if clock is not None:
+            u_a, u_b = float(clock.to_trading(a)), float(clock.to_trading(b))
+            days = (u_b - u_a) * float(clock.profile.days_per_year)
+            if not u_b > u_a:       # no trading time accrues: nothing for steps to resolve but the calendar carry
+                clock = None
+        if clock is None:
+            u_a, u_b, days = a, b, (b - a) * float(plan.env.bus_days_in_year)
+        pieces = int(ceil(mult * max(1.0, days)))
+        us = u_a + (u_b - u_a) * np.arange(1, pieces, dtype=float) / pieces
+        taus = us if clock is None else np.asarray(clock.to_calendar(us), dtype=float)
+        hidden.extend(float(t) for t in taus if a < float(t) < b)
+    return tuple(sorted(set(hidden)))
 
 
 def _refine_pre_event_columns(plan, base: IntradaySurface, taus: Sequence[float], spots, *, vol_bump,
@@ -771,9 +944,9 @@ def _refine_pre_event_columns(plan, base: IntradaySurface, taus: Sequence[float]
     column) by up to 3 bp of notional and 13x the delta tolerance. More points do not help; more steps do.
 
     The fix is spliced rather than marched into the base solve: a second "tail" solve, from the first refined column
-    on, marches hidden nodes cutting each refined interval into ``_pre_event_mult`` pieces, and only the refined
-    columns are taken from it. Every other column -- column 0 above all, which must reproduce the desk route's price
-    at the build instant -- is the base solve's, byte for byte; refining inside one backward march would move them.
+    on, marches hidden nodes cutting each refined interval per trading day (``_pre_event_hidden``), and only the refined
+    columns are taken from it. Every other column -- column 0 above all, which must reproduce the desk route at the
+    build instant -- is the base solve's, byte for byte; refining inside one backward march would move them.
     The tail's refined columns equal what that single refined march gives (no node after them differs). The tail
     runs on the base solve's spatial layout(s) and with the same vol bumps; pre, post, the arrears unit slabs and
     vega are all spliced, and ``solve_seconds`` is the sum of both. A plan already at ``PRE_EVENT_STEPS_PER_DAY``, or
@@ -789,7 +962,7 @@ def _refine_pre_event_columns(plan, base: IntradaySurface, taus: Sequence[float]
     cols = [int(j) for j in live_idx if float(base.node_taus[j]) in starts and j > 0]
     if not cols:
         return base
-    hidden = tuple(a + (b - a) * m / mult for a, b in intervals for m in range(1, mult))
+    hidden = _pre_event_hidden(plan, intervals, mult)
     j0 = cols[0]
     tail = _solve_surfaces(plan, list(taus)[j0:], spots, vol_bump=vol_bump,
                            frozen_layout=base.layouts if frozen_layout is None else frozen_layout, hidden=hidden)
@@ -818,7 +991,12 @@ def solve_value_surfaces(plan: SurfacePlan, taus: Sequence[float], spots: Sequen
     """Solve the plan's value surface with ``taus`` as columns and read it onto ``spots`` (spec D1, D5, A4, A8-A10).
 
     One base solve on the plan's solver (a copy), on ``frozen_layout`` when given (from
-    ``bind_shared_surface_layout`` or a previous surface's ``layouts``); with ``vol_bump`` two more, the inner
+    ``bind_shared_surface_layouts`` or a previous surface's ``layouts``), else on the layout the route binds with
+    cells appended outward until every reporting spot is as far from the domain edge as the route at that spot puts
+    it (``_reporting_layout``: every route node kept, so spot0 reads the route's own nodes). Column 0 then reproduces
+    the route at each reporting spot, not only at spot0: on the route's own domain a snowball 7 weeks from maturity
+    read 5.73 bp of notional and 27.5x the delta tolerance under the route at 0.9 x spot0, its edge 2.6 standard
+    deviations away. With ``vol_bump`` two more, the inner
     trading-quoted vol shifted by +/- ``vol_bump`` (absolute vol), each on the base solve's frozen layout(s):
     ``vega = (V(+b) - V(-b)) / (2 b) x 0.01`` per state and column, on pv only. A clock with no trading time to
     expiry has exactly zero vega (the desk rule) and is not bumped.

@@ -243,10 +243,10 @@ def _canonical_fp(params):
     return fingerprint(params)
 
 
-def _spec_fp(params):
+def _spec_fp(params, **kw):
     from execution.scenario_grid_helpers import _spec, sse_calendar, sse_sessions
     from quantark.execution.scenario_grid.fingerprint import spec_fingerprint
-    return spec_fingerprint(_spec(sse_sessions(sse_calendar()), pde_params=params))
+    return spec_fingerprint(_spec(sse_sessions(sse_calendar()), pde_params=params, **kw))
 
 
 def _ids(params):
@@ -262,7 +262,11 @@ def test_default_backtest_and_cache_fingerprints_are_the_base_ones(accuracy):
 
 
 def test_default_scenario_grid_spec_fingerprint_is_the_base_one():
-    assert _spec_fp(PDEParams(accuracy="fast")) == BASE_SPEC_FP_FAST
+    # the default march adds nothing to the spec; the base fingerprint was taken before the gate sampled pre-event
+    # closes by default (2026-12-12), so it is the spec gated without them, and the new default moves it
+    from quantark.execution.scenario_grid import GridGate
+    assert _spec_fp(PDEParams(accuracy="fast"), gate=GridGate(sample_pre_event_closes=False)) == BASE_SPEC_FP_FAST
+    assert _spec_fp(PDEParams(accuracy="fast")) != BASE_SPEC_FP_FAST
 
 
 def test_explicit_python_has_the_default_identities():

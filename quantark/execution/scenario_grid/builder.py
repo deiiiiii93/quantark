@@ -312,7 +312,7 @@ def _open_segments(grid: UnderlyingScenarioGrid, stamps: Mapping[str, dict]) -> 
 
 def _build_underlying(underlying: str, env, positions: Sequence, spec: ScenarioGridSpec) -> UnderlyingScenarioGrid:
     from quantark import __version__
-    from quantark.asset.equity.engine.pde.base_pde_solver import bind_shared_surface_layout
+    from quantark.intraday.surface import bind_shared_surface_layouts
     from quantark.intraday.context import market_snapshot_id
     from quantark.intraday.timestamp import calendar_year_fraction, require_aware, seconds_between
 
@@ -351,8 +351,8 @@ def _build_underlying(underlying: str, env, positions: Sequence, spec: ScenarioG
     shareable = [c for c in candidates if not c.plan.composite and not c.plan.hard_bounded]
     if spec.shared_mesh and len(shareable) >= 2:
         try:
-            bound = bind_shared_surface_layout([c.plan.shared_member(taus) for c in shareable],
-                                               points=spec.shared_mesh_points)
+            bound = bind_shared_surface_layouts([c.plan for c in shareable], taus, spots,
+                                                points=spec.shared_mesh_points)
             layouts = {id(c): layout for c, layout in zip(shareable, bound)}
             shared["members"] = [str(c.position.position_id) for c in shareable]
             shared["points"] = int(len(bound[0].spatial.x)) if hasattr(bound[0], "spatial") else None
@@ -400,6 +400,7 @@ def _build_underlying(underlying: str, env, positions: Sequence, spec: ScenarioG
         "spot_range": list(spec.spot_range), "spot_step": float(spec.spot_step),
         "gate": {"pv_bp": spec.gate.pv_bp, "delta_rel": spec.gate.delta_rel,
                  "delta_abs_floor": spec.gate.delta_abs_floor, "sample_spots": list(spec.gate.sample_spots),
+                 "sample_pre_event_closes": bool(spec.gate.sample_pre_event_closes),
                  "reference": "intraday PDE route, point convention, contingent PV"},
         "min_num_std": spec.min_num_std, "shared_mesh": shared,
         "spec_fingerprint": spec_fingerprint(spec),

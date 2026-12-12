@@ -18,8 +18,8 @@ from quantark.intraday.result import CashflowComponent, GreekValue, IntradayValu
 from quantark.intraday.roll import roll_context, roll_through_events
 from quantark.intraday.service import value_intraday
 from quantark.intraday.session import TradingSession, TradingSessionCalendar
-from quantark.intraday.surface import (MEASURES, IntradaySurface, SurfaceEvent, SurfacePlan, prepare_surface,
-                                       solve_value_surfaces)
+from quantark.intraday.surface import (MEASURES, IntradaySurface, SurfaceEvent, SurfacePlan,
+                                       bind_shared_surface_layouts, prepare_surface, solve_value_surfaces)
 from quantark.intraday.timestamp import (
     SECONDS_PER_YEAR,
     add_year_fraction,
@@ -65,6 +65,7 @@ __all__ = [
     "same_instant",
     "seconds_between",
     "solve_value_surfaces",
+    "bind_shared_surface_layouts",
     "spot_curve",
     "to_utc",
     "value_intraday",

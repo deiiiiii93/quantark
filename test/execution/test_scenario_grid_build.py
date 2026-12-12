@@ -461,15 +461,16 @@ def test_the_gate_measures_a_basis_point_against_each_family_s_own_notional(sse_
         portfolio.positions[p.position_id] = p
     spec = _spec(sse_sessions, fixings={"dcn": tuple(request.fixings or ())}, horizon_trading_days=1,
                  gate=GridGate(sample_spots=(0.95, 1.0, 1.05)))
-    # three days from maturity the DCN's own mesh is narrower than a +-10% axis: uncovered, with the reason
-    wide = build_scenario_grid(portfolio, spec)["IDX"]
-    assert [u.position_id for u in wide.uncovered] == ["dcn"] and "outside the solver mesh" in wide.uncovered[0].reason
-    # on a +-5% axis the default mesh holds the axis but its boundary is too close: the gate says so (58 bp at 95)
-    narrow = build_scenario_grid(portfolio, dataclasses.replace(spec, spot_range=(0.95, 1.05)))["IDX"]
-    flagged = next(p for p in narrow.positions if p.position_id == "dcn")
-    assert not flagged.gate.passed and flagged.gate.max_pv_gap_bp > 10.0
-    assert "dcn" in narrow.query(100.0, TS).gate_failed_positions
-    # a wider solver mesh (refinement, spec.min_num_std) carries the full axis inside the gate
+    # three days from maturity the DCN's own mesh was [90.65, 110.31], narrower than a +-10% axis (uncovered; on a
+    # +-5% axis it read 58 bp at 95) and inside its knock-in barrier's edge row (delta 206.98 against 195.1 at spot0).
+    # The route's domain now reaches past its barriers and the surface's past the axis: covered and inside the gate
+    for axis in ((0.90, 1.10), (0.95, 1.05)):
+        built = build_scenario_grid(portfolio, dataclasses.replace(spec, spot_range=axis))["IDX"]
+        assert built.uncovered == (), axis
+        dcn_grid = next(p for p in built.positions if p.position_id == "dcn")
+        assert dcn_grid.gate.passed and dcn_grid.gate.max_pv_gap_bp < 0.01, axis
+        assert "dcn" not in built.query(100.0, TS).gate_failed_positions
+    # a wider solver mesh (spec.min_num_std) widens the route too: the full axis inside the gate
     grid = build_scenario_grid(portfolio, dataclasses.replace(spec, min_num_std=8.0))["IDX"]
     assert grid.uncovered == (), grid.uncovered
     by_id = {p.position_id: p for p in grid.positions}
@@ -568,6 +569,56 @@ def test_a_discrete_barrier_passes_at_the_close_before_an_observation_inside_the
     assert abs(values[DELTA, k, i] - delta_ref) <= max(0.01 * abs(delta_ref), 1e-3)
 
 
+def _intermediate_barrier():
+    schedule = ObservationSchedule(records=[ObservationRecord(observation_date=d, barrier=112.0)
+                                            for d in (datetime(2026, 10, 9), EXPIRY)])
+    product = BarrierOption(strike=100.0, option_type=OptionType.CALL, barrier=112.0, barrier_type=BarrierType.UP_OUT,
+                            exercise_date=EXPIRY, observation_type=ObservationType.DISCRETE,
+                            observation_schedule=schedule)
+    return _position("b", product, 1.0, BarrierPDESolver(PDEParams()))
+
+
+def test_sample_instants_adds_the_close_before_each_event_only_when_asked():
+    from quantark.execution.scenario_grid.axis import AxisInstant
+    from quantark.execution.scenario_grid.gate import sample_instants
+
+    days = [datetime(2026, 10, d, 15, 0, tzinfo=SHANGHAI) for d in (8, 9, 12, 13, 14, 15)]
+    instants = ([AxisInstant(TS, "now", False), AxisInstant(TS.replace(hour=10, minute=30), "intraday", False)]
+                + [AxisInstant(t, "close", False) for t in days])
+    live = np.array([True] * 7 + [False])
+    # events at 10-09 (index 3) and 10-14 (index 6): the closes before them are 10-08 (2) and 10-13 (5)
+    assert sample_instants(instants, live, {3, 6}) == (0, 1, 5)
+    assert sample_instants(instants, live, {3, 6}, pre_event_closes=True) == (0, 1, 2, 5)
+    assert sample_instants(instants, live, set(), pre_event_closes=True) == sample_instants(instants, live, set())
+
+
+def test_sampling_the_closes_before_events_flags_a_failure_the_default_samples_miss(sse_sessions, monkeypatch):
+    # seeded: only the columns before the maturity refined, not those before the 10-09 observation (the 2026-12-11
+    # defect: 1.87 bp and 1.34x the delta tolerance at the 10-08 close). The default samples (now, first / last
+    # intraday, latest close) never read 10-08 and pass; sample_pre_event_closes reads it and fails
+    import quantark.intraday.surface as surface
+
+    every = surface._pre_event_intervals
+
+    def before_maturity_only(plan, solved):
+        observation = sorted(float(e.tau) for e in plan.events)[-2]
+        return tuple(interval for interval in every(plan, solved) if interval[0] >= observation)
+
+    monkeypatch.setattr(surface, "_pre_event_intervals", before_maturity_only)
+    position = _intermediate_barrier()
+    portfolio = EquityPortfolio("one", {"IDX": flat_env(TS)})
+    portfolio.positions[position.position_id] = position
+    records = {}
+    for flag in (False, True):
+        spec = _spec(sse_sessions, horizon_trading_days=21,
+                     gate=GridGate(sample_spots=(1.0, 1.10), sample_pre_event_closes=flag))
+        records[flag] = build_scenario_grid(portfolio, spec)["IDX"].positions[0].gate
+    stamps = {flag: {s.timestamp.strftime("%m-%d %H:%M") for s in r.samples} for flag, r in records.items()}
+    assert "10-08 15:00" not in stamps[False] and records[False].passed
+    assert "10-08 15:00" in stamps[True] and not records[True].passed
+    assert any(not s.passed and s.timestamp.strftime("%m-%d %H:%M") == "10-08 15:00" for s in records[True].samples)
+
+
 def test_pre_event_refinement_keeps_column_zero_and_untouched_positions_byte_identical(sse_sessions):
     from quantark.execution.scenario_grid.builder import _axes_of, _prepare
     from quantark.intraday.surface import _solve_surfaces
@@ -587,3 +638,23 @@ def test_pre_event_refinement_keeps_column_zero_and_untouched_positions_byte_ide
             assert b[..., 0, :].tobytes() == r[..., 0, :].tobytes()            # the build instant is the route's grid
             assert (b.tobytes() == r.tobytes()) is not touched
         assert refined.solve_seconds >= base.solve_seconds or not touched
+
+
+# --- the reporting axis inside the route's reach (2026-12-12) --------------------------------------------------------
+
+def test_two_short_snowballs_share_a_mesh_that_reaches_past_the_reporting_axis(sse_calendar, sse_sessions):
+    # 7 weeks left: the build instant's anchors put the mesh edge at 73.9, and the shared mesh read 5.7 bp and 27x the
+    # delta tolerance under the route at (S=90, now); both positions then failed the gate on their own meshes too
+    portfolio = EquityPortfolio("desk", {"IDX": flat_env(TS)})
+    fixings = {}
+    for pid, ko in (("s1", 103.0), ("s2", 104.0)):
+        product = dated_snowball(sse_calendar, datetime(2026, 3, 6), months=8, ko=ko)
+        portfolio.positions[pid] = _position(pid, product, 1.0, SnowballPDESolver(PDEParams()))
+        fixings[pid] = _history(product, sse_sessions)
+    grid = build_scenario_grid(portfolio, _spec(sse_sessions, fixings=fixings))["IDX"]
+    assert [p.mesh for p in grid.positions] == ["shared", "shared"]
+    for p in grid.positions:
+        print(f"SHORT {p.position_id}: passed {p.gate.passed} max {p.gate.max_pv_gap_bp:.4f} bp "
+              f"samples {len(p.gate.samples)}")
+        assert p.gate.passed and not p.gate.shared_mesh_failed
+        assert any(s.spot == 90.0 and s.timestamp == TS for s in p.gate.samples)

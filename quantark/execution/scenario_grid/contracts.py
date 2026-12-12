@@ -64,8 +64,20 @@ class GridGate:
     #: Sample spots as multiples of spot0; each is clipped to the reporting range and read at the nearest node.
     #: Every sample costs one intraday PDE valuation per sampled instant, so fewer spots build faster.
     sample_spots: Tuple[float, ...] = (0.90, 0.95, 1.00, 1.05, 1.10)
+    #: Also sample the close immediately before every event of the position inside the horizon (a maturity, a
+    #: discrete observation): the columns the surface refines (``PRE_EVENT_REFINED_INTERVALS``), where the measured
+    #: surface errors concentrate and the last-close samples never look. On by default (owner ruling 2026-12-12);
+    #: ``False`` for a quicker gate. Measured on the 20-position benchmark book (21-day horizon): 400 -> 475 samples,
+    #: the gate's time 59.4 -> 104.7 s (1.76x; each added reference is a later instant near an event). In the spec
+    #: fingerprint it is omitted only when off -- grids built before the field existed were gated without it, so they
+    #: keep their identity and never pass for a grid gated with it.
+    sample_pre_event_closes: bool = field(default=True, metadata={"identity": "omit_if_default",
+                                                                  "identity_default": False})
 
     def __post_init__(self):
+        if not isinstance(self.sample_pre_event_closes, bool):
+            raise ValidationError(
+                f"GridGate.sample_pre_event_closes must be a bool, got {self.sample_pre_event_closes!r}")
         for name in ("pv_bp", "delta_rel", "delta_abs_floor"):
             value = getattr(self, name)
             if not np.isfinite(value) or value <= 0.0:

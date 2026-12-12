@@ -103,17 +103,31 @@ multiplier; a DCN's `notional`; a one-touch's payout × multiplier) and
 is solved again on its own. A position that still fails stays on the map and is named in
 `gate_failed_positions`; its record holds every sample, so the report shows where it fails.
 
-Tolerances and sample spots are `GridGate` fields on the spec.
+Tolerances and sample spots are `GridGate` fields on the spec. By default the gate also samples the
+close just before every event of the position inside the horizon (a maturity, a discrete observation),
+where the surface is hardest to get right and the last close does not look;
+`GridGate(sample_pre_event_closes=False)` skips those samples for a quicker gate. On the 20-position benchmark book (21-day horizon) it takes 400 samples to 475 and
+the gate's time from 59 s to 105 s (each added reference is a later instant close to an event).
 
-**Short-dated positions need a wider solver mesh.** A solver sizes its mesh from the
-volatility over the remaining life, so a position a few days from maturity has a mesh
-barely wider than the ±10% axis. If the mesh does not hold the axis the position is
-uncovered ("outside the solver mesh domain"); if it only just holds it, values near the
-axis edge pick up the solver's far-field boundary error and the gate fails. Measured on a
-DCN three days from maturity: on the default ±10% axis it is uncovered; on a ±5% axis the
-default mesh gives 58 bp of notional at 95% of spot; with `ScenarioGridSpec(min_num_std=8.0)`
-it is covered on the ±10% axis with at most 0.002 bp at the sampled spots. Set `min_num_std` when the book holds such
-positions; it widens every solver mesh to at least that many standard deviations.
+**Every reporting spot has the route's own reach.** A solver sizes its mesh from the volatility
+over the remaining life around its own spot, so the build instant's mesh can end close to the edge
+of the reporting axis: a snowball seven weeks from maturity had its mesh edge at 73.9, 2.6 standard
+deviations under 90% of spot, and read 5.7 bp of notional off the route there. The surface mesh is
+therefore the route's own mesh with cells of the edge cell's size appended outward, until each axis
+end is as far from the edge as the route valuing at that spot would put it. No route node moves:
+at spot0 the surface reads the route's nodes, and differs from it only by the far boundary being
+further away (below 1e-10 relative on the test families and the 20-position benchmark
+book, except where the route's own edge sits inside its knock-in barrier's reach: 0.02–0.04 bp,
+toward a wide fine-grid reference). A shared mesh is the union mesh extended the same way; it does
+not hold each member's own route nodes (it is one mesh concentrated on every member's levels), and
+a member it serves worse falls back to its own mesh through the gate.
+
+**Short-dated DCNs.** A DCN's lower PDE edge is written as a certain knock-in at the next date,
+so the domain always reaches past its knock-in (and knock-out) barrier, however short the tenor.
+Before that, a DCN five trading days from maturity had its edge at 90.65 over a 75 barrier and read
+delta 5.9% off an exact recursion. `ScenarioGridSpec(min_num_std=...)` still widens every solver
+mesh to at least that many standard deviations, for positions whose solver far field the gate shows
+to matter.
 
 ## Build cost
 
