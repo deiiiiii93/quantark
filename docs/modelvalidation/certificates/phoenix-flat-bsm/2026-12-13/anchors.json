@@ -1,0 +1,391 @@
+{
+  "abs_tol": 1e-12,
+  "anchors": [
+    {
+      "candidate": "equity.phoenix.pde",
+      "case": "coupon_at_expiry",
+      "values": {
+        "delta": 0.48811748669786303,
+        "gamma": -0.03532168760470489,
+        "pv": -3.4302952144591377
+      }
+    },
+    {
+      "candidate": "equity.phoenix.pde",
+      "case": "coupon_at_expiry_memory",
+      "values": {
+        "delta": 0.47750397845897674,
+        "gamma": -0.034441608761627496,
+        "pv": -3.3542610866435707
+      }
+    },
+    {
+      "candidate": "equity.phoenix.pde",
+      "case": "disable_ko_after_ki",
+      "values": {
+        "delta": 0.4880335714181312,
+        "gamma": -0.035412580584510245,
+        "pv": -3.4271504502240875
+      }
+    },
+    {
+      "candidate": "equity.phoenix.pde",
+      "case": "discrete_ki",
+      "values": {
+        "delta": 0.4269150105648125,
+        "gamma": -0.03379739580042029,
+        "pv": -2.8992747307894278
+      }
+    },
+    {
+      "candidate": "equity.phoenix.pde",
+      "case": "ki_stepdown",
+      "values": {
+        "delta": 0.3130900878004429,
+        "gamma": -0.03079376380627563,
+        "pv": -1.9077159743679772
+      }
+    },
+    {
+      "candidate": "equity.phoenix.pde",
+      "case": "low_vol",
+      "values": {
+        "delta": 0.005740804714535863,
+        "gamma": -0.032653016967149506,
+        "pv": 0.5282154466385787
+      }
+    },
+    {
+      "candidate": "equity.phoenix.pde",
+      "case": "memory",
+      "values": {
+        "delta": 0.47684664920643693,
+        "gamma": -0.034446904155368774,
+        "pv": -3.347903784799556
+      }
+    },
+    {
+      "candidate": "equity.phoenix.pde",
+      "case": "near_coupon",
+      "values": {
+        "delta": 0.9472731375566029,
+        "gamma": -0.029591219014904226,
+        "pv": -13.865870250529868
+      }
+    },
+    {
+      "candidate": "equity.phoenix.pde",
+      "case": "near_expiry",
+      "values": {
+        "delta": 0.055411732132371126,
+        "gamma": -0.018014558809865786,
+        "pv": 0.09103205209155399
+      }
+    },
+    {
+      "candidate": "equity.phoenix.pde",
+      "case": "near_ki",
+      "values": {
+        "delta": 1.13189139302066,
+        "gamma": -0.0066661988180720866,
+        "pv": -23.918593580278632
+      }
+    },
+    {
+      "candidate": "equity.phoenix.pde",
+      "case": "near_ko",
+      "values": {
+        "delta": 0.39568525821340816,
+        "gamma": -0.03799724968005099,
+        "pv": -2.318554907516999
+      }
+    },
+    {
+      "candidate": "equity.phoenix.pde",
+      "case": "ordinary",
+      "values": {
+        "delta": 0.4875403050768341,
+        "gamma": -0.035335759123060306,
+        "pv": -3.424460521136676
+      }
+    },
+    {
+      "candidate": "equity.phoenix.pde",
+      "case": "reverse",
+      "values": {
+        "delta": -0.5907226654838271,
+        "gamma": -0.03587711781785696,
+        "pv": -4.003424248674428
+      }
+    },
+    {
+      "candidate": "equity.phoenix.pde",
+      "case": "stepdown",
+      "values": {
+        "delta": 0.47257957657118954,
+        "gamma": -0.03624075246540759,
+        "pv": -3.2562718451780697
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad",
+      "case": "coupon_at_expiry",
+      "values": {
+        "delta": 0.4881719977098662,
+        "gamma": -0.03533843842208029,
+        "pv": -3.430158313800905
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad",
+      "case": "coupon_at_expiry_memory",
+      "values": {
+        "delta": 0.477557093120935,
+        "gamma": -0.034457711933685964,
+        "pv": -3.3541277955955766
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad",
+      "case": "disable_ko_after_ki",
+      "values": {
+        "delta": 0.48808792085019315,
+        "gamma": -0.03542943984020397,
+        "pv": -3.4270113040748407
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad",
+      "case": "discrete_ki",
+      "values": {
+        "delta": 0.426973452820711,
+        "gamma": -0.033814920154003225,
+        "pv": -2.899146121162128
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad",
+      "case": "ki_stepdown",
+      "values": {
+        "delta": 0.31311662904406323,
+        "gamma": -0.03121444202649659,
+        "pv": -1.9074401420857965
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad",
+      "case": "low_vol",
+      "values": {
+        "delta": 0.005669763237087788,
+        "gamma": -0.0326445320476767,
+        "pv": 0.5284806234812477
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad",
+      "case": "memory",
+      "values": {
+        "delta": 0.4768997570859075,
+        "gamma": -0.034463049616709984,
+        "pv": -3.3477704816506217
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad",
+      "case": "near_coupon",
+      "values": {
+        "delta": 0.9472640472381468,
+        "gamma": -0.029613261943683612,
+        "pv": -13.865859672165257
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad",
+      "case": "near_expiry",
+      "values": {
+        "delta": 0.05543730281829397,
+        "gamma": -0.01837086606970744,
+        "pv": 0.09134775427310847
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad",
+      "case": "near_ki",
+      "values": {
+        "delta": 1.1318958100306529,
+        "gamma": -0.006779169280573555,
+        "pv": -23.918671402353873
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad",
+      "case": "near_ko",
+      "values": {
+        "delta": 0.39559218264029644,
+        "gamma": -0.03798437354069714,
+        "pv": -2.3185157249453368
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad",
+      "case": "ordinary",
+      "values": {
+        "delta": 0.48759482109721697,
+        "gamma": -0.0353525609153138,
+        "pv": -3.424323555897296
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad",
+      "case": "reverse",
+      "values": {
+        "delta": -0.5907127302334019,
+        "gamma": -0.03522492365939689,
+        "pv": -4.003299785313998
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad",
+      "case": "stepdown",
+      "values": {
+        "delta": 0.47255777519034514,
+        "gamma": -0.03598046160346824,
+        "pv": -3.256225916455458
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad.stretch_0.02",
+      "case": "coupon_at_expiry",
+      "values": {
+        "delta": 0.48817199291719304,
+        "gamma": -0.03533844004211728,
+        "pv": -3.430158210720155
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad.stretch_0.02",
+      "case": "coupon_at_expiry_memory",
+      "values": {
+        "delta": 0.4775570887304279,
+        "gamma": -0.03445771361402894,
+        "pv": -3.3541276951582986
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad.stretch_0.02",
+      "case": "disable_ko_after_ki",
+      "values": {
+        "delta": 0.4880879284509203,
+        "gamma": -0.035429442786575116,
+        "pv": -3.4270112799246752
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad.stretch_0.02",
+      "case": "discrete_ki",
+      "values": {
+        "delta": 0.4269734063291748,
+        "gamma": -0.033814919101680996,
+        "pv": -2.8991457123260562
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad.stretch_0.02",
+      "case": "ki_stepdown",
+      "values": {
+        "delta": 0.3131166564012783,
+        "gamma": -0.031214444904478,
+        "pv": -1.9074403215711466
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad.stretch_0.02",
+      "case": "low_vol",
+      "values": {
+        "delta": 0.005669763190733923,
+        "gamma": -0.03264452542188112,
+        "pv": 0.5284805516659397
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad.stretch_0.02",
+      "case": "memory",
+      "values": {
+        "delta": 0.47689975270349794,
+        "gamma": -0.03446305129693039,
+        "pv": -3.3477703812881074
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad.stretch_0.02",
+      "case": "near_coupon",
+      "values": {
+        "delta": 0.947261632600023,
+        "gamma": -0.029613132842792357,
+        "pv": -13.865830930017042
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad.stretch_0.02",
+      "case": "near_expiry",
+      "values": {
+        "delta": 0.05543730281829397,
+        "gamma": -0.01837086606970744,
+        "pv": 0.09134775427310847
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad.stretch_0.02",
+      "case": "near_ki",
+      "values": {
+        "delta": 1.131896114694201,
+        "gamma": -0.00677916439906746,
+        "pv": -23.918676785377087
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad.stretch_0.02",
+      "case": "near_ko",
+      "values": {
+        "delta": 0.3955921747609743,
+        "gamma": -0.03798437435456869,
+        "pv": -2.318515638332941
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad.stretch_0.02",
+      "case": "ordinary",
+      "values": {
+        "delta": 0.4875948163114827,
+        "gamma": -0.035352562534380905,
+        "pv": -3.424323452894944
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad.stretch_0.02",
+      "case": "reverse",
+      "values": {
+        "delta": -0.5907133357966503,
+        "gamma": -0.03522495880808796,
+        "pv": -4.00330409806302
+      }
+    },
+    {
+      "candidate": "equity.phoenix.quad.stretch_0.02",
+      "case": "stepdown",
+      "values": {
+        "delta": 0.47255777519034514,
+        "gamma": -0.03598046160346824,
+        "pv": -3.256225916455458
+      }
+    }
+  ],
+  "certificate_sha256": "5bdc081d1f7ecbd538a05b06f539c36fcbcaa64348c3ad6fdd3b71b64bd6df9f",
+  "fingerprint": {
+    "machine": "arm64",
+    "system": "Darwin"
+  },
+  "rel_tol": 1e-09,
+  "schema": 1,
+  "study_source_text": "# Phoenix under flat Black-Scholes.\n#\n# The same three arms as the snowball study -- two-surface PDE, quadrature, and\n# one paired-RQMC benchmark -- over a payoff with one extra hard feature: a\n# coupon barrier. A phoenix pays a coupon at every observation where spot sits\n# above 85, knock-out or not, so every observation date carries a digital. That\n# is where a deterministic grid and Monte Carlo tend to part company first,\n# which is why near_coupon parks spot right on the barrier.\n#\n# Economic scale, environment and bounds are identical to snowball_flat_bsm, on\n# purpose: with multiplier 200, inception spot 100 and notional 20,000 the delta\n# quantum and the reference move are both exactly 1.0, so a raw error IS a\n# contract error -- and the two certifications sit on the same axis.\n#\n# Bound calibration (release procedure section 7, step 4). The cell gate needs\n# the benchmark standard error inside 0.25 x 0.5 = 0.125 c. Measured at this\n# sampling budget (4 batches x 65,536 paths, paired bumps): pv 0.0033, delta\n# 0.0035, gamma 0.0052 -- a 24-38x margin. Desk tolerance and benchmark\n# resolution are compatible, so the bound is not one the sampling cannot cash.\n#\n# Offline study (minutes, not seconds). Run it with:\n#   python -m quantark.modelvalidation run test/golden/modelvalidation/phoenix_flat_bsm.yaml\n# Add --quick for a wiring check that is explicitly not bankable evidence.\n\nstudy: phoenix-flat-bsm\nschema: 1\n\nquantities: [pv, delta, gamma]\n\nbounds:\n  cell: 0.5\n  mean_signed_bias: 0.1\n\nsampling:\n  paths_per_batch: 65536\n  min_batches: 4\n  max_batches: 32\n  seed: 20260818\n  bump: 0.01\n\neconomic_scale:\n  builder: hedge_contracts\n  params:\n    hedge_multiplier: 200.0\n    hedge_inception_spot: 100.0\n    notional: 20000.0\n\nenvironment:\n  builder: flat_bsm\n  params:\n    spot: 100.0\n    vol: 0.22\n    rate: 0.025\n    div_yield: 0.03\n\nproduct:\n  builder: equity.phoenix\n  params:\n    initial_price: 100.0\n    strike: 100.0\n    ko_barrier: 103.0\n    ko_rate: 0.0\n    ki_barrier: 75.0\n    coupon_barrier: 85.0\n    coupon_rate: 0.02\n    num_observations: 12\n    memory_coupon: false\n    maturity: 1.0\n    contract_multiplier: 1.0\n\nreference:\n  builder: equity.phoenix.mc_rqmc\n  params: {}\n\ncandidates:\n  - builder: equity.phoenix.pde\n    params: {accuracy: standard}\n  - builder: equity.phoenix.quad\n    params: {grid_points: 1001}\n  # The same engine with whole-cell barrier alignment. A uniform lattice can\n  # pin only ONE barrier onto a node, and the engine picks the one nearest to\n  # spot -- so the choice flips at the geometric mean of two barriers and\n  # delta is discontinuous there. Widening the cell until the barrier\n  # separations are whole numbers of cells puts every barrier on a node at\n  # once and the choice stops mattering. 0.02 is the budget it may widen by;\n  # the grid keeps its node count. Certified as its own arm because it is a\n  # different lattice, and a certificate covers only what it prices.\n  - builder: equity.phoenix.quad\n    params: {grid_points: 1001, align_cell_stretch: 0.02}\n\ncases:\n  # At inception, clear of all three barriers.\n  - {name: ordinary}\n  # Just under the knock-out barrier: the KO discontinuity sits inside the bump\n  # stencil, which is where deterministic gamma usually breaks first.\n  - {name: near_ko, environment: {spot: 102.5}}\n  # Sitting ON the coupon barrier. A phoenix coupon is a digital at 85, so its\n  # sensitivity is maximal here and the whole coupon stream is in play.\n  - {name: near_coupon, environment: {spot: 85.5}}\n  # Just above the knock-in barrier: the terminal payoff turns over here.\n  - {name: near_ki, environment: {spot: 76.0}}\n  # Low vol: barriers are rarely reached, so the grid resolves a much narrower\n  # region of interest and the coupon stream is nearly certain.\n  - {name: low_vol, environment: {vol: 0.12}}\n  # Three months with a quarterly schedule: few observations left, and time\n  # discretization error has nowhere to average out.\n  - {name: near_expiry, product: {num_observations: 3, maturity: 0.25}}\n  # Memory coupons: missed coupons accumulate and pay later. A prior audit found\n  # the PDE paying accrued memory coupons at KO regardless of the coupon-barrier\n  # condition, so this path carries history and must be certified explicitly.\n  - {name: memory, product: {memory_coupon: true}}\n  # Step-down barriers: KO and coupon barriers both decline 0.5% of initial\n  # price per observation. Twenty-four distinct levels now compete for grid\n  # alignment where every case above had two, and the coupon digital moves to a\n  # new strike at every observation instead of sitting still.\n  - {name: stepdown, product: {ko_stepdown: 0.005, coupon_stepdown: 0.005}}\n  # Discretely monitored KI. Unreachable until 2026-08-19: PhoenixOption built\n  # only its KO observation schedule, so a discrete KI phoenix raised rather\n  # than priced, and no certified cell used anything but continuous KI.\n  - {name: discrete_ki, product: {ki_monitoring: discrete}}\n  # A KI barrier declining 0.5% of initial price per observation, 75 -> 69.5.\n  - {name: ki_stepdown, product: {ki_monitoring: discrete, ki_stepdown: 0.005}}\n  # Once knocked in the KO stops applying, so the knocked-in surface carries the\n  # coupon stream on to maturity unbarriered.\n  - {name: disable_ko_after_ki, product: {disable_ko_after_ki: true}}\n  # Reverse phoenix: call payoff, DOWN knock-out, UP knock-in and coupon\n  # barriers. Every barrier mask in the vector-surface solver inverts.\n  - {name: reverse, product: {is_reverse: true, ko_barrier: 97.0, ki_barrier: 125.0,\n                              coupon_barrier: 115.0}}\n  # Coupons rolled up and paid when the note ENDS -- at the knock-out settlement\n  # if it knocks out, at maturity otherwise. The payment date is path-dependent,\n  # so a fixed discount cannot express it: the deterministic engines carry a\n  # termination-value surface and the benchmark pays the roll-up at knock-out.\n  - {name: coupon_at_expiry, product: {coupon_pay_type: expiry}}\n  # The roll-up meeting the memory ladder: accrued coupons are released on a\n  # later coupon date and then still wait for termination to be paid.\n  - {name: coupon_at_expiry_memory, product: {coupon_pay_type: expiry,\n                                              memory_coupon: true}}\n"
+}
