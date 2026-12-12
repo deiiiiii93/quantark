@@ -127,6 +127,9 @@ class DCNPDEEngine(BasePDESolver):
             event_times=interior,
             day_count=market.bus_days_in_year,
             refinement=self._time_refinement(product),
+            # DCNEvents.rows: the lower edge is a certain knock-in at the next date, the upper a certain knock-out
+            # at the next eligible observation; the domain reaches past both barriers however short the tenor
+            enclosed_prices=tuple(float(p) for p in (product.ki_barrier, product.ko_barrier) if p and p > 0),
         )
 
     def get_critical_points(self, product, pricing_env):

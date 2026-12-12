@@ -107,6 +107,14 @@ class GridRequest:
         day_count: the pricing environment's business days per year: the grid
             day of the ``steps_per_day`` density (spec 3A §5.5). Read from
             0.8.0 (flip a); carried and compared before that.
+        enclosed_prices: prices the auto-bounds always reach past by the
+            critical-price margin, inside the reachability envelope or not:
+            the premise of an edge row (the DCN's lower Dirichlet row is a
+            certain knock-in at the next date, so its lower edge must sit
+            below the knock-in barrier). A price already within reach adds
+            nothing, so a route whose barriers are reachable binds the mesh it
+            bound before the field existed. Omitted from value identities while
+            empty.
     """
 
     tau: float
@@ -118,12 +126,13 @@ class GridRequest:
     extra_times: Tuple[float, ...] = ()
     refinement: TimeRefinement = field(default=TimeRefinement(), kw_only=True)
     day_count: int = field(kw_only=True)
+    enclosed_prices: Tuple[float, ...] = field(default=(), kw_only=True, metadata={"identity": "omit_if_default"})
 
     def __post_init__(self):
         _require_positive_int("day_count", self.day_count)
         if self.tau <= 0.0:
             raise ValidationError(f"tau must be positive, got {self.tau}")
-        for name in ("bound_anchors", "critical_prices"):
+        for name in ("bound_anchors", "critical_prices", "enclosed_prices"):
             vals = tuple(float(p) for p in getattr(self, name))
             if any(p <= 0.0 for p in vals):
                 raise ValidationError(f"{name} must be positive, got {vals}")

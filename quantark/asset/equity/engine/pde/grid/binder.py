@@ -89,6 +89,8 @@ def validate_external_layout(
             )
 
     _covered(market.spot, "spot")
+    for p in fresh_request.enclosed_prices:
+        _covered(p, "enclosed price")       # an edge row's premise: never exempt, reachable or not
     inactive_old = set(layout.spatial.ignored_critical_prices)
     for p in fresh_request.critical_prices:
         if p in inactive_old:
@@ -146,8 +148,9 @@ def resolve_bound_layout(
 
 
 def union_request(requests: Sequence[GridRequest]) -> GridRequest:
-    """The union geometry ``bind_shared`` meshes: the longest tau, every bound anchor and critical
-    price of ``requests``, no hard bound and no event (the members keep their own time layouts).
+    """The union geometry ``bind_shared`` meshes: the longest tau, every bound anchor, critical and
+    enclosed price of ``requests``, no hard bound and no event (the members keep their own time
+    layouts).
 
     The caller validates ``requests`` (``bind_shared`` refuses hard bounds and mixed day counts).
     """
@@ -163,6 +166,7 @@ def union_request(requests: Sequence[GridRequest]) -> GridRequest:
         hard_upper=None,
         event_times=(),
         day_count=requests[0].day_count,
+        enclosed_prices=tuple(sorted({p for r in requests for p in r.enclosed_prices})),
     )
 
 

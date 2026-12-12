@@ -403,3 +403,23 @@ def test_the_final_row_settles_the_loss_leg_before_and_after_its_fixing(sse_cale
     loss = [c for c in after.cashflows if c.kind == "pending_receivable"]
     assert len(loss) == 1 and loss[0].event_id.startswith("terminal[0]") and loss[0].provenance == "confirmed"
     assert before.price == pytest.approx(after.price, rel=1e-12)
+
+
+# --- the domain behind the edge rows (2026-12-12) -------------------------------------------------------------------
+
+@pytest.mark.parametrize("valuation", [datetime(2026, 9, 11), datetime(2026, 9, 15), datetime(2026, 9, 1)])
+def test_a_short_dcn_domain_reaches_past_its_knock_in_barrier(valuation, sse_calendar):
+    # DCNEvents.rows writes the lower edge as a certain knock-in at the next date (the loss put), so the edge must
+    # sit below the knock-in barrier. Five trading days out the +/-10% floor put it at 90.65 over a 75 barrier:
+    # delta 215.60 against the exact recursion's 203.56 (+5.9%), PV -0.089 bp; a wide domain read -0.12%
+    from pde_routes.dcn_reference import dcn_exact
+    from quantark.asset.equity.engine.pde.core.prepare import Operation, OutputRequest, request_geometry
+
+    product, env = _dcn(sse_calendar, valuation=valuation), _dated_env(valuation)
+    engine = DCNPDEEngine(PDEParams())
+    layout = engine.grid_binder.bind(*request_geometry(engine, product, env, OutputRequest(Operation.PRICE)))
+    assert layout.spatial.bounds[0] < product.ki_barrier < product.ko_barrier < layout.spatial.bounds[1]
+    exact = dcn_exact(product, env, spots=[float(env.spot)])
+    pv, delta = engine.price(product, env), engine.calculate_greeks(product, env)["delta"]
+    assert abs(pv - exact["pv"][0]) / product.notional * 1e4 <= 0.01
+    assert abs(delta / exact["delta"][0] - 1.0) <= 0.01

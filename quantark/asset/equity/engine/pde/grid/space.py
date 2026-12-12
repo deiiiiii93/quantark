@@ -244,6 +244,11 @@ def _auto_bounds(
         xp = np.log(p)
         x_lo = min(x_lo, xp - margin)
         x_hi = max(x_hi, xp + margin)
+    # an edge row's premise (GridRequest.enclosed_prices): past the price by the same margin, reachable or not
+    for p in request.enclosed_prices:
+        xp = np.log(p)
+        x_lo = min(x_lo, xp - margin)
+        x_hi = max(x_hi, xp + margin)
 
     # Expert per-side overrides (validated against hard bounds in the binder),
     # then product hard bounds (the domain edge — highest precedence). The
