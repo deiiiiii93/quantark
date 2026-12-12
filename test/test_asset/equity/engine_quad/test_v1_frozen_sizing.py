@@ -170,27 +170,29 @@ def hexes(values):
 #:     rho -0x1.383027dcda800p-3
 SPOT_INDEPENDENT = {
     "snowball_daily_ki": (SnowballQuadEngine, QuadParams(), dated_snowball, env, {
-        "price": "0x1.901a9e6b477bep+6", "delta": "0x1.aeed3df87e600p-3", "gamma": "-0x1.6ae800999f000p-5",
-        "rho": "-0x1.96f7c8f485000p-3", "dividend_rho": "-0x1.e4a58bf7eb000p-3"}),
+        "price": "0x1.901bdf792dd28p+6", "delta": "0x1.aea08f1b53a00p-3", "gamma": "-0x1.6aed00e1f7000p-5",
+        "rho": "-0x1.9725d78d4b000p-3", "dividend_rho": "-0x1.e4907a1a09000p-3"}),
     "snowball_term_vol": (SnowballQuadEngine, QuadParams(), dated_snowball, term_env, {
-        "price": "0x1.8ec5eb8c9ebbdp+6", "delta": "0x1.e4284f10b4d00p-3", "gamma": "-0x1.4c1d5eb2e3800p-5",
-        "rho": "-0x1.7f35468b05000p-3", "dividend_rho": "-0x1.fa5bbba5dd000p-3"}),
+        "price": "0x1.8ec40c758bf29p+6", "delta": "0x1.e49bb15f57400p-3", "gamma": "-0x1.4c3c1712df000p-5",
+        "rho": "-0x1.7f0cd450f0800p-3", "dividend_rho": "-0x1.fa8e1b02b4800p-3"}),
     "snowball_continuous_2y": (SnowballQuadEngine, QuadParams(), lambda: dated_snowball(2.0, 3, "continuous"),
                                lambda: env(0.35, 110.0), {
-        "price": "0x1.8263bd9b359d6p+6", "delta": "0x1.76ce644b6e4ffp-2", "gamma": "-0x1.2478b1cc3c43ap-6",
-        "rho": "-0x1.5ba99a1c86800p-3", "dividend_rho": "-0x1.83850efc23400p-2"}),
+        # bridge endpoint re-pin; was price 0x1.8263bd9b359d6p+6 delta 0x1.76ce644b6e4ffp-2 gamma -0x1.2478b1cc3c43ap-6
+        # rho -0x1.5ba99a1c86800p-3 dividend_rho -0x1.83850efc23400p-2
+        "price": "0x1.8263722a36527p+6", "delta": "0x1.76d451e38135dp-2", "gamma": "-0x1.247e4137e3de2p-6",
+        "rho": "-0x1.5ba4c152ec800p-3", "dividend_rho": "-0x1.8390816971c00p-2"}),
     "snowball_cell_stretch": (SnowballQuadEngine, QuadParams(align_cell_stretch=0.02),
                               lambda: float_snowball([t for t in (1 / 12 * k for k in range(1, 13))], [1.0]),
                               lambda: env(0.2, 95.0), None),
     "phoenix": (PhoenixQuadEngine, QuadParams(), dated_phoenix, env, {
-        "price": "0x1.90aa68aaee233p+6", "delta": "0x1.32e3e27e50a00p-3", "gamma": "-0x1.2672b6ec8a000p-5",
-        "rho": "-0x1.e28b7099bf800p-3", "dividend_rho": "-0x1.85a0ef8c59800p-3"}),
+        "price": "0x1.90aa80d9bec4ap+6", "delta": "0x1.32e6c577c4f00p-3", "gamma": "-0x1.267f1b7de5800p-5",
+        "rho": "-0x1.e29fbc0931800p-3", "dividend_rho": "-0x1.85aa312011800p-3"}),
     # re-pinned after 0.16.0 run 5 D1 (KO-reset V1 knock-outs on the cell-average projection, a sanctioned move);
     # at 31f46955: price 0x1.9a7a04adb6823p+6, delta -0x1.a1fb6ee4c4000p-4, gamma -0x1.f9be62b912000p-6,
     # rho -0x1.1706a55e54c00p-2, dividend_rho -0x1.32ad67fde6000p-5
     "ko_reset": (KOResetSnowballQuadEngine, QuadParams(), dated_ko_reset, env, {
-        "price": "0x1.9a7a5194111b4p+6", "delta": "-0x1.a205f2aa99400p-4", "gamma": "-0x1.f9d9cd80ec000p-6",
-        "rho": "-0x1.170deed1e5c00p-2", "dividend_rho": "-0x1.32ba384abc000p-5"}),
+        "price": "0x1.9a7a49b75af76p+6", "delta": "-0x1.a1e4f01c8ee00p-4", "gamma": "-0x1.fa0a822935000p-6",
+        "rho": "-0x1.1712390bde800p-2", "dividend_rho": "-0x1.32dfd0d9d8000p-5"}),
 }
 
 
@@ -240,8 +242,8 @@ class TestBaseIsUnchanged:
         product, pricing_env = dated_snowball(), env(surface=SpotSmile())
         greeks = calc().calculate(product, pricing_env, SnowballQuadEngine(QuadParams()),
                                   greeks=["price", "delta", "gamma", "rho"])
-        assert_pins_close(greeks["price"].hex(), "0x1.8bee41fe00012p+6")
-        assert_pins_close(greeks["rho"].hex(), "-0x1.383027dcce000p-3", abs_tol=PINNED_GREEK_ABS_TOL)
+        assert_pins_close(greeks["price"].hex(), "0x1.8befb8c8eebfap+6")
+        assert_pins_close(greeks["rho"].hex(), "-0x1.385a125075800p-3", abs_tol=PINNED_GREEK_ABS_TOL)
         # 31f46955: delta 0x1.f5b470606e800p-3 (0.24497306627546322), gamma -0x1.43733f89a2000p-6
         assert greeks["delta"] == pytest.approx(0.24497306627546322, rel=1e-3)
         assert greeks["delta"].hex() != "0x1.f5b470606e800p-3"

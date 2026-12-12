@@ -53,13 +53,12 @@ COUPON_BARRIERS = [85.0, 108.0, 85.0, 85.0]
 # library versions, orders of magnitude below it, without hiding a regression of the gap's size).
 GRID_POINTS = 4001
 V2_ALLOWANCE = 1.0e-5
-# V1 closing residual sum(coupon cash) - (price(c) - price(c=0)) at GRID_POINTS. INSTANT: round-off.
-# EXPIRY: price() moves its termination-value surface W at a knock-out by the breached-fraction
-# weight, while the statistics project W jointly with every other column (as the value surfaces are
-# projected); the difference is second order (1001 -2.16e-7 | 2001 -5.40e-8 | 4001 -1.35e-8 |
-# 8001 -3.37e-9 | 16001 -8.43e-10) and vanishes to round-off when the statistics use the price's rule
-# (T4 report). Banked: the 4001 residual times 2.
-CLOSING_RESIDUAL = {CouponPayType.INSTANT: 1.0e-12, CouponPayType.EXPIRY: 2.7e-8}
+# V1 closing residual sum(coupon cash) - (price(c) - price(c=0)) at GRID_POINTS: round-off on both pay types.
+# EXPIRY was second order (1001 -2.16e-7 | 4001 -1.35e-8 | 16001 -8.43e-10: price() moved its termination-value
+# surface W at a knock-out by the breached-fraction weight while the statistics project W jointly); since the jump
+# quadrature (CHANGELOG [Unreleased]) price() knocks W out by the value surfaces' projection, the statistics' rule:
+# measured -1.1e-14 / +1.5e-14 (plain / memory).
+CLOSING_RESIDUAL = {CouponPayType.INSTANT: 1.0e-12, CouponPayType.EXPIRY: 1.0e-12}
 
 N_BATCHES = 8
 PATHS_PER_BATCH = 20_000

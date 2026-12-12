@@ -118,7 +118,10 @@ def test_single_product_summary_v1_switch_keeps_the_0_18_1_anchor():
     config.engine_config.quad_engine = "v1"
     summary = AutocallableBacktestEngine(config).run().get_summary()
     assert (summary["num_days"], summary["num_trades"]) == (86, 4)
-    assert summary["total_pnl"] == pytest.approx(-1357.5985612515506, rel=1e-9)
+    # Re-pinned (CHANGELOG [Unreleased], the V1 bridge endpoint and the jump quadrature): -1357.5985612515506 ->
+    # -1343.3746909721813 (V2 above: -1343.3176982400037). The bridge endpoint alone gave -1362.90; on four replay days
+    # the V1 PV is now within 0.0004 bp of the 1D PDE refined to 12800 points / 128 steps a day (was -0.03 .. -0.09).
+    assert summary["total_pnl"] == pytest.approx(-1343.3746909721813, rel=1e-9)
 
 
 def test_book_config_rejects_empty_products():

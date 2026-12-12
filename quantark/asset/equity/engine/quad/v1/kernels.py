@@ -18,12 +18,14 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.special import erfc
 
+from quantark.asset.equity.engine.quad.v1.bridge_endpoint import ENDPOINT_DEGREE, bridge_endpoint_weights
 from quantark.asset.equity.engine.quad.v1.local_step import (
     local_bridge_hit,
     local_step_apply,
     local_step_weights,
 )
 from quantark.asset.equity.engine.quad.v1.quad_math import QuadratureMath, lattice_mass_factor
+from quantark.util.numerical import is_zero
 
 
 @dataclass(frozen=True)
@@ -307,10 +309,10 @@ class V1KernelMixin:
         is_reverse: bool,
     ) -> list:
         """Per-offset ``(source, target, omega * w * p_hit)`` kernel stack for
-        ``_diffuse_with_bridge``, cached on the engine (see ``SnowballQuadEngine.__init__``).
+        ``_diffuse_with_bridge``, cached on the engine (see ``SnowballQuadEngine.__init__``),
+        with the exact endpoint correction at the barrier (``_bridge_endpoint_correction``).
 
-        Computed exactly as the historical loop body computed them — the cache
-        key carries every input the kernel depends on, so a hit is
+        The cache key carries every input the kernel depends on, so a hit is
         bit-identical to a rebuild.
         """
         grid = math_utils.grid
@@ -324,6 +326,7 @@ class V1KernelMixin:
             float(denom),
             float(log_barrier),
             bool(is_reverse),
+            bool(self._JUMP_QUADRATURE),
         )
         cached = self._bridge_kernel_cache.get(key)
         if cached is not None:
@@ -359,10 +362,75 @@ class V1KernelMixin:
             p_hit = np.where(safe, np.exp(exponent), 1.0)
             kernels.append((source, target, omega * w * p_hit))
 
+        if self._JUMP_QUADRATURE:  # the engine's test seam (``SnowballQuadEngine._JUMP_QUADRATURE``)
+            self._bridge_endpoint_correction(kernels, math_utils, tau_step, alpha, denom, log_barrier, is_reverse)
         if len(self._bridge_kernel_cache) >= self._BRIDGE_KERNEL_CACHE_MAX_ENTRIES:
             self._bridge_kernel_cache.clear()
         self._bridge_kernel_cache[key] = kernels
         return kernels
+
+    @staticmethod
+    def _bridge_endpoint_correction(
+        kernels: list,
+        math_utils: QuadratureMath,
+        tau_step: float,
+        alpha: float,
+        denom: float,
+        log_barrier: float,
+        is_reverse: bool,
+    ) -> None:
+        """Add, in place, the lattice rule's exact error at the barrier to the entries of the first alive nodes.
+
+        The stack integrates ``K (1 - p) (V_out - V_in)`` over the alive side by the rule's node weights, and the
+        survival weight ``1 - p = 1 - exp(-lambda u)`` rises over ``1 / lambda`` past the barrier, ``lambda h =
+        2 d0 h / (vol^2 dt)``: on the default lattice at vol 2 % / carry 30 % a fifth of a cell, which the nodes
+        cannot see (-26.85 bp of notional on the annual cell). ``bridge_endpoint`` gives the rule's error on that
+        layer in closed form, exact for ``K (V_out - V_in)`` a cubic through the first four alive nodes; each alive
+        target's entries on those nodes absorb it. Knocked targets (``p = 1``) and every other entry are unchanged.
+        A barrier off the lattice (no knocked node inside it on the barrier's side) has no cut to correct."""
+        grid = math_utils.grid
+        n = grid.size
+        h = float(math_utils.h)
+        distance = (log_barrier - grid) if is_reverse else (grid - log_barrier)
+        alive = distance > 0.0
+        alive_nodes = np.flatnonzero(alive)
+        if alive_nodes.size == 0:
+            return
+        away = -1 if is_reverse else 1
+        first = int(alive_nodes[-1] if is_reverse else alive_nodes[0])
+        if not 0 <= first - away < n:
+            return
+        n_model = alive_nodes.size
+        if is_zero(float(distance[first]) / h):
+            # a node on the barrier to round-off (an aligned barrier that a snapped cell or another alignment target
+            # leaves a few ulps inside) is the barrier's node: its p is 1 to round-off, so its old weight is the
+            # knocked one, and the spot-space mask may or may not have reset it -- the model starts at the next node
+            first += away
+            n_model -= 1
+            if n_model == 0:
+                return
+        degree = min(ENDPOINT_DEGREE, n_model - 1)
+        nodes = [first + away * m for m in range(degree + 1)]
+        alternation = 0.0
+        if math_utils.integration_rule != "trapezoid":
+            # composite Simpson: interior weights 4/3 on odd nodes, 2/3 on even ones = 1 + alternation (-1)^m
+            alternation = 1.0 / 3.0 if first % 2 else -1.0 / 3.0
+        # only the targets the band couples to those nodes carry an entry on them
+        offsets = np.array([target.start - source.start for source, target, _ in kernels])
+        reached = np.unique(np.add.outer(np.array(nodes), offsets))
+        reached = reached[(reached >= 0) & (reached < n)]
+        reached = reached[alive[reached]]
+        weights = np.zeros((degree + 1, n))
+        weights[:, reached] = bridge_endpoint_weights(
+            2.0 * distance[reached] * h / denom, float(distance[first]) / h, degree, alternation)
+        for source, target, kernel in kernels:
+            offset = target.start - source.start
+            z = float(offset) * h
+            omega = math.exp(-(z**2) / (4.0 * tau_step) - alpha * z)
+            for m, node in enumerate(nodes):
+                position = node - source.start
+                if 0 <= position < kernel.size and alive[node + offset]:
+                    kernel[position] -= h * omega * weights[m, node + offset]
 
     @staticmethod
     def _bridge_centre(tau_step: float, alpha: float, h: float) -> int:

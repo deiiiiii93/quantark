@@ -19,11 +19,8 @@ from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.engine.settlement_support import validate_settlement_capability
 from quantark.asset.equity.engine.capabilities import SettlementSupport
 from quantark.asset.equity.engine.event_stats import EventStatistics
-from quantark.asset.equity.engine.pde.grid.events import (
-    _dual_cell_edges,
-    _straddle_cell,
-    breach_fractions,
-)
+from quantark.asset.equity.engine.pde.grid.events import breach_fractions, project_event_values
+from quantark.asset.equity.engine.quad.v1.bridge_endpoint import breach_quadrature_weights
 from quantark.asset.equity.engine.quad.v1.first_step import (
     GaussianFirstStep,
     pointwise_breach,
@@ -32,8 +29,6 @@ from quantark.asset.equity.engine.quad.v1.first_step import (
 from quantark.asset.equity.engine.quad.v1.kernels import V1KernelMixin
 from quantark.asset.equity.engine.quad.v1.local_step import UnderResolvedStepError
 from quantark.asset.equity.engine.quad.v1.projection_plans import (
-    pl_eval,
-    pl_plan,
     project_piecewise_event as _project_piecewise_event,
 )
 from quantark.asset.equity.engine.quad.v1.march import V1MarchMixin
@@ -2074,15 +2069,30 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             surface = weight * value + (1.0 - weight) * surface
         return surface
 
-    @staticmethod
-    def _project_quad_piecewise(grid, breaks, branches):
-        """``project_piecewise_event`` with spatial dimension last (stacked rows x points, or one surface)."""
+    def _project_quad_piecewise(self, grid, breaks, branches):
+        """``project_piecewise_event`` (the lattice jump quadrature, this engine's rule) with spatial dimension last
+        (stacked rows x points, or one surface)."""
         arrays = [np.asarray(b, dtype=float) for b in branches]
         stacked = any(a.ndim > 1 for a in arrays)
         if stacked:
             arrays = [np.moveaxis(a, -1, 0) if a.ndim > 1 else a for a in arrays]
-        projected = _project_piecewise_event(grid, breaks, arrays)
+        projected = self._lattice_piecewise(grid, breaks, arrays)
         return np.moveaxis(projected, 0, -1) if stacked else projected
+
+    def _lattice_piecewise(self, grid, breaks, branches):
+        """``projection_plans.project_piecewise_event`` on this engine's lattice rule (spot on axis 0)."""
+        return _project_piecewise_event(grid, breaks, branches, integration_rule=self._event_quadrature_rule())
+
+    #: Test seam (event-statistics baseline cause (w)): ``False`` restores the lattice before the jump quadrature bit
+    #: for bit -- no bridge endpoint correction (``_bridge_endpoint_correction``), every discrete event by the
+    #: dual-cell projection (``pde.grid.events``), Phoenix's EXPIRY coupon discount surface by the nodal knock-out
+    #: weight. Production never sets it.
+    _JUMP_QUADRATURE = True
+
+    def _event_quadrature_rule(self) -> Optional[str]:
+        """The lattice rule the event projections' jump quadrature integrates by; ``None`` (the dual-cell projection)
+        under the ``_JUMP_QUADRATURE`` seam."""
+        return str(self.params.integration_rule) if self._JUMP_QUADRATURE else None
 
     def _ko_record_triggers_at_spot(
         self,
@@ -2289,18 +2299,19 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             projected = self._project_event_on_geometry(grid, b_x, survive, breach, breach_up)
         return np.moveaxis(projected, 0, -1) if stacked else projected
 
-    #: clear-all bound of ``_event_geometry_cache`` (each entry: a lattice-length array and two short PL plans)
+    #: clear-all bound of ``_event_geometry_cache`` (each entry: two lattice-length arrays)
     _EVENT_GEOMETRY_MAX_ENTRIES = 64
 
     def _event_geometry(self, grid: np.ndarray, b_x: float, breach_up: bool) -> tuple:
-        """``(breach fractions, straddling dual cell)`` of a one-threshold event: fixed for a solve's lattice (held,
+        """``(breach fractions, jump quadrature weights)`` of a one-threshold event: fixed for a solve's lattice (held,
         matched by identity) and the exact level, so kept on the engine rather than rebuilt at every observation."""
         hit = self._event_geometry_entry(grid, b_x, breach_up)
         return hit[1], hit[2]
 
     def _event_geometry_entry(self, grid: np.ndarray, b_x: float, breach_up: bool) -> tuple:
-        """The cache entry ``(grid, breach fractions, straddling dual cell, straddle PL plans)``; the plans are
-        ``(plan of [e_lo, b_x], plan of [b_x, e_hi])`` (``projection_plans.pl_plan``), ``None`` with no straddle."""
+        """The cache entry ``(grid, breach fractions, jump quadrature weights)``: the dual-cell fractions are the
+        nodal blends' weights (``_event_weight``), the quadrature weights the projection's
+        (``bridge_endpoint.breach_quadrature_weights``)."""
         cache = self._event_geometry_cache
         if cache and next(iter(cache.values()))[0] is not grid:
             # a new solve's lattice: the previous lattice's geometry can never hit again, so it is not kept alive
@@ -2313,31 +2324,28 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
                 cache.clear()
             fractions = breach_fractions(x, b_x, breach_up)
             fractions.setflags(write=False)  # shared by every later hit: never written in place
-            straddle = _straddle_cell(x, _dual_cell_edges(x), b_x)
-            plans = None
-            if straddle is not None:
-                _, e_lo, e_hi = straddle
-                plans = (pl_plan(x, e_lo, b_x), pl_plan(x, b_x, e_hi))
-            hit = cache[key] = (grid, fractions, straddle, plans)
+            quadrature = breach_quadrature_weights(x, b_x, breach_up, str(self.params.integration_rule))
+            quadrature.setflags(write=False)
+            hit = cache[key] = (grid, fractions, quadrature)
         return hit
 
     def _project_event_on_geometry(self, grid, b_x, v_survive, v_breach, breach_up: bool) -> np.ndarray:
-        """``project_event_values`` (the dual-cell projection, spot on axis 0) on the cached ``_event_geometry``: the
-        same arithmetic, bitwise (the straddling cell's two ``_pl_integral`` calls replayed from the cached plans)."""
-        _, frac, straddle, plans = self._event_geometry_entry(grid, b_x, breach_up)
+        """The event on the lattice (spot on axis 0) as the next backward step's quadrature of it:
+        ``V_s + (V_b - V_s) q``, ``q`` the breach indicator plus the lattice rule's exact endpoint weights of the jump
+        ``K (V_b - V_s)`` at the barrier (``bridge_endpoint.breach_quadrature_weights``, a cubic model through the
+        first four breach nodes). The dual-cell projection matched the jump's mass in the barrier's cell only: an
+        ``O(h^2)`` error at every event (-0.52 bp of notional on a monthly-KO snowball at default params, 24 events).
+        Every event is followed by a step that integrates its output with the lattice rule (``_march_backward``)."""
+        if not self._JUMP_QUADRATURE:
+            return project_event_values(grid, b_x, v_survive, v_breach, breach_up)
+        _, _, quadrature = self._event_geometry_entry(grid, b_x, breach_up)
         v_s, v_b = np.asarray(v_survive, dtype=float), np.asarray(v_breach, dtype=float)
         if v_s.ndim == 0 and v_b.ndim == 0:
             n = np.shape(grid)[0]
             v_s, v_b = np.full(n, float(v_s)), np.full(n, float(v_b))
         elif v_s.shape != v_b.shape:
-            # copied as 0.18.0 did: the broadcast views would give ``out`` another memory layout (same values)
             v_s, v_b = (np.array(a, dtype=float) for a in np.broadcast_arrays(v_s, v_b))
-        out = v_s + (v_b - v_s) * (frac if v_s.ndim == 1 else frac[:, None])
-        if straddle is not None:
-            i, e_lo, e_hi = straddle
-            lower, upper = (v_s, v_b) if breach_up else (v_b, v_s)
-            out[i] = (pl_eval(plans[0], lower) + pl_eval(plans[1], upper)) / (e_hi - e_lo)
-        return out
+        return v_s + (v_b - v_s) * (quadrature if v_s.ndim == 1 else quadrature[:, None])
 
     def _smooth_step_weight(
         self,

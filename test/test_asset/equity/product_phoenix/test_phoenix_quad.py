@@ -12,6 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[4]))
 
+from quantark.asset.equity.engine.quad.v1.bridge_endpoint import breach_quadrature_weights
 from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.product.option.phoenix_config import CouponBarrierConfig
@@ -271,13 +272,15 @@ def test_joint_coupon_ko_projection_averages_coincident_threshold_once():
         ko_value_without_coupon=2.0,
         ko_value_with_coupon=3.0,
         disable_ko_after_ki=False,
+        integration_rule="trapezoid",
     )
 
-    center = len(grid) // 2
-    assert projected_out[center] == pytest.approx(1.5)
-    assert projected_in[center] == pytest.approx(1.5)
-    assert np.all(projected_out[:center] == 0.0)
-    assert np.all(projected_out[center + 1 :] == 3.0)
+    # the coincident coupon and knock-out jumps (0 -> 1 -> 3) are one jump of 3 at the shared level, carried as the
+    # lattice's jump quadrature (CHANGELOG [Unreleased]; was the dual-cell average 1.5 on the level's node)
+    expected = 3.0 * breach_quadrature_weights(grid, 0.0, True, "trapezoid")
+    assert projected_out == pytest.approx(expected, abs=1e-14)
+    assert projected_in == pytest.approx(expected, abs=1e-14)
+    assert np.all(projected_out[:3] == 0.0) and np.all(projected_out[-2:] == 3.0)
 
 
 def test_phoenix_quad_auto_convergence_returns_matching_finest_grid():

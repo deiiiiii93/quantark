@@ -464,8 +464,8 @@ def test_ac1_each_replay_day_prices_as_a_hand_built_business_day_env(kind, make)
 
 
 @pytest.mark.parametrize("on_clock, pinned", [
-    (False, -58.23902901312858),
-    (True, -58.239018159741526),
+    (False, -58.239029062358554),
+    (True, -58.23901821776344),
 ], ids=["calendar-day", "trading-clock"])
 def test_near_expiry_replay_day_with_q_above_one_prices_bitwise(on_clock, pinned):
     """A replay day whose active contract expires tomorrow at F = 0.99 S: replay's simple-basis convention (D16)

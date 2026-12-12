@@ -245,8 +245,11 @@ def test_stacked_two_state_step_equals_row_by_row(bridge):
 # --- L5: one-threshold event geometry kept on the engine ------------------------------------------------------------
 
 
-def test_event_projection_on_cached_geometry_equals_project_event_values_bitwise():
-    from quantark.asset.equity.engine.pde.grid.events import breach_fractions, project_event_values
+def test_event_projection_on_cached_geometry_equals_the_jump_quadrature_bitwise():
+    # was the dual-cell ``project_event_values``; since the jump quadrature (CHANGELOG [Unreleased]) the projection is
+    # ``V_s + (V_b - V_s) q``, ``q = breach_quadrature_weights`` -- the cached geometry replays it bit for bit
+    from quantark.asset.equity.engine.pde.grid.events import breach_fractions
+    from quantark.asset.equity.engine.quad.v1.bridge_endpoint import breach_quadrature_weights
     from quantark.asset.equity.engine.quad import SnowballQuadEngine
     from quantark.asset.equity.param import QuadParams
 
@@ -260,9 +263,8 @@ def test_event_projection_on_cached_geometry_equals_project_event_values_bitwise
                 v_s, v_b = rng.standard_normal(shape), rng.standard_normal(shape)
                 for _ in range(2):                                         # a miss, then a hit
                     got = engine._project_quad_event(grid, barrier, 100.0, v_survive=v_s, v_breach=v_b, breach_up=up)
-                    spot_first = (lambda a: np.moveaxis(a, -1, 0)) if len(shape) == 2 else (lambda a: a)
-                    expected = project_event_values(grid, b_x, spot_first(v_s), spot_first(v_b), up)
-                    assert np.array_equal(got, np.moveaxis(expected, 0, -1) if len(shape) == 2 else expected)
+                    q = breach_quadrature_weights(grid, b_x, up, "trapezoid")
+                    assert np.array_equal(got, v_s + (v_b - v_s) * q)
             weight = engine._event_weight(grid, barrier, 100.0, 0.0, trigger_is_down=not up)
             assert np.array_equal(weight, breach_fractions(grid, b_x, up))
             weight[:] = -1.0                                               # a caller may write its copy

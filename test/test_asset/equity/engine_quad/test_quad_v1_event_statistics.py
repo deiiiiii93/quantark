@@ -204,11 +204,11 @@ def test_full_request_fills_every_number_and_pv_is_price(name):
 
 #: AC8 bounds of the V1 recursion, measured on every route here (T17 report, tmp/T17-measure.txt): the outcome
 #: columns ride the price's own linear operators, so the partition and the cash identity close to round-off
-#: (probability residual <= 1.4e-14, reconciliation <= 6e-16 x pv) -- except EXPIRY Phoenix coupons, whose discount in
-#: ``price`` is the termination surface W knocked out by the nodal weight while the statistics columns take the
-#: observation's joint projection (a pre-existing price-side difference). That gap is a per-grid bound (D16, banked in
-#: T22), measured on the three EXPIRY routes (ph_mem_expiry_cki / ph_nomem_expiry_dki / ph_mem_expiry_dki), |recon|/pv:
-#: 401 nodes 6.72e-9 / 6.68e-9 / 6.66e-9; 1001: 1.08e-9 / 1.07e-9 / 1.07e-9; 4001: 6.77e-11 / 6.72e-11 / 6.71e-11.
+#: (probability residual <= 1.4e-14, reconciliation <= 6e-16 x pv). EXPIRY Phoenix coupons had a per-grid gap (D16,
+#: banked in T22: ``price`` knocked its termination surface W out by the nodal weight while the statistics columns
+#: take the observation's joint projection; |recon|/pv at 401 / 1001 / 4001 nodes ~6.7e-9 / 1.1e-9 / 6.7e-11); since
+#: the jump quadrature (CHANGELOG [Unreleased]) ``price`` knocks W out by the same projection and the gap is round-off.
+#: ``EXPIRY_RECONCILIATION_BOUND`` keeps the banked grids (its values are no longer reached).
 RESIDUAL_BOUND = 1e-12
 RECONCILIATION_BOUND = 1e-12
 EXPIRY_RECONCILIATION_BOUND = {401: 1e-8, 1001: 2e-9, 4001: 1.5e-10}
@@ -232,15 +232,16 @@ def test_partition_residuals_are_bounded(name):
 
 
 @pytest.mark.parametrize("name", ["ph_mem_expiry_cki", "ph_nomem_expiry_dki"])
-def test_expiry_reconciliation_shrinks_under_refinement(name):
-    """The EXPIRY gap is within its banked bound on every banked grid and shrinks as the grid refines."""
+def test_expiry_reconciliation_closes_on_every_grid(name):
+    """The EXPIRY gap closes to round-off on every banked grid: since the jump quadrature (CHANGELOG [Unreleased])
+    ``price`` knocks its termination surface W out by the value surfaces' projection, the statistics' own rule. Was
+    a second-order gap shrinking under refinement (401: 6.7e-9, 1001: 1.1e-9, 4001: 6.7e-11 of pv); measured 0.0 /
+    2.9e-16 at 401 after."""
     _, product, market = route(name)
-    gaps = []
     for points in sorted(EXPIRY_RECONCILIATION_BOUND):
         stats = PhoenixQuadEngine(QuadParams(grid_points=points)).calculate_event_stats(product, market)
-        gaps.append(abs(stats.reconciliation_error) / max(1.0, abs(stats.pv)))
-        assert gaps[-1] <= EXPIRY_RECONCILIATION_BOUND[points], (points, gaps[-1])
-    assert gaps[0] > gaps[1] > gaps[2]
+        gap = abs(stats.reconciliation_error) / max(1.0, abs(stats.pv))
+        assert gap <= RECONCILIATION_BOUND, (points, gap)
 
 
 def test_maturity_is_its_own_column_not_the_price_residual(monkeypatch):

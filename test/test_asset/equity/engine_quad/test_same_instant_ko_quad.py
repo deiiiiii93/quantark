@@ -131,12 +131,13 @@ def test_snowball_duplicate_record_prices_as_the_product_without_it(dup_rate):
 # '0x1.24d63e97900dfp-3', '0x1.2966a7b49f16dp-4', '0x1.7e1e7e9f8583ap-5', '0x1.0fea41ee53762p-5'], 'stacked':
 # ['0x1.80415fbd50684p-2', '0x1.24d63e97900e2p-3', '0x1.2966a7b49f16ep-4', '0x1.7e1e7e9f85839p-5',
 # '0x1.0fea41ee5375fp-5']} (max rel move 1.67e-15)
-SNOWBALL_PIN = "-0x1.38663ea4a58c5p-3"
+# 0.20.x bridge endpoint (exact survival layer at the continuous knock-in barrier) re-pinned; was -0x1.38663ea4a58c5p-3 (-0.152538766, +5.15e-4)
+SNOWBALL_PIN = "-0x1.36281b2c82a38p-3"
 SNOWBALL_ROW_PINS = {
-    "forward": ["0x1.80415fbd50682p-2", "0x1.24d63e97900e1p-3", "0x1.2966a7b49f16cp-4", "0x1.7e1e7e9f85833p-5",
-                "0x1.0fea41ee5375ap-5"],
-    "stacked": ["0x1.80415fbd50684p-2", "0x1.24d63e97900e1p-3", "0x1.2966a7b49f16cp-4", "0x1.7e1e7e9f85835p-5",
-                "0x1.0fea41ee5375ep-5"],
+    "forward": ["0x1.8033db759bdefp-2", "0x1.24df203545644p-3", "0x1.296d936938af0p-4", "0x1.7e271514e9f27p-5",
+                "0x1.0ff00f7d8929bp-5"],
+    "stacked": ["0x1.8033db759bdf1p-2", "0x1.24df203545644p-3", "0x1.296d936938af2p-4", "0x1.7e271514e9f2ep-5",
+                "0x1.0ff00f7d892a0p-5"],
 }
 
 
@@ -407,16 +408,17 @@ def test_phoenix_pair_as_the_first_observation_matches_the_exact_reference():
 # '0x1.c6d0a9eca64abp-3']), 'stacked': (['0x1.80415fbd50684p-2', '0x1.24d64730c2808p-3', '0x1.2966df7925553p-4',
 # '0x1.7e1f32a0c2d29p-5', '0x1.0feb0162982e7p-5'], ['0x1.f9bb323cadd61p-1', '0x1.1f743539bf738p-1',
 # '0x1.8579ece10550cp-2', '0x1.2248f09b18930p-2', '0x1.c6d0a9eca64adp-3'])} (max rel move 7.50e-16)
-PHOENIX_PIN = "-0x1.695e6b15e0d5ap+0"
+# 0.20.x bridge endpoint (exact survival layer at the continuous knock-in barrier) re-pinned; was -0x1.695e6b15e0d5ap+0 (-1.411596959, +7.00e-5)
+PHOENIX_PIN = "-0x1.693f439175fb7p+0"
 PHOENIX_ROW_PINS = {
-    "forward": (["0x1.80415fbd50682p-2", "0x1.24d64730c2805p-3", "0x1.2966df7925553p-4", "0x1.7e1f32a0c2d23p-5",
-                 "0x1.0feb0162982e5p-5"],
-                ["0x1.f9bb323cadd62p-1", "0x1.1f743539bf73ap-1", "0x1.8579ece10550fp-2", "0x1.2248f09b18932p-2",
-                 "0x1.c6d0a9eca64b1p-3"]),
-    "stacked": (["0x1.80415fbd50684p-2", "0x1.24d64730c2806p-3", "0x1.2966df7925552p-4", "0x1.7e1f32a0c2d26p-5",
-                 "0x1.0feb0162982e7p-5"],
-                ["0x1.f9bb323cadd62p-1", "0x1.1f743539bf738p-1", "0x1.8579ece10550ep-2", "0x1.2248f09b18933p-2",
-                 "0x1.c6d0a9eca64b0p-3"]),
+    "forward": (["0x1.8033db759bdf0p-2", "0x1.24df203545643p-3", "0x1.296d936938af1p-4", "0x1.7e271514e9f28p-5",
+                 "0x1.0ff00f7d8929ep-5"],
+                ["0x1.f9bebe5d1b811p-1", "0x1.1f7f53bc40459p-1", "0x1.85897b259dc33p-2", "0x1.2254d2a107adcp-2",
+                 "0x1.c6e38938deafbp-3"]),
+    "stacked": (["0x1.8033db759bdf1p-2", "0x1.24df203545644p-3", "0x1.296d936938af2p-4", "0x1.7e271514e9f2dp-5",
+                 "0x1.0ff00f7d892a0p-5"],
+                ["0x1.f9bebe5d1b810p-1", "0x1.1f7f53bc40459p-1", "0x1.85897b259dc33p-2", "0x1.2254d2a107adcp-2",
+                 "0x1.c6e38938deaf9p-3"]),
 }
 
 
@@ -840,18 +842,18 @@ def test_ko_reset_duplicate_record_prices_as_the_product_without_it(kind):
 # 0x1.f8b0ba798222dp+2, schedule2_base 0x1.1b81973704f1ap+3, ki_settlement rows forward 0x1.d487ade805271p-5 /
 # stacked 0x1.d487ade805266p-5.
 KOR_PINS = {
-    "base": "0x1.1bd6ebe4d78f4p+3",                 # pre-T7 0x1.1bd6ebe4d78e9p+3 (8.869985529858655)
-    "base_continuous_ki": "0x1.f96feee4b40c3p+2",   # pre-T7 0x1.f96feee4b40b8p+2
+    "base": "0x1.1bdccf7ddd5ecp+3",                 # pre-T7 0x1.1bd6ebe4d78e9p+3 (8.869985529858655)
+    "base_continuous_ki": "0x1.f97d9c78244b5p+2",   # bridge endpoint: was 0x1.f96feee4b40c3p+2 (+9.48e-4)
     "base_first_step": "0x1.5337d6098b9fap+2",
-    "schedule2_base": "0x1.1bc3631600053p+3",       # pre-T7 0x1.1bc3631600048p+3
+    "schedule2_base": "0x1.1bc957964d0d6p+3",       # pre-T7 0x1.1bc3631600048p+3
 }
 KOR_ROW_PINS = {
-    "forward": (["0x1.80415fbd50682p-2", "0x1.24d5a02fa4dbdp-3", "0x1.294df5d37ab0ep-4", "0x1.bd335c527f256p-11",
-                 "0x1.bd361567b5221p-10", "0x1.4209b90434a74p-10"], "0x1.6491837c68afcp-2",
-                "0x1.d487ade805273p-5"),    # pre-T7 0x1.d487ade805274p-5 (the knocked-in row at the 01-05 exercise)
-    "stacked": (["0x1.80415fbd50684p-2", "0x1.24d5a02fa4dbdp-3", "0x1.294df5d37ab0fp-4", "0x1.bd335c527f2afp-11",
-                 "0x1.bd361567b524bp-10", "0x1.4209b90434a93p-10"], "0x1.6491837c68afbp-2",
-                "0x1.d487ade805264p-5"),    # pre-T7 0x1.d487ade80527ap-5
+    "forward": (["0x1.8033db759bdefp-2", "0x1.24de82cec34a8p-3", "0x1.2954fd9d64090p-4", "0x1.bcd8ab9af25d9p-11",
+                 "0x1.bcfd1ee1e6f22p-10", "0x1.41f72373bbe8fp-10"], "0x1.64a19553b231bp-2",
+                "0x1.d4456e7ea160ep-5"),    # pre-T7 0x1.d487ade805274p-5 (the knocked-in row at the 01-05 exercise)
+    "stacked": (["0x1.8033db759bdf1p-2", "0x1.24de82cec34a7p-3", "0x1.2954fd9d64094p-4", "0x1.bcd8ab9af25fap-11",
+                 "0x1.bcfd1ee1e6f35p-10", "0x1.41f72373bbe98p-10"], "0x1.64a19553b231ap-2",
+                "0x1.d4456e7ea15fep-5"),    # pre-T7 0x1.d487ade80527ap-5
 }
 
 

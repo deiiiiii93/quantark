@@ -112,10 +112,11 @@ AC1 = {
 #: AC1 bar: at 1001 nodes within 2e-3 abs of the reference and >= 4x closer than the base
 AC1_ABS = 2e-3
 AC1_RATIO = 4.0
-#: measured misses of the AC1 bar (reported for a ruling, not tuned): near_ki -2.121e-3 abs (4.95x closer than the
-#: base's +1.050e-2); discrete_low_vol +6.72e-4 abs but only 2.99x closer (base +2.011e-3: the base error was already
-#: small; both 16001-node errors -1.7e-5 / -2.2e-5)
-AC1_MISSES = {"near_ki", "discrete_low_vol"}
+#: measured misses of the AC1 bar (reported for a ruling, not tuned) -- none since the jump quadrature (CHANGELOG
+#: [Unreleased]): near_ki was -2.121e-3 abs (4.95x closer than the base's +1.050e-2), now +2.5e-7; discrete_low_vol was
+#: +6.72e-4 (2.99x), now +7.0e-6. All seven now within 8.1e-6 of the reference (ordinary +8.1e-6, below_ki -1.5e-6,
+#: low_vol +5.1e-6, discrete_ki +6.0e-6, european_ki +5.8e-6)
+AC1_MISSES: set = set()
 
 
 @pytest.mark.parametrize("name", [
@@ -250,7 +251,7 @@ def test_the_projection_converges_under_refinement():
 #: instant_schedule2_width0 0x1.904245c6198cap+2, reverse 0x1.b3eb9aee73255p+2. The instant_schedule1_and_ki_pair
 #: statistics pin below is bitwise the same on the reverted library (its T7 move was one ulp, absorbed by T5).
 NODAL_PRICE_PINS = {
-    "cert_ordinary": "0x1.82bd6c100745dp+6",
+    "cert_ordinary": "0x1.82bd1edf33b4bp+6",  # bridge endpoint: was 0x1.82bd6c100745dp+6
     "cert_discrete_ki": "0x1.82ed7bff2c4b4p+6",
     "cert_discrete_ki_width0": "0x1.833c3bbb1d306p+6",
     # 0.18.0 (R6 closed: KO-reset aligns to the reachable record levels of the schedule in force, as Snowball):
@@ -432,31 +433,34 @@ def test_pointwise_event_map_is_bitwise_the_base(name):
 #: SNOWBALL_PHOENIX_PINS.phoenix_expiry_dki[4][1]=0x1.9df564477e0b9p-4,
 #: SNOWBALL_PHOENIX_PINS.phoenix_expiry_dki[4][3]=0x1.409b895d747bep-2
 SNOWBALL_PHOENIX_PINS = {
+    # bridge endpoint re-pin; was ("0x1.8b515f8797114p+6", rows ..., "0x1.75d6e7dc339c5p-3", "0x1.5ec096af50ca4p-3")
     "snowball_cki": (
-        "0x1.8b515f8797114p+6",
-        ["0x1.8fda13026793ap-2", "0x1.16e7dbedc099ap-3", "0x1.29fabd5729e70p-4", "0x1.7f3c83595b98cp-5"],
-        "0x1.75d6e7dc339c5p-3", "0x1.5ec096af50ca4p-3",
+        "0x1.8b519d1a042a4p+6",
+        ["0x1.8fd210632a2dcp-2", "0x1.16ec557196c41p-3", "0x1.29ff5a9b011dap-4", "0x1.7f420e59d83bap-5"],
+        "0x1.75e13f54c9883p-3", "0x1.5ebe198f54bc5p-3",
         []),
     "snowball_dki": (
-        "0x1.904def259f7dcp+6",
-        ["0x1.8fda13026793ap-2", "0x1.16e7dcc685413p-3", "0x1.29fac736960a3p-4", "0x1.7f3cafa98cc0ep-5"],
-        "0x1.eda970c360144p-3", "0x1.cddbf9d73a9ebp-4",
+        "0x1.904ea36b69857p+6",
+        ["0x1.8fd210632a2dcp-2", "0x1.16ec557196c40p-3", "0x1.29ff5a9b011d7p-4", "0x1.7f420e59d83bap-5"],
+        "0x1.edbc2c4da83b5p-3", "0x1.cdc6592cec127p-4",
         []),
     "snowball_dki_nodal": (
         "0x1.904b5ace5a0e4p+6",
         ["0x1.8fda13026793ap-2", "0x1.170a49ba00ea5p-3", "0x1.2a0dda67ef15ap-4", "0x1.7f46b98385c36p-5"],
         "0x1.ed3389bb22c50p-3", "0x1.ce6ad5e2685e9p-4",
         []),
+    # bridge endpoint re-pin; was ("0x1.80d829b629f28p+6", rows ..., "0x1.35cbea9a0d522p-2",
+    # "0x1.a2be8c48dd3a7p-4", ...)
     "phoenix_memory_instant_cki": (
-        "0x1.80d829b629f28p+6",
-        ["0x1.4d2a32c2318dep-2", "0x1.1eb710dac61d2p-3", "0x1.4123c4bd4d3b5p-4", "0x1.a5ae2fa69ba5fp-5"],
-        "0x1.35cbea9a0d522p-2", "0x1.a2be8c48dd3a7p-4",
-        ["0x1.f4d5280292de0p-1", "0x1.9df5644535c7fp-4", "0x1.aad23e22ebf84p-2", "0x1.409b75a52e0dfp-2"]),
+        "0x1.80d87b6bfc580p+6",
+        ["0x1.4d1df6be6ea3fp-2", "0x1.1ebd5a8f4fc82p-3", "0x1.412a722bb438cp-4", "0x1.a5b6305ebdaa9p-5"],
+        "0x1.35d5003390b40p-2", "0x1.a2b3e4be50061p-4",
+        ["0x1.f4d875c93b719p-1", "0x1.9e16711f34e5fp-4", "0x1.aadfb715d50a6p-2", "0x1.40a5b7832a655p-2"]),
     "phoenix_expiry_dki": (
-        "0x1.8356f37cee058p+6",
-        ["0x1.4d2a32c2318dfp-2", "0x1.1eb710dda026ep-3", "0x1.4123c52f0083ap-4", "0x1.a5ae35658054ap-5"],
-        "0x1.5dada8a37b2e8p-2", "0x1.033790cc4c15cp-4",
-        ["0x1.f4d5280292de0p-1", "0x1.9df564477e0b4p-4", "0x1.aad2469ea3c7fp-2", "0x1.409b895d747c0p-2"]),
+        "0x1.835781ac0eec2p+6",
+        ["0x1.4d1df6be6ea3fp-2", "0x1.1ebd5a8f4fc83p-3", "0x1.412a722bb438bp-4", "0x1.a5b6305ebdaaap-5"],
+        "0x1.5db8f12a9ecddp-2", "0x1.032420e2179f2p-4",
+        ["0x1.f4d875c93b719p-1", "0x1.9e16711f34e62p-4", "0x1.aadfb715d50aap-2", "0x1.40a5b7832a654p-2"]),
 }
 OBS = (0.25, 0.5, 0.75, 1.0)
 

@@ -116,6 +116,16 @@ D9_CAUSES: Dict[str, str] = {
          "set exactly ``_INTERFACE_MOVES``) and its measured size (``_INTERFACE_MOVE`` of the record's scale); on a "
          "record an earlier cause already moved, that cause's live-computed move is netted out first and its own "
          "live assertions still hold (``_interface_on_top``)",
+    "w": "QUAD V1 jump quadrature (fix-open-items run, CHANGELOG [Unreleased]): a continuous knock-in's bridged "
+         "survival layer at the barrier takes the lattice rule's closed-form endpoint correction, and every discrete "
+         "event projection (knock-out, knock-in, Phoenix coupon / KO / KI, same-instant KO groups, the KO-reset "
+         "trigger) and Phoenix's EXPIRY coupon discount surface are the exact Euler-Maclaurin quadrature of a cubic "
+         "about the barrier instead of the dual-cell projection; every QUAD V1 case that prices a remaining life moves "
+         "(price included). Checked by recomputing every QUAD V1 record with the previous lattice "
+         "(``_legacy_jump_quadrature``: ``SnowballQuadEngine._JUMP_QUADRATURE`` False, the previous code path bit for "
+         "bit) on top of causes (s) and (t): that must reproduce the bank under every other cause, so the jump "
+         "quadrature is the only new source of a move; ``test_quad_v1_jump_quadrature_moves_are_bounded`` measures the "
+         "moves themselves and ``test_the_jump_quadrature_moves_every_live_quad_v1_price`` pins their class",
 }
 
 
@@ -1652,11 +1662,30 @@ def _legacy_ko_reset_knock_outs(case_id: str):
 
 
 @contextmanager
+def _legacy_jump_quadrature(case_id: str):
+    """Cause (w): QUAD V1 records are recomputed on the lattice before the jump quadrature (``_JUMP_QUADRATURE``
+    False: no bridge endpoint correction, the dual-cell event projections, Phoenix's EXPIRY coupon discount surface
+    by the nodal knock-out weight -- the previous code path, bit for bit)."""
+    if not str(BANKED["cases"][case_id]["engine"]).startswith("quad_v1"):
+        yield
+        return
+    from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
+
+    saved = SnowballQuadEngine.__dict__["_JUMP_QUADRATURE"]
+    SnowballQuadEngine._JUMP_QUADRATURE = False
+    try:
+        yield
+    finally:
+        SnowballQuadEngine._JUMP_QUADRATURE = saved
+
+
+@contextmanager
 def _without_exact_first_step(case_id: str):
     """Cause (s): QUAD V1 records are recomputed with the exact first step off (``_FIRST_STEP_S_F = 0``: the lattice
     readout every first step it resolves used before the sub-resolution run, bit for bit), so every other cause's
     check keeps comparing like with like and the first step is the only new source of a QUAD V1 move. Cause (t)'s
-    legacy KO-reset knock-outs ride along (``_legacy_ko_reset_knock_outs``): the bank predates both."""
+    legacy KO-reset knock-outs and cause (w)'s lattice before the jump quadrature ride along
+    (``_legacy_ko_reset_knock_outs``, ``_legacy_jump_quadrature``): the bank predates all three."""
     if not str(BANKED["cases"][case_id]["engine"]).startswith("quad_v1"):
         yield
         return
@@ -1665,7 +1694,7 @@ def _without_exact_first_step(case_id: str):
     saved = SnowballQuadEngine._FIRST_STEP_S_F
     SnowballQuadEngine._FIRST_STEP_S_F = 0.0
     try:
-        with _legacy_ko_reset_knock_outs(case_id):
+        with _legacy_ko_reset_knock_outs(case_id), _legacy_jump_quadrature(case_id):
             yield
     finally:
         SnowballQuadEngine._FIRST_STEP_S_F = saved
@@ -1996,7 +2025,7 @@ def test_expected_moves_name_banked_records_and_d9_causes():
 @pytest.mark.parametrize("record_id", list(RECORDS) or ["<bank missing>"])
 def test_record_reproduces_or_moves_by_its_cause(record_id):
     assert BANKED is not None, f"{BANK} is not banked"
-    with _without_exact_first_step(RECORDS[record_id]["case"]):     # cause (s): checks compare like with like
+    with _without_exact_first_step(RECORDS[record_id]["case"]):     # causes (s), (t), (w): like with like
         _record_reproduces_or_moves_by_its_cause(record_id)
 
 
@@ -2023,10 +2052,11 @@ QUAD_V1_CASES = sorted(cid for cid in (BANKED or {}).get("cases", {})
 def test_quad_v1_first_step_moves_are_bounded(case_id):
     """Cause (s), measured: with the exact first step on, a QUAD V1 case's price moves by at most 2e-4 relative and
     every event-route leg by at most 5e-3 relative (owner-signed; S3b measured 7.8e-5 / 4.0e-3). Both sides keep cause
-    (t)'s legacy KO-reset knock-outs, so this measures the first step alone."""
+    (t)'s legacy KO-reset knock-outs and cause (w)'s lattice before the jump quadrature, so this measures the first
+    step alone."""
     assert QUAD_V1_CASES, "no QUAD V1 case is banked"
     off = _event(case_id)
-    with _legacy_ko_reset_knock_outs(case_id):
+    with _legacy_ko_reset_knock_outs(case_id), _legacy_jump_quadrature(case_id):
         on = cases.event_route(_case(case_id))
     if "raises" in off["price"]:
         assert "raises" in on["price"], (case_id, on["price"])
@@ -2042,7 +2072,7 @@ def test_quad_v1_first_step_moves_are_bounded(case_id):
     # the fold routes too (final review: S3b's largest move, 4.0e-3, is a KO-reset fold_drilldown leg)
     drill_set = list(BANKED["cases"][case_id]["drilldown_set"])
     if drill_set:
-        with _legacy_ko_reset_knock_outs(case_id):
+        with _legacy_ko_reset_knock_outs(case_id), _legacy_jump_quadrature(case_id):
             d_off, d_on = _drilldown(case_id), cases.fold_drilldown(_case(case_id), drill_set)
         for key in ("total", "npv"):
             if "value" in d_off[key]:
@@ -2062,7 +2092,8 @@ def test_the_exact_first_step_moves_some_quad_v1_price():
 
 
 def _first_step_on_price(case_id):
-    with _legacy_ko_reset_knock_outs(case_id):
+    """The price with the exact first step on, under the later causes' previous code paths ((t), (w))."""
+    with _legacy_ko_reset_knock_outs(case_id), _legacy_jump_quadrature(case_id):
         return cases.event_route(_case(case_id))["price"]["value"]
 
 
@@ -2080,14 +2111,16 @@ def test_ko_reset_v1_projection_moves_are_bounded(case_id):
     """Cause (t), measured (both sides with the exact first step on): a QUAD V1 KO-reset case's price moves by at most
     2e-4 relative and every event-route and fold-drilldown value by at most 5e-3 relative (the cause (s) bounds;
     measured on the banked ko_reset_absolute at 401 nodes: price 94.542085178648 -> 94.52639841532303, 1.66e-4; worst
-    leg fixed_at_maturity_no_ko 2.82e-3, event and drilldown); Snowball and Phoenix cases do not move at all."""
+    leg fixed_at_maturity_no_ko 2.82e-3, event and drilldown); Snowball and Phoenix cases do not move at all. Both
+    sides keep cause (w)'s lattice before the jump quadrature, so this measures D1 alone."""
     assert QUAD_V1_CASES, "no QUAD V1 case is banked"
     drill_set = list(BANKED["cases"][case_id]["drilldown_set"])
-    with _legacy_ko_reset_knock_outs(case_id):
-        old = _route_values(cases.event_route(_case(case_id)),
+    with _legacy_jump_quadrature(case_id):
+        with _legacy_ko_reset_knock_outs(case_id):
+            old = _route_values(cases.event_route(_case(case_id)),
+                                cases.fold_drilldown(_case(case_id), drill_set) if drill_set else None)
+        new = _route_values(cases.event_route(_case(case_id)),
                             cases.fold_drilldown(_case(case_id), drill_set) if drill_set else None)
-    new = _route_values(cases.event_route(_case(case_id)),
-                        cases.fold_drilldown(_case(case_id), drill_set) if drill_set else None)
     ko_reset = BANKED["cases"][case_id]["engine"] == "quad_v1_ko_reset"
     for key, outcome in old.items():
         if "raises" in outcome:
@@ -2104,7 +2137,77 @@ def test_ko_reset_v1_projection_moves_are_bounded(case_id):
 def test_the_projection_moves_the_ko_reset_quad_v1_price():
     """Cause (t) is live: the check above is not comparing the legacy knock-outs with themselves."""
     case_id = "quad_v1_ko_reset__ko_reset_absolute"
-    assert _first_step_on_price(case_id) != cases.event_route(_case(case_id))["price"]["value"]
+    with _legacy_jump_quadrature(case_id):
+        assert _first_step_on_price(case_id) != cases.event_route(_case(case_id))["price"]["value"]
+
+
+def _case_records(case_id: str) -> Dict[str, dict]:
+    """Every banked record of a case recomputed now, under the engines' current class state (``live_outcome`` without
+    its caches and seams)."""
+    case = _case(case_id)
+    drill_set = list(BANKED["cases"][case_id]["drilldown_set"])
+    event, drill = cases.event_route(case), cases.fold_drilldown(case, drill_set)
+    out = {}
+    for record in (r for r in BANKED["records"] if r["case"] == case_id):
+        route, leg = record["route"], record["leg"]
+        if route in ("price", "event_npv"):
+            outcome = event[route]
+        elif route == "event":
+            outcome = event["legs"][leg]
+        elif route == "fold_total":
+            outcome = cases.fold_total(case, leg)
+        elif route in ("fold_drilldown_total", "fold_drilldown_npv"):
+            outcome = drill[route[len("fold_drilldown_"):]]
+        elif leg in drill_set:
+            outcome = drill["per_leg"][leg]
+        else:
+            outcome = cases.fold_drilldown(case, [leg])["per_leg"][leg]
+        out[record["id"]] = outcome
+    return out
+
+
+#: cause (w)'s move relative to the record's scale, measured with causes (s) and (t) on both sides over all 644 QUAD
+#: V1 records (334 move): price / event_npv / drilldown npv at most 1.11e-4 (ko_reset_absolute's drilldown npv,
+#: 94.5264 -> 94.5369); every leg at most 5.81e-4 (ko_reset_absolute fixed_at_maturity_no_ko: fold_total 5.81e-4,
+#: event and drilldown 5.76e-4), drilldown totals 1.4e-5. The bounds leave 1.8x and 1.7x.
+_JUMP_QUADRATURE_PRICE_MOVE = 2e-4
+_JUMP_QUADRATURE_LEG_MOVE = 1e-3
+_PRICE_ROUTES = ("price", "event_npv", "fold_drilldown_npv")
+
+
+@pytest.mark.parametrize("case_id", QUAD_V1_CASES or ["<none>"])
+def test_quad_v1_jump_quadrature_moves_are_bounded(case_id):
+    """Cause (w), measured: with causes (s) and (t) on both sides, the jump quadrature moves a QUAD V1 record's price
+    (price, event_npv, drilldown npv) by at most ``_JUMP_QUADRATURE_PRICE_MOVE`` of its scale and every leg (event,
+    fold_total, fold_drilldown, drilldown total) by at most ``_JUMP_QUADRATURE_LEG_MOVE`` of its scale; a raise stays
+    the same raise."""
+    assert QUAD_V1_CASES, "no QUAD V1 case is banked"
+    with _legacy_jump_quadrature(case_id):
+        old = _case_records(case_id)
+    new = _case_records(case_id)
+    for rid, outcome in old.items():
+        if "raises" in outcome:
+            assert new[rid].get("raises") == outcome["raises"], (rid, new[rid])
+            continue
+        record = RECORDS[rid]
+        before, after = float(outcome["value"]), float(new[rid]["value"])
+        bound = _JUMP_QUADRATURE_PRICE_MOVE if record["route"] in _PRICE_ROUTES else _JUMP_QUADRATURE_LEG_MOVE
+        assert abs(after - before) <= bound * float(record["scale"]), (rid, before, after, record["scale"])
+
+
+def test_the_jump_quadrature_moves_every_live_quad_v1_price():
+    """Cause (w) is live and its class is the QUAD V1 cases that price a remaining life: every case whose price is a
+    value and that is not knocked out at valuation moves its price (Snowball, Phoenix INSTANT and EXPIRY, KO-reset,
+    knocked-in or not); a raise or a knock-out at valuation moves nothing (the bounded test above pins that)."""
+    expected = sorted(cid for cid in QUAD_V1_CASES if "value" in RECORDS[f"{cid}__-__price"]["outcome"]
+                      and not BANKED["cases"][cid]["features"].get("ko_at_valuation"))
+    moved = []
+    for cid in QUAD_V1_CASES:
+        with _legacy_jump_quadrature(cid):
+            old = cases.event_route(_case(cid))["price"]
+        if old != cases.event_route(_case(cid))["price"]:
+            moved.append(cid)
+    assert moved == expected and len(expected) == 9, (moved, expected)
 
 
 def test_rebanks_absorbed_no_move_without_a_cause_check():

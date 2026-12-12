@@ -168,31 +168,36 @@ def _daily_ko(years, continuous=False):
     return _snowball(days, None if continuous else [days[-1]], continuous)
 
 
-#: (product, vol, params, 32001-node reference, 0.12.0 price, bound on |price - reference| / 100). Daily knock-out with
+#: (product, vol, params, 32001-node reference, switch-off price, bound on |price - reference| / 100). The switch-off
+#: prices were 0.12.0's; re-pinned for the jump quadrature (CHANGELOG [Unreleased]): 101.63337576245549 ->
+#: 101.64310895254575, 99.25719086812408 -> 99.25703777183459, 101.16321079384667 -> 101.16391841116518,
+#: 101.49409113510632 -> 101.49409623375017 (switch on, against the reference: -1.07 -> -0.21, +0.046 -> -0.005,
+#: -0.084 -> -0.014, -0.0012 -> -0.0010 bp of notional). Daily knock-out with
 #: knock-in at maturity at default params: the lattice is sized from the knock-in dates only, so the daily steps span
 #: 0.77-0.87 cells and their alias mass compounded (0.12.0 errors 2.1e-3, 5.2e-4, 6.2e-5; 3.7e-3 for 64 quarter-hour
 #: steps on an explicit 8001-node grid). The 2y vol 10% residual is the 1001-node lattice's ordinary O(h^2) error
 #: (-6.4e-5 at 1.25x the nodes, i.e. ~-1.0e-4 at 1001), not mass. References are independent of the fix (every step of
 #: a 32001-node lattice is resolved, Theta == 1.0).
 CASES = {
-    "daily_ko_2y_vol10": (lambda: _daily_ko(2.0), 0.10, None, 101.41963976289662, 101.63337576245549, 1.5e-4),
-    "daily_ko_3y_vol20": (lambda: _daily_ko(3.0), 0.20, None, 99.20475081375459, 99.25719086812408, 3e-5),
-    "daily_ko_1y_vol05": (lambda: _daily_ko(1.0), 0.05, None, 101.15702928847864, 101.16321079384667, 2e-5),
+    "daily_ko_2y_vol10": (lambda: _daily_ko(2.0), 0.10, None, 101.41963976289662, 101.64310895254575, 1.5e-4),
+    "daily_ko_3y_vol20": (lambda: _daily_ko(3.0), 0.20, None, 99.20475081375459, 99.25703777183459, 3e-5),
+    "daily_ko_1y_vol05": (lambda: _daily_ko(1.0), 0.05, None, 101.15702928847864, 101.16391841116518, 2e-5),
     "quarter_hour_ki_8001": (
         lambda: _snowball(_monthly(1.0), sorted(set([0.5 + k * QUARTER_HOUR for k in range(64)] + [1.0]))), 0.05,
-        QuadParams(grid_points=8001), 101.12422759080776, 101.49409113510632, 1e-6),
+        QuadParams(grid_points=8001), 101.12422759080776, 101.49409623375017, 1e-6),
 }
 
 
 @pytest.mark.parametrize("name", list(CASES))
 def test_compounding_alias_is_gone(name, switch):
-    """AC3: the price is within the pinned bound of the resolved reference; with the switch off it is 0.12.0's."""
+    """AC3: the price is within the pinned bound of the resolved reference; with the switch off it is the pinned
+    price."""
     build, vol, params, reference, old, bound = CASES[name]
     switch(True)
     price = SnowballQuadEngine(params or QuadParams()).price(build(), _env(vol))
     assert abs(price - reference) / 100.0 <= bound
     switch(False)
-    # `old` is a frozen 0.12.0 literal (ARM64): cross-arch drift ~1e-14, so not `==` (golden_compare).
+    # `old` is a frozen literal (ARM64): cross-arch drift ~1e-14, so not `==` (golden_compare).
     assert SnowballQuadEngine(params or QuadParams()).price(build(), _env(vol)) == pytest.approx(
         old, rel=PINNED_MOVE_REL_TOL, abs=0.0)
 

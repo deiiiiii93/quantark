@@ -685,6 +685,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                             )
                             * ko_discount,
                             disable_ko_after_ki=disable_ko_after_ki,
+                            integration_rule=self._event_quadrature_rule(),
                             pointwise=self._pointwise_events,
                         )
                         ki_applied_jointly = discrete_ki_record is not None
@@ -723,7 +724,15 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                 # settlement. Blended by the same weight the value surfaces use,
                 # and left alone on the knocked-in regime when the knock-out no
                 # longer applies there.
-                if expiry_coupons:
+                if expiry_coupons and self._JUMP_QUADRATURE and self._use_cell_average_events() and ko_is_reachable:
+                    # the value surfaces' (and the statistics') projection: the knock-out's jump quadrature
+                    def knock_out_w(w):
+                        return self._project_quad_event(grid, ko_record.barrier, spot, v_survive=w,
+                                                        v_breach=ko_discount, breach_up=not product.is_reverse)
+                    w_out = knock_out_w(w_out)
+                    if not disable_ko_after_ki:
+                        w_in = knock_out_w(w_in)
+                elif expiry_coupons:
                     w_out = ko_weight * ko_discount + (1.0 - ko_weight) * w_out
                     if not disable_ko_after_ki:
                         w_in = ko_weight * ko_discount + (1.0 - ko_weight) * w_in
@@ -979,7 +988,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                     sample >= log_of(ki_barrier) if reverse else sample <= log_of(ki_barrier))
                 out_branches.append(chain(coupon_hits, ko_hits, knocked_in, True))
                 in_branches.append(chain(coupon_hits, ko_hits, False, False))
-            project = pointwise_piecewise_event if self._pointwise_events else project_piecewise_event
+            project = pointwise_piecewise_event if self._pointwise_events else self._lattice_piecewise
 
             def projected(branches, k):
                 return np.asarray(project(grid, breaks, [b[0][k] for b in branches]), dtype=float)
@@ -1352,6 +1361,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                 val_miss_in=miss_in, val_pay_in=pay_in,
                 ko_value_without_coupon=breach_miss, ko_value_with_coupon=breach_pay,
                 disable_ko_after_ki=product.barrier_config.disable_ko_after_ki,
+                integration_rule=self._event_quadrature_rule(),
                 pointwise=self._pointwise_events,
             )
             ki_record = None
@@ -1445,7 +1455,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
             for coupon_hits, ko_hits, knocked_in in regions:
                 out_branches.append(chain(v_in if knocked_in else v_out, coupon_hits, ko_hits, True))
                 in_branches.append(chain(v_in, coupon_hits, ko_hits, not disable))
-            project = pointwise_piecewise_event if self._pointwise_events else project_piecewise_event
+            project = pointwise_piecewise_event if self._pointwise_events else self._lattice_piecewise
             stacked = v_out.ndim > 1
 
             def projected(branch_list):
@@ -1521,7 +1531,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
             # coupon extension transposes does not exist; the statistics take the stacked route (AdjointUnavailable)
             return NodalGroupStep()
         breaks, regions = self._group_regions(product, spot, group, ki_record)
-        project_fn = pointwise_piecewise_event if pointwise else project_piecewise_event
+        project_fn = pointwise_piecewise_event if pointwise else self._lattice_piecewise
         n_regions = len(regions)
 
         def region_projection(r):
@@ -1659,6 +1669,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
         ko_value_without_coupon: float,
         ko_value_with_coupon: float,
         disable_ko_after_ki: bool,
+        integration_rule: Optional[str],
         pointwise: bool = False,
     ) -> tuple[np.ndarray, np.ndarray]:
         """One-pass dual-cell projection of a Phoenix observation.
@@ -1751,7 +1762,10 @@ class PhoenixQuadEngine(SnowballQuadEngine):
         def project(branches):
             if stacked:
                 branches = [np.moveaxis(np.asarray(branch), -1, 0) for branch in branches]
-            result = (pointwise_piecewise_event if pointwise else project_piecewise_event)(grid, breaks, branches)
+            if pointwise:
+                result = pointwise_piecewise_event(grid, breaks, branches)
+            else:
+                result = project_piecewise_event(grid, breaks, branches, integration_rule=integration_rule)
             return np.moveaxis(result, 0, -1) if stacked else result
 
         return project(out_branches), project(in_branches)

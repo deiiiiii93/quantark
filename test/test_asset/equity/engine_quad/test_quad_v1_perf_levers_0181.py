@@ -1,8 +1,9 @@
 """The 0.18.1 QUAD V1 speedups reproduce what they replace, bit for bit.
 
-* H1a/H1b: the dual-cell projections replay a cached plan of the lattice geometry
-  (``quad.v1.projection_plans``) instead of re-deriving it per call. Checked against the shared PDE helpers
-  ``pde.grid.events._pl_integral`` / ``project_piecewise_event`` / ``project_event_values``, which stay untouched.
+* H1a/H1b: the lattice event projections replay a cached plan (``quad.v1.projection_plans``) instead of re-deriving
+  it per call. ``pl_plan`` is checked against the shared ``pde.grid.events._pl_integral``; the one-threshold and
+  piecewise projections -- the jump quadrature since CHANGELOG [Unreleased] (were the shared dual-cell
+  ``project_event_values`` / ``project_piecewise_event``) -- against a direct evaluation of their definition.
 * H2: ``adjoint._BandedEvent`` builds its probe surfaces and gather tables once per lattice size. Checked against a
   copy of the 0.18.0 per-instance construction.
 * H5: the per-node maturity payoff sweep checks the product's accrual staleness once per sweep
@@ -30,6 +31,26 @@ def _lattice(n=401, lo=-1.3, hi=1.1):
     return np.linspace(lo, hi, n)
 
 
+def _jump_quadrature(x, breaks, branches, rule="trapezoid"):
+    """The piecewise event's definition, evaluated directly: each node's region branch, plus each break's jump times
+    the quadrature weights' departure from the indicator on the nodes where they depart."""
+    from quantark.asset.equity.engine.quad.v1.bridge_endpoint import breach_quadrature_weights
+
+    arrs = [np.asarray(v, dtype=float) for v in branches]
+    if all(a.ndim == 0 for a in arrs):
+        arrs = [np.full(x.size, float(a)) for a in arrs]
+    else:
+        arrs = list(np.broadcast_arrays(*arrs))
+    region = np.searchsorted(breaks, x, side="right")
+    out = np.array(np.stack(arrs)[region, np.arange(x.size)], dtype=float)
+    for k, b in enumerate(breaks):
+        delta = breach_quadrature_weights(x, float(b), True, rule) - (region > k)
+        nodes = np.flatnonzero(delta)
+        jump = arrs[k + 1][nodes] - arrs[k][nodes]
+        out[nodes] = out[nodes] + jump * (delta[nodes] if jump.ndim == 1 else delta[nodes][:, None])
+    return out
+
+
 def _bits_equal(a, b):
     a, b = np.asarray(a), np.asarray(b)
     return a.shape == b.shape and a.dtype == b.dtype and np.array_equal(a.view(np.uint64), b.view(np.uint64))
@@ -50,7 +71,9 @@ def test_pl_plan_replays_pl_integral_bitwise(shape):
 
 @pytest.mark.parametrize("breach_up", [True, False])
 @pytest.mark.parametrize("case", ["arrays", "rows", "scalar_breach", "scalars"])
-def test_project_event_on_geometry_matches_shared_projection_bitwise(breach_up, case):
+def test_project_event_on_geometry_is_the_jump_quadrature_bitwise(breach_up, case):
+    from quantark.asset.equity.engine.quad.v1.bridge_endpoint import breach_quadrature_weights
+
     rng = np.random.default_rng(11)
     x = _lattice()
     engine = SnowballQuadEngine(QuadParams())
@@ -59,7 +82,10 @@ def test_project_event_on_geometry_matches_shared_projection_bitwise(breach_up, 
     breach = {"arrays": rng.normal(size=401), "rows": rng.normal(size=(401, 4)),
               "scalar_breach": 1.25, "scalars": -0.3}[case]
     for b_x in (0.0371, float(x[200]), 0.5 * (x[50] + x[51]), -1.2999):
-        expected = shared.project_event_values(x, b_x, survive, breach, breach_up)
+        q = breach_quadrature_weights(x, b_x, breach_up, "trapezoid")
+        v_s = np.full(401, survive) if np.ndim(survive) == 0 else np.asarray(survive)
+        jump = np.asarray(breach, dtype=float) - v_s
+        expected = v_s + jump * (q if v_s.ndim == 1 else q[:, None])
         for _ in range(2):  # the miss, then the cached plan
             assert _bits_equal(engine._project_event_on_geometry(x, b_x, survive, breach, breach_up), expected)
 
@@ -69,7 +95,7 @@ def test_project_event_on_geometry_matches_shared_projection_bitwise(breach_up, 
 
 @pytest.mark.parametrize("breaks", [[0.0371], [-0.2, 0.31], [0.1001, 0.1002, 0.1003], [-0.5, -0.5, 0.4]])
 @pytest.mark.parametrize("case", ["arrays", "rows", "mixed", "scalars"])
-def test_project_piecewise_event_matches_shared_bitwise(breaks, case):
+def test_project_piecewise_event_is_the_jump_quadrature_bitwise(breaks, case):
     rng = np.random.default_rng(13)
     x = _lattice()
     k = len(breaks) + 1
@@ -79,17 +105,17 @@ def test_project_piecewise_event_matches_shared_bitwise(breaks, case):
         "mixed": [rng.normal(size=401) if j % 2 else float(j) for j in range(k)],
         "scalars": [float(j) - 0.5 for j in range(k)],
     }[case]
-    expected = shared.project_piecewise_event(x, breaks, branches)
+    expected = _jump_quadrature(x, breaks, branches)
     for _ in range(2):
-        assert _bits_equal(plans.project_piecewise_event(x, breaks, branches), expected)
+        assert _bits_equal(plans.project_piecewise_event(x, breaks, branches, integration_rule="trapezoid"), expected)
 
 
 def test_project_piecewise_event_keeps_the_shared_refusals():
     x = _lattice()
     with pytest.raises(ValueError, match="sorted ascending"):
-        plans.project_piecewise_event(x, [0.2, 0.1], [0.0, 1.0, 2.0])
+        plans.project_piecewise_event(x, [0.2, 0.1], [0.0, 1.0, 2.0], integration_rule="trapezoid")
     with pytest.raises(ValueError, match="len\\(breaks\\) \\+ 1"):
-        plans.project_piecewise_event(x, [0.1], [0.0])
+        plans.project_piecewise_event(x, [0.1], [0.0], integration_rule="trapezoid")
 
 
 def test_project_piecewise_event_with_more_branches_than_choose_takes():
@@ -97,16 +123,16 @@ def test_project_piecewise_event_with_more_branches_than_choose_takes():
     x = _lattice()
     breaks = sorted(rng.uniform(-1.0, 1.0, size=40))
     branches = [rng.normal(size=401) for _ in range(41)]
-    assert _bits_equal(plans.project_piecewise_event(x, breaks, branches),
-                       shared.project_piecewise_event(x, breaks, branches))
+    assert _bits_equal(plans.project_piecewise_event(x, breaks, branches, integration_rule="trapezoid"),
+                       _jump_quadrature(x, breaks, branches))
 
 
 def test_piecewise_plans_follow_a_new_lattice():
     x1, x2 = _lattice(), _lattice(lo=-1.0)
     branches = [np.ones(401), np.zeros(401)]
     for x in (x1, x2, x1):
-        assert _bits_equal(plans.project_piecewise_event(x, [0.05], branches),
-                           shared.project_piecewise_event(x, [0.05], branches))
+        assert _bits_equal(plans.project_piecewise_event(x, [0.05], branches, integration_rule="trapezoid"),
+                           _jump_quadrature(x, [0.05], branches))
 
 
 # --- H2: banded event tables -----------------------------------------------------------------------------------------

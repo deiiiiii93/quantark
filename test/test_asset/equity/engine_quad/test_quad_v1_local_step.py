@@ -144,14 +144,18 @@ class TestTwoEventLadder:
         98.91842991352458 -> 98.91842987745284 (-3.6e-10 relative). The 0.12.0 value reproduces bit for bit with the
         exact-mass switch off. The move is far below this lattice's own O(h^2) error (-3.3e-4 against 32001 nodes), so
         its direction against a reference is not measurable; the evidence is single cause plus the exact step mass."""
+        # Re-pinned (jump quadrature, CHANGELOG [Unreleased]): 98.91842987745284 -> 98.91824942034972, switch off
+        # 98.91842991352458 -> 98.91824945642325. Against 32001 nodes (98.918756) the error grows -3.26e-4 ->
+        # -5.07e-4: the step after the first knock-in date is barely resolved (s/h ~1.05), where a cubic model of
+        # K D across four cells is weak.
         p = two_event(1e-3)
         e = SnowballQuadEngine(QuadParams())
-        assert e.price(p, env()) == pytest.approx(98.91842987745284, rel=PINNED_MOVE_REL_TOL, abs=0.0)
+        assert e.price(p, env()) == pytest.approx(98.91824942034972, rel=PINNED_MOVE_REL_TOL, abs=0.0)
         assert not getattr(e, "_last_local_steps", ())
         saved, SnowballQuadEngine._exact_lattice_mass = SnowballQuadEngine._exact_lattice_mass, False
         try:
             assert SnowballQuadEngine(QuadParams()).price(p, env()) == pytest.approx(
-                98.91842991352458, rel=PINNED_MOVE_REL_TOL, abs=0.0)
+                98.91824945642325, rel=PINNED_MOVE_REL_TOL, abs=0.0)
         finally:
             SnowballQuadEngine._exact_lattice_mass = saved
 

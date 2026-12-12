@@ -85,5 +85,7 @@ def test_worst_historical_date_closes_local_identity_while_preserving_secant_gap
         # Re-pinned 2026-11-24 (owner-signed, QUAD sub-resolution run): the first step from the valuation is priced
         # exactly at the spot (first_step) instead of the lattice readout: .5491942645 -> .5612113718,
         # -91.5027056047 -> -91.5114910203.
-        assert result.finite_bump_identity_residual_hands == pytest.approx(.5612113718, abs=1e-7)
-        assert pricing_delta / 200 == pytest.approx(-91.5114910203, abs=1e-7)
+        # Re-pinned (jump quadrature, CHANGELOG [Unreleased]): each discrete event's jump is projected as the next
+        # step's exact quadrature of it: .5612113718 -> .5601438724, -91.5114910203 -> -91.5282529502.
+        assert result.finite_bump_identity_residual_hands == pytest.approx(.5601438724, abs=1e-7)
+        assert pricing_delta / 200 == pytest.approx(-91.5282529502, abs=1e-7)
