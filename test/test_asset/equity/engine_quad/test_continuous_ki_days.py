@@ -76,3 +76,39 @@ def test_a_crossing_interval_without_a_law_is_refused():
     with pytest.raises(PricingError, match="QUAD VX"):
         days_mod.split_interval_mass(np.array([0.1, 0.2, 0.3]), np.array([0.3]), np.array([0.5]), np.array([0.0]),
                                      lambda i, inside: np.zeros(inside.size + 1), engine="QUAD VX")
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_log_crossed_by_is_the_log_of_crossed_by_where_that_is_finite(reverse):
+    """``log_crossed_by``: ``(log |law|, sign)`` of the same law, signed weights and mass already through included."""
+    barrier = math.log(125.0 if reverse else 80.0)
+    x = np.log([70.0, 90.0, 100.0, 110.0, 130.0])
+    weights = np.array([0.05, 0.3, -0.02, 0.4, 0.1])
+    fractions = np.array([0.0, 0.1, 0.5, 1.0])
+    for mean, variance in ((-0.05, 0.04), (0.03, 0.01), (-0.3, 0.0004)):
+        law = ((x, weights), mean, variance, barrier, reverse)
+        linear = days_mod.crossed_by(law, fractions)
+        log_abs, sign = days_mod.log_crossed_by(law, fractions)
+        finite = linear != 0.0
+        np.testing.assert_allclose(sign[finite] * np.exp(log_abs[finite]), linear[finite], rtol=1e-12, atol=0)
+        assert np.all(sign[~finite] == 0.0)
+
+
+def test_log_crossed_by_resolves_a_law_that_underflows_in_linear_space():
+    """A node 55 interval sds above the barrier against the drift: the linear law is exactly 0 at every fraction;
+    in log space it is finite and increasing in the fraction, and the single-node value is the closed form
+    ``log(N(a) + e^c N(b))`` evaluated with ``log_ndtr``."""
+    from scipy.special import log_ndtr
+
+    x, barrier, mean, variance = math.log(100.0), math.log(60.0), -0.02335, 0.02**2 / 12
+    x = barrier + 55 * math.sqrt(variance) - mean     # (d + m) / sd = -55 at the full interval
+    law = ((np.array([x]), np.array([1.0])), mean, variance, barrier, False)
+    fractions = np.array([0.8, 0.9, 0.95, 1.0])
+    assert np.all(days_mod.crossed_by(law, fractions) == 0.0)
+    log_abs, sign = days_mod.log_crossed_by(law, fractions)
+    assert np.all(sign == 1.0) and np.all(np.isfinite(log_abs)) and np.all(np.diff(log_abs) > 0.0)
+    d = barrier - x
+    for f, got in zip(fractions, log_abs):
+        m, v = mean * f, variance * f
+        expected = np.logaddexp(log_ndtr((d - m) / math.sqrt(v)), 2 * m * d / v + log_ndtr((d + m) / math.sqrt(v)))
+        assert got == pytest.approx(expected, rel=1e-13)

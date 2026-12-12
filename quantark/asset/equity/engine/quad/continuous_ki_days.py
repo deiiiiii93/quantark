@@ -5,6 +5,7 @@ it over the trading days the interval overlaps by the interval's own Brownian fi
 ``"interval_first_passage"``). This module holds the parts the two share:
 
 * :func:`crossed_by` -- the drifted Brownian first-passage law of an interval, time-changed by its variance;
+* :func:`log_crossed_by` -- the same law in log space, for an interval whose linear law underflows;
 * :func:`split_interval_mass` -- each interval's crossing mass over its days (the engine supplies the law per
   interval), the mass decided at an interval's end on the day it ends;
 * :func:`survival_after_rows` -- the knock-in table's survival column.
@@ -21,7 +22,7 @@ import numpy as np
 from quantark.util.exceptions import PricingError
 from quantark.util.numerical import Tolerance
 
-__all__ = ["crossed_by", "split_interval_mass", "survival_after_rows"]
+__all__ = ["crossed_by", "log_crossed_by", "split_interval_mass", "survival_after_rows"]
 
 
 def survival_after_rows(times, probability, ko_times, ko_probability) -> np.ndarray:
@@ -60,6 +61,40 @@ def crossed_by(law, fractions) -> np.ndarray:
         hit = ndtr((d - drift) / sd) + np.exp(2 * drift * d / v + log_ndtr((d + drift) / sd))
         out[positive] = np.sum(w * hit, axis=0) + through
     return out
+
+
+def log_crossed_by(law, fractions):
+    """``(log |crossed|, sign)`` of :func:`crossed_by`'s law per fraction, every term formed in log space.
+
+    The linear law underflows to exactly 0 where every not-knocked-in node lies tens of interval sds from the barrier
+    against the drift (sigma 2 %, q 30 %: 40-70 sds over a month, the law ~e^-800 .. e^-2500); its ratios between
+    fractions -- all :func:`split_interval_mass` reads -- stay defined, and this form keeps them. A fraction of 0, or a
+    law whose weights cancel exactly, has sign 0 and log ``-inf``.
+    """
+    from scipy.special import log_ndtr, logsumexp
+
+    (x, weights), mean, variance, barrier, reverse = law
+    fractions = np.atleast_1d(np.asarray(fractions, dtype=float))
+    keep = weights != 0.0
+    x, weights = x[keep], weights[keep]
+    distance = (x - barrier) if reverse else (barrier - x)      # < 0 on the safe side
+    safe = distance < 0.0
+    through = float(np.sum(weights[~safe]))                     # already through the barrier: crossed at once
+    d, w = distance[safe][:, None], weights[safe][:, None]
+    log_abs = np.full(fractions.size, -np.inf)
+    sign = np.zeros(fractions.size)
+    positive = fractions > 0.0
+    if np.any(positive):
+        f = fractions[positive][None, :]
+        m, v = mean * f, variance * f
+        drift = -m if reverse else m
+        sd = np.sqrt(v)
+        log_hit = np.logaddexp(log_ndtr((d - drift) / sd), 2 * drift * d / v + log_ndtr((d + drift) / sd))
+        terms = np.vstack([log_hit, np.zeros((1, f.shape[1]))])
+        scale = np.vstack([np.broadcast_to(w, log_hit.shape), np.full((1, f.shape[1]), through)])
+        log_abs[positive], sign[positive] = logsumexp(terms, axis=0, b=scale, return_sign=True)
+        sign[positive & ~np.isfinite(log_abs)] = 0.0
+    return log_abs, sign
 
 
 def split_interval_mass(days: np.ndarray, t: np.ndarray, interval_p: np.ndarray, event_p: np.ndarray,

@@ -65,7 +65,7 @@ from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.util.exceptions import NumericalError, PricingError, ValidationError
 from quantark.util.numerical import Tolerance, is_close, is_zero
 
-from ..continuous_ki_days import crossed_by, split_interval_mass, survival_after_rows
+from ..continuous_ki_days import crossed_by, log_crossed_by, split_interval_mass, survival_after_rows
 from .adjoint import forward_pass
 from .context import interval_moments
 
@@ -290,7 +290,17 @@ def knock_in_table(product, env, context, spot):
             (points, weights), mean, variance = result.interval_law[i]
             v0 = cumulative[float(starts_t[i])]
             fractions = np.clip((np.array([cumulative[float(days[d])] for d in inside]) - v0) / variance, 0.0, 1.0)
-            return crossed_by(((points, weights), mean, variance, barrier, reverse), np.r_[fractions, 1.0])
+            law = ((points, weights), mean, variance, barrier, reverse)
+            crossed = crossed_by(law, np.r_[fractions, 1.0])
+            if crossed[-1] != 0.0:
+                return crossed
+            # the law underflows (every node tens of interval sds from the barrier against the drift) while the pass
+            # holds round-off crossing mass there: the same law's day ratios, formed in log space and scaled to the
+            # whole interval (``split_interval_mass`` reads only ``crossed[:-1] / crossed[-1]``)
+            log_abs, sign = log_crossed_by(law, np.r_[fractions, 1.0])
+            if sign[-1] == 0.0:
+                return crossed
+            return sign * sign[-1] * np.exp(log_abs - log_abs[-1])
 
         day_mass = split_interval_mass(days, t, interval_p, event_p, crossed_at, engine="QUAD V2")
         probability = day_mass

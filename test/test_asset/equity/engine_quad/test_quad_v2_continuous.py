@@ -357,3 +357,71 @@ def test_spot_in_the_forward_only_regime_has_exact_statistics(times):
     assert abs(stats.reconciliation_error) <= 1e-12 * max(1.0, abs(stats.pv))
     assert abs(stats.probability_residual) <= 1e-12
     assert stats.knock_in.probability == pytest.approx(fine.knock_in.probability, abs=1e-9)
+
+
+def test_monthly_knock_out_extreme_drift_statistics_split_an_underflowed_crossing_law():
+    """sigma 2 %, q 30 %, KI 60 %, KO 103 % monthly over 2Y: the first months' crossing mass is the forward pass's
+    round-off (|m| ~ 1e-16, base - diff of two O(1) masses) while the not-knocked-in nodes sit 40-70 interval sds
+    above the barrier, so the interval's first-passage law underflows to exactly 0 in linear space (true value
+    ~e^-800 .. e^-2500). The law's day ratios are evaluated in log space there (``log_crossed_by``); the statistics
+    exist (they raised "crossing mass but no crossing law"), close their partition, reconcile and refine.
+    Here P(KI) 0.962441, E[t] 1.81449; PDE (standard / high) 0.962452 / 0.962664, 1.81452 / 1.81456; MC 800k paths
+    0.96261 +- 0.00035, E[t] 1.81637 +- 0.00010 on day ends (1.81439 at day midpoints, V2's convention)."""
+    p = snowball(times=tuple(np.arange(1, 25) / 12.0), continuous=True, ki=60.0)
+    e = environment(vol=0.02, q=0.30, r=0.02)
+    stats = SnowballQuadEngineV2().calculate_event_stats(p, e)
+    fine = SnowballQuadEngineV2(QuadV2Params(order=10, cells_per_sd=3.0)).calculate_event_stats(p, e)
+    assert stats.pv == SnowballQuadEngineV2().price(p, e)
+    assert stats.knock_in.probability is not None and stats.knock_in.expected_time is not None
+    assert abs(stats.reconciliation_error) <= 1e-12 * max(1.0, abs(stats.pv))
+    assert abs(stats.probability_residual) <= 1e-12
+    assert np.sum(stats.ki_table.probability) == pytest.approx(stats.knock_in.probability, abs=1e-12)
+    assert stats.knock_in.probability == pytest.approx(fine.knock_in.probability, abs=1e-9)
+    assert stats.knock_in.expected_time == pytest.approx(fine.knock_in.expected_time, abs=1e-9)
+    # the round-off months carry round-off on their days
+    early = np.asarray(stats.ki_table.times) <= 1.0
+    assert np.max(np.abs(np.asarray(stats.ki_table.probability)[early])) <= 1e-15
+    # knock-out never happens at 103 % against a 28 % drift: the annual schedule has the same knock-in statistics
+    annual = SnowballQuadEngineV2().calculate_event_stats(snowball(times=(1.0, 2.0), continuous=True, ki=60.0), e)
+    assert stats.knock_in.probability == pytest.approx(annual.knock_in.probability, abs=1e-9)
+    assert stats.knock_in.expected_time == pytest.approx(annual.knock_in.expected_time, abs=1e-9)
+
+
+def test_monthly_knock_out_without_knock_in_mass_reports_a_zero_probability():
+    """q 15 %: the barrier is ~9 two-year sds away, every interval's crossing mass is round-off and its law underflows;
+    P(KI) is zero to round-off (PDE 0, MC 0 of 800k paths) and E[t_KI] is unavailable with that reason (it raised)."""
+    p = snowball(times=tuple(np.arange(1, 25) / 12.0), continuous=True, ki=60.0)
+    stats = SnowballQuadEngineV2().calculate_event_stats(p, environment(vol=0.02, q=0.15, r=0.02))
+    assert abs(stats.knock_in.probability) <= 1e-14
+    assert stats.knock_in.expected_time is None and "knock_in.expected_time" in stats.unavailable
+    assert np.max(np.abs(stats.ki_table.probability)) <= 1e-15
+    assert abs(stats.probability_residual) <= 1e-12
+
+
+# ordinary continuous-KI cells (vol 15-25 %, q 0-5 %, KI 75 %, KO 103 % monthly): bitwise before the underflowed-law
+# fix (captured at 2d0e38ab): P(KI), E[t_KI], Σ KI rows, Σ k * row_k, max row, Σ P(KO), P(KO_1), P(KO_n), pv
+_ORDINARY_PINS = [
+    (0.15, 0.0, 12, ('0x1.30ebcd6551b2cp-5', '0x1.705b17c712bc9p-1', '0x1.30ebcd6551b2cp-5', '0x1.aeb38dbaf85f2p+2',
+                     '0x1.2be4c32483350p-12', '0x1.7dc49f89c0085p-1', '0x1.092d7eed2a40ep-2', '0x1.964776eea28dcp-7',
+                     '0x1.06d6582b865dfp+2')),
+    (0.2, 0.03, 12, ('0x1.0f0db750e1374p-3', '0x1.36de8df680a37p-1', '0x1.0f0db750e1374p-3', '0x1.42f29978637bcp+4',
+                     '0x1.aba385462dbe8p-11', '0x1.716733ecd115bp-1', '0x1.2d5f3b7711389p-2', '0x1.5165573defc26p-7',
+                     '0x1.5cb397c245c84p-1')),
+    (0.25, 0.05, 24, ('0x1.06732f73780fdp-2', '0x1.447036e1aa184p-1', '0x1.06732f73780fdp-2', '0x1.4663ec3c3e708p+5',
+                      '0x1.85d64f229851cp-10', '0x1.8e1d1526825bap-1', '0x1.474ae2cee5b15p-2', '0x1.a0caf1839ea4cp-9',
+                      '-0x1.c43ce7e48b0e4p+1')),
+]
+
+
+@pytest.mark.parametrize("vol, q, months, golden", _ORDINARY_PINS)
+def test_ordinary_continuous_ki_statistics_are_pinned(vol, q, months, golden):
+    from golden_compare import assert_pins_close
+
+    p = snowball(times=tuple(np.arange(1, months + 1) / 12.0), continuous=True, ki=75.0)
+    s = SnowballQuadEngineV2().calculate_event_stats(p, environment(vol=vol, q=q))
+    ki = np.asarray(s.ki_table.probability, dtype=float)
+    ko = np.asarray(s.observations.probability, dtype=float)
+    live = tuple(float(v).hex() for v in (s.knock_in.probability, s.knock_in.expected_time, np.sum(ki),
+                                          np.dot(np.arange(ki.size), ki), np.max(ki), np.sum(ko), ko[0], ko[-1],
+                                          s.pv))
+    assert_pins_close(live, golden, msg=f"vol {vol} q {q} months {months}")
