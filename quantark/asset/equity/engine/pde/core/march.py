@@ -8,15 +8,17 @@ hold one column set, carried from step to step with their boundary rows.
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
+from types import MappingProxyType
 
 import numpy as np
 
-from types import MappingProxyType
-
 from .backends import FactorizationCache, banded_advance, factor, sparse_lu_advance
-from .components import CrankNicolson, validate_advanced
+from .components import CentralDifference, CrankNicolson, validate_advanced
 from .groups import Backend, GroupState
+from .march_backend import ENV_VAR, numba_available
+from .samples import SampleKind
 from quantark.util.enum.engine_enums import PDEMarchBackend
 from quantark.util.exceptions import PricingError
 
@@ -24,6 +26,7 @@ __all__ = ["MarchResult", "march", "warm_factorizations"]
 
 _BUILTIN_STEP = CrankNicolson.step
 _NUMBA = PDEMarchBackend.NUMBA
+_BATCH_MIN_STEPS = 2000
 
 
 @dataclass(eq=False)
@@ -33,21 +36,40 @@ class MarchResult:
 
 
 def march(prepared) -> MarchResult:
-    """One loop over the layout's steps, last to first (spec 2 §5.3). No product branches.
-
-    A problem whose march backend resolved NUMBA (``PDEParams.march_backend``) goes to the segment march
-    (``core.segment``); every other problem runs ``_march_python``, this function's body as it always was."""
-    if getattr(prepared, "march_backend", None) is _NUMBA:
+    """Batch built-in solves only when the selected backend's arithmetic can be preserved."""
+    native = getattr(prepared, "march_backend", None) is _NUMBA
+    if native or _can_batch(prepared):
         from .segment.driver import march_segmented
-        return march_segmented(prepared)
+        return march_segmented(prepared, match_python=not native)
     return _march_python(prepared)
 
 
+def _can_batch(prepared):
+    """Only implicit defaults and large built-in banded autocall solves can amortize the optional kernel."""
+    if (not hasattr(prepared.adapter, "segment_boundaries") or len(prepared.layout.time.dt) < _BATCH_MIN_STEPS
+            or prepared.request.event_stats or prepared.request.life_surface or prepared.request.value_surface
+            or len(prepared.groups) != 1 or prepared.groups[0].backend is not Backend.BANDED
+            or not prepared.factorizations.enabled or prepared.factorizations.has_seed(Backend.BANDED)
+            or prepared.adapter.sample_kind is not SampleKind.SCALAR
+            or type(prepared.solver.params.operator) is not CentralDifference
+            or type(prepared.stepper) is not CrankNicolson or CrankNicolson.step is not _BUILTIN_STEP
+            or prepared.solver.params.march_backend is not None or os.environ.get("NUMBA_DISABLE_JIT") == "1"):
+        return False
+    return not os.environ.get(ENV_VAR) and numba_available()
+
+
 def _march_python(prepared) -> MarchResult:
-    """The shared core's own march: the body of ``march`` (spec 2 §5.3), unchanged."""
-    adapter, layout, stats = prepared.adapter, prepared.layout, prepared.statistics
-    cache = prepared.factorizations
-    cache.clear()
+    """Reference march, also used for custom components and rolling statistics."""
+    states, captures, after_solve = _seed(prepared)
+    advance = _python_step(prepared, states, captures, after_solve)
+    for step in range(len(prepared.layout.time.dt) - 1, -1, -1):
+        advance(step)
+    return MarchResult(states=states, captures=captures)
+
+
+def _seed(prepared):
+    adapter, stats = prepared.adapter, prepared.statistics
+    prepared.factorizations.clear()
     value = prepared.request.price           # False only for a statistics-only request (2D, external pv)
     states, captures = (adapter.allocate(prepared) if value else {}), {}
     # captures["value_surface_pre"] (a value-surface request): {surface: (n_x, n_t) pre-event columns}
@@ -57,6 +79,16 @@ def _march_python(prepared) -> MarchResult:
         adapter.terminal(prepared, states, captures)
     if stats is not None:
         stats.terminal(states)
+    after_solve = None if getattr(type(adapter).after_solve, "noop", False) else adapter.after_solve
+    if value and prepared.request.value_surface:
+        after_solve = adapter.value_surface_hook(prepared, states, captures, after_solve)
+    return states, captures, after_solve
+
+
+def _python_step(prepared, states, captures, after_solve, *, rows_ready=False):
+    """Bind the same group solves, validation and event hooks for either march driver."""
+    adapter, layout, stats = prepared.adapter, prepared.layout, prepared.statistics
+    cache, value = prepared.factorizations, prepared.request.price
     coeffs, schedule, stepper = prepared.coefficients, prepared.theta_schedule, prepared.stepper
     n_int = len(layout.spatial.x) - 2
     dt_vec = layout.time.dt
@@ -73,12 +105,8 @@ def _march_python(prepared) -> MarchResult:
              None if g.rolling else (n_int, 1 if g.one_dimensional_rhs else len(g.surfaces)),
              advance[g.backend] if builtin else stepper.step)
             for g in prepared.groups]
-    after_solve = None if getattr(type(adapter).after_solve, "noop", False) else adapter.after_solve
-    if value and prepared.request.value_surface:
-        # decided once, outside the loop: a value-surface request swaps in a hook that copies
-        # each column before the node's after-solve events; every other request marches as before
-        after_solve = adapter.value_surface_hook(prepared, states, captures, after_solve)
-    for j in range(len(layout.time.t) - 2, -1, -1):
+
+    def advance_step(j):
         dt = dt_vec[j]
         k = set_of[j]
         s = step_sets.get(k)
@@ -93,7 +121,8 @@ def _march_python(prepared) -> MarchResult:
                 lower, upper = stats.rows(j, v_next)
                 n_cols = v_next.shape[1]
             else:
-                adapter.boundaries(prepared, group, states, j)
+                if not rows_ready:
+                    adapter.boundaries(prepared, group, states, j)
                 if len(surfaces) == 1:
                     # a view of column j+1: the same values column_stack would copy
                     surface = states[surfaces[0]]
@@ -142,7 +171,7 @@ def _march_python(prepared) -> MarchResult:
             adapter.step_events(prepared, states, captures, j)
         if stats is not None:
             stats.step_events(states, captures, j)
-    return MarchResult(states=states, captures=captures)
+    return advance_step
 
 
 def warm_factorizations(prepared, max_entries=None) -> dict:

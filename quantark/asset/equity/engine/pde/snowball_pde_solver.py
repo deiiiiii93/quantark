@@ -13,6 +13,7 @@ For detailed design, see: asset/equity/engine/docs/snowball_pde_engine.md
 """
 
 import copy
+from bisect import bisect_left
 from collections import OrderedDict
 from dataclasses import dataclass, replace
 from time import perf_counter
@@ -1141,19 +1142,19 @@ class SnowballPDESolver(BasePDESolver):
         if ki_continuous:
             return self._is_already_knocked_in(product, spot)
 
-        ki_records = product.resolve_ki_observations(pricing_env)
-        # every record at the instant (0.16.0 zero-gap rule): the spot knocks in where it breaches any of them
-        at_zero = [rec for rec in ki_records if same_instant(rec.observation_time, 0.0)]
+        profile = self._get_cached_ki_profile(pricing_env, product)
+        at_zero = [level for time, level in zip(profile["observation_times"], profile["barriers"])
+                   if same_instant(time, 0.0)]
         if not at_zero:
             return False
-        if any(rec.barrier is None for rec in at_zero):
+        if any(level is None for level in at_zero):
             raise ValidationError(
                 "KI observation at valuation requires a barrier level."
             )
 
         if product.is_reverse:
-            return any(spot >= rec.barrier for rec in at_zero)
-        return any(spot <= rec.barrier for rec in at_zero)
+            return any(spot >= level for level in at_zero)
+        return any(spot <= level for level in at_zero)
 
     def _valuation_decision(self, product, pricing_env: PricingEnvironment):
         """The family's own decision at the valuation instant (spec 3B decision 15): the observations
@@ -1757,13 +1758,8 @@ class SnowballPDESolver(BasePDESolver):
         finally:
             self._grid_v1 = saved
 
-    def _boundary_rows_v0(self, t_idx, tau, product, pricing_env, s_vec):
-        """V0's Dirichlet rows at ``t_idx`` with their allocation (spec 3B §5.1): ``(lower, upper)``."""
-        current_time = self._total_tau - tau
-        df_to_maturity = self._df_between_times(
-            pricing_env, current_time, self._total_tau
-        ) * self._structured_terminal_delay_df
-
+    @staticmethod
+    def _rebate_terms(product, pricing_env):
         principal_per_contract = product.initial_price * product.contract_multiplier
         principal = (
             principal_per_contract if product.payoff_config.include_principal else 0.0
@@ -1777,6 +1773,20 @@ class SnowballPDESolver(BasePDESolver):
             # the fixed rebate the contract pays (get_maturity_payoff_v0's fixed branch): annualized over the V0
             # contract tenor. A call-rebate contract pays no fixed rebate: ``rebate`` reaches no row of it.
             rebate *= product.get_contract_tenor(pricing_env)
+        return principal, rebate, call_rebate
+
+    def _edge_beyond_knock_out(self, product, spots):
+        if product.is_reverse:
+            return is_less_than_or_close(float(spots[0]), self._get_min_ko_barrier(product))
+        return spots[-1] >= self._get_max_ko_barrier(product)
+
+    def _boundary_rows_v0(self, t_idx, tau, product, pricing_env, s_vec):
+        """V0's Dirichlet rows at ``t_idx`` with their allocation (spec 3B §5.1): ``(lower, upper)``."""
+        current_time = self._total_tau - tau
+        df_to_maturity = self._df_between_times(
+            pricing_env, current_time, self._total_tau
+        ) * self._structured_terminal_delay_df
+        principal, rebate, call_rebate = self._rebate_terms(product, pricing_env)
 
         # Each edge is the knock-out side (S -> inf on a standard product, S -> 0 on a reverse one) or the knock-in
         # side; an edge that lies beyond neither barrier carries the contract's no-event V0 value there.
@@ -1785,11 +1795,7 @@ class SnowballPDESolver(BasePDESolver):
         ko_edge, ki_edge = ("lower", "upper") if reverse else ("upper", "lower")
 
         # The knock-out edge: the current KO payoff once it lies beyond every KO level
-        if reverse:
-            ko_edge_beyond = is_less_than_or_close(float(s_vec[0]), self._get_min_ko_barrier(product))
-        else:
-            ko_edge_beyond = s_vec[-1] >= self._get_max_ko_barrier(product)
-        if ko_edge_beyond:
+        if self._edge_beyond_knock_out(product, s_vec):
             # Use current KO payoff, allocated to the knock-out unit of the record it pays
             rec = self._next_ko_record_at_time(product, pricing_env, current_time, t_idx)
             payoff = float(rec.payoff or 0.0) if rec is not None else 0.0
@@ -1916,7 +1922,11 @@ class SnowballPDESolver(BasePDESolver):
         df_to_maturity = self._df_between_times(
             pricing_env, current_time, self._total_tau
         ) * self._structured_terminal_delay_df
+        return self._knocked_in_rows(product, pricing_env, s_vec, df_to_maturity,
+                                     lambda: self._get_asymptotic_discount_factors(pricing_env, tau))
 
+    def _knocked_in_rows(self, product, pricing_env, s_vec, df_to_maturity, asymptotic):
+        """The same edge payoff on scalar discounts (statistics) or whole time vectors (values)."""
         principal_per_contract = product.initial_price * product.contract_multiplier
         principal = (
             principal_per_contract if product.payoff_config.include_principal else 0.0
@@ -1934,7 +1944,7 @@ class SnowballPDESolver(BasePDESolver):
             if (
                 product.payoff_config.protection_type == ProtectionType.NONE
             ):
-                df, df_div = self._get_asymptotic_discount_factors(pricing_env, tau)
+                df, df_div = asymptotic()
                 effective_strike = strike
                 effective_participation = participation
                 airbag = product.airbag_config
@@ -1961,7 +1971,7 @@ class SnowballPDESolver(BasePDESolver):
             # For very high S, reverse payoff depends on protection type.
             protection = product.payoff_config.protection_type
             if protection == ProtectionType.NONE:
-                df, df_div = self._get_asymptotic_discount_factors(pricing_env, tau)
+                df, df_div = asymptotic()
                 participation = product.payoff_config.participation_rate
                 effective_strike = strike
                 airbag = product.airbag_config
@@ -1995,9 +2005,9 @@ class SnowballPDESolver(BasePDESolver):
             # (``_knock_in_edge_reads_payoff``). Every other contract keeps the closed forms: D26 / D27 / D28 move
             # those classes only, every other price stays bit for bit.
             if product.is_reverse:
-                upper = self._payoff_v1_edge_row(edge_terms, tau, pricing_env, upper.branch)
+                upper = self._payoff_v1_edge_row(edge_terms, asymptotic(), upper.branch)
             else:
-                lower = self._payoff_v1_edge_row(edge_terms, tau, pricing_env, lower.branch)
+                lower = self._payoff_v1_edge_row(edge_terms, asymptotic(), lower.branch)
         if self._fold is not None:
             # The knocked-in branch's folded cash on the rows the event statistics' knock-in column
             # carries it: settled knocked in at the knock-in edge, and at the knock-out edge only when
@@ -2108,14 +2118,14 @@ class SnowballPDESolver(BasePDESolver):
         self._ki_edge_memo = (product, pricing_env, cell, terms)
         return terms
 
-    def _payoff_v1_edge_row(self, terms, tau, pricing_env, branch):
+    def _payoff_v1_edge_row(self, terms, discounts, branch):
         """The knocked-in row at the knock-in edge read off ``get_maturity_payoff_v1`` (D26): the discounted forward
         value of the payoff's affine piece through the edge cell (``terms``: ``_knock_in_edge_terms``). Its slope and
         intercept are the chord of the payoff between the edge node and its neighbour, so the row carries whatever
         the payoff applies there (participation, multiplier, airbag, protection floor, an annualized leg's tenor)
         and, as ``tau`` falls to 0, tends to the terminal condition at the edge node."""
         s_edge, slope, intercept = terms
-        df, df_div = self._get_asymptotic_discount_factors(pricing_env, tau)
+        df, df_div = discounts
         v = intercept * df + slope * s_edge * df_div
         return EdgeRow(v, branch, (RowTerm("M", v),))
 
@@ -2384,32 +2394,101 @@ class SnowballPDESolver(BasePDESolver):
         """The knock-out record ``_get_ko_payoff_at_time`` pays at ``t_idx``: the record observed there,
         else the next scheduled one (the last when none is ahead), else ``None``.
 
-        The scan is memoised per resolved record list (the cache's own object, so a new product or
-        market starts a new memo) and time: the boundary rows ask it every step, twice under the
-        value-mode statistics."""
+        Index the running maxima of the resolved schedule. The first record at or after a time
+        must be a new maximum, even for unordered records. Keep the actual last record for the
+        past-the-end rule, and walk back across ties under the contract clock."""
         ko_record = self._ko_observation_indices.get(t_idx)
         if ko_record is not None:
             return ko_record
+        times, records, last = self._ko_index(product, pricing_env)
+        index = bisect_left(times, current_time)
+        while index and same_instant(times[index - 1], current_time):
+            index -= 1
+        return records[index] if index < len(records) else last
+
+    def _ko_index(self, product, pricing_env):
         ko_records = self._get_cached_ko_records(pricing_env, product)
         memo = getattr(self, "_next_ko_memo", None)
         if memo is None or memo[0] is not ko_records:
-            memo = self._next_ko_memo = (ko_records, {})
-        key = float(current_time)
-        if key in memo[1]:
-            return memo[1][key]
-        future_records = [
-            rec for rec in ko_records if self._record_is_non_negative_time(rec)
-        ]
-        next_rec: Optional[ResolvedObservationRecord] = None
-        if future_records:
-            for rec in future_records:
-                if (rec.observation_time > current_time or same_instant(rec.observation_time, current_time)):
-                    next_rec = rec
-                    break
-            if next_rec is None:
-                next_rec = future_records[-1]
-        memo[1][key] = next_rec
-        return next_rec
+            times, records, last = [], [], None
+            for record in ko_records:
+                if self._record_is_non_negative_time(record):
+                    last = record
+                    if not times or record.observation_time > times[-1]:
+                        times.append(record.observation_time)
+                        records.append(record)
+            memo = self._next_ko_memo = ko_records, times, records, last
+        return memo[1:]
+
+    def _value_edges(self, product, env, spots, times):
+        """Batch time-only edges when KO is certain on one side and KI on the other.
+
+        Return None for any missing condition: the scalar rows then handle no-event values,
+        folding and partially observed schedules. Use the same backward discount memo order.
+        """
+        if self._fold is not None or not product.has_ki_barrier or not self._is_cache_enabled():
+            return None
+        if not self._edge_beyond_knock_out(product, spots) or not self._edge_beyond_knock_in(product, spots):
+            return None
+        principal, rebate, call_rebate = self._rebate_terms(product, env)
+        now = self._total_tau - (self._total_tau - times)
+        expired = None
+        if not self._ki_continuous:
+            barrier = product.barrier_config.ki_barrier
+            levels = barrier if isinstance(barrier, (list, tuple)) else [barrier]
+            outside = spots[-1] > max(levels) if product.is_reverse else spots[0] < min(levels)
+            latest = latest_observation_time(self._get_cached_ki_profile(env, product)["observation_times"])
+            if not outside or latest is None:
+                return None
+            if not observation_remains(latest, now[-1]):
+                if call_rebate:
+                    return None
+                expired = now - latest >= Tolerance.ZERO
+        dates, records, last = self._ko_index(product, env)
+        if not dates or any(same_instant(left, right) for left, right in zip(dates, dates[1:])):
+            return None
+        dates = np.asarray(dates)
+        indices = np.searchsorted(dates, now)
+        indices -= (indices > 0) & (now - dates[indices - 1] < Tolerance.ZERO)
+        records = records + [last]
+        payments = np.array([record.settlement_time if record.settlement_time is not None else -np.inf
+                             for record in records], dtype=float)[indices]
+        payoffs = np.array([float(record.payoff or 0.0) for record in records])[indices]
+        for step, record in self._ko_observation_indices.items():
+            if step < len(now):
+                payments[step] = record.settlement_time if record.settlement_time is not None else -np.inf
+                payoffs[step] = float(record.payoff or 0.0)
+        maturity, carry, units = self._edge_discounts(env, now, payments)
+        delay = self._structured_terminal_delay_df
+        maturity, carry, redemption = maturity * delay, carry * delay, payoffs * units
+        lower, upper = self._knocked_in_rows(product, env, spots, maturity, lambda: (maturity, carry))
+        knock_in = upper.value if product.is_reverse else lower.value
+        if expired is not None:
+            knock_in = np.where(expired, (principal + rebate) * maturity, knock_in)
+        alive = (redemption, knock_in) if product.is_reverse else (knock_in, redemption)
+        return alive, (lower.value, upper.value)
+
+    def _edge_discounts(self, env, now, payments):
+        """One vector entry in the existing curve memos, valid only while BOTH still own it.
+
+        Keep the scalar first-build order on a miss. Spot, barriers, payoffs and delay discounts
+        are not cached. Curves without fingerprints have only the current market scope's memo.
+        """
+        rates = self._curve_df_memo("r", env)
+        dividends = self._curve_df_memo("q", env)
+        key = self._total_tau, now.tobytes(), payments.tobytes()
+        hit = rates.get("autocall_edges")
+        if hit is not None and dividends.get("autocall_edges") is hit and hit[0] == key:
+            return hit[1]
+        discounts = np.empty((3, len(now)))
+        for step in range(len(now) - 1, -1, -1):
+            current, settlement = now[step], payments[step]
+            discounts[0, step] = self._df_between_times(env, current, self._total_tau)
+            discounts[1, step] = self._carry_df_between_times(env, current, self._total_tau)
+            discounts[2, step] = self._df_between_times(env, current, settlement)
+        discounts.setflags(write=False)
+        rates["autocall_edges"] = dividends["autocall_edges"] = (key, discounts)
+        return discounts
 
     # _df_between_times / _cashflow_value_at_time are inherited from
     # BasePDESolver.
@@ -2524,7 +2603,9 @@ class SnowballPDESolver(BasePDESolver):
         re-hashes on every ``get`` / ``move_to_end``: read per time step, that hashing dominated a long note's
         solve. Inside one market scope (a fixed environment, one call's product: the scope the key memo of
         ``_observation_cache_key`` already relies on) the value is kept in the scope's memo under a small key, so
-        the LRU is consulted once per scope. The value is the LRU's own object, so every read returns what a
+        the LRU is consulted once per scope. Longer than a year of daily observations, building the LRU key
+        costs more than resolving the schedule: retain the result only on this prepared problem instead.
+        Otherwise the value is the LRU's own object, so every read returns what a
         per-step read returns. Only an entry's recency can differ (it is refreshed at its scope's first read, not
         its last), which decides what a full LRU evicts and resolves again, never a value: the key is the content.
         """
@@ -2534,6 +2615,12 @@ class SnowballPDESolver(BasePDESolver):
         memo = scope[2] if scope is not None and len(scope) > 2 and scope[0] is pricing_env else None
         memo_key = ("observation_cache_value", kind, id(product))
         if memo is not None:
+            schedule = product.barrier_config.ki_observation_schedule
+            if schedule is not None and len(schedule.records) > pricing_env.bus_days_in_year:
+                memo = memo.get("observations", memo)
+                if memo_key not in memo:
+                    memo[memo_key] = (product, resolve())
+                return memo[memo_key][1]
             hit = memo.get(memo_key)
             if hit is not None and hit[0] is product:
                 return hit[1]

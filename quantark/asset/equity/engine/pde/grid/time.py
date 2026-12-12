@@ -114,27 +114,22 @@ def _refine(t: np.ndarray, dt: np.ndarray, step_of: dict, split) -> tuple:
     re-index ``step_of`` by exact lookup (spec 3A §5.3 step 3)."""
     if not split:
         return t, dt, step_of
-    new_t, new_dt = [float(t[0])], []
-    for i in range(len(dt)):
-        if i in split:
-            mid = 0.5 * (t[i] + t[i + 1])
-            if not t[i] < mid < t[i + 1]:
-                raise ValidationError(
-                    f"time interval [{t[i]!r}, {t[i + 1]!r}] is too short to split in two; "
-                    "its midpoint is not a distinct node")
-            half = dt[i] / 2.0
-            new_t.append(float(mid))
-            new_dt += [half, half]
-        else:
-            new_dt.append(dt[i])
-        new_t.append(float(t[i + 1]))
-    t2, dt2 = np.array(new_t, dtype=float), np.array(new_dt, dtype=float)
-    out = {}
-    for key in step_of:
-        k = int(np.searchsorted(t2, key))
-        assert t2[k] == key
-        out[key] = k
-    return t2, dt2, out
+    counts = np.ones(len(dt), dtype=np.intp)
+    counts[list(split)] = 2
+    selected = np.flatnonzero(counts == 2)
+    left, right = t[selected], t[selected + 1]
+    mid = 0.5 * (left + right)
+    failed = np.flatnonzero(~((left < mid) & (mid < right)))
+    if failed.size:
+        index = failed[0]
+        raise ValidationError(
+            f"time interval [{left[index]!r}, {right[index]!r}] is too short to split in two; "
+            "its midpoint is not a distinct node")
+    positions = np.concatenate(([0], np.cumsum(counts)))
+    refined = np.empty(len(t) + len(split))
+    refined[positions] = t
+    refined[positions[selected] + 1] = mid
+    return refined, np.repeat(dt / counts, counts), {key: int(positions[index]) for key, index in step_of.items()}
 
 
 def time_fill(request: GridRequest, config: GridConfig) -> int:
@@ -173,22 +168,14 @@ def build_time(request: GridRequest, config: GridConfig) -> TimeLayout:
     # (diff(t) and dt may disagree by an ULP at interval ends; t is the
     # authority for calendar times, dt for step sizes — same convention as
     # the certified ADI _advance_tau endpoint pin.)
-    points = [np.array([0.0])]
-    dts = []
-    for start, end, n in zip(boundaries[:-1], boundaries[1:], fill):
-        n = int(n)
-        points.append(np.linspace(start, end, n + 1)[1:])
-        dts.append(np.full(n, (end - start) / n))
-    t = np.concatenate(points)
-    dt = np.concatenate(dts)
-
-    step_of = {}
-    for e in nodes:
-        k = int(np.searchsorted(t, e))
-        # linspace endpoints reproduce the boundary values exactly, so the
-        # verbatim request float IS the node value.
-        assert t[k] == e
-        step_of[e] = k
+    ends = np.cumsum(fill)
+    dt = np.repeat(np.diff(boundaries) / fill, fill)
+    offsets = np.arange(1, len(dt) + 1) - np.repeat(ends - fill, fill)
+    t = np.empty(len(dt) + 1)
+    t[0] = 0.0
+    t[1:] = np.repeat(boundaries[:-1], fill) + offsets * dt
+    t[ends] = boundaries[1:]
+    step_of = dict(zip(nodes, map(int, ends)))
 
     base_steps = len(dt)
     split = _split_set(base_steps, [step_of[e] for e in request.event_times], request.refinement)

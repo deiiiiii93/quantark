@@ -497,8 +497,8 @@ class PhoenixPDESolver(SnowballPDESolver):
         num_t = len(t_vec)
         df_maturity = self._term_df_maturity
 
-        w0 = np.zeros((num_x, num_t), dtype=float)
-        w1 = np.zeros((num_x, num_t), dtype=float)
+        w0 = np.zeros((num_x, num_t), dtype=float, order="F")
+        w1 = np.zeros_like(w0)
         # At maturity the note ends however it got there; one unit paid at
         # termination is worth the discount from maturity to the RESOLVED
         # terminal payment (exactly 1.0 when no settlement terms exist).
@@ -908,27 +908,14 @@ class PhoenixPDESolver(SnowballPDESolver):
         his = breaks + [np.inf]
         b_c_x, b_ko_x = np.log(coupon_barrier), np.log(float(ko_barrier))
 
-        diffused_cols = (
-            grid_v0_list[0][:, t_idx].copy(),
-            grid_v1_list[0][:, t_idx].copy(),
-        )
-        # one unit of arrears per regime, read after the diffusion and before the event
-        units = (
-            (grid_v0_list[1][:, t_idx] - diffused_cols[0], grid_v1_list[1][:, t_idx] - diffused_cols[1])
-            if use_memory else (None, None)
-        )
-        for k in range(len(grid_v0_list)):
-            arrears = self._state_arrears(obs_idx, k) if use_memory else 0.0
-            earned_k = coupon_amt + arrears
-            # On the knocked-in surface a disabled KO simply never triggers, so
-            # its branch collapses into the coupon treatment. The KO break stays
-            # in the partition and is then redundant -- projecting a function
-            # across a break it does not jump at is exact, so this costs
-            # nothing but keeps one partition for both surfaces.
-            for grids, diffused0, unit, ko_here, disc in (
-                (grid_v0_list, diffused_cols[0], units[0], True, disc_v0),
-                (grid_v1_list, diffused_cols[1], units[1], self._ko_survives_ki(product), disc_v1),
-            ):
+        columns, partitions = [], []
+        for grids, ko_here, disc in ((grid_v0_list, True, disc_v0),
+                                    (grid_v1_list, self._ko_survives_ki(product), disc_v1)):
+            diffused0 = grids[0][:, t_idx]
+            unit = grids[1][:, t_idx] - diffused0 if use_memory else None
+            for level, grid in enumerate(grids):
+                arrears = self._state_arrears(obs_idx, level) if use_memory else 0.0
+                earned_k = coupon_amt + arrears
                 branches = self._joint_branches(
                     lows, his, b_c_x, b_ko_x, trig_up, ko_here,
                     ko_value=lambda m_pay, _c=earned_k, _a=arrears: np.full(
@@ -939,9 +926,12 @@ class PhoenixPDESolver(SnowballPDESolver):
                     pay_value=diffused0 + earned_k * disc,
                     miss_value=diffused0 + earned_k * unit if use_memory else diffused0,
                 )
-                grids[k][:, t_idx] = project_piecewise_event(
-                    x_vec, breaks, branches
-                )
+                columns.append(grid[:, t_idx])
+                partitions.append(branches)
+        blocks = [np.column_stack(region) for region in zip(*partitions)]
+        projected = project_piecewise_event(x_vec, breaks, blocks)
+        for column, values in zip(columns, projected.T):
+            column[:] = values
 
     def _capture_t0_coupon_readout(
         self,

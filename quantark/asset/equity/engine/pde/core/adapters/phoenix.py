@@ -84,9 +84,8 @@ class PhoenixAdapter(SnowballAdapter):
         layout = prepared.layout
         shape = (len(layout.spatial.x), len(layout.time.t))
         max_k = self._max_k(prepared.product)
-        states = {f"v0[{k}]": np.zeros(shape) for k in range(max_k + 1)}
-        states.update({f"v1[{k}]": np.zeros(shape) for k in range(max_k + 1)})
-        return states
+        return {f"{regime}[{level}]": np.zeros(shape, order="F")
+                for regime in ("v0", "v1") for level in range(max_k + 1)}
 
     def terminal(self, prepared, states, captures) -> None:
         # _solve: the terminal vector conditions, then the terminal coupon, KI for
@@ -250,35 +249,18 @@ class PhoenixAdapter(SnowballAdapter):
         refused = exact_plan(self, adapter_cls, solver_cls, self._SEGMENT_STAGES)
         if refused is not None:
             return refused
-        return SegmentPlan(name=type(self).__name__, bind=self._bind_phoenix_segments, value_surface=True)
+        return SegmentPlan(name=type(self).__name__, bind=self._bind_snowball_segments, value_surface=True)
 
-    def _bind_phoenix_segments(self, prepared, states):
-        from ..segment.plan import BoundPlan, index_runs, plain_steps
-        from .snowball import continuous_ki_ops
-        solver, product = self.solver, prepared.product
-        plain, ops, reasons = plain_steps(prepared, lambda j: self._discrete_stage_at(prepared, j))
-        if product.has_ki_barrier and solver._ki_continuous:
-            names = tuple(states)
-            pairs = [(names.index(f"v0[{k}]"), names.index(f"v1[{k}]")) for k in range(self._max_k(product) + 1)]
-            active = range(len(plain) - 1, 0, -1)
-            if solver._term_w0 is not None:
-                if states.get("w0") is not solver._term_w0 or states.get("w1") is not solver._term_w1:
-                    for j in active:
-                        if plain[j]:
-                            plain[j] = False
-                            reasons[j] = "continuous knock-in: the termination surfaces are not march states"
-                else:
-                    pairs.append((names.index("w0"), names.index("w1")))
-            s, reverse, runs = prepared.layout.spatial.s, bool(product.is_reverse), {}
+    def _segment_events(self, prepared):
+        solver = self.solver
+        other = set(solver._phx_groups or {}) | set(solver._coupon_observation_indices) | set(solver._ko_observation_indices)
+        return other | solver._ki_observation_indices, other, None
 
-            def runs_at(b):
-                if b not in runs:
-                    runs[b] = index_runs(np.flatnonzero(solver._event_nodal_mask(s, b, reverse, False)))
-                return runs[b]
-
-            continuous_ki_ops(prepared, plain, ops, reasons, tuple(pairs), active,
-                              solver._resolve_ki_barrier_at_tidx, runs_at)
-        return BoundPlan(plain=plain, ops=ops, reasons=reasons)
+    def _segment_pairs(self, states):
+        pairs = [(name, "v1" + name[2:]) for name in states if name.startswith("v0[")]
+        if "w0" in states:
+            pairs.append(("w0", "w1"))
+        return pairs
 
     # --- value surface (scenario-grid spec D5) ---------------------------------------------------
     #

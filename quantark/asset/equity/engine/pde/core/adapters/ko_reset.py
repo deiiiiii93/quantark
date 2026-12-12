@@ -261,28 +261,19 @@ class KOResetAdapter(SnowballAdapter):
             return Unsupported(f"{type(self).__name__}: an event table (the plan covers the inline path)")
         if prepared.product.has_ki_barrier and self.solver._ki_continuous and prepared.request.life_surface:
             return Unsupported("life surface with a continuous knock-in stage: its branch capture precedes the stage")
-        return SegmentPlan(name=type(self).__name__, bind=self._bind_ko_reset_segments,
+        return SegmentPlan(name=type(self).__name__, bind=self._bind_snowball_segments,
                            branch_surfaces=("alive", "ki"), value_surface=True)
 
-    def _bind_ko_reset_segments(self, prepared, states):
-        from ..segment.plan import BoundPlan, index_runs, plain_steps
-        from .snowball import continuous_ki_ops
-        solver, product = self.solver, prepared.product
-        plain, ops, reasons = plain_steps(prepared, lambda j: self._discrete_stage_at(prepared, j))
-        if product.has_ki_barrier and solver._ki_continuous:
-            seed = solver._v0_seed_idx            # set by terminal(): the march couples while the first contract lives
-            active = [j for j in range(len(plain) - 1, 0, -1) if seed is None or j <= seed]
-            names = tuple(states)
-            s, reverse, runs = prepared.layout.spatial.s, bool(product.is_reverse), {}
-
-            def runs_at(b):
-                if b not in runs:
-                    runs[b] = index_runs(np.flatnonzero(solver._event_nodal_mask(s, b, reverse, False)))
-                return runs[b]
-
-            continuous_ki_ops(prepared, plain, ops, reasons, ((names.index("alive"), names.index("ki")),), active,
-                              solver._resolve_ki_barrier_at_tidx, runs_at)
-        return BoundPlan(plain=plain, ops=ops, reasons=reasons)
+    def _segment_events(self, prepared):
+        solver = self.solver
+        seed = solver._v0_seed_idx
+        other = set(solver._pre_ko_observation_indices) | set(solver._post_ko_observation_indices)
+        other.update(solver._pre_ko_groups or {})
+        other.update(solver._post_ko_groups or {})
+        if seed is not None:
+            other.add(seed)
+        observations = {step for step in solver._ki_observation_indices if seed is None or step <= seed}
+        return other | observations, other, seed
 
     def _continuous_stage_on_pre(self, prepared, pre, j) -> None:
         seed = self.solver._v0_seed_idx

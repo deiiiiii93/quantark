@@ -16,7 +16,7 @@ from quantark.util.exceptions import NumericalError
 
 from ..backends import banded_advance
 from ..groups import GroupState
-from .plan import (ADD_ZERO, COPY_RANGE, FP_CORRECT, MAX_COLUMN, SET_RANGE, SPARSE_LU_SINGULAR,
+from .plan import (ADD_ZERO, COPY_RANGE, FP_CORRECT, MAX_COLUMN, PROJECT_KI, SET_RANGE, SPARSE_LU_SINGULAR,
                    SegmentInputs)
 
 __all__ = ["march_segment_reference"]
@@ -56,6 +56,10 @@ def march_segment_reference(inp: SegmentInputs, j_hi: int, j_lo: int) -> int:
             if kind == COPY_RANGE:
                 lo, hi = inp.op_lo[q], inp.op_hi[q]
                 a[lo:hi, j] = surf[inp.op_src[q]][lo:hi, j]
+            elif kind == PROJECT_KI:
+                from ...grid.events import project_event_values
+                a[:, j] = project_event_values(inp.ops_rows[inp.op_row[q]], inp.op_val[q], a[:, j],
+                                               surf[inp.op_src[q]][:, j], bool(inp.op_hi[q]))
             elif kind == FP_CORRECT:
                 k = inp.op_lo[q]
                 lam = (surf[inp.op_src[q]][k, j] - a[k, j]) / inp.op_val[q]

@@ -9,12 +9,12 @@ cannot express is simply not plain (it runs the Python step, its reason recorded
 
 The array contract (``SegmentInputs``, what the native kernel of T4 reads)
 -------------------------------------------------------------------------
-Every native-facing field is a C-contiguous numpy array of float64, int64 or uint8 (or a Python int). ``j`` indexes
+Every native-facing array except the surfaces is C-contiguous float64, int64 or uint8. ``j`` indexes
 the step from column ``j + 1`` to column ``j``; ``T = n_t - 1`` steps; ``S`` surfaces, ``G`` groups, ``K`` distinct
 coefficient sets, ``n_ops`` post-solve ops, ``R`` op rows.
 
 ``surfaces``
-    ``S`` arrays ``(n_x, n_t)`` float64, C-contiguous, the march's own states, written in place (a homogeneous
+    ``S`` arrays ``(n_x, n_t)`` float64, all C- or all F-contiguous, the march's own states, written in place (a homogeneous
     tuple). ``surf_ptrs (S,) uint64`` holds their data addresses.
 ``group_offsets (G + 1,) int64``, ``group_members (sum,) int64``
     Group ``g`` advances surfaces ``group_members[group_offsets[g]:group_offsets[g + 1]]`` as the right-hand-side
@@ -34,6 +34,9 @@ coefficient sets, ``n_ops`` post-solve ops, ``R`` op rows.
     factorization cache key's first element).
 ``dt (T,) float64``; ``theta (G, T) float64``
     The step's interval and each group's θ (the zero-diffusion θ = 1 override already applied).
+``factor_dt (T,) float64`` or ``None``
+    The implicit default may replay Python's rounded-key factorization intervals. This changes neither
+    the interval of the interface row nor the boundary injection. Explicit NUMBA uses exact ``dt``.
 The solve of group ``g`` at step ``j`` is ``banded_factor`` / ``banded_advance`` (``core.backends``) on stencil
 ``set_idx[j]``, ``dt[j]``, ``theta[g, j]``: rows 0 and ``n_x - 1`` of column ``j`` are the Dirichlet rows (already
 written), column ``j + 1`` the known values; the interior rows ``1 .. n_x - 2`` of column ``j`` are the result.
@@ -52,6 +55,7 @@ int64``), applied in that order after every group's solve; ``op_kind, op_dst, op
   NaN rule: a NaN in either operand gives NaN (a native ``max`` that drops a NaN would hide a failed solve from the
   driver's finiteness check).
 - ``SET_RANGE``: ``a[lo:hi, j] = val`` (a continuous barrier's breach value).
+- ``PROJECT_KI``: ``project_event_values(r, val, a, b, bool(hi))`` at a standalone KI observation.
 
 Only steps the driver hands to the kernel (plain steps) carry ops; every other step has none.
 
@@ -90,7 +94,7 @@ from ..groups import Backend
 
 __all__ = ["Unsupported", "SegmentPlan", "BoundPlan", "SegmentInputs", "OpTable", "build_inputs", "exact_plan",
            "plain_steps", "index_runs", "DISCRETE_STAGE", "SPARSE_LU_SINGULAR",
-           "COPY_RANGE", "FP_CORRECT", "ADD_ZERO", "MAX_COLUMN", "SET_RANGE", "OP_NAMES"]
+           "COPY_RANGE", "FP_CORRECT", "ADD_ZERO", "MAX_COLUMN", "SET_RANGE", "PROJECT_KI", "OP_NAMES"]
 
 # op kinds (D6); values are the int64 codes in ``op_kind``
 COPY_RANGE = 0
@@ -98,8 +102,10 @@ FP_CORRECT = 1
 ADD_ZERO = 2
 MAX_COLUMN = 3
 SET_RANGE = 4
+PROJECT_KI = 5
+STATUS_NONFINITE = 3
 OP_NAMES = {COPY_RANGE: "COPY_RANGE", FP_CORRECT: "FP_CORRECT", ADD_ZERO: "ADD_ZERO", MAX_COLUMN: "MAX_COLUMN",
-            SET_RANGE: "SET_RANGE"}
+            SET_RANGE: "SET_RANGE", PROJECT_KI: "PROJECT_KI"}
 
 
 @dataclass(frozen=True)
@@ -200,9 +206,21 @@ class OpTable:
 
     def __init__(self, n_steps: int, n_x: int):
         self.n_steps, self.n_x = int(n_steps), int(n_x)
-        self._ops: List[List[tuple]] = [[] for _ in range(self.n_steps)]
+        self._ops: Dict[int, List[tuple]] = {}
         self._rows: List[np.ndarray] = []
         self._row_of: Dict[object, int] = {}
+        self._repeat = None
+
+    def repeat(self, active, pairs, kind, *, lo=0, hi=0, row=-1, value=0.0):
+        """One identical operation per state pair at every active step, without per-step Python tuples."""
+        count = int(np.count_nonzero(active)) * len(pairs)
+        offsets = np.zeros(self.n_steps + 1, dtype=np.int64)
+        np.cumsum(active * len(pairs), out=offsets[1:])
+        destinations, sources = np.tile(np.asarray(pairs, dtype=np.int64).T, count // len(pairs))
+        self._repeat = dict(op_offsets=offsets, op_kind=np.full(count, kind, dtype=np.int64),
+                            op_dst=destinations, op_src=sources, op_lo=np.full(count, lo, dtype=np.int64),
+                            op_hi=np.full(count, hi, dtype=np.int64), op_row=np.full(count, row, dtype=np.int64),
+                            op_val=np.full(count, value, dtype=np.float64))
 
     def row(self, values, key=None) -> int:
         """The index of ``values`` (an ``(n_x,)`` profile or obstacle column) in ``ops_rows``; rows sharing
@@ -219,20 +237,26 @@ class OpTable:
 
     def add(self, j: int, kind: int, dst: int, src: int = -1, lo: int = 0, hi: int = 0, row: int = -1,
             val: float = 0.0) -> None:
-        self._ops[j].append((int(kind), int(dst), int(src), int(lo), int(hi), int(row), float(val)))
+        self._ops.setdefault(j, []).append((int(kind), int(dst), int(src), int(lo), int(hi), int(row), float(val)))
 
     def clear(self, j: int) -> None:
-        self._ops[j] = []
+        self._ops.pop(j, None)
 
     def arrays(self) -> dict:
-        counts = np.array([len(o) for o in self._ops], dtype=np.int64)
-        offsets = np.zeros(self.n_steps + 1, dtype=np.int64)
-        np.cumsum(counts, out=offsets[1:])
-        flat = [op for ops in self._ops for op in ops]
-        cols = list(zip(*flat)) if flat else [()] * 7
-        ints = [np.ascontiguousarray(c, dtype=np.int64) for c in cols[:6]]
         rows = (np.ascontiguousarray(np.stack(self._rows), dtype=np.float64) if self._rows
                 else np.zeros((0, self.n_x), dtype=np.float64))
+        if self._repeat is not None:
+            if self._ops:
+                raise ValueError("repeated operations and individual steps cannot be mixed")
+            return dict(self._repeat, ops_rows=rows)
+        offsets = np.zeros(self.n_steps + 1, dtype=np.int64)
+        flat = []
+        for step in sorted(self._ops):
+            offsets[step + 1] = len(self._ops[step])
+            flat.extend(self._ops[step])
+        np.cumsum(offsets, out=offsets)
+        cols = list(zip(*flat)) if flat else [()] * 7
+        ints = [np.ascontiguousarray(c, dtype=np.int64) for c in cols[:6]]
         return dict(op_offsets=offsets, op_kind=ints[0], op_dst=ints[1], op_src=ints[2], op_lo=ints[3],
                     op_hi=ints[4], op_row=ints[5], op_val=np.ascontiguousarray(cols[6], dtype=np.float64),
                     ops_rows=rows)
@@ -280,6 +304,7 @@ class SegmentInputs:
     # Python-only: the NumPy reference kernel's march objects (never read by a native kernel)
     step_sets: tuple = field(default=(), repr=False)
     groups: tuple = field(default=(), repr=False)
+    factor_dt: Optional[np.ndarray] = None
 
 
 def build_inputs(prepared, states: dict, ops: OpTable) -> SegmentInputs:
@@ -298,18 +323,22 @@ def build_inputs(prepared, states: dict, ops: OpTable) -> SegmentInputs:
     for g, group in enumerate(groups):
         members.extend(index[n] for n in group.surfaces)
         offsets[g + 1] = len(members)
-    set_of = [coeffs.set_at(j) for j in range(T)]
-    keys = sorted(set(set_of))
-    row_of = {k: r for r, k in enumerate(keys)}
-    sets = {k: coeffs.step_set(k, cache) for k in keys}
-    thetas = [float(x) for x in prepared.theta_schedule]
-    theta = np.empty((len(groups), T), dtype=np.float64)
-    for g, group in enumerate(groups):
-        zd = bool(group.policy.zero_diffusion_theta_one)
-        for j in range(T):
-            theta[g, j] = 1.0 if (zd and coeffs.is_zero_diffusion(set_of[j])) else thetas[j]
-    stencil = lambda attr: np.ascontiguousarray([getattr(sets[k], attr) for k in keys], dtype=np.float64)
-    ki = interface_arrays(groups, [sets[k] for k in keys], T)
+    if coeffs.sets is None:
+        keys, indices = np.array([0], dtype=np.int64), np.zeros(T, dtype=np.int64)
+    else:
+        keys, indices = np.unique(coeffs.sets.set_index, return_inverse=True)
+    sets = [coeffs.step_set(int(key), cache) for key in keys]
+    theta = np.broadcast_to(np.asarray(prepared.theta_schedule, dtype=np.float64), (len(groups), T)).copy()
+    if any(entry.zero_diffusion for entry in sets):
+        zero = np.array([entry.zero_diffusion for entry in sets])[indices]
+        for index, group in enumerate(groups):
+            if group.policy.zero_diffusion_theta_one:
+                theta[index, zero] = 1.0
+
+    def stencil(attr):
+        return np.ascontiguousarray([getattr(entry, attr) for entry in sets], dtype=np.float64)
+
+    ki = interface_arrays(groups, sets, T)
     return SegmentInputs(
         n_x=n_x, n_t=n_t, surfaces=surfaces,
         surf_ptrs=np.array([a.ctypes.data for a in surfaces], dtype=np.uint64),
@@ -317,11 +346,11 @@ def build_inputs(prepared, states: dict, ops: OpTable) -> SegmentInputs:
         group_one_d=np.array([bool(g.one_dimensional_rhs) for g in groups], dtype=np.uint8),
         group_lu=np.array([g.backend is Backend.SPARSE_LU for g in groups], dtype=np.uint8),
         coef_l=stencil("l"), coef_c=stencil("c"), coef_u=stencil("u"),
-        set_idx=np.array([row_of[k] for k in set_of], dtype=np.int64),
+        set_idx=np.ascontiguousarray(indices, dtype=np.int64),
         set_key=np.array(keys, dtype=np.int64),
         dt=np.ascontiguousarray(layout.time.dt[:T], dtype=np.float64), theta=theta,
         **ops.arrays(), **ki,
-        step_sets=tuple(sets[k] for k in set_of), groups=groups,
+        step_sets=(sets[0],) * T if len(sets) == 1 else tuple(sets[index] for index in indices), groups=groups,
     )
 
 
@@ -330,10 +359,7 @@ KI_INTERFACE, KI_BREACHED = 1, 2
 
 
 def interface_arrays(groups, row_sets, n_steps: int) -> dict:
-    """The ``ki_*`` fields of ``SegmentInputs``: each group's continuous knock-in interface (``KnockInInterface``)
-    as the kernel reads it. ``row_sets``: the step set of each stencil row (``coef_*`` order); ``n_steps``: ``T``.
-
-    Read after the terminal conditions: ``ki_active`` evaluates ``interface.active(j)`` (the KO-reset seed)."""
+    """Pack the continuous interfaces after terminal conditions have set the KO-reset seed."""
     G, K = len(groups), len(row_sets)
     group_of = np.full(G, -1, dtype=np.int64)
     mode, gnode, bracket, w, reverse, rows, active = [], [], [], [], [], [], []
@@ -355,7 +381,8 @@ def interface_arrays(groups, row_sets, n_steps: int) -> dict:
         w.append(0.0 if breached else face.w)
         reverse.append(face.reverse)
         rows.append(np.zeros((K, 3)) if breached else np.array([face.row(s) for s in row_sets], dtype=np.float64))
-        active.append([face.active(j) for j in range(n_steps)])
+        limit = face.last_active() if callable(face.last_active) else face.last_active
+        active.append(np.ones(n_steps, dtype=np.uint8) if limit is None else np.arange(n_steps) <= limit)
     Q = len(mode)
     return dict(
         ki_group=group_of, ki_mode=np.array(mode, dtype=np.int64), ki_g=np.array(gnode, dtype=np.int64),

@@ -55,6 +55,23 @@ def test_no_events_degenerates_to_uniform():
     assert np.allclose(tl.dt, tl.dt[0])
 
 
+@pytest.mark.parametrize("config", [CFG(), CFG(time_steps=5040)])
+def test_long_irregular_grid_reproduces_interval_linspace_bits(config):
+    from quantark.asset.equity.engine.pde.grid.time import _base_fill
+
+    events = tuple(np.random.default_rng(1032).uniform(0.001, 4.999, 957))
+    request = req(tau=5.0, events=events)
+    layout = build_time(request, config)
+    nodes, bounds, counts, _ = _base_fill(request, config)
+    times, intervals = [0.0], []
+    for start, end, count in zip(bounds, bounds[1:], counts):
+        times.extend(np.linspace(start, end, count + 1)[1:])
+        intervals.extend([(end - start) / count] * count)
+    assert layout.t.tobytes() == np.asarray(times).tobytes()
+    assert layout.dt.tobytes() == np.asarray(intervals).tobytes()
+    assert all(layout.t[layout.step_at(node)] == node for node in nodes)
+
+
 def test_one_exact_dt_float_per_interval():
     # operator caches key on the dt float: each interval must contribute
     # exactly one distinct value (no linspace ULP wobble)

@@ -486,8 +486,9 @@ class PDEParams(EngineParams):
       the environment variable ``QUANTARK_PDE_MARCH_BACKEND`` ("python" |
       "numba"; unset = PYTHON), set by ``core.march_backend.
       set_default_march_backend`` / ``default_march_backend`` or exported in the
-      shell, and inherited by worker processes. PYTHON is the shared core's own
-      march, bitwise as ever. NUMBA (opt-in; ``pip install "quantark[accel]"``)
+      shell, and inherited by worker processes. Explicit PYTHON forces the reference loop.
+      With both switches unset, eligible long 1D autocalls may use a LAPACK-matched
+      batch preserving PYTHON arithmetic. NUMBA (opt-in; ``pip install "quantark[accel]"``)
       advances runs of plain steps in one compiled kernel: prices and engine
       greeks match PYTHON within ``rel 1e-9``, not bit for bit in general (bit
       for bit where the kernel matches the linked LAPACK and no two step sizes

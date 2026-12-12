@@ -1,6 +1,7 @@
 """Which march advances a 1D PDE problem's plain time steps (``PDEParams.march_backend``).
 
-``PDEMarchBackend.PYTHON`` is the shared core's own march, bitwise as ever, and the default. ``NUMBA`` hands every
+``PDEMarchBackend.PYTHON`` is the default arithmetic. Long autocalls with implicit defaults may batch the
+same solves when the optional kernel matches the platform LAPACK. Explicit PYTHON never does. ``NUMBA`` hands every
 run of plain steps to one compiled kernel (``core.segment``); its prices and engine greeks match PYTHON to the
 pricing gate (``rel 1e-9``), not bit for bit, so it is opt-in.
 

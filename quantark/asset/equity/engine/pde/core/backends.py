@@ -66,7 +66,9 @@ class FactorizationCache:
         return value
 
     def _get(self, backend: Backend, set_index, dt, theta, build: Callable):
-        key = self.key(set_index, dt, theta)
+        return self._lookup(backend, self.key(set_index, dt, theta), build)
+
+    def _lookup(self, backend, key, build):
         hit = self._seeds[backend].get(key)
         if hit is not None:
             return hit
@@ -92,6 +94,27 @@ class FactorizationCache:
 
     def store(self, backend: Backend) -> Mapping:
         return self._stores[backend]
+
+    def has_seed(self, backend: Backend) -> bool:
+        return bool(self._seeds[backend])
+
+    def banded_intervals(self, indices, dt, theta):
+        """Replay the value group's LRU with just the interval that would build each matrix.
+
+        Used only on unseeded marches. np.round on the float64 array is the scalar np.float64
+        rounding of key(), including ULP-distinct time steps in a single bucket.
+        """
+        replay = FactorizationCache(banded_max_entries=self._banded_max)
+        rounded = np.round(dt, 12)
+        changes = (indices[1:] != indices[:-1]) | (rounded[1:] != rounded[:-1]) | (theta[1:] != theta[:-1])
+        intervals = np.empty_like(dt)
+        stop = len(dt)
+        for start in reversed([0, *(np.flatnonzero(changes) + 1).tolist()]):
+            step = stop - 1
+            key = indices[step], rounded[step], theta[step]
+            intervals[start:stop] = replay._lookup(_BANDED, key, lambda: dt[step])
+            stop = start
+        return intervals
 
 
 def operator_matrix(l, c, u, num_x):

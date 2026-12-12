@@ -1,9 +1,6 @@
-"""The numba segment kernel (adopt-numba spec D8, D12, A5 (i), A9): what ``march_segmented`` runs on a march whose
-backend resolved ``PDEMarchBackend.NUMBA``. It reads the ``SegmentInputs`` array contract (``segment.plan``'s module
-docstring) and nothing else.
+"""The shared optional banded kernel. It reads the ``SegmentInputs`` array contract (``segment.plan``).
 
-Imported only by a NUMBA march (``driver.march_segmented`` imports it lazily): neither the PYTHON march nor the
-package import loads numba. The functions compile on their first call (``@njit(cache=True, fastmath=False)`` as
+Imported lazily by ``driver.march_segmented``. The functions compile on their first call (``@njit(cache=True, fastmath=False)`` as
 ``grid.mesh_kernels``; the on-disk cache sits in this package's ``__pycache__``, or numba's user-wide cache directory
 where the package is read-only).
 
@@ -28,7 +25,8 @@ D5-close to the default march instead of bitwise.
 
 Factorizations live in ``FACTOR_SLOTS`` least-recently-used slots per ``SegmentInputs`` (kept across the kernel calls
 of one march), keyed EXACTLY on ``(set_key, dt, theta)`` (spec A5 (i)): where the march cache's ``round(dt, 12)`` key
-merges two intervals a ULP apart, the kernel factors each exactly, so the march is D5-close there, not bitwise.
+merges two intervals a ULP apart, explicit NUMBA factors each exactly. The default path passes the first interval
+of each rounded key as ``factor_dt`` for the matrix only. Boundary injection and interface rows use the true dt.
 
 Return codes (``segment.plan``): ``0`` success; ``-(g + 1)`` a zero pivot in group ``g`` (``dgtsv``'s ``INFO > 0``;
 the driver raises the group backend's error, A9); ``STATUS_UNKNOWN_OP`` an op kind the kernel does not know;
@@ -54,12 +52,13 @@ FACTOR_SLOTS = 4
 #: the kernel's generic failure codes (any nonzero code other than ``-(g + 1)``: ``NumericalError``)
 STATUS_UNKNOWN_OP = 1
 STATUS_BAD_INPUTS = 2
+STATUS_NONFINITE = _plan.STATUS_NONFINITE
 
 # op kinds as this module's own constants: a compiled kernel freezes globals, and its on-disk cache is keyed on this
 # file alone -- the import-time check below keeps them equal to the plan's
-_COPY_RANGE, _FP_CORRECT, _ADD_ZERO, _MAX_COLUMN, _SET_RANGE = 0, 1, 2, 3, 4
-if (_COPY_RANGE, _FP_CORRECT, _ADD_ZERO, _MAX_COLUMN, _SET_RANGE) != (
-        _plan.COPY_RANGE, _plan.FP_CORRECT, _plan.ADD_ZERO, _plan.MAX_COLUMN, _plan.SET_RANGE):
+_COPY_RANGE, _FP_CORRECT, _ADD_ZERO, _MAX_COLUMN, _SET_RANGE, _PROJECT_KI = 0, 1, 2, 3, 4, 5
+if (_COPY_RANGE, _FP_CORRECT, _ADD_ZERO, _MAX_COLUMN, _SET_RANGE, _PROJECT_KI) != (
+        _plan.COPY_RANGE, _plan.FP_CORRECT, _plan.ADD_ZERO, _plan.MAX_COLUMN, _plan.SET_RANGE, _plan.PROJECT_KI):
     raise ImportError("numba_kernel op codes differ from segment.plan's")    # pragma: no cover
 
 
@@ -94,8 +93,10 @@ def _f64_ptr(typingctx, addr):
 
 
 @njit(cache=True, fastmath=False, inline="always")
-def _surface(surf_ptrs, s, nx, nt):
-    return carray(_f64_ptr(surf_ptrs[s]), (nx, nt))
+def _column(pointers, member, nx, nt, step, fortran):
+    if fortran:
+        return carray(_f64_ptr(pointers[member]), (nt, nx))[step]
+    return carray(_f64_ptr(pointers[member]), (nx, nt))[:, step]
 
 
 @njit(cache=True, fastmath=False, inline="always")
@@ -148,38 +149,60 @@ def _gtsv_factor(dl, d, du, fact, piv, n, fused):
     return 0
 
 
+@njit(cache=True, fastmath=False, inline="always")
+def _eliminate(factor, pivot, rhs, row, previous, fused):
+    current = rhs[row + 1]
+    if pivot != 0.0:
+        previous, current = current, previous
+        rhs[row] = previous
+    result = _msub(factor, previous, current, fused)
+    rhs[row + 1] = result
+    return result
+
+
+@njit(cache=True, fastmath=False, inline="always")
+def _substitute(upper, second, diagonal, rhs, row, near, far, fused):
+    value = _msub(upper, near, rhs[row], fused)
+    result = _msub(second, far, value, fused) / diagonal
+    rhs[row] = result
+    return result
+
+
 @njit(cache=True, fastmath=False)
-def _gtsv_apply(fact, piv, d, du, dl, x, n, m, fused):
-    """``dgtsv``'s elimination and back substitution of the ``m`` right-hand sides in row-major ``x[n m]``, from the
-    factored ``d``, ``du``, ``dl`` and the ``fact`` / ``piv`` record of ``_gtsv_factor``."""
-    for i in range(n - 1):
-        f = fact[i]
-        o = i * m
-        if piv[i] == 0.0:
-            for k in range(m):
-                x[o + m + k] = _msub(f, x[o + k], x[o + m + k], fused)
-        else:
-            for k in range(m):
-                temp = x[o + k]
-                x[o + k] = x[o + m + k]
-                x[o + m + k] = _msub(f, x[o + m + k], temp, fused)
-    o = (n - 1) * m
-    dn = d[n - 1]
-    for k in range(m):
-        x[o + k] = x[o + k] / dn
-    if n > 1:
-        o = (n - 2) * m
-        du2 = du[n - 2]
-        d2 = d[n - 2]
-        for k in range(m):
-            x[o + k] = _msub(du2, x[o + m + k], x[o + k], fused) / d2
-    for i in range(n - 3, -1, -1):
-        o = i * m
-        dui = du[i]
-        dli = dl[i]
-        di = d[i]
-        for k in range(m):
-            x[o + k] = _msub(dli, x[o + 2 * m + k], _msub(dui, x[o + m + k], x[o + k], fused), fused) / di
+def _gtsv_apply(fact, piv, diagonal, upper, second, rhs, other, fused):
+    """Interleave up to two independent RHS to hide division latency without reciprocal rounding."""
+    size = len(rhs)
+    previous = rhs[0]
+    if other is not None:
+        partner = other[0]
+    for row in range(size - 1):
+        previous = _eliminate(fact[row], piv[row], rhs, row, previous, fused)
+        if other is not None:
+            partner = _eliminate(fact[row], piv[row], other, row, partner, fused)
+    last = previous / diagonal[size - 1]
+    rhs[-1] = last
+    if other is not None:
+        far = partner / diagonal[size - 1]
+        other[-1] = far
+    if size < 2:
+        return
+    near = _msub(upper[size - 2], last, rhs[-2], fused) / diagonal[size - 2]
+    rhs[-2] = near
+    if other is not None:
+        close = _msub(upper[size - 2], far, other[-2], fused) / diagonal[size - 2]
+        other[-2] = close
+    for row in range(size - 3, -1, -1):
+        last, near = near, _substitute(upper[row], second[row], diagonal[row], rhs, row, near, last, fused)
+        if other is not None:
+            far, close = close, _substitute(upper[row], second[row], diagonal[row], other, row, close, far, fused)
+
+
+@njit(cache=True, fastmath=False)
+def _solve_block(fact, piv, diagonal, upper, second, rhs, width, fused):
+    for index in range(0, width - 1, 2):
+        _gtsv_apply(fact, piv, diagonal, upper, second, rhs[index], rhs[index + 1], fused)
+    if width % 2:
+        _gtsv_apply(fact, piv, diagonal, upper, second, rhs[width - 1], None, fused)
 
 
 @njit(cache=True, fastmath=False)
@@ -189,7 +212,7 @@ def _gtsv(dl, d, du, x, n, m, fused):
     info = _gtsv_factor(dl, d, du, fact, piv, n, fused)
     if info != 0:
         return info
-    _gtsv_apply(fact, piv, d, du, dl, x, n, m, fused)
+    _solve_block(fact, piv, d, du, dl, x.reshape(n, m).T, m, fused)
     return 0
 
 
@@ -254,305 +277,256 @@ def lapack_matches() -> bool:
 # --- the segment kernel ------------------------------------------------------------------------------------------------
 
 @njit(cache=True, fastmath=False)
-def _factor_slot(slots, clock, key, dtj, th, coef_l, coef_c, coef_u, st, n, fused):
-    """The slot holding the factorization of ``(key, dtj, th)`` (exact), built into an empty or the least recently
-    used slot on a miss; -1 on a zero pivot. Slot: ``[stamp, key, dt, theta, fact, piv, d, du, dl, lower1, main1,
-    upper1]`` (each array ``n`` long)."""
-    ln = 4 + 8 * n
-    fkey = float(key)
-    for r in range(FACTOR_SLOTS):
-        o = r * ln
-        if slots[o] > 0.0 and slots[o + 1] == fkey and slots[o + 2] == dtj and slots[o + 3] == th:
-            clock[0] += 1.0
-            slots[o] = clock[0]
-            return r
-    q = 0
-    for r in range(1, FACTOR_SLOTS):
-        if slots[r * ln] < slots[q * ln]:
-            q = r
-    o = q * ln
-    slots[o] = 0.0                         # empty until the elimination succeeds
-    b = o + 4
-    fact = slots[b:b + n]
-    piv = slots[b + n:b + 2 * n]
-    d = slots[b + 2 * n:b + 3 * n]
-    du = slots[b + 3 * n:b + 4 * n]
-    dl = slots[b + 4 * n:b + 5 * n]
-    lw1 = slots[b + 5 * n:b + 6 * n]
-    mn1 = slots[b + 6 * n:b + 7 * n]
-    up1 = slots[b + 7 * n:b + 8 * n]
-    # banded_factor: lower = -theta*dt*l[2:-1]; main = 1 - theta*dt*c[1:-1]; upper = -theta*dt*u[1:-2]; the
-    # explicit half lower1 = (1-theta)*dt*l[2:-1]; main1 = 1 + (1-theta)*dt*c[1:-1]; upper1 = (1-theta)*dt*u[1:-2]
-    ntd = -th * dtj
-    td = th * dtj
-    wd = (1.0 - th) * dtj
-    for i in range(n):
-        d[i] = 1.0 - td * coef_c[st, i + 1]
-        mn1[i] = 1.0 + wd * coef_c[st, i + 1]
-    for i in range(n - 1):
-        dl[i] = ntd * coef_l[st, i + 2]
-        du[i] = ntd * coef_u[st, i + 1]
-        lw1[i] = wd * coef_l[st, i + 2]
-        up1[i] = wd * coef_u[st, i + 1]
-    if _gtsv_factor(dl, d, du, fact, piv, n, fused) != 0:
-        return -1
-    slots[o + 1] = fkey
-    slots[o + 2] = dtj
-    slots[o + 3] = th
-    clock[0] += 1.0
-    slots[o] = clock[0]
-    return q
-
-
-@njit(cache=True, fastmath=False)
-def _build_rhs(lw1, mn1, up1, v, lo, up, l1, u2, dt, theta, r, n, m):
-    """``banded_advance``'s right-hand side on row-major ``v[(n + 2) m]`` -> ``r[n m]``: ``main1 v[i] + lower1
-    v[i - 1] + upper1 v[i + 1]`` (that order), then ``_inject`` on the first and last interior rows."""
-    for i in range(n):
-        o = i * m
-        vo = (i + 1) * m
-        mi = mn1[i]
-        for k in range(m):
-            r[o + k] = mi * v[vo + k]
-        if i >= 1:
-            li = lw1[i - 1]
-            for k in range(m):
-                r[o + k] += li * v[vo - m + k]
-        if i <= n - 2:
-            ui = up1[i]
-            for k in range(m):
-                r[o + k] += ui * v[vo + m + k]
-    w1 = 1.0 - theta
-    hi = (n + 1) * m
-    last = (n - 1) * m
-    for k in range(m):
-        r[k] += dt * (w1 * l1 * v[k] + theta * l1 * lo[k])
-        r[last + k] += dt * (w1 * u2 * v[hi + k] + theta * u2 * up[k])
-
-
-@njit(cache=True, fastmath=False)
-def _interface_slot(islots, clock, qi, key, dtj, th, coef_l, coef_c, coef_u, st, n, i, reverse, l2, c2, u2, fused):
-    """The slot holding the elimination of interface ``qi``'s alive system at ``(key, dtj, th)`` (exact), built on
-    a miss into an empty or the least recently used slot; -1 on a zero pivot. Slot: ``[stamp, qi, key, dt, theta,
-    fact, piv, d, du, dl]``.
-
-    The system is ``KnockInInterface.system``'s: the step's own banded entries (``_factor_slot``'s products), the
-    interface row ``i`` (``1 - (theta dt) c2``; ``(-theta dt) u2`` on its far side, reverse ``(-theta dt) l2``; no
-    coupling across the barrier) and identity rows on the breached side with their couplings zeroed."""
-    ln = 5 + 5 * n
-    count = islots.shape[0] // ln
-    fq = float(qi)
-    fkey = float(key)
-    for r in range(count):
-        o = r * ln
-        if (islots[o] > 0.0 and islots[o + 1] == fq and islots[o + 2] == fkey and islots[o + 3] == dtj
-                and islots[o + 4] == th):
-            clock[0] += 1.0
-            islots[o] = clock[0]
-            return r
-    q = 0
-    for r in range(1, count):
-        if islots[r * ln] < islots[q * ln]:
-            q = r
-    o = q * ln
-    islots[o] = 0.0
-    b = o + 5
-    fact = islots[b:b + n]
-    piv = islots[b + n:b + 2 * n]
-    d = islots[b + 2 * n:b + 3 * n]
-    du = islots[b + 3 * n:b + 4 * n]
-    dl = islots[b + 4 * n:b + 5 * n]
-    ntd = -th * dtj
-    td = th * dtj
-    for r in range(n):
-        d[r] = 1.0 - td * coef_c[st, r + 1]
-    for r in range(n - 1):
-        dl[r] = ntd * coef_l[st, r + 2]
-        du[r] = ntd * coef_u[st, r + 1]
-    d[i] = 1.0 - td * c2
-    if reverse:
-        if i >= 1:
-            dl[i - 1] = ntd * l2
-        for r in range(i, n - 1):          # the interface row's coupling across the barrier, the breached rows'
-            du[r] = 0.0
-            dl[r] = 0.0
-        for r in range(i + 1, n):
-            d[r] = 1.0
+def _factor_slot(scratch, face, key, interval, base_dt, theta, lower, center, upper, stencil, size,
+                 nodes, reverse, rows, fused):
+    """One pivoted factor cache for both systems. Each slot has a five-value header followed by
+    the elimination and, for the ordinary system, the explicit stencil. A negative face is ordinary.
+    The actual interval is part of an interface key because only its unmodified rows use base_dt.
+    """
+    width = 8 if face < 0 else 5
+    stride = 5 + width * size
+    slots = scratch[1:].reshape(-1, stride)
+    scratch[0] += 1.0
+    oldest = 0
+    for index in range(len(slots)):
+        if (slots[index, 0] and slots[index, 1] == face and slots[index, 2] == key
+                and slots[index, 3] == interval and slots[index, 4] == theta):
+            slots[index, 0] = scratch[0]
+            return index
+        if slots[index, 0] < slots[oldest, 0]:
+            oldest = index
+    slot = slots[oldest]
+    slot[0] = 0.0
+    matrix = slot[5:].reshape(width, size)
+    diagonal, above, below = matrix[2], matrix[3], matrix[4]
+    implicit = theta * base_dt
+    for index in range(size):
+        diagonal[index] = 1.0 - implicit * center[stencil, index + 1]
+    for index in range(size - 1):
+        below[index] = -implicit * lower[stencil, index + 2]
+        above[index] = -implicit * upper[stencil, index + 1]
+    if face < 0:
+        explicit = (1.0 - theta) * base_dt
+        for index in range(size):
+            matrix[6, index] = 1.0 + explicit * center[stencil, index + 1]
+        for index in range(size - 1):
+            matrix[5, index] = explicit * lower[stencil, index + 2]
+            matrix[7, index] = explicit * upper[stencil, index + 1]
     else:
-        if i + 1 < n:
-            du[i] = ntd * u2
-        for r in range(0, i):
-            du[r] = 0.0
-            dl[r] = 0.0
-            d[r] = 1.0
-    if _gtsv_factor(dl, d, du, fact, piv, n, fused) != 0:
+        live = nodes[face] - 1
+        implicit = theta * interval
+        diagonal[live] = 1.0 - implicit * rows[face, stencil, 1]
+        if reverse[face]:
+            if live > 0:
+                below[live - 1] = -implicit * rows[face, stencil, 0]
+            diagonal[live + 1:] = 1.0
+            above[live:] = 0.0
+            below[live:] = 0.0
+        else:
+            if live + 1 < size:
+                above[live] = -implicit * rows[face, stencil, 2]
+            diagonal[:live] = 1.0
+            above[:live] = 0.0
+            below[:live] = 0.0
+    if _gtsv_factor(below, diagonal, above, matrix[0], matrix[1], size, fused):
         return -1
-    islots[o + 1] = fq
-    islots[o + 2] = fkey
-    islots[o + 3] = dtj
-    islots[o + 4] = th
-    clock[0] += 1.0
-    islots[o] = clock[0]
-    return q
+    slot[1], slot[2], slot[3], slot[4] = face, key, interval, theta
+    slot[0] = scratch[0]
+    return oldest
 
 
 @njit(cache=True, fastmath=False)
-def _interface_column(a, kc, j, nx, n, gnode, k0, w, reverse, l2, c2, u2, lw1, mn1, up1, l1, ub, dtj, th, f, islots,
-                      vcol, lo1, up1b, r, fused):
-    """``KnockInInterface.solve`` for one (alive ``a``, knocked-in ``kc``) pair at step ``j`` (interface mode):
-    the alive column's right-hand side as the step's own (``_build_rhs``), the interface row and the breached rows
-    overwritten, then the alive system's solve from slot offset ``f``. ``kc``'s column ``j`` holds its new values
-    (boundary rows included): ``V1``'s new level."""
-    for row in range(nx):
-        vcol[row] = a[row, j + 1]
-    lo1[0] = a[0, j]
-    up1b[0] = a[nx - 1, j]
-    _build_rhs(lw1, mn1, up1, vcol, lo1, up1b, l1, ub, dtj, th, r, n, 1)
-    td = th * dtj
-    wd = (1.0 - th) * dtj
-    omt = 1.0 - th
-    omw = 1.0 - w
-    k1 = k0 + 1
-    v1_old = omw * kc[k0, j + 1] + w * kc[k1, j + 1]
-    vb = omt * v1_old + th * (omw * kc[k0, j] + w * kc[k1, j])
-    own = 1.0 + wd * c2
-    i = gnode - 1
-    if reverse:
-        row = own * a[gnode, j + 1] + (wd * l2) * a[gnode - 1, j + 1] + (dtj * u2) * vb
-        if gnode - 1 == 0:
-            row = row + (td * l2) * a[0, j]
-        r[i] = row
-        for rr in range(i + 1, n):
-            r[rr] = kc[rr + 1, j]
-    else:
-        row = own * a[gnode, j + 1] + (wd * u2) * a[gnode + 1, j + 1] + (dtj * l2) * vb
-        if gnode + 1 == nx - 1:
-            row = row + (td * u2) * a[nx - 1, j]
-        r[i] = row
-        for rr in range(0, i):
-            r[rr] = kc[rr + 1, j]
-    _gtsv_apply(islots[f:f + n], islots[f + n:f + 2 * n], islots[f + 2 * n:f + 3 * n], islots[f + 3 * n:f + 4 * n],
-                islots[f + 4 * n:f + 5 * n], r, n, 1, fused)
-    for rr in range(n):
-        a[rr + 1, j] = r[rr]
+def _build_rhs(lower, main, upper, old, new, left, right, dt, theta, rhs):
+    """Build one explicit half and inject the two Dirichlet rows, in banded_advance order."""
+    size = len(rhs)
+    rhs[0] = main[0] * old[1]
+    for row in range(1, size):
+        rhs[row] = main[row] * old[row + 1] + lower[row - 1] * old[row]
+    for row in range(size - 1):
+        rhs[row] += upper[row] * old[row + 2]
+    weight = 1.0 - theta
+    rhs[0] += dt * (weight * left * old[0] + theta * left * new[0])
+    rhs[-1] += dt * (weight * right * old[-1] + theta * right * new[-1])
+
+
+@njit(cache=True, fastmath=False)
+def _interface_rhs(rhs, old, new, partner_old, partner, node, bracket, weight, reverse, stencil, dt, theta):
+    """Overwrite the first live row and the breached identity rows; the other rows are unchanged."""
+    lower, center, upper = stencil
+    next_node = bracket + 1
+    before = (1.0 - weight) * partner_old[bracket] + weight * partner_old[next_node]
+    after = (1.0 - weight) * partner[bracket] + weight * partner[next_node]
+    barrier = (1.0 - theta) * before + theta * after
+    far, close = (lower, upper) if reverse else (upper, lower)
+    neighbour = node - 1 if reverse else node + 1
+    explicit = (1.0 - theta) * dt
+    value = (1.0 + explicit * center) * old[node] + (explicit * far) * old[neighbour] + (dt * close) * barrier
+    if neighbour == 0 or neighbour == len(old) - 1:
+        value += (theta * dt * far) * new[neighbour]
+    rhs[node - 1] = value
+    start, stop = (node, len(rhs)) if reverse else (0, node - 1)
+    for row in range(start, stop):
+        rhs[row] = partner[row + 1]
+
+
+@njit(cache=True, fastmath=False)
+def _solve_columns(matrix, rhs, members, width, pointers, nx, nt, step, fortran, fused):
+    _solve_block(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], rhs, width, fused)
+    finite = True
+    for index in range(width):
+        column = _column(pointers, members[index], nx, nt, step, fortran)
+        for row in range(nx - 2):
+            column[row + 1] = rhs[index, row]
+            finite &= np.isfinite(rhs[index, row])
+    return finite
+
+
+@njit(cache=True, fastmath=False)
+def _interpolate(grid, column, point):
+    index = min(max(np.searchsorted(grid, point, side="right") - 1, 0), len(grid) - 2)
+    gap = grid[index + 1] - grid[index]
+    weight = 0.0 if gap == 0.0 else (point - grid[index]) / gap
+    return (1.0 - weight) * column[index] + weight * column[index + 1]
+
+
+@njit(cache=True, fastmath=False)
+def _integral(grid, column, start, end, center):
+    """The only possible interior knot of a dual cell is its center (grid.events._pl_integral)."""
+    left = _interpolate(grid, column, start)
+    right = _interpolate(grid, column, end)
+    if start < center < end:
+        middle = _interpolate(grid, column, center)
+        return 0.0 + 0.5 * (center - start) * (left + middle) + 0.5 * (end - center) * (middle + right)
+    return 0.0 + 0.5 * (end - start) * (left + right)
+
+
+@njit(cache=True, fastmath=False)
+def _project_ki(grid, barrier, alive, knocked_in, reverse):
+    """grid.events.project_event_values, evaluating the straddle before modifying either neighbour."""
+    size = len(grid)
+    partial = -1
+    value = 0.0
+    index = np.searchsorted(grid, barrier)
+    for node in range(max(0, index - 1), min(size, index + 1)):
+        left = grid[0] if node == 0 else 0.5 * (grid[node - 1] + grid[node])
+        right = grid[-1] if node == size - 1 else 0.5 * (grid[node] + grid[node + 1])
+        if left < barrier < right:
+            partial = node
+            low, high = (alive, knocked_in) if reverse else (knocked_in, alive)
+            value = (_integral(grid, low, left, barrier, grid[node])
+                     + _integral(grid, high, barrier, right, grid[node])) / (right - left)
+            break
+    for node in range(size):
+        left = grid[0] if node == 0 else 0.5 * (grid[node - 1] + grid[node])
+        fraction = 1.0 if (left >= barrier) == reverse else 0.0
+        alive[node] += (knocked_in[node] - alive[node]) * fraction
+    if partial >= 0:
+        alive[partial] = value
 
 
 @njit(cache=True, fastmath=False)
 def _march(surf_ptrs, nx, nt, group_offsets, group_members, coef_l, coef_c, coef_u, set_idx, set_key, dt, theta,
            op_offsets, op_kind, op_dst, op_src, op_lo, op_hi, op_row, op_val, ops_rows, ki_group, ki_mode, ki_g,
-           ki_bracket, ki_w, ki_reverse, ki_row, ki_active, ki_pair_offsets, ki_alive, ki_ki, scratch, iscratch, fused,
-           j_hi, j_lo):
-    """Steps ``j_hi, j_hi - 1, ..., j_lo`` in place: per step every group's solve (and its knock-in interface),
-    then the step's ops."""
-    n = nx - 2
-    n_groups = group_offsets.shape[0] - 1
-    mmax = 1
-    for g in range(n_groups):
-        mmax = max(mmax, group_offsets[g + 1] - group_offsets[g])
-    ln = 4 + 8 * n
-    clock = scratch[0:1]                   # LRU clock: a slot's stamp is the clock at its last use (0 = empty)
-    slots = scratch[1:1 + FACTOR_SLOTS * ln]
-    vbuf = np.empty(nx * mmax)
-    xbuf = np.empty(n * mmax)
-    lo = np.empty(mmax)
-    up = np.empty(mmax)
-    cols = np.empty(mmax, dtype=np.int64)  # the group columns the step's own solve advances
-    vcol = np.empty(nx)                    # the interface step's alive column, rhs and boundary rows
-    rcol = np.empty(n)
-    lo1 = np.empty(1)
-    up1b = np.empty(1)
+           ki_bracket, ki_w, ki_reverse, ki_row, ki_active, ki_pair_offsets, ki_alive, ki_ki, fortran, factor_dt,
+           scratch, iscratch, fused, j_hi, j_lo):
+    """Advance independent states together, then their alive partners, reusing one scratch block."""
+    size = nx - 2
+    rhs = np.empty((len(group_members), size))
+    members = np.empty_like(group_members)
+    stride = 5 + 8 * size
+    slots = scratch[1:]
     for j in range(j_hi, j_lo - 1, -1):
-        st = set_idx[j]
-        dtj = dt[j]
-        for g in range(n_groups):
-            k0 = group_offsets[g]
-            m = group_offsets[g + 1] - k0
-            if m == 0:
+        stencil = set_idx[j]
+        interval = dt[j]
+        base_dt = factor_dt[j]
+        left, right = coef_l[stencil, 1], coef_u[stencil, nx - 2]
+        for group in range(len(group_offsets) - 1):
+            start, end = group_offsets[group], group_offsets[group + 1]
+            if start == end:
                 continue
-            th = theta[g, j]
-            q = _factor_slot(slots, clock, set_key[st], dtj, th, coef_l, coef_c, coef_u, st, n, fused)
-            if q < 0:
-                return -(g + 1)
-            f = q * ln + 4
-            # an active interface re-solves its alive columns below (every interior row): the step's own solve
-            # advances the others only, as banded_advance does (each column's arithmetic is its own, so the bits of a
-            # column do not depend on which others share the solve)
-            qi = ki_group[g]
-            face = qi >= 0 and ki_active[qi, j] != 0
-            mm = 0
-            for k in range(m):
-                alive = False
-                if face:
-                    for p in range(ki_pair_offsets[qi], ki_pair_offsets[qi + 1]):
-                        if ki_alive[p] == k:
-                            alive = True
-                if not alive:
-                    cols[mm] = k
-                    mm += 1
-            for c in range(mm):
-                v = _surface(surf_ptrs, group_members[k0 + cols[c]], nx, nt)
-                for r in range(nx):
-                    vbuf[r * mm + c] = v[r, j + 1]
-                lo[c] = v[0, j]
-                up[c] = v[nx - 1, j]
-            _build_rhs(slots[f + 5 * n:f + 6 * n], slots[f + 6 * n:f + 7 * n], slots[f + 7 * n:f + 8 * n], vbuf,
-                       lo, up, coef_l[st, 1], coef_u[st, nx - 2], dtj, th, xbuf, n, mm)
-            _gtsv_apply(slots[f:f + n], slots[f + n:f + 2 * n], slots[f + 2 * n:f + 3 * n],
-                        slots[f + 3 * n:f + 4 * n], slots[f + 4 * n:f + 5 * n], xbuf, n, mm, fused)
-            for c in range(mm):
-                v = _surface(surf_ptrs, group_members[k0 + cols[c]], nx, nt)
-                for i in range(n):
-                    v[i + 1, j] = xbuf[i * mm + c]
-            if not face:
-                continue
-            # the knock-in interface (core.knock_in_interface): the knocked-in columns above are the step's own solve;
-            # the alive columns are solved on the live side (breached: they are their partners)
-            mode = ki_mode[qi]
-            fi = 0
-            if mode == 1:
-                p = _interface_slot(iscratch[1:], iscratch[0:1], qi, set_key[st], dtj, th, coef_l, coef_c, coef_u,
-                                    st, n, ki_g[qi] - 1, ki_reverse[qi] != 0, ki_row[qi, st, 0], ki_row[qi, st, 1],
-                                    ki_row[qi, st, 2], fused)
-                if p < 0:
-                    return -(g + 1)
-                fi = p * (5 + 5 * n) + 5
-            for p in range(ki_pair_offsets[qi], ki_pair_offsets[qi + 1]):
-                a = _surface(surf_ptrs, group_members[k0 + ki_alive[p]], nx, nt)
-                kc = _surface(surf_ptrs, group_members[k0 + ki_ki[p]], nx, nt)
-                if mode == 2:
-                    for i in range(1, nx - 1):
-                        a[i, j] = kc[i, j]
+            weight = theta[group, j]
+            key = set_key[stencil]
+            slot = _factor_slot(scratch, -1, key, base_dt, base_dt, weight, coef_l, coef_c, coef_u,
+                                stencil, size, ki_g, ki_reverse, ki_row, fused)
+            if slot < 0:
+                return -(group + 1)
+            matrix = slots[slot * stride + 5:(slot + 1) * stride].reshape(8, size)
+            face = ki_group[group]
+            first = last = 0
+            if face >= 0 and ki_active[face, j]:
+                first, last = ki_pair_offsets[face], ki_pair_offsets[face + 1]
+            width = 0
+            for index in range(start, end):
+                paired = False
+                for pair in range(first, last):
+                    if ki_alive[pair] == index - start:
+                        paired = True
+                        break
+                if paired:
                     continue
-                _interface_column(a, kc, j, nx, n, ki_g[qi], ki_bracket[qi], ki_w[qi], ki_reverse[qi] != 0,
-                                  ki_row[qi, st, 0], ki_row[qi, st, 1], ki_row[qi, st, 2],
-                                  slots[f + 5 * n:f + 6 * n], slots[f + 6 * n:f + 7 * n], slots[f + 7 * n:f + 8 * n],
-                                  coef_l[st, 1], coef_u[st, nx - 2], dtj, th, fi, iscratch[1:], vcol, lo1, up1b,
-                                  rcol, fused)
+                member = group_members[index]
+                old = _column(surf_ptrs, member, nx, nt, j + 1, fortran)
+                new = _column(surf_ptrs, member, nx, nt, j, fortran)
+                _build_rhs(matrix[5], matrix[6], matrix[7], old, new, left, right, interval, weight, rhs[width])
+                members[width] = member
+                width += 1
+            if not _solve_columns(matrix, rhs, members, width, surf_ptrs, nx, nt, j, fortran, fused):
+                return STATUS_NONFINITE
+            if first == last:
+                continue
+            if ki_mode[face] == 1:
+                row = ki_row[face, stencil]
+                slot = _factor_slot(iscratch, face, key, interval, base_dt, weight, coef_l, coef_c, coef_u,
+                                    stencil, size, ki_g, ki_reverse, ki_row, fused)
+                if slot < 0:
+                    return -(group + 1)
+                offset = 6 + slot * (5 + 5 * size)
+                alive_matrix = iscratch[offset:offset + 5 * size].reshape(5, size)
+            for pair in range(first, last):
+                member = group_members[start + ki_alive[pair]]
+                other = group_members[start + ki_ki[pair]]
+                new = _column(surf_ptrs, member, nx, nt, j, fortran)
+                partner = _column(surf_ptrs, other, nx, nt, j, fortran)
+                if ki_mode[face] == 2:
+                    for index in range(1, nx - 1):
+                        new[index] = partner[index]
+                    continue
+                old = _column(surf_ptrs, member, nx, nt, j + 1, fortran)
+                partner_old = _column(surf_ptrs, other, nx, nt, j + 1, fortran)
+                members[pair - first] = member
+                work = rhs[pair - first]
+                _build_rhs(matrix[5], matrix[6], matrix[7], old, new, left, right, interval, weight, work)
+                _interface_rhs(work, old, new, partner_old, partner, ki_g[face], ki_bracket[face], ki_w[face],
+                               ki_reverse[face] != 0, row, interval, weight)
+            if ki_mode[face] == 1:
+                if not _solve_columns(alive_matrix, rhs, members, last - first, surf_ptrs, nx, nt, j, fortran, fused):
+                    return STATUS_NONFINITE
         for q in range(op_offsets[j], op_offsets[j + 1]):
             kind = op_kind[q]
-            a = _surface(surf_ptrs, op_dst[q], nx, nt)
+            target = _column(surf_ptrs, op_dst[q], nx, nt, j, fortran)
             if kind == _COPY_RANGE:
-                b = _surface(surf_ptrs, op_src[q], nx, nt)
+                source = _column(surf_ptrs, op_src[q], nx, nt, j, fortran)
                 for r in range(max(op_lo[q], 0), min(op_hi[q], nx)):
-                    a[r, j] = b[r, j]
+                    target[r] = source[r]
+            elif kind == _PROJECT_KI:
+                source = _column(surf_ptrs, op_src[q], nx, nt, j, fortran)
+                _project_ki(ops_rows[op_row[q]], op_val[q], target, source, op_hi[q] != 0)
             elif kind == _FP_CORRECT:
-                b = _surface(surf_ptrs, op_src[q], nx, nt)
+                source = _column(surf_ptrs, op_src[q], nx, nt, j, fortran)
                 ks = op_lo[q]
-                lam = (b[ks, j] - a[ks, j]) / op_val[q]        # once, before any row
-                row = op_row[q]
+                lam = (source[ks] - target[ks]) / op_val[q]
                 for r in range(nx):
-                    a[r, j] = a[r, j] + ops_rows[row, r] * lam
+                    target[r] = target[r] + ops_rows[op_row[q], r] * lam
             elif kind == _ADD_ZERO:
                 for r in range(nx):
-                    a[r, j] = a[r, j] + 0.0
+                    target[r] = target[r] + 0.0
             elif kind == _MAX_COLUMN:
-                row = op_row[q]
                 for r in range(nx):
-                    a[r, j] = _maximum(a[r, j], ops_rows[row, r])
+                    target[r] = _maximum(target[r], ops_rows[op_row[q], r])
             elif kind == _SET_RANGE:
                 val = op_val[q]
                 for r in range(max(op_lo[q], 0), min(op_hi[q], nx)):
-                    a[r, j] = val
+                    target[r] = val
             else:
                 return STATUS_UNKNOWN_OP
     return 0
@@ -571,8 +545,12 @@ def _valid(inp) -> bool:
     S = len(inp.surfaces)
     if nx < 3 or T < 1 or inp.surf_ptrs.shape != (S,):
         return False
+    if inp.factor_dt is not None and inp.factor_dt.shape != (T,):
+        return False
+    if not (all(arr.flags.f_contiguous for arr in inp.surfaces) or all(arr.flags.c_contiguous for arr in inp.surfaces)):
+        return False
     for s, a in enumerate(inp.surfaces):
-        if not (isinstance(a, np.ndarray) and a.dtype == np.float64 and a.flags.c_contiguous and a.shape == (nx, nt)
+        if not (isinstance(a, np.ndarray) and a.dtype == np.float64 and a.flags.writeable and a.shape == (nx, nt)
                 and a.ctypes.data == int(inp.surf_ptrs[s])):
             return False
     G = len(inp.group_offsets) - 1
@@ -592,10 +570,10 @@ def _valid(inp) -> bool:
         dst, src = inp.op_dst, inp.op_src
         if dst.min() < 0 or dst.max() >= S:
             return False
-        reads = (kinds == _COPY_RANGE) | (kinds == _FP_CORRECT)
+        reads = (kinds == _COPY_RANGE) | (kinds == _FP_CORRECT) | (kinds == _PROJECT_KI)
         if reads.any() and (src[reads].min() < 0 or src[reads].max() >= S):
             return False
-        rows = (kinds == _FP_CORRECT) | (kinds == _MAX_COLUMN)
+        rows = (kinds == _FP_CORRECT) | (kinds == _MAX_COLUMN) | (kinds == _PROJECT_KI)
         if rows.any() and (inp.op_row[rows].min() < 0 or inp.op_row[rows].max() >= R):
             return False
         fp = kinds == _FP_CORRECT
@@ -657,18 +635,14 @@ def march_segment_numba(inp, j_hi: int, j_lo: int) -> int:
         Q = ki["ki_mode"].shape[0]
         args = (tuple(_readonly(getattr(inp, name)) for name in _ARRAYS)
                 + tuple(_readonly(ki[name]) for name in _KI_ARRAYS)
-                + (np.zeros(1 + FACTOR_SLOTS * (4 + 8 * (inp.n_x - 2))),
+                + (all(arr.flags.f_contiguous for arr in inp.surfaces),
+                   _readonly(inp.dt if inp.factor_dt is None else inp.factor_dt),
+                   np.zeros(1 + FACTOR_SLOTS * (5 + 8 * (inp.n_x - 2))),
                    np.zeros(1 + FACTOR_SLOTS * max(Q, 1) * (5 + 5 * (inp.n_x - 2))), lapack_variant() == "fused"))
         _SCRATCH[inp] = args
     if not (0 <= j_lo <= j_hi < inp.n_t - 1):
         return STATUS_BAD_INPUTS
-    (surf_ptrs, group_offsets, group_members, coef_l, coef_c, coef_u, set_idx, set_key, dt, theta, op_offsets,
-     op_kind, op_dst, op_src, op_lo, op_hi, op_row, op_val, ops_rows, ki_group, ki_mode, ki_g, ki_bracket, ki_w,
-     ki_reverse, ki_row, ki_active, ki_pair_offsets, ki_alive, ki_ki, scratch, iscratch, fused) = args
-    return int(_march(surf_ptrs, inp.n_x, inp.n_t, group_offsets, group_members, coef_l, coef_c, coef_u, set_idx,
-                      set_key, dt, theta, op_offsets, op_kind, op_dst, op_src, op_lo, op_hi, op_row, op_val,
-                      ops_rows, ki_group, ki_mode, ki_g, ki_bracket, ki_w, ki_reverse, ki_row, ki_active,
-                      ki_pair_offsets, ki_alive, ki_ki, scratch, iscratch, fused, j_hi, j_lo))
+    return int(_march(args[0], inp.n_x, inp.n_t, *args[1:], j_hi, j_lo))
 
 
 _KI_ARRAYS = ("ki_group", "ki_mode", "ki_g", "ki_bracket", "ki_w", "ki_reverse", "ki_row", "ki_active",

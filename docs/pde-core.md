@@ -525,14 +525,41 @@ only when the march resolves NUMBA, so default evidence is unchanged.
 
 ## March backend (`PDEParams.march_backend`)
 
-`march_backend` chooses what advances the plain time steps of a 1D march (a plain step has
-no discrete event stage):
+`march_backend` chooses the arithmetic of a 1D march:
 
-- `PYTHON`, the default, is the shared core's own march, bitwise as ever.
+- `PYTHON`, the default, preserves the reference march's arithmetic. Explicitly setting
+  `march_backend="python"` or `QUANTARK_PDE_MARCH_BACKEND=python` forces the scalar step loop.
 - `NUMBA` hands each run of plain steps to one compiled kernel (`core/segment/`). It
   needs the optional extra: `pip install "quantark[accel]"`. Asking for it without numba
-  raises `ValidationError` naming that command. The first NUMBA march in a process
-  compiles the kernel (about 1.5 s cold, about 0.15 s with numba's disk cache).
+  raises `ValidationError` naming that command. The first compiled march can take several
+  seconds with an empty Numba disk cache. Warm the worker before measuring throughput.
+
+With **both switches unset** and `quantark[accel]` installed, the default can batch long
+Snowball, Phoenix and KO-reset prices and engine Greeks (at least 2,000 steps, built-in
+1D scalar operator and stepper, one banded value group, cache enabled and unseeded).
+The compiled kernel must match the linked LAPACK probe. Otherwise the reference loop runs.
+This is not a switch to the explicit NUMBA pricing convention: the batch replays the Python
+factorization cache in reverse time, including eviction, while retaining the actual interval
+for boundary injection and knock-in interface rows. Neither grid size nor damping changes.
+Each state stores contiguous time columns. Standalone fixed-level knock-in observations
+use the original nodal or cell-average projection; coincident events and reset seeds still
+run the product's Python event hook. Statistics and surface capture requests do not use this
+automatic path. With grid caching enabled, a bounded process cache reuses only the read-only
+geometry of notes of at least two years across identical requests, not prices or market paths.
+Boundary discount vectors are scoped to the same two curve objects and value fingerprints
+as scalar discounts. Their key includes the exact times, horizon and next settlement at every
+step. A curve change or a different settlement sequence invalidates reuse.
+
+To benchmark two checkouts, run from the candidate root:
+
+```sh
+python example/asset/equity/engines/benchmark_long_autocalls.py /path/to/base
+```
+
+This compares public `price()` calls with new solvers, warmed workers, synthetic 3Y/5Y
+notes and standard grids. Workers alternate and check each price and the warm-up engine
+Greeks for exact equality. Add `--moving-spot` to force new grids on each price.
+See [long autocall measurements](#long-1d-autocall-pricing-benchmark) for results and cold-start cost.
 
 NUMBA prices and engine Greeks match PYTHON within the pricing gate
 (`is_close(rel_tol=1e-9, abs_tol=1e-12 × notional scale)`), not bit for bit:
@@ -560,8 +587,9 @@ their key-merged step sizes are).
 
 Where the kernel does not run:
 
-- **Steps it cannot run in the compiled kernel** go to the Python step: discrete event
-  stages, the valuation column (j = 0), and steps a plan cannot express.
+- **Steps explicit NUMBA cannot run in the compiled kernel** go to the Python step: discrete
+  events other than supported standalone knock-ins, the valuation column (j = 0), and steps
+  a plan cannot express.
 - **Requests that march in Python as a whole:**
   - event statistics (`calculate_event_stats`, `price_with_events`);
   - statistics-only requests;
@@ -610,6 +638,53 @@ Identities record the backend the march resolves to and leave it out when that i
 
 So a default run keeps every saved fingerprint, and a NUMBA run never shares a cache entry
 with a PYTHON one.
+
+### Long 1D autocall pricing benchmark
+
+Measured against `2d0e38ab` on Apple M4 Pro, Python 3.11.8, NumPy 2.4.6, SciPy 1.17.1,
+Numba 0.66.0, fused LAPACK probe. Both revisions used default `PDEParams` at standard accuracy.
+The timings are end-to-end `price()` medians in milliseconds, not kernel-only timings.
+Each pair below is **base → candidate**. Ratios are computed before rounding.
+
+| Note | KI | Fixed spot (ms) | Speedup | Moving spot (ms) | Speedup |
+|---|---|---:|---:|---:|---:|
+| 3Y Snowball | continuous | 178.59 → 24.42 | 7.31× | 174.05 → 32.31 | 5.39× |
+| 3Y Snowball | daily | 231.37 → 27.68 | 8.36× | 228.72 → 37.12 | 6.16× |
+| 3Y Phoenix | continuous | 268.37 → 29.63 | 9.06× | 265.24 → 39.19 | 6.77× |
+| 3Y Phoenix | daily | 324.18 → 42.71 | 7.59× | 325.01 → 54.41 | 5.97× |
+| 3Y KO-reset | continuous | 161.77 → 21.62 | 7.48× | 162.37 → 30.47 | 5.33× |
+| 3Y KO-reset | daily | 196.27 → 22.56 | 8.70× | 200.86 → 32.46 | 6.19× |
+| 5Y Snowball | continuous | 292.72 → 38.38 | 7.63× | 301.22 → 49.07 | 6.14× |
+| 5Y Snowball | daily | 391.62 → 43.19 | 9.07× | 396.65 → 55.74 | 7.12× |
+| 5Y Phoenix | continuous | 451.83 → 46.74 | 9.67× | 451.87 → 56.90 | 7.94× |
+| 5Y Phoenix | daily | 549.47 → 70.48 | 7.80× | 566.77 → 84.86 | 6.68× |
+| 5Y KO-reset | continuous | 293.34 → 37.13 | 7.90× | 308.83 → 50.19 | 6.15× |
+| 5Y KO-reset | daily | 364.06 → 39.64 | 9.18× | 388.22 → 53.86 | 7.21× |
+
+#### Scope and reproduction
+
+- Synthetic notes: initial spot and strike 100, KO 103, KI 75, flat volatility 22%, rate 2%,
+  dividend 3%. Phoenix uses memory and coupon barrier 85. KO-reset has a first schedule one
+  year shorter than the total tenor, with a post-KI KO of 95.
+- Two persistent Python processes alternate order for nine timed calls per cell. Each call
+  uses a fresh solver; the product and curves are reused. Fixed spot is 100. Moving spot rises
+  by 0.07 per call, changing the spatial grid. Each timed price and each cell's warm-up price,
+  delta and gamma compared equal to the base. Tests also compare full state arrays to the
+  scalar march, including a non-flat term structure, a reverse barrier and expiry coupons.
+- One untimed warm-up per cell. **Cold start is slower**: the first 5Y continuous Snowball
+  `price()` took 4.43 s with an empty `NUMBA_CACHE_DIR`, then 38 ms in the same process.
+  Use persistent workers for throughput or explicitly request `march_backend="python"`
+  for a one-off scalar march. No speed guarantee for other hardware, new curves on every
+  call, custom components, local volatility, statistics, surfaces or 2D solvers.
+
+From the candidate checkout with `quantark[accel]` installed:
+
+```sh
+base=$(mktemp -d)
+git archive 2d0e38ab quantark | tar -x -C "$base"
+python example/asset/equity/engines/benchmark_long_autocalls.py "$base" --moving-spot
+python example/asset/equity/engines/benchmark_long_autocalls.py "$base"
+```
 
 ## `explain`
 

@@ -210,6 +210,13 @@ def widest_market(
     return best
 
 
+@functools.lru_cache(maxsize=32)
+def _geometry(request, market, config, transport_sizing):
+    """Reuse only immutable geometry across solvers. No products, operators, event tables or prices."""
+    builder = build_space_transport_sized if transport_sizing else build_space
+    return builder(request, market, config), build_time(request, config)
+
+
 class GridBinder:
     """Engine-owned constructor + LRU cache for grid layouts."""
 
@@ -244,8 +251,11 @@ class GridBinder:
                 self._cache.move_to_end(key)
                 return hit
         self._validate_bounds_composition(request)
-        spatial = self._build_space(request, market)
-        time = build_time(request, self.config)
+        if self._cache_enabled and type(self) is GridBinder and request.tau >= 2.0:
+            spatial, time = _geometry(request, market, self.config, self.transport_sizing)
+        else:
+            spatial = self._build_space(request, market)
+            time = build_time(request, self.config)
         layout = Layout(
             spatial=spatial, time=time, request=request, config_key=self.config.key
         )

@@ -282,6 +282,7 @@ class EventSchedule:
         evidence: tuple = (),
     ):
         self._interior = dict(interior or {})
+        self._interior_steps = frozenset(self._interior)
         self._continuous = continuous
         self._terminal = terminal
         self._readout = readout
@@ -294,7 +295,7 @@ class EventSchedule:
 
     @property
     def interior_steps(self) -> frozenset:
-        return frozenset(self._interior)
+        return self._interior_steps
 
     def terminal(self, states: States) -> States:
         """t = tau stage: once, after terminal-payoff construction."""

@@ -115,6 +115,7 @@ class PreparedProblem:
     market_fps: Optional[Mapping[str, Optional[str]]] = None
     statistics: Any = None            # the statistics group's columns, events and readout (§5.4)
     march_backend: PDEMarchBackend = PDEMarchBackend.PYTHON   # resolved once in prepare (adopt-numba D4)
+    observation_memo: Optional[dict] = None
 
     @classmethod
     def terminal_only(cls, solver, adapter, product, env, request, lifecycle_state, tau, terminal):
@@ -168,14 +169,14 @@ def _lazy(fn):
 
 
 @contextmanager
-def market_scope(solver, env, fps):
+def market_scope(solver, env, fps, observations=None):
     """The environment's fingerprints for the memo lookups inside (decision 14).
 
     The solver's discount and coefficient memos read them through
     ``BasePDESolver._market_fps``; an outer scope is restored on exit.
     """
     outer = getattr(solver, "_market_fp", None)
-    solver._market_fp = (env, fps, {})   # the third slot: memos resolved inside this scope
+    solver._market_fp = (env, fps, {} if observations is None else {"observations": observations})
     try:
         yield
     finally:
@@ -302,7 +303,8 @@ def prepare(solver, product, env, request, *, lifecycle_state=None, frozen=None,
     tau = float(product.get_maturity(env))
     adapter.check_route(solver.params)                                    # step 1
     fps = market_fingerprints(env)                                        # decision 14: once per prepare
-    with market_scope(solver, env, fps), adapter.scope(product, env):
+    observations = {}
+    with market_scope(solver, env, fps, observations), adapter.scope(product, env):
         solve_state, market, grid_request = _geometry(adapter, solver, product, env, request, tau)
         if session is not None and session.layout is not None:           # step 5
             layout = _session_layout(solver, session.layout, grid_request)
@@ -329,7 +331,7 @@ def prepare(solver, product, env, request, *, lifecycle_state=None, frozen=None,
                                   layout=layout, samples=samples, coefficients=coefficients, stepper=stepper,
                                   theta_schedule=schedule, groups=groups, factorizations=factorizations,
                                   readout=solver.params.readout, events=events, identity=identity, market_fps=fps,
-                                  march_backend=resolve_march_backend(solver.params, adapter))
+                                  observation_memo=observations, march_backend=resolve_march_backend(solver.params, adapter))
         if request.event_stats and adapter.supports_statistics_group:     # the statistics group (§5.4)
             statistics = create_statistics(problem, request.streams)
             if statistics is not None:
@@ -348,5 +350,5 @@ def run(problem):
         return problem.compose(tuple(run(p) for p in problem.parts))
     if problem.terminal is not None:
         return problem.terminal.outputs
-    with market_scope(problem.solver, problem.env, problem.market_fps):
+    with market_scope(problem.solver, problem.env, problem.market_fps, problem.observation_memo):
         return read(problem, march(problem))

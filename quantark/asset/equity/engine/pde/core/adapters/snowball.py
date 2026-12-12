@@ -433,7 +433,7 @@ class SnowballAdapter(FamilyAdapter):
     def allocate(self, prepared) -> dict:
         layout = prepared.layout
         shape = (len(layout.spatial.x), len(layout.time.t))
-        alive, ki = np.zeros(shape), np.zeros(shape)
+        alive, ki = np.zeros(shape, order="F"), np.zeros(shape, order="F")
         solver = self.solver
         solver._grid_v0, solver._grid_v1 = alive, ki   # the v0 boundary and tests read them
         return {"alive": alive, "ki": ki}
@@ -587,6 +587,26 @@ class SnowballAdapter(FamilyAdapter):
     #: The solver methods a snowball plan relies on: the rows the driver writes ahead of the march
     _SEGMENT_STAGES = ("_set_boundary_conditions_v0", "_set_boundary_conditions_v1")
 
+    def segment_boundaries(self, prepared, states):
+        """Write both edges for all value states, including each Phoenix memory level."""
+        layout = prepared.layout
+        edges = self.solver._value_edges(prepared.product, prepared.env, layout.spatial.s, layout.time.t[:-1])
+        if edges is None:
+            return False
+        for name, surface in states.items():
+            if name in ("w0", "w1"):
+                never = self.solver._term_df_maturity[:-1]
+                always = self.solver._term_df_next_ko[:-1]
+                lower, upper = (always, never) if self.solver._term_is_reverse else (never, always)
+            elif name == "alive" or name.startswith("v0["):
+                lower, upper = edges[0]
+            elif name == "ki" or name.startswith("v1["):
+                lower, upper = edges[1]
+            else:
+                return False
+            surface[0, :-1], surface[-1, :-1] = lower, upper
+        return True
+
     def segment_plan(self, prepared):
         from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver
         return self._snowball_segment_plan(prepared, SnowballAdapter, SnowballPDESolver)
@@ -604,19 +624,57 @@ class SnowballAdapter(FamilyAdapter):
         return SegmentPlan(name=type(self).__name__, bind=self._bind_snowball_segments,
                            branch_surfaces=("alive", "ki"), value_surface=True)
 
+    def _segment_events(self, prepared):
+        solver = self.solver
+        other = set(solver._ko_observation_indices) | set(solver._ko_groups_at_step)
+        return prepared.events.interior_steps, other, None
+
+    def _segment_pairs(self, states):
+        return (("alive", "ki"),)
+
     def _bind_snowball_segments(self, prepared, states):
-        from ..segment.plan import BoundPlan, index_runs, plain_steps
+        """Share the KI stage across the family. Coincident events, seeds and pre-event captures stay in Python."""
+        from ..segment.plan import BoundPlan, COPY_RANGE, DISCRETE_STAGE, OpTable, PROJECT_KI
+        from quantark.util.numerical import safe_log
+
         solver, product = self.solver, prepared.product
-        plain, ops, reasons = plain_steps(prepared, lambda j: self._discrete_stage_at(prepared, j))
-        if product.has_ki_barrier and solver._ki_continuous:
-            # the event table's continuous stage: the breached slice of the raw comparison, every step j > 0
-            kib, reverse = float(solver._ki_barrier), bool(getattr(product, "is_reverse", False))
-            s = prepared.layout.spatial.s
-            runs = index_runs(np.flatnonzero((s >= kib) if reverse else (s <= kib)))
-            names = tuple(states)
-            continuous_ki_ops(prepared, plain, ops, reasons, ((names.index("alive"), names.index("ki")),),
-                              range(len(plain) - 1, 0, -1), lambda j: kib, lambda b: runs)
-        return BoundPlan(plain=plain, ops=ops, reasons=reasons)
+        size = len(prepared.layout.time.dt)
+        spatial = prepared.layout.spatial
+        ops = OpTable(size, len(spatial.x))
+        events, other, seed = self._segment_events(prepared)
+        plain = np.ones(size, dtype=bool)
+        plain[0] = False
+        reasons = {step: DISCRETE_STAGE for step in events if 0 < step < size}
+        plain[list(reasons)] = False
+        if not product.has_ki_barrier:
+            return BoundPlan(plain, ops, reasons)
+        names = tuple(states)
+        pairs = [(names.index(alive), names.index(partner)) for alive, partner in self._segment_pairs(states)]
+        reverse = bool(product.is_reverse)
+        barrier = float(solver._ki_barrier)
+        if solver._ki_continuous:
+            active = plain.copy()
+            if seed is not None:
+                active[seed + 1:] = False
+        else:
+            if prepared.request.life_surface or prepared.request.value_surface:
+                return BoundPlan(plain, ops, reasons)
+            active = np.zeros(size, dtype=bool)
+            for step in (solver._ki_observation_indices & reasons.keys()) - other:
+                if solver._resolve_ki_barrier_at_tidx(step) == barrier:
+                    active[step] = plain[step] = True
+                    del reasons[step]
+            if solver._use_cell_average_events():
+                if prepared.events is not None:
+                    grid, level = spatial.x, safe_log(barrier)
+                else:
+                    grid, level = np.log(spatial.s), np.log(barrier) if barrier > 0 else -np.inf
+                ops.repeat(active, pairs, PROJECT_KI, hi=int(reverse), row=ops.row(grid), value=level)
+                return BoundPlan(plain, ops, reasons)
+        start, stop = ((np.searchsorted(spatial.s, barrier), len(spatial.s)) if reverse else
+                       (0, np.searchsorted(spatial.s, barrier, side="right")))
+        ops.repeat(active, pairs, COPY_RANGE, lo=start, hi=stop)
+        return BoundPlan(plain, ops, reasons)
 
     def value_surface_state_at_valuation(self, prepared) -> str:
         """``"ki"`` when the contract is knocked in at valuation (carried or decided today), else ``"alive"``."""
@@ -726,26 +784,6 @@ class SnowballAdapter(FamilyAdapter):
         from quantark.asset.equity.engine.pde.base_pde_solver import PDESessionOutputs
         return PDESessionOutputs(npv=float(npv), solution=solution, event_stats=event_stats,
                                  event_distribution=None)
-
-
-def continuous_ki_ops(prepared, plain, ops, reasons, pairs, active_steps, barrier_at, runs_at) -> None:
-    """The ops of a continuous knock-in stage on the plain steps (adopt-numba spec D6; numba knock-in interface spec
-    2026-12-09 D1).
-
-    ``pairs``: ``(alive, ki)`` surface indices, in the order the Python stage visits them; ``active_steps``: every
-    step whose continuous stage runs, DESCENDING; ``barrier_at(j)``: the stage's barrier at ``j``; ``runs_at(b)``:
-    the breached ``(lo, hi)`` index runs of barrier ``b``. The step itself solved the knock-in as an interface (the
-    kernel's interface step); the stage is the nodal copy, ``COPY_RANGE`` per run and pair, which also covers the
-    mesh-edge rows the interface leaves to the boundary rows."""
-    from ..segment.plan import COPY_RANGE
-
-    for j in active_steps:
-        if not plain[j]:
-            continue
-        runs = runs_at(barrier_at(j))
-        for alive, ki in pairs:
-            for lo, hi in runs:
-                ops.add(j, COPY_RANGE, alive, ki, lo, hi)
 
 
 class LocalVolAdapterMixin:
