@@ -7,6 +7,22 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Performance: QUAD V1 / V2 long-dated autocalls
+
+#### Changed
+
+- V1 convolves a step with a short kernel when the discarded absolute response mass is at most 64 eps of the full
+  mass (endpoint weights and Gaussian tails stay in the operator and its transpose); V2 applies tiled low-rank cell
+  operators when the reconstruction error's maximum absolute row sum is at most 64 eps and integrates the knock-in
+  barrier's cut cell separately. Forced FFT / direct backends remain. The V1 continuous-KI bridge uses a dense block
+  on the barrier's region, read from the engine's corrected kernel stack (`_bridge_kernels`, endpoint correction
+  included). Discrete events keep the exact jump projection.
+- Versus 4526c495, PV within 2.6e-11 (delta 3.2e-12, gamma 5.1e-11) on 300 stress cells and within 1.7e-12 on 192
+  continuous-KI cells (vol 2-22 %, carry -30 % .. +30 %, spots 75.5-100); identical refusals.
+- Measured on Apple M4 Pro against 4526c495 (`example/asset/equity/engines/benchmark_quad_autocall.md`): daily KI
+  5.8x-10.8x (V1) and 5.9x-6.4x (V2) on 3Y/5Y Snowball and Phoenix; memory Phoenix 8.3x (V1) and 7.7x (V2,
+  14.0 -> 1.8 s); monthly KI 1.65x-2.69x; continuous KI 1.31x-1.63x (V1) and 2.23x-2.71x (V2).
+
 ### Performance: long 1D autocall PDE marches batch through the numba kernel, bit for bit
 
 #### Changed
