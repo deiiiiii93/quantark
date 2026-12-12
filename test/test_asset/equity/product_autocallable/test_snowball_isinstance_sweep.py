@@ -77,6 +77,9 @@ ALLOWLIST = {
     # --- QUAD --------------------------------------------------------------------------------------------------------
     "quantark/asset/equity/engine/quad/engine_switch.py::<module>":
         "N1 has its own entry: _V2_ENGINES (exact type) maps N1 to KITerminationSnowballQuadEngineV2",
+    "quantark/asset/equity/engine/quad/v1/march.py::V1MarchMixin._maturity_payoff_v0_cash.sweep":
+        "exact-type: N1 not matched; its not-knocked-in redemption takes the per-node sweep (one product call "
+        "per node), as every product did before the fixed-rebate shortcut",
     "quantark/asset/equity/engine/quad/v1/snowball.py::SnowballQuadEngine._price_once#1":
         "N1 matched (subclass): type guard of SnowballQuadEngine and its subclass KITerminationSnowballQuadEngine; "
         "the plain engine handed N1 directly is a sibling pairing, not refused (owner rule) -- " + _OPEN_N1_SNOWBALL
