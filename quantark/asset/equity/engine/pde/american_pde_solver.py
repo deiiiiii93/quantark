@@ -30,8 +30,17 @@ class AmericanPDESolver(BasePDESolver):
     PDE solver for American options with early exercise.
     
     Uses finite difference method to solve the Black-Scholes PDE,
-    with the early exercise constraint applied at each time step:
-        V(S, t) >= max(intrinsic_value, continuation_value)
+    with the early exercise constraint V(S, t) >= exercise value.
+
+    Continuous exercise (no date-based settlement: every time node is
+    eligible) solves each Crank-Nicolson step as its linear complementarity
+    problem min(M2 V - b, V - g) = 0 (``AmericanAdapter.after_solve``), so the
+    constraint holds over the step. Projecting the unconstrained step,
+    max(V, g), exercised only at the step's end: an O(dt) gap (-3.3e-4 on a
+    1y ATM put at the default grid) that refining the mesh did not close.
+    Date-based exercise (a business- or calendar-day settlement lag) is a
+    right at its date nodes only, where the projection below is exact. A
+    custom stepper's matrix is unknown: it keeps the projection.
     
     Terminal condition:
         Call: max(S - K, 0)
@@ -42,7 +51,9 @@ class AmericanPDESolver(BasePDESolver):
         Put:  V(0) ≈ K, V(Smax) = 0
     
     Early exercise constraint:
-        At each time step, option value is set to max(intrinsic, continuation)
+        After each eligible step the column is at least the exercise value
+        (the LCP solution already is; the projection stage also sets the
+        edge rows).
     """
 
     settlement_support = SettlementSupport.AMERICAN_EXERCISE
@@ -75,6 +86,10 @@ class AmericanPDESolver(BasePDESolver):
         self._exercise_timings: Optional[AmericanExerciseTimings] = None
         self._exercise_boundary_delay_dfs: Optional[np.ndarray] = None
         self._exercise_boundary_put_rows: Optional[np.ndarray] = None
+        # interior (intrinsic * multiplier) of a continuously exercisable contract: the march solves each eligible
+        # step's exercise LCP (AmericanAdapter.after_solve); None = date-based exercise, the projection stage alone
+        self._exercise_lcp_payoff: Optional[np.ndarray] = None
+        self._exercise_lcp_tie: float = 0.0
         self._exercise_dates: Optional[tuple[datetime, ...]] = None
         self._exercise_date_times: Optional[np.ndarray] = None
 
@@ -87,6 +102,8 @@ class AmericanPDESolver(BasePDESolver):
         self._exercise_timings = None
         self._exercise_boundary_delay_dfs = None
         self._exercise_boundary_put_rows = None
+        self._exercise_lcp_payoff = None
+        self._exercise_lcp_tie = 0.0
         self._exercise_dates = None
         self._exercise_date_times = None
         if american_exercise_requires_dates(product):
@@ -206,6 +223,11 @@ class AmericanPDESolver(BasePDESolver):
         the intrinsic value (what you get by exercising now).
         
         V(S, t) = max(continuation_value, intrinsic_value)
+
+        Under continuous exercise the adapter has already replaced the
+        interior with the step's LCP solution (>= the exercise value, equal
+        to it on the exercise region), so this only clips round-off ties there; it sets the
+        edge rows and is the whole exercise treatment at date-based nodes.
         
         Args:
             grid: Solution grid

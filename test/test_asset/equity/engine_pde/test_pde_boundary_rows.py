@@ -116,13 +116,31 @@ def test_calls_do_not_move(shape):
 AMERICAN_PUT_ENVELOPE_MOVE = 2e-6
 
 
+#: Then each step's exercise became its LCP (2026-12-12, test_american_exercise_lcp.py): the projection after the
+#: step exercised only at its end, -3.3e-4 on a flat 1y ATM put. Measured moves from the banked value: +2.395e-4
+#: (flat), +2.041e-4 (up), +1.766e-4 (down), +4.802e-4 (kinked), all upward (the projection under-priced).
+AMERICAN_PUT_LCP_MOVE = {"flat": 2.395e-4, "up": 2.041e-4, "down": 1.766e-4, "kinked": 4.802e-4}
+
+
 @pytest.mark.parametrize("shape", ["flat", "up", "down", "kinked"])
-def test_the_american_put_moves_only_by_its_envelope_row(shape):
+def test_the_american_put_moves_only_by_its_envelope_row(shape, monkeypatch):
+    """The projection arm (the exercise LCP stubbed out) is the far-field change alone."""
+    from quantark.asset.equity.engine.pde.core.adapters.american import AmericanAdapter
+
+    monkeypatch.setattr(AmericanAdapter, "_solve_exercise_lcp", lambda *a: None)
     env = make_term_env(shape)
     got = AmericanPDESolver(PDEParams()).price(AmericanOption(100.0, OptionType.PUT, maturity=1.0), env)
     before = float.fromhex(BEFORE_G["values"][shape]["american_put"])
     assert got <= before + 1e-12                          # the envelope never exceeds the old (too high) row
     assert abs(got - before) <= AMERICAN_PUT_ENVELOPE_MOVE
+
+
+@pytest.mark.parametrize("shape", ["flat", "up", "down", "kinked"])
+def test_the_american_put_moves_up_by_its_exercise_lcp(shape):
+    env = make_term_env(shape)
+    got = AmericanPDESolver(PDEParams()).price(AmericanOption(100.0, OptionType.PUT, maturity=1.0), env)
+    move = got - float.fromhex(BEFORE_G["values"][shape]["american_put"])
+    assert move == pytest.approx(AMERICAN_PUT_LCP_MOVE[shape], abs=2e-6)
 
 
 def test_a_flat_barrier_call_moves_by_rounding_only():

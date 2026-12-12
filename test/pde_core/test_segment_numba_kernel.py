@@ -54,6 +54,7 @@ from quantark.util.numerical import compare_arrays, is_close
 
 from pde_core.test_segment_march_autocall import ROUTES as AUTOCALL_ROUTES
 from pde_core.test_segment_march_autocall import flat_env, snowball
+from pde_core.test_segment_march_vanilla_barrier import CONTINUOUS_AMERICAN
 from pde_core.test_segment_march_vanilla_barrier import ROUTES as VANILLA_ROUTES
 
 #: the D5 gate (spec Goal, AC3): rel 1e-9, abs 1e-12 x notional scale
@@ -526,7 +527,7 @@ def _make_singular(inp):
     ("lv_snowball_daily", LinAlgError, "singular matrix"),                # BANDED group
     ("lv_european_call", LinAlgError, "singular matrix"),                 # BANDED group
     ("european_call", NumericalError, SPARSE_LU_SINGULAR),                # SPARSE_LU group (spec A9)
-    ("american_put", NumericalError, SPARSE_LU_SINGULAR),
+    ("american_put_dated", NumericalError, SPARSE_LU_SINGULAR),
 ])
 def test_a_singular_system_raises_the_default_backends_error_through_the_driver(route, error, message, monkeypatch):
     make, product, env = _ROUTES[route][:3]
@@ -642,10 +643,11 @@ def _within_gate(got, base, scale):
     assert not bad, bad
 
 
-ROUTE_CELLS = ([(name, "fast") for name in _ROUTES]
+#: continuous American runs its exercise LCP steps in Python, no native step (test_segment_march_vanilla_barrier)
+ROUTE_CELLS = ([(name, "fast") for name in _ROUTES if name not in CONTINUOUS_AMERICAN]
                + [(name, "standard") for name in ("snowball_cont", "phoenix_cont", "ko_reset_staged_cont",
                                                   "lv_snowball_cont", "snowball_daily", "phoenix_daily", "dcn",
-                                                  "american_put",
+                                                  "american_put_dated",
                                                   "barrier_down_in_cont_rebate", "lv_barrier_up_out_cont_rebate")])
 
 

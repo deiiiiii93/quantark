@@ -51,7 +51,7 @@ from pde_core.components_fixtures import BackwardEuler
 from pde_core.test_segment_march_autocall import ROUTES as AUTOCALL_ROUTES
 from pde_core.test_segment_march_autocall import (DCN_VALUATION, VALUATION, dcn, dcn_env, flat_env, phoenix,
                                                   skew_env, snowball)
-from pde_core.test_segment_march_vanilla_barrier import CALL, CONT
+from pde_core.test_segment_march_vanilla_barrier import CALL, CONT, CONTINUOUS_AMERICAN
 from pde_core.test_segment_march_vanilla_barrier import ROUTES as VANILLA_ROUTES
 from pde_core.test_segment_march_vanilla_barrier import barrier, european
 
@@ -66,6 +66,8 @@ BUMP_GREEKS = ["delta", "gamma", "vega", "theta", "rho"]
 ROUTES = {}
 for _table in (AUTOCALL_ROUTES, VANILLA_ROUTES):
     for _name, _row in _table.items():
+        if _name in CONTINUOUS_AMERICAN:
+            continue    # its exercise LCP steps march in Python: no native step (test_segment_march_vanilla_barrier)
         ROUTES[_name] = (type(_row[0]("fast")), _row[1], _row[2])
 
 

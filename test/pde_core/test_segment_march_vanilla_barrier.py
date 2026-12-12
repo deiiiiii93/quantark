@@ -30,9 +30,11 @@ from quantark.asset.equity.engine.pde.local_vol_pde_solver import LocalVolPDESol
 from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.product.option import (AmericanOption, BarrierOption, DoubleBarrierOption,
                                                   DoubleOneTouchOption, EuropeanVanillaOption, OneTouchOption)
+from quantark.asset.equity.settlement import SettlementConvention, SettlementLagUnit
 from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.param.vol import GridVolSurface
 from quantark.priceenv import PricingEnvironment
+from quantark.util.calendar import Calendar
 from quantark.util.enum import BarrierType, DoubleBarrierType, ObservationType, OptionType
 from quantark.util.enum.engine_enums import PDEMarchBackend
 from quantark.util.enum.option_enums import BarrierDirection, TouchType
@@ -72,6 +74,23 @@ def european(kind):
 
 def american(kind):
     return AmericanOption(100.0, kind, maturity=1.0)
+
+
+_CALENDAR = Calendar()
+
+
+def american_dated(kind):
+    """Date-based exercise (a business-day settlement lag): exercisable at its date nodes only, where the obstacle is
+    the projection stage, one MAX_COLUMN op. Continuous exercise solves each step's LCP in Python (below)."""
+    conv = SettlementConvention(lag=2, lag_unit=SettlementLagUnit.BUSINESS_DAYS, calendar=_CALENDAR)
+    return AmericanOption(strike=100.0, option_type=kind, exercise_date=datetime(2026, 12, 15),
+                          settlement_convention=conv)
+
+
+def dated_env():
+    env = flat_env()
+    env.calendar = _CALENDAR
+    return env
 
 
 _BARRIERS = {"up_out": (BarrierType.UP_OUT, 130.0, OptionType.CALL),
@@ -125,6 +144,8 @@ ROUTES = {
     "lv_european_put": (lambda a: LocalVolPDESolver(_p(a)), lambda: european(PUT), _LV, True),
     "american_call": (lambda a: AmericanPDESolver(_p(a)), lambda: american(CALL), _BSM, False),
     "american_put": (lambda a: AmericanPDESolver(_p(a)), lambda: american(PUT), _BSM, False),
+    "american_call_dated": (lambda a: AmericanPDESolver(_p(a)), lambda: american_dated(CALL), dated_env, False),
+    "american_put_dated": (lambda a: AmericanPDESolver(_p(a)), lambda: american_dated(PUT), dated_env, False),
     "barrier_up_out_cont": (lambda a: BarrierPDESolver(_p(a)), lambda: barrier("up_out", CONT), _BSM, False),
     "barrier_down_out_cont_rebate": (lambda a: BarrierPDESolver(_p(a)),
                                      lambda: barrier("down_out", CONT, rebate=3.0), _BSM, False),
@@ -165,8 +186,10 @@ ROUTES = {
     "double_no_touch_disc": (lambda a: DoubleOneTouchPDESolver(_p(a)), lambda: double_one_touch(DNT, DISC),
                              _BSM, False),
 }
-CELLS = [(name, "fast") for name in ROUTES] + [(name, "standard") for name in
-                                                ("european_call", "american_put", "barrier_down_in_cont_rebate",
+#: continuous American exercise solves each step's LCP in Python: no native step (test_continuous_american_...)
+CONTINUOUS_AMERICAN = ("american_call", "american_put")
+CELLS = [(name, "fast") for name in ROUTES if name not in CONTINUOUS_AMERICAN] + [
+    (name, "standard") for name in ("european_call", "american_put_dated", "barrier_down_in_cont_rebate",
                                                  "lv_barrier_up_out_cont_rebate")]
 #: the op kinds a plain step of each family carries (the after-solve stage the plan stands in for)
 PLAIN_OPS = {"european": set(), "american": {plan_mod.MAX_COLUMN}}
@@ -247,7 +270,7 @@ def test_both_parts_of_a_knock_in_march_natively(name, recorder):
 
 
 @pytest.mark.parametrize("name,kinds", [
-    ("european_call", set()), ("lv_european_put", set()), ("american_put", {plan_mod.MAX_COLUMN}),
+    ("european_call", set()), ("lv_european_put", set()), ("american_put_dated", {plan_mod.MAX_COLUMN}),
     ("barrier_up_out_cont", {plan_mod.SET_RANGE}), ("lv_barrier_up_out_cont_rebate", {plan_mod.SET_RANGE}),
     ("barrier_down_out_disc", set()), ("double_ko_cont", {plan_mod.SET_RANGE}),
     ("one_touch_cont", {plan_mod.SET_RANGE}), ("double_no_touch_cont", {plan_mod.SET_RANGE}),
@@ -294,7 +317,7 @@ def _ops_only_inputs(surface, ops):
         theta=np.zeros((0, n_t - 1)), step_sets=(None,) * (n_t - 1), groups=(), **ops.arrays())
 
 
-@pytest.mark.parametrize("name", ["american_put", "american_call", "barrier_up_out_cont",
+@pytest.mark.parametrize("name", ["american_put_dated", "american_call_dated", "barrier_up_out_cont",
                                   "barrier_down_out_cont_rebate", "lv_barrier_up_out_cont_rebate",
                                   "barrier_up_out_disc_rebate", "double_ko_cont", "double_ko_disc_rebate",
                                   "one_touch_cont", "no_touch_cont", "no_touch_disc", "double_one_touch_cont",
@@ -320,7 +343,8 @@ def test_plain_step_ops_reproduce_the_python_stage(name):
 
 def test_american_obstacle_steps_follow_the_exercise_timings():
     """Every eligible step j > 0 carries one MAX_COLUMN whose row is the Python stage's own obstacle."""
-    p, _, bound = _bound("american_put")
+    p, _, bound = _bound("american_put_dated")
+    assert not p.solver._exercise_timings.eligible.all()      # the date nodes only
     arrays = bound.ops.arrays()
     timings = p.solver._exercise_timings
     s = p.layout.spatial.s
@@ -372,7 +396,7 @@ def test_value_surface_is_segmented_bitwise_on_banded_routes(name):
 
 
 def test_american_value_surface_is_segmented_within_the_gate():
-    make, product, env, _ = ROUTES["american_put"]
+    make, product, env, _ = ROUTES["american_put_dated"]
     r_py, r_seg, solver = _march_both(lambda: make("fast"), product(), env(), VS)
     assert set(r_py.captures) == set(r_seg.captures)
     np.testing.assert_allclose(r_seg.states["value"], r_py.states["value"], rtol=REL_TOL,
@@ -388,6 +412,19 @@ def test_continuous_barrier_value_surface_marches_in_python():
     _same_result(r_py, r_seg)
     info = solver.last_march_info
     assert info.native_steps == 0 and any("value surface" in r for r in info.python_reasons), info
+
+
+@pytest.mark.parametrize("name", CONTINUOUS_AMERICAN)
+def test_continuous_american_exercise_steps_march_in_python(name):
+    """Every eligible step j > 0 solves its exercise LCP (AmericanAdapter.after_solve), which no kernel op stands in
+    for: the segment march runs them in Python, says why, and is the Python march bitwise (price and value surface)."""
+    make, product, env, _ = ROUTES[name]
+    for request in (OutputRequest(Operation.PRICE), VS):
+        r_py, r_seg, solver = _march_both(lambda: make("fast"), product(), env(), request)
+        _same_result(r_py, r_seg)
+        info = solver.last_march_info
+        assert info.native_steps == 0, info
+        assert any("exercise LCP" in r for r in info.python_reasons), info.python_reasons
 
 
 # --- A2: exact allowlist; anything else marches exactly as Python and says why -------------------------------------
