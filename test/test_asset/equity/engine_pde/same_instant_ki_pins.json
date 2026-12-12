@@ -160,82 +160,82 @@
   }
  },
  "snow_base_v1_fwd": {
-  "price": "0x1.3c9c8c38b846dp+1",
+  "price": "0x1.3cd28211894b2p+1",
   "stats": {
-   "pv": "0x1.3c9c8c38b846dp+1",
+   "pv": "0x1.3cd28211894b2p+1",
    "ko": [
-    "0x1.80415fbd50682p-2",
-    "0x1.24d63efd9722dp-3",
-    "0x1.2966adfef1b8fp-4",
-    "0x1.7e1ea7a25eea1p-5",
-    "0x1.0fea8122477bcp-5"
+    "0x1.8033db759bdefp-2",
+    "0x1.24df203545644p-3",
+    "0x1.296d936938aefp-4",
+    "0x1.7e271514e9f29p-5",
+    "0x1.0ff00f7d8929cp-5"
    ],
    "ko_cash": [
-    "0x1.d067777ec2bdfp-1",
-    "0x1.6c9c31c9afd44p-1",
-    "0x1.11c53d5755caap-1",
-    "0x1.d6ad79dba88a1p-2",
-    "0x1.a19e0cad7e4dcp-2"
+    "0x1.d057217665fe3p-1",
+    "0x1.6ca740299a144p-1",
+    "0x1.11cb967b46c99p-1",
+    "0x1.d6b7db4d9e90fp-2",
+    "0x1.a1a6952db0f98p-2"
    ],
-   "maturity": "0x1.a14eba9d62669p-3",
-   "ki_settlement": "0x1.0122a5b9c3312p-3",
-   "lifetime": "0x1.0ec0118cc2b58p-1",
-   "recon": "0x1.2000000000000p-46",
-   "ki": "0x1.02d75c09a1d4ep-3",
-   "ki_time": "0x1.2e1c96603bc28p-1",
+   "maturity": "0x1.a16acae8f6586p-3",
+   "ki_settlement": "0x1.0111cb1d5367ep-3",
+   "lifetime": "0x1.0ec3a01cb5fa0p-1",
+   "recon": "0x1.9800000000000p-46",
+   "ki": "0x1.02c5a2ce7404ap-3",
+   "ki_time": "0x1.2e25a0febcfb6p-1",
    "ki_rows": [
-    "0x1.e174d9b8cedaep-10",
-    "0x1.7ed7ce7d73bccp-6",
-    "0x1.24feebc02e1c6p-5",
-    "0x1.21bc5ffeb701ap-5",
-    "0x1.ec552cb643c05p-6"
+    "0x1.df8e48628654cp-10",
+    "0x1.7e8bc9c1fc0d7p-6",
+    "0x1.24ee1c1ba8076p-5",
+    "0x1.21b8c7b3e5a09p-5",
+    "0x1.ec5aa08c6062ap-6"
    ],
    "ki_surv": [
-    "0x1.3eee95b47b648p-1",
-    "0x1.d384de694d1f6p-2",
-    "0x1.6491837c68af8p-2",
-    "0x1.10c7f71cc81c2p-2",
-    "0x1.a14eba9d62660p-3"
+    "0x1.3ef64b2100cd6p-1",
+    "0x1.d394983e8034ap-2",
+    "0x1.64a19553b2316p-2",
+    "0x1.10d74c7a121b0p-2",
+    "0x1.a16acae8f6578p-3"
    ]
   }
  },
  "snow_base_v1_stk": {
-  "price": "0x1.3c9c8c38b846dp+1",
+  "price": "0x1.3cd28211894b2p+1",
   "stats": {
-   "pv": "0x1.3c9c8c38b846dp+1",
+   "pv": "0x1.3cd28211894b2p+1",
    "ko": [
-    "0x1.80415fbd50684p-2",
-    "0x1.24d63efd9722fp-3",
-    "0x1.2966adfef1b8fp-4",
-    "0x1.7e1ea7a25eea4p-5",
-    "0x1.0fea8122477bdp-5"
+    "0x1.8033db759bdf1p-2",
+    "0x1.24df203545644p-3",
+    "0x1.296d936938af2p-4",
+    "0x1.7e271514e9f2ep-5",
+    "0x1.0ff00f7d892a0p-5"
    ],
    "ko_cash": [
-    "0x1.d067777ec2be2p-1",
-    "0x1.6c9c31c9afd47p-1",
-    "0x1.11c53d5755caap-1",
-    "0x1.d6ad79dba88a4p-2",
-    "0x1.a19e0cad7e4dep-2"
+    "0x1.d057217665fe6p-1",
+    "0x1.6ca740299a144p-1",
+    "0x1.11cb967b46c9cp-1",
+    "0x1.d6b7db4d9e914p-2",
+    "0x1.a1a6952db0f9dp-2"
    ],
-   "maturity": "0x1.a14eba9d62668p-3",
-   "ki_settlement": "0x1.0122a5b9c330ap-3",
-   "lifetime": "0x1.0ec0118cc2b56p-1",
-   "recon": "0x1.0000000000000p-50",
-   "ki": "0x1.02d75c09a1d4ep-3",
-   "ki_time": "0x1.2e1c96603bc28p-1",
+   "maturity": "0x1.a16acae8f6586p-3",
+   "ki_settlement": "0x1.0111cb1d53675p-3",
+   "lifetime": "0x1.0ec3a01cb5f9ep-1",
+   "recon": "0x1.0000000000000p-48",
+   "ki": "0x1.02c5a2ce7404ap-3",
+   "ki_time": "0x1.2e25a0febcfb6p-1",
    "ki_rows": [
-    "0x1.e174d9b8cedaep-10",
-    "0x1.7ed7ce7d73bccp-6",
-    "0x1.24feebc02e1c6p-5",
-    "0x1.21bc5ffeb701ap-5",
-    "0x1.ec552cb643c05p-6"
+    "0x1.df8e48628654cp-10",
+    "0x1.7e8bc9c1fc0d7p-6",
+    "0x1.24ee1c1ba8076p-5",
+    "0x1.21b8c7b3e5a09p-5",
+    "0x1.ec5aa08c6062ap-6"
    ],
    "ki_surv": [
-    "0x1.3eee95b47b648p-1",
-    "0x1.d384de694d1f6p-2",
-    "0x1.6491837c68af8p-2",
-    "0x1.10c7f71cc81c2p-2",
-    "0x1.a14eba9d62660p-3"
+    "0x1.3ef64b2100cd6p-1",
+    "0x1.d394983e8034ap-2",
+    "0x1.64a19553b2316p-2",
+    "0x1.10d74c7a121b0p-2",
+    "0x1.a16acae8f6578p-3"
    ]
   }
  },
@@ -480,82 +480,82 @@
   }
  },
  "snow_wide_v1_fwd": {
-  "price": "0x1.dfee3f7e5d53cp+0",
+  "price": "0x1.e05804e864fc6p+0",
   "stats": {
-   "pv": "0x1.dfee3f7e5d53cp+0",
+   "pv": "0x1.e05804e864fc6p+0",
    "ko": [
-    "0x1.80415fbd50682p-2",
-    "0x1.24d63efd9722dp-3",
-    "0x1.2966adfef1b8fp-4",
-    "0x1.7e1ef2782df34p-5",
-    "0x1.0feab1533f397p-5"
+    "0x1.8033db759bdefp-2",
+    "0x1.24df203545644p-3",
+    "0x1.296d936938aefp-4",
+    "0x1.7e271514e9f2ap-5",
+    "0x1.0ff00f7d8929ap-5"
    ],
    "ko_cash": [
-    "0x1.d067777ec2bdfp-1",
-    "0x1.6c9c31c9afd44p-1",
-    "0x1.11c53d5755caap-1",
-    "0x1.d6add6095f27cp-2",
-    "0x1.a19e56b1013e3p-2"
+    "0x1.d057217665fe3p-1",
+    "0x1.6ca740299a144p-1",
+    "0x1.11cb967b46c99p-1",
+    "0x1.d6b7db4d9e910p-2",
+    "0x1.a1a6952db0f95p-2"
    ],
-   "maturity": "0x1.779d60d2e6962p-3",
-   "ki_settlement": "0x1.2ad3e0c28d4fcp-3",
-   "lifetime": "0x1.0ec00f84f0d12p-1",
-   "recon": "0x1.1800000000000p-46",
-   "ki": "0x1.2ee1d325b57d8p-3",
-   "ki_time": "0x1.16af404418291p-1",
+   "maturity": "0x1.77b911b802342p-3",
+   "ki_settlement": "0x1.2ac3844e478c3p-3",
+   "lifetime": "0x1.0ec3a01cb5fa0p-1",
+   "recon": "0x1.4c00000000000p-46",
+   "ki": "0x1.2ed0192407fdep-3",
+   "ki_time": "0x1.16b55268238a7p-1",
    "ki_rows": [
-    "0x1.e174d9b8cedaep-10",
-    "0x1.7ed7ce7d73bccp-6",
-    "0x1.47d48414fcdc9p-4",
-    "0x1.344c261fee6a6p-6",
-    "0x1.868146a0c9650p-6"
+    "0x1.df8e48628654cp-10",
+    "0x1.7e8bc9c1fc0d7p-6",
+    "0x1.47ce786b9dbe6p-4",
+    "0x1.343a1cc1375c5p-6",
+    "0x1.86881c686d264p-6"
    ],
    "ki_surv": [
-    "0x1.3eee95b47b648p-1",
-    "0x1.d384de694d1f6p-2",
-    "0x1.373c3fef2f3c0p-2",
-    "0x1.e9129134307b0p-3",
-    "0x1.779d60d2e6958p-3"
+    "0x1.3ef64b2100cd6p-1",
+    "0x1.d394983e8034ap-2",
+    "0x1.374bbabc3fc2cp-2",
+    "0x1.e9314d8a4a38cp-3",
+    "0x1.77b911b802330p-3"
    ]
   }
  },
  "snow_wide_v1_stk": {
-  "price": "0x1.dfee3f7e5d53cp+0",
+  "price": "0x1.e05804e864fc6p+0",
   "stats": {
-   "pv": "0x1.dfee3f7e5d53cp+0",
+   "pv": "0x1.e05804e864fc6p+0",
    "ko": [
-    "0x1.80415fbd50684p-2",
-    "0x1.24d63efd9722fp-3",
-    "0x1.2966adfef1b8fp-4",
-    "0x1.7e1ef2782df3bp-5",
-    "0x1.0feab1533f39dp-5"
+    "0x1.8033db759bdf1p-2",
+    "0x1.24df203545644p-3",
+    "0x1.296d936938af2p-4",
+    "0x1.7e271514e9f2ep-5",
+    "0x1.0ff00f7d892a0p-5"
    ],
    "ko_cash": [
-    "0x1.d067777ec2be2p-1",
-    "0x1.6c9c31c9afd47p-1",
-    "0x1.11c53d5755caap-1",
-    "0x1.d6add6095f285p-2",
-    "0x1.a19e56b1013ebp-2"
+    "0x1.d057217665fe6p-1",
+    "0x1.6ca740299a144p-1",
+    "0x1.11cb967b46c9cp-1",
+    "0x1.d6b7db4d9e914p-2",
+    "0x1.a1a6952db0f9dp-2"
    ],
-   "maturity": "0x1.779d60d2e6961p-3",
-   "ki_settlement": "0x1.2ad3e0c28d4f7p-3",
-   "lifetime": "0x1.0ec00f84f0d11p-1",
-   "recon": "-0x1.0000000000000p-48",
-   "ki": "0x1.2ee1d325b57d8p-3",
-   "ki_time": "0x1.16af404418291p-1",
+   "maturity": "0x1.77b911b802342p-3",
+   "ki_settlement": "0x1.2ac3844e478b9p-3",
+   "lifetime": "0x1.0ec3a01cb5f9ep-1",
+   "recon": "0x1.9000000000000p-48",
+   "ki": "0x1.2ed0192407fdep-3",
+   "ki_time": "0x1.16b55268238a7p-1",
    "ki_rows": [
-    "0x1.e174d9b8cedaep-10",
-    "0x1.7ed7ce7d73bccp-6",
-    "0x1.47d48414fcdc9p-4",
-    "0x1.344c261fee6a6p-6",
-    "0x1.868146a0c9650p-6"
+    "0x1.df8e48628654cp-10",
+    "0x1.7e8bc9c1fc0d7p-6",
+    "0x1.47ce786b9dbe6p-4",
+    "0x1.343a1cc1375c5p-6",
+    "0x1.86881c686d264p-6"
    ],
    "ki_surv": [
-    "0x1.3eee95b47b648p-1",
-    "0x1.d384de694d1f6p-2",
-    "0x1.373c3fef2f3c0p-2",
-    "0x1.e9129134307b0p-3",
-    "0x1.779d60d2e6958p-3"
+    "0x1.3ef64b2100cd6p-1",
+    "0x1.d394983e8034ap-2",
+    "0x1.374bbabc3fc2cp-2",
+    "0x1.e9314d8a4a38cp-3",
+    "0x1.77b911b802330p-3"
    ]
   }
  },
@@ -802,15 +802,15 @@
   }
  },
  "phx_base_v1_fwd": {
-  "price": "0x1.24364151fc4d8p-3",
+  "price": "0x1.25f673195cadbp-3",
   "stats": {
-   "pv": "0x1.24364151fc4d8p-3",
+   "pv": "0x1.25f673195cadbp-3",
    "ko": [
-    "0x1.80415fbd50682p-2",
-    "0x1.24d647320d8c4p-3",
-    "0x1.2966dfb9f63f8p-4",
-    "0x1.7e1f378ee76dcp-5",
-    "0x1.0feb1005ae37bp-5"
+    "0x1.8033db759bdefp-2",
+    "0x1.24df203545644p-3",
+    "0x1.296d936938af4p-4",
+    "0x1.7e271514e9f27p-5",
+    "0x1.0ff00f7d89298p-5"
    ],
    "ko_cash": [
     "0x0.0p+0",
@@ -819,52 +819,52 @@
     "0x0.0p+0",
     "0x0.0p+0"
    ],
-   "maturity": "0x1.0707976c3c4cap-2",
-   "ki_settlement": "0x1.28c3917171041p-4",
-   "lifetime": "0x1.0ec008b0f95e6p-1",
-   "recon": "0x1.6600000000000p-47",
-   "ki": "0x1.29227b6978663p-4",
-   "ki_time": "0x1.4aa881d4281d9p-1",
+   "maturity": "0x1.071317f707b27p-2",
+   "ki_settlement": "0x1.28accc3074b69p-4",
+   "lifetime": "0x1.0ec3a01cb5f9fp-1",
+   "recon": "0x1.2280000000000p-46",
+   "ki": "0x1.290b7f99f0c3dp-4",
+   "ki_time": "0x1.4aaebfc65179ep-1",
    "ki_rows": [
-    "0x1.45d9df154aac7p-13",
-    "0x1.d4c6c79e94a9ap-8",
-    "0x1.27bd789928c7bp-6",
-    "0x1.7fcbdca9ee088p-6",
-    "0x1.854332bcfb08cp-6"
+    "0x1.445612fd493d6p-13",
+    "0x1.d444c61b706c7p-8",
+    "0x1.279e3a77bdd51p-6",
+    "0x1.7fb9d698102b8p-6",
+    "0x1.853c0fab1e613p-6"
    ],
    "ki_surv": [
-    "0x1.3fcaf28366774p-1",
-    "0x1.e5d7a6f393a52p-2",
-    "0x1.89023dcbf51a4p-2",
-    "0x1.414527211f7eep-2",
-    "0x1.0707976c3c4c4p-2"
+    "0x1.3fd1cce4023c0p-1",
+    "0x1.e5e2f7377d3bap-2",
+    "0x1.890dd4c45e822p-2",
+    "0x1.4150dfed8971cp-2",
+    "0x1.071317f707b22p-2"
    ],
    "coupon_cash": [
-    "0x1.f82b157fcc5fep-1",
-    "0x1.1fde6fdbd8d1fp-1",
-    "0x1.95e23b31f4254p-2",
-    "0x1.4042d2f1a9230p-2",
-    "0x1.0b4d5d32a431bp-2"
+    "0x1.f82e9ed1c1c6cp-1",
+    "0x1.1fe80572fd5c3p-1",
+    "0x1.95ed6dd206779p-2",
+    "0x1.404a804ca9192p-2",
+    "0x1.0b531bb743d3ap-2"
    ],
    "coupon": [
-    "0x1.f9bb323cadd63p-1",
-    "0x1.1f7435653cf8ap-1",
-    "0x1.8579f566eb468p-2",
-    "0x1.224907781da68p-2",
-    "0x1.c6d0f3eb36c68p-3"
+    "0x1.f9bebe5d1b810p-1",
+    "0x1.1f7f53bc40458p-1",
+    "0x1.85897b259dc33p-2",
+    "0x1.2254d2a107adep-2",
+    "0x1.c6e38938deaf9p-3"
    ]
   }
  },
  "phx_base_v1_stk": {
-  "price": "0x1.24364151fc4d8p-3",
+  "price": "0x1.25f673195cadbp-3",
   "stats": {
-   "pv": "0x1.24364151fc4d8p-3",
+   "pv": "0x1.25f673195cadbp-3",
    "ko": [
-    "0x1.80415fbd50684p-2",
-    "0x1.24d647320d8c4p-3",
-    "0x1.2966dfb9f63f6p-4",
-    "0x1.7e1f378ee76dfp-5",
-    "0x1.0feb1005ae37fp-5"
+    "0x1.8033db759bdf1p-2",
+    "0x1.24df203545644p-3",
+    "0x1.296d936938af2p-4",
+    "0x1.7e271514e9f2dp-5",
+    "0x1.0ff00f7d892a0p-5"
    ],
    "ko_cash": [
     "0x0.0p+0",
@@ -873,39 +873,39 @@
     "0x0.0p+0",
     "0x0.0p+0"
    ],
-   "maturity": "0x1.0707976c3c4cbp-2",
-   "ki_settlement": "0x1.28c3917171037p-4",
-   "lifetime": "0x1.0ec008b0f95e6p-1",
-   "recon": "-0x1.5800000000000p-49",
-   "ki": "0x1.29227b6978663p-4",
-   "ki_time": "0x1.4aa881d4281d9p-1",
+   "maturity": "0x1.071317f707b27p-2",
+   "ki_settlement": "0x1.28accc3074b59p-4",
+   "lifetime": "0x1.0ec3a01cb5f9ep-1",
+   "recon": "-0x1.3e80000000000p-46",
+   "ki": "0x1.290b7f99f0c3dp-4",
+   "ki_time": "0x1.4aaebfc65179ep-1",
    "ki_rows": [
-    "0x1.45d9df154aac7p-13",
-    "0x1.d4c6c79e94a9ap-8",
-    "0x1.27bd789928c7bp-6",
-    "0x1.7fcbdca9ee088p-6",
-    "0x1.854332bcfb08cp-6"
+    "0x1.445612fd493d6p-13",
+    "0x1.d444c61b706c7p-8",
+    "0x1.279e3a77bdd51p-6",
+    "0x1.7fb9d698102b8p-6",
+    "0x1.853c0fab1e613p-6"
    ],
    "ki_surv": [
-    "0x1.3fcaf28366774p-1",
-    "0x1.e5d7a6f393a52p-2",
-    "0x1.89023dcbf51a4p-2",
-    "0x1.414527211f7eep-2",
-    "0x1.0707976c3c4c4p-2"
+    "0x1.3fd1cce4023c0p-1",
+    "0x1.e5e2f7377d3bap-2",
+    "0x1.890dd4c45e822p-2",
+    "0x1.4150dfed8971cp-2",
+    "0x1.071317f707b22p-2"
    ],
    "coupon_cash": [
-    "0x1.f82b157fcc5fdp-1",
-    "0x1.1fde6fdbd8d1ep-1",
-    "0x1.95e23b31f4256p-2",
-    "0x1.4042d2f1a9230p-2",
-    "0x1.0b4d5d32a431bp-2"
+    "0x1.f82e9ed1c1c6cp-1",
+    "0x1.1fe80572fd5c4p-1",
+    "0x1.95ed6dd206779p-2",
+    "0x1.404a804ca9191p-2",
+    "0x1.0b531bb743d3ap-2"
    ],
    "coupon": [
-    "0x1.f9bb323cadd62p-1",
-    "0x1.1f7435653cf88p-1",
-    "0x1.8579f566eb46ap-2",
-    "0x1.224907781da68p-2",
-    "0x1.c6d0f3eb36c66p-3"
+    "0x1.f9bebe5d1b810p-1",
+    "0x1.1f7f53bc40459p-1",
+    "0x1.85897b259dc33p-2",
+    "0x1.2254d2a107adcp-2",
+    "0x1.c6e38938deaf9p-3"
    ]
   }
  },
@@ -1126,15 +1126,15 @@
   }
  },
  "phx_wide_v1_fwd": {
-  "price": "-0x1.f8e6a7feb3cb9p-4",
+  "price": "-0x1.f506dba6052c4p-4",
   "stats": {
-   "pv": "-0x1.f8e6a7feb3cb9p-4",
+   "pv": "-0x1.f506dba6052c4p-4",
    "ko": [
-    "0x1.80415fbd50682p-2",
-    "0x1.24d647320d8c4p-3",
-    "0x1.2966dfb9f63f8p-4",
-    "0x1.7e1f43653598bp-5",
-    "0x1.0feb311a07e21p-5"
+    "0x1.8033db759bdefp-2",
+    "0x1.24df203545644p-3",
+    "0x1.296d936938af4p-4",
+    "0x1.7e271514e9f29p-5",
+    "0x1.0ff00f7d89299p-5"
    ],
    "ko_cash": [
     "0x0.0p+0",
@@ -1143,52 +1143,52 @@
     "0x0.0p+0",
     "0x0.0p+0"
    ],
-   "maturity": "0x1.f1869cb05c17cp-3",
-   "ki_settlement": "0x1.61d49f4c561c9p-4",
-   "lifetime": "0x1.0ec0081c7b8bdp-1",
-   "recon": "0x1.2cc0000000000p-46",
-   "ki": "0x1.63248ba27542ap-4",
-   "ki_time": "0x1.2c6a5a414a4c5p-1",
+   "maturity": "0x1.f1a04e15ed7d2p-3",
+   "ki_settlement": "0x1.61b88fe0b8864p-4",
+   "lifetime": "0x1.0ec3a01cb5f9fp-1",
+   "recon": "0x1.a800000000000p-47",
+   "ki": "0x1.6307e68cbc005p-4",
+   "ki_time": "0x1.2c6f8e7fca01ep-1",
    "ki_rows": [
-    "0x1.45d9df154aac7p-13",
-    "0x1.d4c6c79e94a9ap-8",
-    "0x1.7d37a6dee7d11p-5",
-    "0x1.addae7f78175ep-7",
-    "0x1.4378072a74eddp-6"
+    "0x1.445612fd493d6p-13",
+    "0x1.d444c61b706c7p-8",
+    "0x1.7d15dd6de6b70p-5",
+    "0x1.adc49ff07b83ep-7",
+    "0x1.4377b1b20e23dp-6"
    ],
    "ki_surv": [
-    "0x1.3fcaf28366774p-1",
-    "0x1.e5d7a6f393a52p-2",
-    "0x1.6bd72079aaacap-2",
-    "0x1.2eaac698fc67ep-2",
-    "0x1.f1869cb05c174p-3"
+    "0x1.3fd1cce4023c0p-1",
+    "0x1.e5e2f7377d3bap-2",
+    "0x1.6be4fcbe1d888p-2",
+    "0x1.2eb8550041f4ep-2",
+    "0x1.f1a04e15ed7c4p-3"
    ],
    "coupon_cash": [
-    "0x1.f82b157fcc5fep-1",
-    "0x1.1fde6fdbd8d1fp-1",
-    "0x1.95e23b31f4254p-2",
-    "0x1.4042f54468e8ap-2",
-    "0x1.0b4d3ccd21065p-2"
+    "0x1.f82e9ed1c1c6cp-1",
+    "0x1.1fe80572fd5c3p-1",
+    "0x1.95ed6dd206779p-2",
+    "0x1.404a804ca9191p-2",
+    "0x1.0b531bb743d3bp-2"
    ],
    "coupon": [
-    "0x1.f9bb323cadd63p-1",
-    "0x1.1f7435653cf8ap-1",
-    "0x1.8579f566eb468p-2",
-    "0x1.224917c57ae5ep-2",
-    "0x1.c6d0f8878ac96p-3"
+    "0x1.f9bebe5d1b810p-1",
+    "0x1.1f7f53bc40458p-1",
+    "0x1.85897b259dc33p-2",
+    "0x1.2254d2a107adcp-2",
+    "0x1.c6e38938deafcp-3"
    ]
   }
  },
  "phx_wide_v1_stk": {
-  "price": "-0x1.f8e6a7feb3cb9p-4",
+  "price": "-0x1.f506dba6052c4p-4",
   "stats": {
-   "pv": "-0x1.f8e6a7feb3cb9p-4",
+   "pv": "-0x1.f506dba6052c4p-4",
    "ko": [
-    "0x1.80415fbd50684p-2",
-    "0x1.24d647320d8c4p-3",
-    "0x1.2966dfb9f63f6p-4",
-    "0x1.7e1f43653598ep-5",
-    "0x1.0feb311a07e24p-5"
+    "0x1.8033db759bdf1p-2",
+    "0x1.24df203545644p-3",
+    "0x1.296d936938af2p-4",
+    "0x1.7e271514e9f2dp-5",
+    "0x1.0ff00f7d892a0p-5"
    ],
    "ko_cash": [
     "0x0.0p+0",
@@ -1197,39 +1197,39 @@
     "0x0.0p+0",
     "0x0.0p+0"
    ],
-   "maturity": "0x1.f1869cb05c17bp-3",
-   "ki_settlement": "0x1.61d49f4c561bep-4",
-   "lifetime": "0x1.0ec0081c7b8bcp-1",
-   "recon": "-0x1.4a00000000000p-49",
-   "ki": "0x1.63248ba27542ap-4",
-   "ki_time": "0x1.2c6a5a414a4c5p-1",
+   "maturity": "0x1.f1a04e15ed7d4p-3",
+   "ki_settlement": "0x1.61b88fe0b8851p-4",
+   "lifetime": "0x1.0ec3a01cb5f9ep-1",
+   "recon": "-0x1.a800000000000p-49",
+   "ki": "0x1.6307e68cbc005p-4",
+   "ki_time": "0x1.2c6f8e7fca01ep-1",
    "ki_rows": [
-    "0x1.45d9df154aac7p-13",
-    "0x1.d4c6c79e94a9ap-8",
-    "0x1.7d37a6dee7d11p-5",
-    "0x1.addae7f78175ep-7",
-    "0x1.4378072a74eddp-6"
+    "0x1.445612fd493d6p-13",
+    "0x1.d444c61b706c7p-8",
+    "0x1.7d15dd6de6b70p-5",
+    "0x1.adc49ff07b83ep-7",
+    "0x1.4377b1b20e23dp-6"
    ],
    "ki_surv": [
-    "0x1.3fcaf28366774p-1",
-    "0x1.e5d7a6f393a52p-2",
-    "0x1.6bd72079aaacap-2",
-    "0x1.2eaac698fc67ep-2",
-    "0x1.f1869cb05c174p-3"
+    "0x1.3fd1cce4023c0p-1",
+    "0x1.e5e2f7377d3bap-2",
+    "0x1.6be4fcbe1d888p-2",
+    "0x1.2eb8550041f4ep-2",
+    "0x1.f1a04e15ed7c4p-3"
    ],
    "coupon_cash": [
-    "0x1.f82b157fcc5fdp-1",
-    "0x1.1fde6fdbd8d1ep-1",
-    "0x1.95e23b31f4256p-2",
-    "0x1.4042f54468e8ap-2",
-    "0x1.0b4d3ccd21065p-2"
+    "0x1.f82e9ed1c1c6cp-1",
+    "0x1.1fe80572fd5c4p-1",
+    "0x1.95ed6dd206779p-2",
+    "0x1.404a804ca9191p-2",
+    "0x1.0b531bb743d3ap-2"
    ],
    "coupon": [
-    "0x1.f9bb323cadd62p-1",
-    "0x1.1f7435653cf88p-1",
-    "0x1.8579f566eb46ap-2",
-    "0x1.224917c57ae5fp-2",
-    "0x1.c6d0f8878ac96p-3"
+    "0x1.f9bebe5d1b810p-1",
+    "0x1.1f7f53bc40459p-1",
+    "0x1.85897b259dc33p-2",
+    "0x1.2254d2a107adcp-2",
+    "0x1.c6e38938deaf9p-3"
    ]
   }
  },
@@ -1364,78 +1364,78 @@
   }
  },
  "kor_base_v1_fwd": {
-  "price": "0x1.1bd6ebe4d78f4p+3",
+  "price": "0x1.1bdccf7ddd5ecp+3",
   "stats": {
-   "pv": "0x1.1bd6ebe4d78f4p+3",
+   "pv": "0x1.1bdccf7ddd5ecp+3",
    "ko": [
-    "0x1.80415fbd50682p-2",
-    "0x1.24d5a02fa4dbdp-3",
-    "0x1.294df5d37ab0ep-4",
-    "0x1.bd335c527f256p-11",
-    "0x1.bd361567b5221p-10",
-    "0x1.4209b90434a74p-10"
+    "0x1.8033db759bdefp-2",
+    "0x1.24de82cec34a8p-3",
+    "0x1.2954fd9d64090p-4",
+    "0x1.bcd8ab9af25d9p-11",
+    "0x1.bcfd1ee1e6f22p-10",
+    "0x1.41f72373bbe8fp-10"
    ],
    "ko_cash": [
-    "0x1.67204856a2870p+2",
-    "0x1.10b54c1a5d0a0p+1",
-    "0x1.13f31cd70e3e1p+0",
-    "0x1.497a5f0db17bbp-9",
-    "0x1.4863b17af0a2ep-8",
-    "0x1.da51baa2e45c2p-9"
+    "0x1.6713a659ee545p+2",
+    "0x1.10bd92643f4e5p+1",
+    "0x1.13f9a35a6161dp+0",
+    "0x1.49374124597c8p-9",
+    "0x1.4839ad5bf14f9p-8",
+    "0x1.da365b5feb6aep-9"
    ],
-   "maturity": "0x1.6491837c68afcp-2",
-   "ki_settlement": "0x1.d487ade805273p-5",
-   "lifetime": "0x1.813b66d41d6e4p-2",
-   "recon": "0x1.4000000000000p-46",
-   "ki": "0x1.f37679ccae71ap-5",
-   "ki_time": "0x1.b3f11d140c8fap-2",
+   "maturity": "0x1.64a19553b231bp-2",
+   "ki_settlement": "0x1.d4456e7ea160ep-5",
+   "lifetime": "0x1.813b1621b036ap-2",
+   "recon": "0x1.c000000000000p-47",
+   "ki": "0x1.f330733fba40cp-5",
+   "ki_time": "0x1.b3fe351a8df5bp-2",
    "ki_rows": [
-    "0x1.e174d9b8cedaep-10",
-    "0x1.7ed7ce7d73bccp-6",
-    "0x1.24feebc02e1c6p-5"
+    "0x1.df8e48628654cp-10",
+    "0x1.7e8bc9c1fc0d7p-6",
+    "0x1.24ee1c1ba8076p-5"
    ],
    "ki_surv": [
-    "0x1.3eee95b47b648p-1",
-    "0x1.d384de694d1f6p-2",
-    "0x1.6491837c68af8p-2"
+    "0x1.3ef64b2100cd6p-1",
+    "0x1.d394983e8034ap-2",
+    "0x1.64a19553b2316p-2"
    ]
   }
  },
  "kor_base_v1_stk": {
-  "price": "0x1.1bd6ebe4d78f4p+3",
+  "price": "0x1.1bdccf7ddd5ecp+3",
   "stats": {
-   "pv": "0x1.1bd6ebe4d78f4p+3",
+   "pv": "0x1.1bdccf7ddd5ecp+3",
    "ko": [
-    "0x1.80415fbd50684p-2",
-    "0x1.24d5a02fa4dbdp-3",
-    "0x1.294df5d37ab0fp-4",
-    "0x1.bd335c527f2afp-11",
-    "0x1.bd361567b524bp-10",
-    "0x1.4209b90434a93p-10"
+    "0x1.8033db759bdf1p-2",
+    "0x1.24de82cec34a7p-3",
+    "0x1.2954fd9d64094p-4",
+    "0x1.bcd8ab9af25fap-11",
+    "0x1.bcfd1ee1e6f35p-10",
+    "0x1.41f72373bbe98p-10"
    ],
    "ko_cash": [
-    "0x1.67204856a2872p+2",
-    "0x1.10b54c1a5d0a0p+1",
-    "0x1.13f31cd70e3e2p+0",
-    "0x1.497a5f0db17fdp-9",
-    "0x1.4863b17af0a4ep-8",
-    "0x1.da51baa2e45f0p-9"
+    "0x1.6713a659ee547p+2",
+    "0x1.10bd92643f4e4p+1",
+    "0x1.13f9a35a61621p+0",
+    "0x1.49374124597e1p-9",
+    "0x1.4839ad5bf1506p-8",
+    "0x1.da365b5feb6bap-9"
    ],
-   "maturity": "0x1.6491837c68afbp-2",
-   "ki_settlement": "0x1.d487ade805264p-5",
-   "lifetime": "0x1.813b66d41d6e2p-2",
-   "recon": "0x1.0000000000000p-49",
-   "ki": "0x1.f37679ccae71ap-5",
-   "ki_time": "0x1.b3f11d140c8fap-2",
+   "maturity": "0x1.64a19553b231ap-2",
+   "ki_settlement": "0x1.d4456e7ea15fep-5",
+   "lifetime": "0x1.813b1621b0368p-2",
+   "recon": "0x0.0p+0",
+   "ki": "0x1.f330733fba40cp-5",
+   "ki_time": "0x1.b3fe351a8df5bp-2",
    "ki_rows": [
-    "0x1.e174d9b8cedaep-10",
-    "0x1.7ed7ce7d73bccp-6",
-    "0x1.24feebc02e1c6p-5"
+    "0x1.df8e48628654cp-10",
+    "0x1.7e8bc9c1fc0d7p-6",
+    "0x1.24ee1c1ba8076p-5"
    ],
    "ki_surv": [
-    "0x1.3eee95b47b648p-1",
-    "0x1.d384de694d1f6p-2",
-    "0x1.6491837c68af8p-2"
+    "0x1.3ef64b2100cd6p-1",
+    "0x1.d394983e8034ap-2",
+    "0x1.64a19553b2316p-2"
    ]
   }
  },
@@ -1516,78 +1516,78 @@
   }
  },
  "kor_wide_v1_fwd": {
-  "price": "0x1.eec283d91d7a2p+2",
+  "price": "0x1.eecd23e526213p+2",
   "stats": {
-   "pv": "0x1.eec283d91d7a2p+2",
+   "pv": "0x1.eecd23e526213p+2",
    "ko": [
-    "0x1.80415fbd50682p-2",
-    "0x1.24d5a02fa4dbdp-3",
-    "0x1.294df5d37ab0ep-4",
-    "0x1.00ba5f2c678dbp-9",
-    "0x1.27e6aaa62ad6fp-8",
-    "0x1.841fb0487fcf5p-9"
+    "0x1.8033db759bdefp-2",
+    "0x1.24de82cec34a8p-3",
+    "0x1.2954fd9d64090p-4",
+    "0x1.00ca72651b907p-9",
+    "0x1.27e124bf2b8c1p-8",
+    "0x1.842dcfa4a47b4p-9"
    ],
    "ko_cash": [
-    "0x1.67204856a2870p+2",
-    "0x1.10b54c1a5d0a0p+1",
-    "0x1.13f31cd70e3e1p+0",
-    "0x1.7bfdd59a68656p-8",
-    "0x1.b483ed643b2c4p-7",
-    "0x1.1dd3d337e4633p-7"
+    "0x1.6713a659ee545p+2",
+    "0x1.10bd92643f4e5p+1",
+    "0x1.13f9a35a6161dp+0",
+    "0x1.7c15a0ad5f5bap-8",
+    "0x1.b47bc797b8236p-7",
+    "0x1.1dde39b0f89b7p-7"
    ],
-   "maturity": "0x1.373c3fef2f3c1p-2",
-   "ki_settlement": "0x1.886b0ff5331f4p-4",
-   "lifetime": "0x1.96ba3275b60eap-2",
-   "recon": "0x1.1000000000000p-46",
-   "ki": "0x1.af104b1b3d073p-4",
-   "ki_time": "0x1.d3efc851cfc5ap-2",
+   "maturity": "0x1.374bbabc3fc2fp-2",
+   "ki_settlement": "0x1.8849cfa166227p-4",
+   "lifetime": "0x1.96ba099554e98p-2",
+   "recon": "0x1.c000000000000p-47",
+   "ki": "0x1.aeefa3fda6db1p-4",
+   "ki_time": "0x1.d3fa3509b24e3p-2",
    "ki_rows": [
-    "0x1.e174d9b8cedaep-10",
-    "0x1.7ed7ce7d73bccp-6",
-    "0x1.47d48414fcdc9p-4"
+    "0x1.df8e48628654cp-10",
+    "0x1.7e8bc9c1fc0d7p-6",
+    "0x1.47ce786b9dbe6p-4"
    ],
    "ki_surv": [
-    "0x1.3eee95b47b648p-1",
-    "0x1.d384de694d1f6p-2",
-    "0x1.373c3fef2f3c0p-2"
+    "0x1.3ef64b2100cd6p-1",
+    "0x1.d394983e8034ap-2",
+    "0x1.374bbabc3fc2cp-2"
    ]
   }
  },
  "kor_wide_v1_stk": {
-  "price": "0x1.eec283d91d7a2p+2",
+  "price": "0x1.eecd23e526213p+2",
   "stats": {
-   "pv": "0x1.eec283d91d7a2p+2",
+   "pv": "0x1.eecd23e526213p+2",
    "ko": [
-    "0x1.80415fbd50684p-2",
-    "0x1.24d5a02fa4dbdp-3",
-    "0x1.294df5d37ab0fp-4",
-    "0x1.00ba5f2c678fbp-9",
-    "0x1.27e6aaa62ad77p-8",
-    "0x1.841fb0487fd0bp-9"
+    "0x1.8033db759bdf1p-2",
+    "0x1.24de82cec34a7p-3",
+    "0x1.2954fd9d64094p-4",
+    "0x1.00ca72651b928p-9",
+    "0x1.27e124bf2b8c7p-8",
+    "0x1.842dcfa4a47a7p-9"
    ],
    "ko_cash": [
-    "0x1.67204856a2872p+2",
-    "0x1.10b54c1a5d0a0p+1",
-    "0x1.13f31cd70e3e2p+0",
-    "0x1.7bfdd59a68685p-8",
-    "0x1.b483ed643b2d0p-7",
-    "0x1.1dd3d337e4643p-7"
+    "0x1.6713a659ee547p+2",
+    "0x1.10bd92643f4e4p+1",
+    "0x1.13f9a35a61621p+0",
+    "0x1.7c15a0ad5f5ecp-8",
+    "0x1.b47bc797b823fp-7",
+    "0x1.1dde39b0f89adp-7"
    ],
-   "maturity": "0x1.373c3fef2f3c2p-2",
-   "ki_settlement": "0x1.886b0ff5331e6p-4",
-   "lifetime": "0x1.96ba3275b60e6p-2",
-   "recon": "0x1.0000000000000p-50",
-   "ki": "0x1.af104b1b3d073p-4",
-   "ki_time": "0x1.d3efc851cfc5ap-2",
+   "maturity": "0x1.374bbabc3fc2fp-2",
+   "ki_settlement": "0x1.8849cfa166218p-4",
+   "lifetime": "0x1.96ba099554e94p-2",
+   "recon": "-0x1.4000000000000p-48",
+   "ki": "0x1.aeefa3fda6db1p-4",
+   "ki_time": "0x1.d3fa3509b24e3p-2",
    "ki_rows": [
-    "0x1.e174d9b8cedaep-10",
-    "0x1.7ed7ce7d73bccp-6",
-    "0x1.47d48414fcdc9p-4"
+    "0x1.df8e48628654cp-10",
+    "0x1.7e8bc9c1fc0d7p-6",
+    "0x1.47ce786b9dbe6p-4"
    ],
    "ki_surv": [
-    "0x1.3eee95b47b648p-1",
-    "0x1.d384de694d1f6p-2",
-    "0x1.373c3fef2f3c0p-2"
+    "0x1.3ef64b2100cd6p-1",
+    "0x1.d394983e8034ap-2",
+    "0x1.374bbabc3fc2cp-2"
    ]
   }
  },
@@ -1620,23 +1620,23 @@
   }
  },
  "snow_base_v1_val78": {
-  "price": "-0x1.5455d89f8f446p+4",
+  "price": "-0x1.545650c54ffb6p+4",
   "stats": {
-   "pv": "-0x1.5455d89f8f446p+4",
+   "pv": "-0x1.545650c54ffb6p+4",
    "ko": [
     "0x0.0p+0",
-    "0x1.90e61bf72ecf5p-9",
-    "0x1.83188e13c1ea4p-6"
+    "0x1.907ad4b5184efp-9",
+    "0x1.830172916d753p-6"
    ],
    "ko_cash": [
     "0x0.0p+0",
-    "0x1.f2c5924333591p-6",
-    "0x1.2c3ea1f8cf955p-2"
+    "0x1.f2401a4c96f84p-6",
+    "0x1.2c2cb5b4121efp-2"
    ],
    "maturity": "0x0.0p+0",
-   "ki_settlement": "0x1.f25655736ac1fp-1",
-   "lifetime": "0x1.f6f7fbccff132p-2",
-   "recon": "0x1.8000000000000p-47",
+   "ki_settlement": "0x1.f2577996bf7c0p-1",
+   "lifetime": "0x1.f6f87e9ef9d10p-2",
+   "recon": "0x1.8000000000000p-46",
    "ki": "0x1.0000000000000p+0",
    "ki_time": "0x0.0p+0",
    "ki_rows": [
@@ -1718,44 +1718,44 @@
   }
  },
  "phx_base_v1_val78": {
-  "price": "-0x1.f7f8bfb0c26a6p+2",
+  "price": "-0x1.f7f7618f0d65cp+2",
   "stats": {
-   "pv": "-0x1.f7f8bfb0c26a6p+2",
+   "pv": "-0x1.f7f7618f0d65cp+2",
    "ko": [
     "0x0.0p+0",
-    "0x1.908f118d9f176p-9",
-    "0x1.83052037474d3p-6"
+    "0x1.9087c8f7cb5d9p-9",
+    "0x1.8303a57a013d1p-6"
    ],
    "ko_cash": [
     "0x0.0p+0",
     "0x0.0p+0",
     "0x0.0p+0"
    ],
-   "maturity": "0x1.623602705da5dp-1",
-   "ki_settlement": "0x1.20428af8b5010p-2",
-   "lifetime": "0x1.f6f867b6ec34cp-2",
-   "recon": "0x1.8000000000000p-48",
-   "ki": "0x1.2043582234ef7p-2",
-   "ki_time": "0x1.f640b62db3497p-3",
+   "maturity": "0x1.6235dee25b308p-1",
+   "ki_settlement": "0x1.2042f851b9f46p-2",
+   "lifetime": "0x1.f6f8705d1b1b5p-2",
+   "recon": "0x1.0000000000000p-47",
+   "ki": "0x1.2043c5c5d5936p-2",
+   "ki_time": "0x1.f6427b10cec2dp-3",
    "ki_rows": [
     "0x0.0p+0",
-    "0x1.30b9fd5627a4ap-3",
-    "0x1.0fccb2ee423a4p-3"
+    "0x1.30b77449b5f70p-3",
+    "0x1.0fd01741f52fdp-3"
    ],
    "ki_surv": [
     "0x1.0000000000000p+0",
-    "0x1.b240f198e877dp-1",
-    "0x1.623602705da5fp-1"
+    "0x1.b2419b249ab6ep-1",
+    "0x1.6235dee25b308p-1"
    ],
    "coupon_cash": [
     "0x0.0p+0",
-    "0x1.9320c50367604p-1",
-    "0x1.5ceb0a83ca080p-1"
+    "0x1.931c57f227e30p-1",
+    "0x1.5ceb315f00640p-1"
    ],
    "coupon": [
     "0x0.0p+0",
-    "0x1.9479589b8f30fp-2",
-    "0x1.ab2e776cf632fp-2"
+    "0x1.9474e7c1d05c6p-2",
+    "0x1.ab2ca8da3df19p-2"
    ]
   }
  },
@@ -1790,25 +1790,25 @@
   }
  },
  "kor_base_v1_val78": {
-  "price": "-0x1.4af9c10c76f6dp+4",
+  "price": "-0x1.4afad2fdd30cep+4",
   "stats": {
-   "pv": "-0x1.4af9c10c76f6dp+4",
+   "pv": "-0x1.4afad2fdd30cep+4",
    "ko": [
     "0x0.0p+0",
-    "0x1.a3c69849a1c2bp-6",
-    "0x1.0da5312b4c773p-4",
-    "0x1.49b175d53376bp-5"
+    "0x1.a3761df00c14dp-6",
+    "0x1.0d9e6f3064776p-4",
+    "0x1.49a9f4fde4065p-5"
    ],
    "ko_cash": [
     "0x0.0p+0",
-    "0x1.39c8bca78dfacp-4",
-    "0x1.91c7cac3a90dep-3",
-    "0x1.ea79854cb41a0p-4"
+    "0x1.398c944feb2a3p-4",
+    "0x1.91bdb90952001p-3",
+    "0x1.ea6e5bb8d5328p-4"
    ],
    "maturity": "0x0.0p+0",
-   "ki_settlement": "0x1.bc920dbaf62bap-1",
-   "lifetime": "0x1.e4e4ad7280946p-2",
-   "recon": "0x1.4000000000000p-46",
+   "ki_settlement": "0x1.bc95e1da94d00p-1",
+   "lifetime": "0x1.e4e6afed9ebffp-2",
+   "recon": "0x1.8000000000000p-46",
    "ki": "0x1.0000000000000p+0",
    "ki_time": "0x0.0p+0",
    "ki_rows": [
@@ -1848,23 +1848,23 @@
   }
  },
  "snow_base_v1_val74": {
-  "price": "-0x1.92ccc53c90834p+4",
+  "price": "-0x1.92cd0284a164bp+4",
   "stats": {
-   "pv": "-0x1.92ccc53c90834p+4",
+   "pv": "-0x1.92cd0284a164bp+4",
    "ko": [
     "0x0.0p+0",
-    "0x1.267deb4c27d9ep-11",
-    "0x1.45494dd2d089dp-7"
+    "0x1.2612219e8af1ap-11",
+    "0x1.452b9723709adp-7"
    ],
    "ko_cash": [
     "0x0.0p+0",
-    "0x1.6e63226cea60dp-8",
-    "0x1.f89b2b9c3e01ap-4"
+    "0x1.6ddd0833c2fc8p-8",
+    "0x1.f86d139b6375bp-4"
    ],
    "maturity": "0x0.0p+0",
-   "ki_settlement": "0x1.faa13b4de1b3ep-1",
-   "lifetime": "0x1.fa17dc1b1151ap-2",
-   "recon": "0x1.c000000000000p-46",
+   "ki_settlement": "0x1.faa1cd1b0a9afp-1",
+   "lifetime": "0x1.fa18148807826p-2",
+   "recon": "0x1.0000000000000p-46",
    "ki": "0x1.0000000000000p+0",
    "ki_time": "0x0.0p+0",
    "ki_rows": [
@@ -1942,13 +1942,13 @@
   }
  },
  "phx_base_v1_val74": {
-  "price": "-0x1.851242b7ea47fp+4",
+  "price": "-0x1.85124d44318fep+4",
   "stats": {
-   "pv": "-0x1.851242b7ea47fp+4",
+   "pv": "-0x1.85124d44318fep+4",
    "ko": [
     "0x0.0p+0",
-    "0x1.2713a4a297cd5p-11",
-    "0x1.45721d5fe961bp-7"
+    "0x1.2685171255124p-11",
+    "0x1.454a16023683ep-7"
    ],
    "ko_cash": [
     "0x0.0p+0",
@@ -1956,9 +1956,9 @@
     "0x0.0p+0"
    ],
    "maturity": "0x0.0p+0",
-   "ki_settlement": "0x1.faa072a157b48p-1",
-   "lifetime": "0x1.fa178e547ebc5p-2",
-   "recon": "0x1.8000000000000p-46",
+   "ki_settlement": "0x1.faa136623290bp-1",
+   "lifetime": "0x1.fa17d9e830733p-2",
+   "recon": "0x1.0000000000000p-46",
    "ki": "0x1.0000000000000p+0",
    "ki_time": "0x0.0p+0",
    "ki_rows": [
@@ -1969,13 +1969,13 @@
    ],
    "coupon_cash": [
     "0x0.0p+0",
-    "0x1.bb1b0724eb5eap-2",
-    "0x1.1baf9a6035dafp-1"
+    "0x1.bb18b473cb688p-2",
+    "0x1.1bb196b13cc79p-1"
    ],
    "coupon": [
     "0x0.0p+0",
-    "0x1.bc95c68b3e4e9p-3",
-    "0x1.23f5aad44455dp-2"
+    "0x1.bc9371ddcd285p-3",
+    "0x1.23f53bf4b1de4p-2"
    ]
   }
  },
@@ -2010,25 +2010,25 @@
   }
  },
  "kor_base_v1_val74": {
-  "price": "-0x1.8d4d1bb567daap+4",
+  "price": "-0x1.8d4dcec5f3364p+4",
   "stats": {
-   "pv": "-0x1.8d4d1bb567daap+4",
+   "pv": "-0x1.8d4dcec5f3364p+4",
    "ko": [
     "0x0.0p+0",
-    "0x1.c05729ba5bddfp-8",
-    "0x1.2129f3623c667p-5",
-    "0x1.b750e7b6d3081p-6"
+    "0x1.bfd4cc22f9348p-8",
+    "0x1.211921b8ba1fep-5",
+    "0x1.b73f3e2186798p-6"
    ],
    "ko_cash": [
     "0x0.0p+0",
-    "0x1.4f22e97b8a2f7p-6",
-    "0x1.aedd20edafab8p-4",
-    "0x1.46c75538b766ap-4"
+    "0x1.4ec176958a4c3p-6",
+    "0x1.aec411594200fp-4",
+    "0x1.46ba31e8e2382p-4"
    ],
    "maturity": "0x0.0p+0",
-   "ki_settlement": "0x1.dcb22b38b0e98p-1",
-   "lifetime": "0x1.f175d51ad63f3p-2",
-   "recon": "0x1.0000000000000p-47",
+   "ki_settlement": "0x1.dcb4ca5b2237ep-1",
+   "lifetime": "0x1.f176eff8c706ap-2",
+   "recon": "0x1.c000000000000p-46",
    "ki": "0x1.0000000000000p+0",
    "ki_time": "0x0.0p+0",
    "ki_rows": [
@@ -2072,34 +2072,34 @@
   }
  },
  "snow_base_v1_first": {
-  "price": "0x1.6e65b07ae103bp+3",
+  "price": "0x1.6e657872a512ap+3",
   "stats": {
-   "pv": "0x1.6e65b07ae103bp+3",
+   "pv": "0x1.6e657872a512ap+3",
    "ko": [
     "0x1.ecac3f49fc1e2p-6",
-    "0x1.757eb69ac13bep-2",
-    "0x1.0bfc2945a4545p-3"
+    "0x1.7579bb5b371e1p-2",
+    "0x1.0bfebc145433bp-3"
    ],
    "ko_cash": [
     "0x1.ca0c53c56f9eep-3",
-    "0x1.d0a40a61ee8dbp+1",
-    "0x1.9faef5bbcf361p+0"
+    "0x1.d09dd7ede4ebfp+1",
+    "0x1.9fb2f3a394cbdp+0"
    ],
-   "maturity": "0x1.cb41918d6a9b8p-2",
-   "ki_settlement": "0x1.a76df40623c94p-6",
-   "lifetime": "0x1.5fe8db3c3ea9dp-2",
-   "recon": "0x1.0000000000000p-47",
-   "ki": "0x1.a772da2d06a3ap-6",
-   "ki_time": "0x1.46e5def80361ep-2",
+   "maturity": "0x1.cb445460c5a89p-2",
+   "ki_settlement": "0x1.a77ce45395db2p-6",
+   "lifetime": "0x1.5fea49aa026b3p-2",
+   "recon": "-0x1.0000000000000p-49",
+   "ki": "0x1.a781cb60442bdp-6",
+   "ki_time": "0x1.46e48c8c11f0cp-2",
    "ki_rows": [
     "0x0.0p+0",
-    "0x1.6f2ff7c304b0bp-9",
-    "0x1.798cdb34a60d9p-6"
+    "0x1.6f572b09e5388p-9",
+    "0x1.7996e5ff0784cp-6"
    ],
    "ki_surv": [
     "0x1.f09a9e05b01f1p-1",
-    "0x1.346c12c08c7c7p-1",
-    "0x1.cb41918d6a9b8p-2"
+    "0x1.346e692d0aaacp-1",
+    "0x1.cb445460c5a88p-2"
    ]
   }
  },
@@ -2178,44 +2178,44 @@
   }
  },
  "phx_base_v1_first": {
-  "price": "0x1.1fdf503631e7cp+1",
+  "price": "0x1.1fe0356fb8fa5p+1",
   "stats": {
-   "pv": "0x1.1fdf503631e7cp+1",
+   "pv": "0x1.1fe0356fb8fa5p+1",
    "ko": [
     "0x1.ecac3f49fc1e2p-6",
-    "0x1.757eb69ac13bep-2",
-    "0x1.0bfc2bed27539p-3"
+    "0x1.7579bb5b371e1p-2",
+    "0x1.0bfebc145433bp-3"
    ],
    "ko_cash": [
     "0x0.0p+0",
     "0x0.0p+0",
     "0x0.0p+0"
    ],
-   "maturity": "0x1.ddff0c1de04fdp-2",
-   "ki_settlement": "0x1.ee58d70ac22c0p-8",
-   "lifetime": "0x1.5fe8db04f7900p-2",
-   "recon": "-0x1.0000000000000p-51",
-   "ki": "0x1.ee5901ff351d1p-8",
-   "ki_time": "0x1.52bee4591ef25p-2",
+   "maturity": "0x1.de02a8bfa387fp-2",
+   "ki_settlement": "0x1.ee5e7996df912p-8",
+   "lifetime": "0x1.5fea49aa026b2p-2",
+   "recon": "-0x1.4000000000000p-49",
+   "ki": "0x1.ee5ea483c1be3p-8",
+   "ki_time": "0x1.52be9c201f23dp-2",
    "ki_rows": [
     "0x0.0p+0",
-    "0x1.343f93c8bcb96p-12",
-    "0x1.db1508c2a9518p-8"
+    "0x1.34502a931a0afp-12",
+    "0x1.db19a1da901d8p-8"
    ],
    "ki_surv": [
     "0x1.f09a9e05b01f1p-1",
-    "0x1.35b4bac5d6699p-1",
-    "0x1.ddff0c1de04fcp-2"
+    "0x1.35b73652c22ccp-1",
+    "0x1.de02a8bfa387ep-2"
    ],
    "coupon_cash": [
     "0x1.fff5990e363c4p-1",
-    "0x1.e6cab06c1cd42p-1",
-    "0x1.165f36ce111c8p-1"
+    "0x1.e6cb4e0b6c372p-1",
+    "0x1.16623c91d05b4p-1"
    ],
    "coupon": [
     "0x1.fffffffffffffp-1",
-    "0x1.e874b3a050d9fp-1",
-    "0x1.1550b509087b2p-1"
+    "0x1.e87551c9916a2p-1",
+    "0x1.1553e6aef652bp-1"
    ]
   }
  },
@@ -3822,6 +3822,806 @@
     ],
     "ki_surv": [
      "0x1.f07c0ea07ea4ap-1"
+    ]
+   }
+  }
+ },
+ "_superseded_by_v1_jump_quadrature": {
+  "snow_base_v1_fwd": {
+   "price": "0x1.3c9c8c38b846dp+1",
+   "stats": {
+    "pv": "0x1.3c9c8c38b846dp+1",
+    "ko": [
+     "0x1.80415fbd50682p-2",
+     "0x1.24d63efd9722dp-3",
+     "0x1.2966adfef1b8fp-4",
+     "0x1.7e1ea7a25eea1p-5",
+     "0x1.0fea8122477bcp-5"
+    ],
+    "ko_cash": [
+     "0x1.d067777ec2bdfp-1",
+     "0x1.6c9c31c9afd44p-1",
+     "0x1.11c53d5755caap-1",
+     "0x1.d6ad79dba88a1p-2",
+     "0x1.a19e0cad7e4dcp-2"
+    ],
+    "maturity": "0x1.a14eba9d62669p-3",
+    "ki_settlement": "0x1.0122a5b9c3312p-3",
+    "lifetime": "0x1.0ec0118cc2b58p-1",
+    "recon": "0x1.2000000000000p-46",
+    "ki": "0x1.02d75c09a1d4ep-3",
+    "ki_time": "0x1.2e1c96603bc28p-1",
+    "ki_rows": [
+     "0x1.e174d9b8cedaep-10",
+     "0x1.7ed7ce7d73bccp-6",
+     "0x1.24feebc02e1c6p-5",
+     "0x1.21bc5ffeb701ap-5",
+     "0x1.ec552cb643c05p-6"
+    ],
+    "ki_surv": [
+     "0x1.3eee95b47b648p-1",
+     "0x1.d384de694d1f6p-2",
+     "0x1.6491837c68af8p-2",
+     "0x1.10c7f71cc81c2p-2",
+     "0x1.a14eba9d62660p-3"
+    ]
+   }
+  },
+  "snow_base_v1_stk": {
+   "price": "0x1.3c9c8c38b846dp+1",
+   "stats": {
+    "pv": "0x1.3c9c8c38b846dp+1",
+    "ko": [
+     "0x1.80415fbd50684p-2",
+     "0x1.24d63efd9722fp-3",
+     "0x1.2966adfef1b8fp-4",
+     "0x1.7e1ea7a25eea4p-5",
+     "0x1.0fea8122477bdp-5"
+    ],
+    "ko_cash": [
+     "0x1.d067777ec2be2p-1",
+     "0x1.6c9c31c9afd47p-1",
+     "0x1.11c53d5755caap-1",
+     "0x1.d6ad79dba88a4p-2",
+     "0x1.a19e0cad7e4dep-2"
+    ],
+    "maturity": "0x1.a14eba9d62668p-3",
+    "ki_settlement": "0x1.0122a5b9c330ap-3",
+    "lifetime": "0x1.0ec0118cc2b56p-1",
+    "recon": "0x1.0000000000000p-50",
+    "ki": "0x1.02d75c09a1d4ep-3",
+    "ki_time": "0x1.2e1c96603bc28p-1",
+    "ki_rows": [
+     "0x1.e174d9b8cedaep-10",
+     "0x1.7ed7ce7d73bccp-6",
+     "0x1.24feebc02e1c6p-5",
+     "0x1.21bc5ffeb701ap-5",
+     "0x1.ec552cb643c05p-6"
+    ],
+    "ki_surv": [
+     "0x1.3eee95b47b648p-1",
+     "0x1.d384de694d1f6p-2",
+     "0x1.6491837c68af8p-2",
+     "0x1.10c7f71cc81c2p-2",
+     "0x1.a14eba9d62660p-3"
+    ]
+   }
+  },
+  "snow_wide_v1_fwd": {
+   "price": "0x1.dfee3f7e5d53cp+0",
+   "stats": {
+    "pv": "0x1.dfee3f7e5d53cp+0",
+    "ko": [
+     "0x1.80415fbd50682p-2",
+     "0x1.24d63efd9722dp-3",
+     "0x1.2966adfef1b8fp-4",
+     "0x1.7e1ef2782df34p-5",
+     "0x1.0feab1533f397p-5"
+    ],
+    "ko_cash": [
+     "0x1.d067777ec2bdfp-1",
+     "0x1.6c9c31c9afd44p-1",
+     "0x1.11c53d5755caap-1",
+     "0x1.d6add6095f27cp-2",
+     "0x1.a19e56b1013e3p-2"
+    ],
+    "maturity": "0x1.779d60d2e6962p-3",
+    "ki_settlement": "0x1.2ad3e0c28d4fcp-3",
+    "lifetime": "0x1.0ec00f84f0d12p-1",
+    "recon": "0x1.1800000000000p-46",
+    "ki": "0x1.2ee1d325b57d8p-3",
+    "ki_time": "0x1.16af404418291p-1",
+    "ki_rows": [
+     "0x1.e174d9b8cedaep-10",
+     "0x1.7ed7ce7d73bccp-6",
+     "0x1.47d48414fcdc9p-4",
+     "0x1.344c261fee6a6p-6",
+     "0x1.868146a0c9650p-6"
+    ],
+    "ki_surv": [
+     "0x1.3eee95b47b648p-1",
+     "0x1.d384de694d1f6p-2",
+     "0x1.373c3fef2f3c0p-2",
+     "0x1.e9129134307b0p-3",
+     "0x1.779d60d2e6958p-3"
+    ]
+   }
+  },
+  "snow_wide_v1_stk": {
+   "price": "0x1.dfee3f7e5d53cp+0",
+   "stats": {
+    "pv": "0x1.dfee3f7e5d53cp+0",
+    "ko": [
+     "0x1.80415fbd50684p-2",
+     "0x1.24d63efd9722fp-3",
+     "0x1.2966adfef1b8fp-4",
+     "0x1.7e1ef2782df3bp-5",
+     "0x1.0feab1533f39dp-5"
+    ],
+    "ko_cash": [
+     "0x1.d067777ec2be2p-1",
+     "0x1.6c9c31c9afd47p-1",
+     "0x1.11c53d5755caap-1",
+     "0x1.d6add6095f285p-2",
+     "0x1.a19e56b1013ebp-2"
+    ],
+    "maturity": "0x1.779d60d2e6961p-3",
+    "ki_settlement": "0x1.2ad3e0c28d4f7p-3",
+    "lifetime": "0x1.0ec00f84f0d11p-1",
+    "recon": "-0x1.0000000000000p-48",
+    "ki": "0x1.2ee1d325b57d8p-3",
+    "ki_time": "0x1.16af404418291p-1",
+    "ki_rows": [
+     "0x1.e174d9b8cedaep-10",
+     "0x1.7ed7ce7d73bccp-6",
+     "0x1.47d48414fcdc9p-4",
+     "0x1.344c261fee6a6p-6",
+     "0x1.868146a0c9650p-6"
+    ],
+    "ki_surv": [
+     "0x1.3eee95b47b648p-1",
+     "0x1.d384de694d1f6p-2",
+     "0x1.373c3fef2f3c0p-2",
+     "0x1.e9129134307b0p-3",
+     "0x1.779d60d2e6958p-3"
+    ]
+   }
+  },
+  "phx_base_v1_fwd": {
+   "price": "0x1.24364151fc4d8p-3",
+   "stats": {
+    "pv": "0x1.24364151fc4d8p-3",
+    "ko": [
+     "0x1.80415fbd50682p-2",
+     "0x1.24d647320d8c4p-3",
+     "0x1.2966dfb9f63f8p-4",
+     "0x1.7e1f378ee76dcp-5",
+     "0x1.0feb1005ae37bp-5"
+    ],
+    "ko_cash": [
+     "0x0.0p+0",
+     "0x0.0p+0",
+     "0x0.0p+0",
+     "0x0.0p+0",
+     "0x0.0p+0"
+    ],
+    "maturity": "0x1.0707976c3c4cap-2",
+    "ki_settlement": "0x1.28c3917171041p-4",
+    "lifetime": "0x1.0ec008b0f95e6p-1",
+    "recon": "0x1.6600000000000p-47",
+    "ki": "0x1.29227b6978663p-4",
+    "ki_time": "0x1.4aa881d4281d9p-1",
+    "ki_rows": [
+     "0x1.45d9df154aac7p-13",
+     "0x1.d4c6c79e94a9ap-8",
+     "0x1.27bd789928c7bp-6",
+     "0x1.7fcbdca9ee088p-6",
+     "0x1.854332bcfb08cp-6"
+    ],
+    "ki_surv": [
+     "0x1.3fcaf28366774p-1",
+     "0x1.e5d7a6f393a52p-2",
+     "0x1.89023dcbf51a4p-2",
+     "0x1.414527211f7eep-2",
+     "0x1.0707976c3c4c4p-2"
+    ],
+    "coupon_cash": [
+     "0x1.f82b157fcc5fep-1",
+     "0x1.1fde6fdbd8d1fp-1",
+     "0x1.95e23b31f4254p-2",
+     "0x1.4042d2f1a9230p-2",
+     "0x1.0b4d5d32a431bp-2"
+    ],
+    "coupon": [
+     "0x1.f9bb323cadd63p-1",
+     "0x1.1f7435653cf8ap-1",
+     "0x1.8579f566eb468p-2",
+     "0x1.224907781da68p-2",
+     "0x1.c6d0f3eb36c68p-3"
+    ]
+   }
+  },
+  "phx_base_v1_stk": {
+   "price": "0x1.24364151fc4d8p-3",
+   "stats": {
+    "pv": "0x1.24364151fc4d8p-3",
+    "ko": [
+     "0x1.80415fbd50684p-2",
+     "0x1.24d647320d8c4p-3",
+     "0x1.2966dfb9f63f6p-4",
+     "0x1.7e1f378ee76dfp-5",
+     "0x1.0feb1005ae37fp-5"
+    ],
+    "ko_cash": [
+     "0x0.0p+0",
+     "0x0.0p+0",
+     "0x0.0p+0",
+     "0x0.0p+0",
+     "0x0.0p+0"
+    ],
+    "maturity": "0x1.0707976c3c4cbp-2",
+    "ki_settlement": "0x1.28c3917171037p-4",
+    "lifetime": "0x1.0ec008b0f95e6p-1",
+    "recon": "-0x1.5800000000000p-49",
+    "ki": "0x1.29227b6978663p-4",
+    "ki_time": "0x1.4aa881d4281d9p-1",
+    "ki_rows": [
+     "0x1.45d9df154aac7p-13",
+     "0x1.d4c6c79e94a9ap-8",
+     "0x1.27bd789928c7bp-6",
+     "0x1.7fcbdca9ee088p-6",
+     "0x1.854332bcfb08cp-6"
+    ],
+    "ki_surv": [
+     "0x1.3fcaf28366774p-1",
+     "0x1.e5d7a6f393a52p-2",
+     "0x1.89023dcbf51a4p-2",
+     "0x1.414527211f7eep-2",
+     "0x1.0707976c3c4c4p-2"
+    ],
+    "coupon_cash": [
+     "0x1.f82b157fcc5fdp-1",
+     "0x1.1fde6fdbd8d1ep-1",
+     "0x1.95e23b31f4256p-2",
+     "0x1.4042d2f1a9230p-2",
+     "0x1.0b4d5d32a431bp-2"
+    ],
+    "coupon": [
+     "0x1.f9bb323cadd62p-1",
+     "0x1.1f7435653cf88p-1",
+     "0x1.8579f566eb46ap-2",
+     "0x1.224907781da68p-2",
+     "0x1.c6d0f3eb36c66p-3"
+    ]
+   }
+  },
+  "phx_wide_v1_fwd": {
+   "price": "-0x1.f8e6a7feb3cb9p-4",
+   "stats": {
+    "pv": "-0x1.f8e6a7feb3cb9p-4",
+    "ko": [
+     "0x1.80415fbd50682p-2",
+     "0x1.24d647320d8c4p-3",
+     "0x1.2966dfb9f63f8p-4",
+     "0x1.7e1f43653598bp-5",
+     "0x1.0feb311a07e21p-5"
+    ],
+    "ko_cash": [
+     "0x0.0p+0",
+     "0x0.0p+0",
+     "0x0.0p+0",
+     "0x0.0p+0",
+     "0x0.0p+0"
+    ],
+    "maturity": "0x1.f1869cb05c17cp-3",
+    "ki_settlement": "0x1.61d49f4c561c9p-4",
+    "lifetime": "0x1.0ec0081c7b8bdp-1",
+    "recon": "0x1.2cc0000000000p-46",
+    "ki": "0x1.63248ba27542ap-4",
+    "ki_time": "0x1.2c6a5a414a4c5p-1",
+    "ki_rows": [
+     "0x1.45d9df154aac7p-13",
+     "0x1.d4c6c79e94a9ap-8",
+     "0x1.7d37a6dee7d11p-5",
+     "0x1.addae7f78175ep-7",
+     "0x1.4378072a74eddp-6"
+    ],
+    "ki_surv": [
+     "0x1.3fcaf28366774p-1",
+     "0x1.e5d7a6f393a52p-2",
+     "0x1.6bd72079aaacap-2",
+     "0x1.2eaac698fc67ep-2",
+     "0x1.f1869cb05c174p-3"
+    ],
+    "coupon_cash": [
+     "0x1.f82b157fcc5fep-1",
+     "0x1.1fde6fdbd8d1fp-1",
+     "0x1.95e23b31f4254p-2",
+     "0x1.4042f54468e8ap-2",
+     "0x1.0b4d3ccd21065p-2"
+    ],
+    "coupon": [
+     "0x1.f9bb323cadd63p-1",
+     "0x1.1f7435653cf8ap-1",
+     "0x1.8579f566eb468p-2",
+     "0x1.224917c57ae5ep-2",
+     "0x1.c6d0f8878ac96p-3"
+    ]
+   }
+  },
+  "phx_wide_v1_stk": {
+   "price": "-0x1.f8e6a7feb3cb9p-4",
+   "stats": {
+    "pv": "-0x1.f8e6a7feb3cb9p-4",
+    "ko": [
+     "0x1.80415fbd50684p-2",
+     "0x1.24d647320d8c4p-3",
+     "0x1.2966dfb9f63f6p-4",
+     "0x1.7e1f43653598ep-5",
+     "0x1.0feb311a07e24p-5"
+    ],
+    "ko_cash": [
+     "0x0.0p+0",
+     "0x0.0p+0",
+     "0x0.0p+0",
+     "0x0.0p+0",
+     "0x0.0p+0"
+    ],
+    "maturity": "0x1.f1869cb05c17bp-3",
+    "ki_settlement": "0x1.61d49f4c561bep-4",
+    "lifetime": "0x1.0ec0081c7b8bcp-1",
+    "recon": "-0x1.4a00000000000p-49",
+    "ki": "0x1.63248ba27542ap-4",
+    "ki_time": "0x1.2c6a5a414a4c5p-1",
+    "ki_rows": [
+     "0x1.45d9df154aac7p-13",
+     "0x1.d4c6c79e94a9ap-8",
+     "0x1.7d37a6dee7d11p-5",
+     "0x1.addae7f78175ep-7",
+     "0x1.4378072a74eddp-6"
+    ],
+    "ki_surv": [
+     "0x1.3fcaf28366774p-1",
+     "0x1.e5d7a6f393a52p-2",
+     "0x1.6bd72079aaacap-2",
+     "0x1.2eaac698fc67ep-2",
+     "0x1.f1869cb05c174p-3"
+    ],
+    "coupon_cash": [
+     "0x1.f82b157fcc5fdp-1",
+     "0x1.1fde6fdbd8d1ep-1",
+     "0x1.95e23b31f4256p-2",
+     "0x1.4042f54468e8ap-2",
+     "0x1.0b4d3ccd21065p-2"
+    ],
+    "coupon": [
+     "0x1.f9bb323cadd62p-1",
+     "0x1.1f7435653cf88p-1",
+     "0x1.8579f566eb46ap-2",
+     "0x1.224917c57ae5fp-2",
+     "0x1.c6d0f8878ac96p-3"
+    ]
+   }
+  },
+  "kor_base_v1_fwd": {
+   "price": "0x1.1bd6ebe4d78f4p+3",
+   "stats": {
+    "pv": "0x1.1bd6ebe4d78f4p+3",
+    "ko": [
+     "0x1.80415fbd50682p-2",
+     "0x1.24d5a02fa4dbdp-3",
+     "0x1.294df5d37ab0ep-4",
+     "0x1.bd335c527f256p-11",
+     "0x1.bd361567b5221p-10",
+     "0x1.4209b90434a74p-10"
+    ],
+    "ko_cash": [
+     "0x1.67204856a2870p+2",
+     "0x1.10b54c1a5d0a0p+1",
+     "0x1.13f31cd70e3e1p+0",
+     "0x1.497a5f0db17bbp-9",
+     "0x1.4863b17af0a2ep-8",
+     "0x1.da51baa2e45c2p-9"
+    ],
+    "maturity": "0x1.6491837c68afcp-2",
+    "ki_settlement": "0x1.d487ade805273p-5",
+    "lifetime": "0x1.813b66d41d6e4p-2",
+    "recon": "0x1.4000000000000p-46",
+    "ki": "0x1.f37679ccae71ap-5",
+    "ki_time": "0x1.b3f11d140c8fap-2",
+    "ki_rows": [
+     "0x1.e174d9b8cedaep-10",
+     "0x1.7ed7ce7d73bccp-6",
+     "0x1.24feebc02e1c6p-5"
+    ],
+    "ki_surv": [
+     "0x1.3eee95b47b648p-1",
+     "0x1.d384de694d1f6p-2",
+     "0x1.6491837c68af8p-2"
+    ]
+   }
+  },
+  "kor_base_v1_stk": {
+   "price": "0x1.1bd6ebe4d78f4p+3",
+   "stats": {
+    "pv": "0x1.1bd6ebe4d78f4p+3",
+    "ko": [
+     "0x1.80415fbd50684p-2",
+     "0x1.24d5a02fa4dbdp-3",
+     "0x1.294df5d37ab0fp-4",
+     "0x1.bd335c527f2afp-11",
+     "0x1.bd361567b524bp-10",
+     "0x1.4209b90434a93p-10"
+    ],
+    "ko_cash": [
+     "0x1.67204856a2872p+2",
+     "0x1.10b54c1a5d0a0p+1",
+     "0x1.13f31cd70e3e2p+0",
+     "0x1.497a5f0db17fdp-9",
+     "0x1.4863b17af0a4ep-8",
+     "0x1.da51baa2e45f0p-9"
+    ],
+    "maturity": "0x1.6491837c68afbp-2",
+    "ki_settlement": "0x1.d487ade805264p-5",
+    "lifetime": "0x1.813b66d41d6e2p-2",
+    "recon": "0x1.0000000000000p-49",
+    "ki": "0x1.f37679ccae71ap-5",
+    "ki_time": "0x1.b3f11d140c8fap-2",
+    "ki_rows": [
+     "0x1.e174d9b8cedaep-10",
+     "0x1.7ed7ce7d73bccp-6",
+     "0x1.24feebc02e1c6p-5"
+    ],
+    "ki_surv": [
+     "0x1.3eee95b47b648p-1",
+     "0x1.d384de694d1f6p-2",
+     "0x1.6491837c68af8p-2"
+    ]
+   }
+  },
+  "kor_wide_v1_fwd": {
+   "price": "0x1.eec283d91d7a2p+2",
+   "stats": {
+    "pv": "0x1.eec283d91d7a2p+2",
+    "ko": [
+     "0x1.80415fbd50682p-2",
+     "0x1.24d5a02fa4dbdp-3",
+     "0x1.294df5d37ab0ep-4",
+     "0x1.00ba5f2c678dbp-9",
+     "0x1.27e6aaa62ad6fp-8",
+     "0x1.841fb0487fcf5p-9"
+    ],
+    "ko_cash": [
+     "0x1.67204856a2870p+2",
+     "0x1.10b54c1a5d0a0p+1",
+     "0x1.13f31cd70e3e1p+0",
+     "0x1.7bfdd59a68656p-8",
+     "0x1.b483ed643b2c4p-7",
+     "0x1.1dd3d337e4633p-7"
+    ],
+    "maturity": "0x1.373c3fef2f3c1p-2",
+    "ki_settlement": "0x1.886b0ff5331f4p-4",
+    "lifetime": "0x1.96ba3275b60eap-2",
+    "recon": "0x1.1000000000000p-46",
+    "ki": "0x1.af104b1b3d073p-4",
+    "ki_time": "0x1.d3efc851cfc5ap-2",
+    "ki_rows": [
+     "0x1.e174d9b8cedaep-10",
+     "0x1.7ed7ce7d73bccp-6",
+     "0x1.47d48414fcdc9p-4"
+    ],
+    "ki_surv": [
+     "0x1.3eee95b47b648p-1",
+     "0x1.d384de694d1f6p-2",
+     "0x1.373c3fef2f3c0p-2"
+    ]
+   }
+  },
+  "kor_wide_v1_stk": {
+   "price": "0x1.eec283d91d7a2p+2",
+   "stats": {
+    "pv": "0x1.eec283d91d7a2p+2",
+    "ko": [
+     "0x1.80415fbd50684p-2",
+     "0x1.24d5a02fa4dbdp-3",
+     "0x1.294df5d37ab0fp-4",
+     "0x1.00ba5f2c678fbp-9",
+     "0x1.27e6aaa62ad77p-8",
+     "0x1.841fb0487fd0bp-9"
+    ],
+    "ko_cash": [
+     "0x1.67204856a2872p+2",
+     "0x1.10b54c1a5d0a0p+1",
+     "0x1.13f31cd70e3e2p+0",
+     "0x1.7bfdd59a68685p-8",
+     "0x1.b483ed643b2d0p-7",
+     "0x1.1dd3d337e4643p-7"
+    ],
+    "maturity": "0x1.373c3fef2f3c2p-2",
+    "ki_settlement": "0x1.886b0ff5331e6p-4",
+    "lifetime": "0x1.96ba3275b60e6p-2",
+    "recon": "0x1.0000000000000p-50",
+    "ki": "0x1.af104b1b3d073p-4",
+    "ki_time": "0x1.d3efc851cfc5ap-2",
+    "ki_rows": [
+     "0x1.e174d9b8cedaep-10",
+     "0x1.7ed7ce7d73bccp-6",
+     "0x1.47d48414fcdc9p-4"
+    ],
+    "ki_surv": [
+     "0x1.3eee95b47b648p-1",
+     "0x1.d384de694d1f6p-2",
+     "0x1.373c3fef2f3c0p-2"
+    ]
+   }
+  },
+  "snow_base_v1_val78": {
+   "price": "-0x1.5455d89f8f446p+4",
+   "stats": {
+    "pv": "-0x1.5455d89f8f446p+4",
+    "ko": [
+     "0x0.0p+0",
+     "0x1.90e61bf72ecf5p-9",
+     "0x1.83188e13c1ea4p-6"
+    ],
+    "ko_cash": [
+     "0x0.0p+0",
+     "0x1.f2c5924333591p-6",
+     "0x1.2c3ea1f8cf955p-2"
+    ],
+    "maturity": "0x0.0p+0",
+    "ki_settlement": "0x1.f25655736ac1fp-1",
+    "lifetime": "0x1.f6f7fbccff132p-2",
+    "recon": "0x1.8000000000000p-47",
+    "ki": "0x1.0000000000000p+0",
+    "ki_time": "0x0.0p+0",
+    "ki_rows": [
+     "0x1.0000000000000p+0"
+    ],
+    "ki_surv": [
+     "0x0.0p+0"
+    ]
+   }
+  },
+  "phx_base_v1_val78": {
+   "price": "-0x1.f7f8bfb0c26a6p+2",
+   "stats": {
+    "pv": "-0x1.f7f8bfb0c26a6p+2",
+    "ko": [
+     "0x0.0p+0",
+     "0x1.908f118d9f176p-9",
+     "0x1.83052037474d3p-6"
+    ],
+    "ko_cash": [
+     "0x0.0p+0",
+     "0x0.0p+0",
+     "0x0.0p+0"
+    ],
+    "maturity": "0x1.623602705da5dp-1",
+    "ki_settlement": "0x1.20428af8b5010p-2",
+    "lifetime": "0x1.f6f867b6ec34cp-2",
+    "recon": "0x1.8000000000000p-48",
+    "ki": "0x1.2043582234ef7p-2",
+    "ki_time": "0x1.f640b62db3497p-3",
+    "ki_rows": [
+     "0x0.0p+0",
+     "0x1.30b9fd5627a4ap-3",
+     "0x1.0fccb2ee423a4p-3"
+    ],
+    "ki_surv": [
+     "0x1.0000000000000p+0",
+     "0x1.b240f198e877dp-1",
+     "0x1.623602705da5fp-1"
+    ],
+    "coupon_cash": [
+     "0x0.0p+0",
+     "0x1.9320c50367604p-1",
+     "0x1.5ceb0a83ca080p-1"
+    ],
+    "coupon": [
+     "0x0.0p+0",
+     "0x1.9479589b8f30fp-2",
+     "0x1.ab2e776cf632fp-2"
+    ]
+   }
+  },
+  "kor_base_v1_val78": {
+   "price": "-0x1.4af9c10c76f6dp+4",
+   "stats": {
+    "pv": "-0x1.4af9c10c76f6dp+4",
+    "ko": [
+     "0x0.0p+0",
+     "0x1.a3c69849a1c2bp-6",
+     "0x1.0da5312b4c773p-4",
+     "0x1.49b175d53376bp-5"
+    ],
+    "ko_cash": [
+     "0x0.0p+0",
+     "0x1.39c8bca78dfacp-4",
+     "0x1.91c7cac3a90dep-3",
+     "0x1.ea79854cb41a0p-4"
+    ],
+    "maturity": "0x0.0p+0",
+    "ki_settlement": "0x1.bc920dbaf62bap-1",
+    "lifetime": "0x1.e4e4ad7280946p-2",
+    "recon": "0x1.4000000000000p-46",
+    "ki": "0x1.0000000000000p+0",
+    "ki_time": "0x0.0p+0",
+    "ki_rows": [
+     "0x1.0000000000000p+0"
+    ],
+    "ki_surv": [
+     "0x0.0p+0"
+    ]
+   }
+  },
+  "snow_base_v1_val74": {
+   "price": "-0x1.92ccc53c90834p+4",
+   "stats": {
+    "pv": "-0x1.92ccc53c90834p+4",
+    "ko": [
+     "0x0.0p+0",
+     "0x1.267deb4c27d9ep-11",
+     "0x1.45494dd2d089dp-7"
+    ],
+    "ko_cash": [
+     "0x0.0p+0",
+     "0x1.6e63226cea60dp-8",
+     "0x1.f89b2b9c3e01ap-4"
+    ],
+    "maturity": "0x0.0p+0",
+    "ki_settlement": "0x1.faa13b4de1b3ep-1",
+    "lifetime": "0x1.fa17dc1b1151ap-2",
+    "recon": "0x1.c000000000000p-46",
+    "ki": "0x1.0000000000000p+0",
+    "ki_time": "0x0.0p+0",
+    "ki_rows": [
+     "0x1.0000000000000p+0"
+    ],
+    "ki_surv": [
+     "0x0.0p+0"
+    ]
+   }
+  },
+  "phx_base_v1_val74": {
+   "price": "-0x1.851242b7ea47fp+4",
+   "stats": {
+    "pv": "-0x1.851242b7ea47fp+4",
+    "ko": [
+     "0x0.0p+0",
+     "0x1.2713a4a297cd5p-11",
+     "0x1.45721d5fe961bp-7"
+    ],
+    "ko_cash": [
+     "0x0.0p+0",
+     "0x0.0p+0",
+     "0x0.0p+0"
+    ],
+    "maturity": "0x0.0p+0",
+    "ki_settlement": "0x1.faa072a157b48p-1",
+    "lifetime": "0x1.fa178e547ebc5p-2",
+    "recon": "0x1.8000000000000p-46",
+    "ki": "0x1.0000000000000p+0",
+    "ki_time": "0x0.0p+0",
+    "ki_rows": [
+     "0x1.0000000000000p+0"
+    ],
+    "ki_surv": [
+     "0x0.0p+0"
+    ],
+    "coupon_cash": [
+     "0x0.0p+0",
+     "0x1.bb1b0724eb5eap-2",
+     "0x1.1baf9a6035dafp-1"
+    ],
+    "coupon": [
+     "0x0.0p+0",
+     "0x1.bc95c68b3e4e9p-3",
+     "0x1.23f5aad44455dp-2"
+    ]
+   }
+  },
+  "kor_base_v1_val74": {
+   "price": "-0x1.8d4d1bb567daap+4",
+   "stats": {
+    "pv": "-0x1.8d4d1bb567daap+4",
+    "ko": [
+     "0x0.0p+0",
+     "0x1.c05729ba5bddfp-8",
+     "0x1.2129f3623c667p-5",
+     "0x1.b750e7b6d3081p-6"
+    ],
+    "ko_cash": [
+     "0x0.0p+0",
+     "0x1.4f22e97b8a2f7p-6",
+     "0x1.aedd20edafab8p-4",
+     "0x1.46c75538b766ap-4"
+    ],
+    "maturity": "0x0.0p+0",
+    "ki_settlement": "0x1.dcb22b38b0e98p-1",
+    "lifetime": "0x1.f175d51ad63f3p-2",
+    "recon": "0x1.0000000000000p-47",
+    "ki": "0x1.0000000000000p+0",
+    "ki_time": "0x0.0p+0",
+    "ki_rows": [
+     "0x1.0000000000000p+0"
+    ],
+    "ki_surv": [
+     "0x0.0p+0"
+    ]
+   }
+  },
+  "snow_base_v1_first": {
+   "price": "0x1.6e65b07ae103bp+3",
+   "stats": {
+    "pv": "0x1.6e65b07ae103bp+3",
+    "ko": [
+     "0x1.ecac3f49fc1e2p-6",
+     "0x1.757eb69ac13bep-2",
+     "0x1.0bfc2945a4545p-3"
+    ],
+    "ko_cash": [
+     "0x1.ca0c53c56f9eep-3",
+     "0x1.d0a40a61ee8dbp+1",
+     "0x1.9faef5bbcf361p+0"
+    ],
+    "maturity": "0x1.cb41918d6a9b8p-2",
+    "ki_settlement": "0x1.a76df40623c94p-6",
+    "lifetime": "0x1.5fe8db3c3ea9dp-2",
+    "recon": "0x1.0000000000000p-47",
+    "ki": "0x1.a772da2d06a3ap-6",
+    "ki_time": "0x1.46e5def80361ep-2",
+    "ki_rows": [
+     "0x0.0p+0",
+     "0x1.6f2ff7c304b0bp-9",
+     "0x1.798cdb34a60d9p-6"
+    ],
+    "ki_surv": [
+     "0x1.f09a9e05b01f1p-1",
+     "0x1.346c12c08c7c7p-1",
+     "0x1.cb41918d6a9b8p-2"
+    ]
+   }
+  },
+  "phx_base_v1_first": {
+   "price": "0x1.1fdf503631e7cp+1",
+   "stats": {
+    "pv": "0x1.1fdf503631e7cp+1",
+    "ko": [
+     "0x1.ecac3f49fc1e2p-6",
+     "0x1.757eb69ac13bep-2",
+     "0x1.0bfc2bed27539p-3"
+    ],
+    "ko_cash": [
+     "0x0.0p+0",
+     "0x0.0p+0",
+     "0x0.0p+0"
+    ],
+    "maturity": "0x1.ddff0c1de04fdp-2",
+    "ki_settlement": "0x1.ee58d70ac22c0p-8",
+    "lifetime": "0x1.5fe8db04f7900p-2",
+    "recon": "-0x1.0000000000000p-51",
+    "ki": "0x1.ee5901ff351d1p-8",
+    "ki_time": "0x1.52bee4591ef25p-2",
+    "ki_rows": [
+     "0x0.0p+0",
+     "0x1.343f93c8bcb96p-12",
+     "0x1.db1508c2a9518p-8"
+    ],
+    "ki_surv": [
+     "0x1.f09a9e05b01f1p-1",
+     "0x1.35b4bac5d6699p-1",
+     "0x1.ddff0c1de04fcp-2"
+    ],
+    "coupon_cash": [
+     "0x1.fff5990e363c4p-1",
+     "0x1.e6cab06c1cd42p-1",
+     "0x1.165f36ce111c8p-1"
+    ],
+    "coupon": [
+     "0x1.fffffffffffffp-1",
+     "0x1.e874b3a050d9fp-1",
+     "0x1.1550b509087b2p-1"
     ]
    }
   }

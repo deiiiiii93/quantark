@@ -603,5 +603,6 @@ def test_plain_discrete_ki_surface_is_unchanged():
                      trade_currency="USD")
     spec = build_snowball_surface(trade)
     grid, values = spec.surface.grids[float(spec.times[0])]["alive"]
-    # computed before the N1 refusal (2026-12-11)
-    assert float(np.interp(100.0, grid, values)) == pytest.approx(99.0172647907468, rel=0, abs=1e-9)
+    # computed before the N1 refusal (2026-12-11); re-pinned for the QUAD V1 jump quadrature (2026-12-12, was
+    # 99.0172647907468): the 301-point price moved 99.0336557 -> 99.0349382, V2 99.0349219
+    assert float(np.interp(100.0, grid, values)) == pytest.approx(99.0185467062866, rel=0, abs=1e-9)

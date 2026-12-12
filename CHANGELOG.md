@@ -91,6 +91,15 @@ During 0.x the public API may still change between minor versions.
   W -- the previous path bit for bit on all 644 V1 records); the moves themselves are bounded (max 1.11e-4 of scale on
   price-type records, 5.8e-4 on legs) and the moved class is exactly the 9 V1 cases that price a remaining life.
   The bank is unchanged.
+- Also re-pinned: `same_instant_ki_pins.json`, the twenty QUAD V1 default-projection entries (previous values under
+  `_superseded_by_v1_jump_quadrature`; with the seam off all reproduce them; e.g. snow_base_v1_fwd 2.4735275 ->
+  2.4751742); `test_sacva_snowball_exposure` plain discrete-KI surface 99.0172648 -> 99.0185467 (its 301-point price
+  99.0336557 -> 99.0349382, V2 99.0349219).
+- `test_quad_empty_side[snowball-no_ko]` is a strict xfail (AssertionError only): the aged contract sits in a V1
+  lattice-size band (701..901 points; the test's engine is 801) where the default lattice is 1.7e-3 off the 6400-point
+  PDE (-0.75787) and V2 (-0.75779), while 301..601 and 1001+ points land within 1e-4. The band predates this change
+  (dual-cell path 3.0e-3 at 801, same band) and was hidden by the test's tolerance, twice V1's gap on the alive
+  contract, which the old knock-out error inflated. Open item.
 
 ### Fixed: QUAD V1 continuous knock-in integrates the bridge's survival layer at the barrier exactly
 

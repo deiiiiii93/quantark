@@ -362,7 +362,10 @@ with open(_PINS_PATH) as _f:
     #: had ended it at schedule 2's last fixing, 12-03): the seven non-V1 ``kor_*`` entries T7 had moved are RESTORED
     #: to their pre-T7 values (e.g. kor_base_pde price 8.86368327529885 -> 8.871664315881244), the six V1 entries T7
     #: and then T5 moved are RECAPTURED on the reverted library (pre-T7 values up to T5's round-off); the T7-era
-    #: values are kept under "_reverted_0.16.0_T7_run9"
+    #: values are kept under "_reverted_0.16.0_T7_run9". The QUAD V1 jump quadrature (2026-12-12: bridge endpoint
+    #: correction, Euler-Maclaurin event projection) re-pinned the twenty QUAD V1 default-projection entries (the
+    #: nodal ones do not move); with ``SnowballQuadEngine._JUMP_QUADRATURE`` False all of them reproduce their previous
+    #: pins, kept under "_superseded_by_v1_jump_quadrature" (e.g. snow_base_v1_fwd price 2.4735274579 -> 2.4751741968)
     PINS = json.load(_f)
 
 
