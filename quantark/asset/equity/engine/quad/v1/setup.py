@@ -221,7 +221,7 @@ class V1SetupMixin:
             math_utils = lattice(reachable_ko, float(np.max(vol_vec)) if sizing_vol is None else sizing_vol)
         spot_grid = spot * np.exp(math_utils.grid)
         tau = 0.5 * vol_vec * vol_vec * dt
-        self._require_resolved_kernels(times, tau, math_utils.h, levels=self._observed_levels(times, *level_groups))
+        self._require_resolved_kernels(times, tau, math_utils.h, level_groups=level_groups)
         if require_positive_tau and np.any(tau[1:] <= 0.0):
             raise ValidationError("time step too small for quadrature solver.")
         alpha_vec = (rate_vec - div_vec - 0.5 * vol_vec * vol_vec) / (
@@ -656,7 +656,7 @@ class V1SetupMixin:
         return [(r.observation_time, r.barrier) for r in list(ko_records) + list(ki_records)]
 
     def _require_resolved_kernels(self, times: Sequence[float], tau: np.ndarray, h: float, *,
-                                  levels: Optional[Sequence] = None) -> None:
+                                  level_groups: Sequence = ()) -> None:
         """Decide how every diffusion step is applied, refusing what cannot be priced to the accuracy target.
 
         The lattice is sized for the whole maturity and refined only for the knock-in spacing
@@ -680,18 +680,17 @@ class V1SetupMixin:
 
         Refusals raise ``UnderResolvedStepError``; MC and the PDE price such contracts.
         """
-        times_full = np.concatenate(([0.0], np.asarray(times, dtype=float)))
         step_tau = np.asarray(tau[1:], dtype=float)
         self._last_local_steps = ()
         self._last_local_chain = 0.0
         self._last_first_step = None
-        if not np.any(step_tau > 0.0):
-            return                            # no diffusion to resolve; zero-variance steps have their own checks
+        positive = step_tau[step_tau > 0.0]
+        if not positive.size or not self._local_step(float(positive.min()), h):
+            return
+        times_full = np.concatenate(([0.0], np.asarray(times, dtype=float)))
         s_over_h = np.full(step_tau.shape, np.inf)
         s_over_h[step_tau > 0.0] = np.sqrt(2.0 * step_tau[step_tau > 0.0]) / float(h)
         local = np.array([self._local_step(float(t), h) for t in step_tau], dtype=bool)
-        if not local.any():
-            return
         accuracy = float(self.params.convergence_rel_tol)
         rule = str(self.params.integration_rule).lower()
 
@@ -716,7 +715,8 @@ class V1SetupMixin:
             refuse(int(chained[np.argmin(s_over_h[chained])]),
                    f"{chained.size} local steps carry {chain:.3g} squared cells of variance, beyond the "
                    f"{self._LOCAL_CHAIN_CELLS2:g} the local stencil prices within the accuracy target.")
-        if levels is not None:
+        if level_groups:
+            levels = self._observed_levels(times, *level_groups)
             for j in indices[indices > 0]:
                 # walk back over consecutive local steps (another event between the two observations does not
                 # resolve the layer: final review, KO / KI 2.5 min / KO 5 min priced 1.4e-4 off); levels within ~3

@@ -12,12 +12,20 @@ def _cdf_difference(lo, hi):
     return np.where(lo > 0, ndtr(-lo) - ndtr(-hi), ndtr(hi) - ndtr(lo))
 
 
-def affine_moments(x, mean, variance, lo, hi, power=0):
-    """Integral of exp(power*y), and two x derivatives, over fixed limits."""
+def affine_moments(x, mean, variance, lo, hi, power=0, *, derivatives=True):
+    """Integral of exp(power*y) over fixed limits, optionally with two x derivatives."""
     x = np.asarray(x, dtype=float)
     sd = np.sqrt(variance)
     a = (lo - x - mean - power * variance) / sd
     b = (hi - x - mean - power * variance) / sd
+    if not derivatives:
+        if lo == -np.inf:
+            mass = ndtr(b)
+        elif hi == np.inf:
+            mass = ndtr(-a)
+        else:
+            mass = _cdf_difference(a, b)
+        return mass if power == 0 else mass * np.exp(power * (x + mean) + 0.5 * power * power * variance)
     pa = _INV_SQRT_2PI * np.exp(-a * a / 2)
     pb = _INV_SQRT_2PI * np.exp(-b * b / 2)
     mass = _cdf_difference(a, b)

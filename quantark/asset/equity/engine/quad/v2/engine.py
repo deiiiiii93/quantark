@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
+from math import isfinite
 from types import MappingProxyType
 import numpy as np
 
@@ -142,12 +143,9 @@ class AutocallableQuadEngineV2(BaseEngine):
             self._batch = None
             self._prepared, self._prepared_key = saved
 
-    def _batch_context(
-        self, batch, key, contract, product, pricing_env, pending, *, components, event_phase,
-        lifecycle_state, fold,
-    ):
+    @staticmethod
+    def _batch_context(batch, key, spot, solve):
         """The session's context for ``key`` at this spot (see ``spot_batch``)."""
-        spot = pricing_env.spot
         context = batch.lookup(key, spot)
         if context is not None:
             return context
@@ -155,17 +153,11 @@ class AutocallableQuadEngineV2(BaseEngine):
             try:
                 # the wide prepare keeps today's resource-limit refusal (no local intervals): its fallback, the
                 # scalar context, is ``price()`` bitwise (sub-resolution run S4, S2 concern 1)
-                context = prepare_compiled(
-                    contract, pricing_env, product.strike, self.params, [batch.lo, batch.hi],
-                    pending_pv=pending, local_intervals=False,
-                )
+                context = solve([batch.lo, batch.hi], local_intervals=False)
             except NumericalError:
                 batch.failed.append(key)
         if context is None:
-            context = self.prepare(
-                product, pricing_env, components=components, event_phase=event_phase,
-                lifecycle_state=lifecycle_state, fold=fold,
-            )
+            context = solve()
         batch.store(key, context)
         return context
 
@@ -224,25 +216,10 @@ class AutocallableQuadEngineV2(BaseEngine):
         compiled contract carries the bound cash and the cache key names the
         overlay, so a later unfolded or differently folded call never reuses it.
         """
-        self.params.__post_init__()
-        env = deepcopy(pricing_env)
-        product = deepcopy(product)
-        lifecycle_state = deepcopy(lifecycle_state)
-        fold = self._active_fold(fold)
-        contract = self._compile(
-            product, env, components, event_phase, lifecycle_state, fold=fold
+        return self._context(
+            product, pricing_env, components=components, event_phase=event_phase,
+            lifecycle_state=lifecycle_state, fold=fold, spot_levels=spot_levels, force=True,
         )
-        self._validate_market(product, env, contract)
-        if spot_levels is None:
-            width = self.spot_width()
-            spot_levels = [env.spot * (1 - width), env.spot * (1 + width)]
-        pending = pending_receivable_pv(lifecycle_state, env)
-        context = prepare_compiled(
-            contract, env, product.strike, self.params, spot_levels, pending_pv=pending
-        )
-        self._prepared = context
-        self._prepared_key = self._key(contract, env, product.strike, pending, fold)
-        return context
 
     @staticmethod
     def _active_fold(fold):
@@ -262,23 +239,12 @@ class AutocallableQuadEngineV2(BaseEngine):
             )
         for t in {e.time for e in contract.events if e.time > 0}:
             vols = [env.get_vol(product.strike * f, t) for f in (0.9, 1.0, 1.1)]
-            if not np.all(np.isfinite(vols)) or min(vols) < 0:
+            if not all(map(isfinite, vols)) or min(vols) < 0:
                 raise ValidationError("QUAD V2 requires finite nonnegative volatility")
-            if np.ptp(vols) > 1e-12 * max(1.0, max(vols)):
+            if max(vols) - min(vols) > 1e-12 * max(1.0, max(vols)):
                 raise NotImplementedError(
                     "QUAD V2 requires strike-independent deterministic volatility"
                 )
-
-    def _key(self, contract, env, strike, pending, fold=None):
-        moments = interval_moments(env, strike, [e.time for e in contract.events])
-        return (
-            contract,
-            tuple(a.tobytes() for a in moments),
-            repr(asdict(self.params)),
-            pending,
-            contract.metadata.get("continuous_model"),
-            fold,
-        )
 
     def _context(
         self,
@@ -289,36 +255,39 @@ class AutocallableQuadEngineV2(BaseEngine):
         event_phase="before",
         lifecycle_state=None,
         fold=None,
+        spot_levels=None,
+        force=False,
     ):
+        """Compile once. The key and the prepared snapshot use precisely the same interval samples."""
+        self.params.__post_init__()
         fold = self._active_fold(fold)
         contract = self._compile(
             product, pricing_env, components, event_phase, lifecycle_state, fold=fold
         )
         self._validate_market(product, pricing_env, contract)
         pending = pending_receivable_pv(lifecycle_state, pricing_env)
-        key = self._key(contract, pricing_env, product.strike, pending, fold)
+        moments = interval_moments(pricing_env, product.strike, [event.time for event in contract.events])
+        key = (contract, tuple(array.tobytes() for array in moments), repr(asdict(self.params)), pending,
+               contract.metadata.get("continuous_model"), fold)
+        spot = pricing_env.spot
+
+        def solve(levels=None, *, local_intervals=True):
+            if levels is None:
+                width = self.spot_width()
+                levels = [spot * (1 - width), spot * (1 + width)]
+            return prepare_compiled(contract, pricing_env, product.strike, self.params, levels,
+                                    pending_pv=pending, local_intervals=local_intervals, moments=moments)
+
         batch = getattr(self, "_batch", None)
-        if batch is not None and batch.lo <= pricing_env.spot <= batch.hi:
-            return self._batch_context(
-                batch, (key, _canonical(contract.metadata), event_phase), contract, product,
-                pricing_env, pending, components=components, event_phase=event_phase,
-                lifecycle_state=lifecycle_state, fold=fold,
-            )
+        if not force and batch is not None and batch.lo <= spot <= batch.hi:
+            return self._batch_context(batch, (key, _canonical(contract.metadata), event_phase), spot, solve)
         cached = self._prepared
-        if (
-            cached is not None
-            and key == self._prepared_key
-            and cached.spot_range[0] <= pricing_env.spot <= cached.spot_range[1]
-        ):
+        if (not force and cached is not None and key == self._prepared_key
+                and cached.spot_range[0] <= spot <= cached.spot_range[1]):
             return cached
-        return self.prepare(
-            product,
-            pricing_env,
-            components=components,
-            event_phase=event_phase,
-            lifecycle_state=lifecycle_state,
-            fold=fold,
-        )
+        self._prepared = solve(spot_levels)
+        self._prepared_key = key
+        return self._prepared
 
     def price(
         self, product, pricing_env, *, lifecycle_state=None, event_phase="before"

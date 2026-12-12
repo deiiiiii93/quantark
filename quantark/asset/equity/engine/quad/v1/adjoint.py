@@ -45,7 +45,8 @@ import numpy as np
 from scipy.special import erfc
 
 from quantark.asset.equity.engine.pde.core.statistics.adjoint import AdjointUnavailable
-from quantark.asset.equity.engine.quad.v1.kernels import _kernel_fft, _step_omega, _tail_erfc
+from quantark.asset.equity.engine.quad.tiles import convolve_tiles
+from quantark.asset.equity.engine.quad.v1.kernels import _kernel_fft, _short_kernel, _step_omega, _tail_erfc
 from quantark.asset.equity.engine.quad.v1.local_step import local_bridge_hit, local_step_transpose, local_step_weights
 from quantark.util.exceptions import PricingError
 
@@ -201,6 +202,13 @@ def diffuse_transpose(values: np.ndarray, math_utils, omega: np.ndarray, prefact
     values = np.atleast_2d(np.asarray(values, dtype=float))
     if engine is not None and engine._local_step(tau, math_utils.h):
         return local_step_transpose(values, local_step_weights(float(math_utils.h), alpha, beta, tau))
+    short = _short_kernel(math_utils, omega, alpha, beta, tau, prefactor)
+    if short:
+        matrix, left, right = short
+        out = convolve_tiles(values[..., None], matrix[::-1, ::-1].copy(), edge=False)[..., 0]
+        out[:, 0] += values[:, :left.size] @ left
+        out[:, -1] += values[:, -right.size:] @ right
+        return out
     n = math_utils.grid.size
     padded = np.zeros((values.shape[0], 2 * n - 1), dtype=float)
     padded[:, :n] = values

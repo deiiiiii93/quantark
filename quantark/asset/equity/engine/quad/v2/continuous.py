@@ -255,7 +255,7 @@ def continuous_grid_readout(alive, hit, mean, variance, discount, barrier, rever
     convolution alone or the survival integral (``reflection_regimes``).
     """
     mesh, params = op.mesh, op.params
-    x = mesh.nodes.ravel()
+    x = op.nodes.ravel()
     coordinate = (2*barrier - 2*mesh.lo) / mesh.h
     aligned = abs(coordinate - round(coordinate)) <= 1e-9
     shifted = any(s.shift != 0 or s.grid.mesh != mesh for f in (alive, hit) for p in f.pieces for s in p.sources)
@@ -280,7 +280,9 @@ def continuous_grid_readout(alive, hit, mean, variance, discount, barrier, rever
         image[:, inside] = forward[:, mirror_cells[inside], mirror_nodes[inside]]
     outside = ordinary & ~inside
     if outside.any():
-        image[:, outside] = readout(diff, 2*barrier-x[indices[outside]], mean, variance, 1.0, params)[0]
+        mirrors = 2 * barrier - x[indices[outside]]
+        if image_reaches_barrier(mirrors, mean, variance, barrier, reverse, params):
+            image[:, outside] = readout(diff, mirrors, mean, variance, 1.0, params)[0]
     log_weight = -2*mean/variance * (x[indices]-barrier)
     flat = forward.reshape(alive.channels, -1)
     result[:, indices[ordinary]] += discount * (
@@ -293,3 +295,10 @@ def continuous_grid_readout(alive, hit, mean, variance, discount, barrier, rever
         )[0]
     op.backends_used.add('continuous_reflection_grid')
     return result.reshape(alive.channels, mesh.cells, mesh.order)
+
+
+def image_reaches_barrier(mirrors, mean, variance, barrier, reverse, params):
+    """Beyond the source window and 40 SD from both tilted means, all image values round to zero."""
+    sd = np.sqrt(variance)
+    distance = (mirrors.min() + mean - barrier) if reverse else (barrier - mirrors.max() - mean)
+    return distance <= max(params.tail_sd, 40 + sd) * sd

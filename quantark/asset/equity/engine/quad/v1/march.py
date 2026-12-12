@@ -8,8 +8,8 @@ The product rules are hooks; this module owns the walk and the two-state roll-ba
   kernel. The not-yet-knocked-in surface ``v_out`` is diffused by the same kernel, or, under continuous knock-in, by
   the Brownian-bridge step, which reads ``v_in`` at the observation slice (before ``v_in`` is rolled back).
 - ``_march_backward``: the walk ``step_index = n .. 1`` calling ``observe`` -> ``after_event`` -> ``diffuse``.
-- ``_maturity_payoff_arrays`` (and its one-sided parts): the terminal seed's redemption cash on any points, one scalar
-  product call per node (products price one spot; they are not vectorised here).
+- ``_maturity_payoff_arrays`` and its one-sided parts evaluate redemption on the lattice. A fixed rebate needs
+  only one product call.
 
 ``V1MarchMixin`` is a base of ``SnowballQuadEngine``. Diffusions go through ``self._diffuse_fft`` and
 ``self._diffuse_with_bridge``, so a test that patches them on the engine class or instance still reaches every march.
@@ -23,6 +23,8 @@ from typing import Any, Callable, Optional, Tuple
 import numpy as np
 
 from quantark.asset.equity.product.option.accrual import accrual_guard_once
+from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
+from quantark.asset.equity.product.option.snowball_option import SnowballOption
 
 
 def _node_sweep(product, spot_values, payoff: Callable[[float], float]) -> np.ndarray:
@@ -64,7 +66,7 @@ class V1MarchMixin:
                 log.math_utils.step_cache.clear()
 
     def _terminal_cash(self, side: str, product, pricing_env, spot_values, kwargs: dict, sweep) -> np.ndarray:
-        """``sweep()`` (one product call per node), or inside ``_terminal_memo_scope`` a copy of the array the same
+        """``sweep()``, or inside ``_terminal_memo_scope`` a copy of the array the same
         sweep returned on the same product and env objects (held, matched by identity), nodes and keywords."""
         memo = self.__dict__.get("_terminal_memo")
         if memo is None:
@@ -87,10 +89,16 @@ class V1MarchMixin:
     def _maturity_payoff_v0_cash(self, product, pricing_env, spot_values, **v0_kwargs) -> np.ndarray:
         """The not-knocked-in maturity redemption ``product.get_maturity_payoff_v0`` at each of ``spot_values``
         (``v0_kwargs``: the product's extra keywords, e.g. Phoenix's ``accumulated_coupons=0.0``)."""
-        return self._terminal_cash("v0", product, pricing_env, spot_values, v0_kwargs, lambda: _node_sweep(
-            product, spot_values,
-            lambda spot_value: product.get_maturity_payoff_v0(spot_value, **v0_kwargs, pricing_env=pricing_env),
-        ))
+        def payoff(spot):
+            return product.get_maturity_payoff_v0(spot, **v0_kwargs, pricing_env=pricing_env)
+
+        def sweep():
+            if (type(product) in (SnowballOption, PhoenixOption) and not product.payoff_config.call_rebate_enabled
+                    and len(spot_values) and 'get_maturity_payoff_v0' not in vars(product)):
+                return np.full(len(spot_values), payoff(spot_values[0]), dtype=float)
+            return _node_sweep(product, spot_values, payoff)
+
+        return self._terminal_cash('v0', product, pricing_env, spot_values, v0_kwargs, sweep)
 
     def _maturity_payoff_arrays(self, product, pricing_env, spot_values, **v0_kwargs):
         """``(v1_cash, v0_cash)``: the knocked-in then the not-knocked-in maturity redemption at each of
@@ -107,13 +115,15 @@ class V1MarchMixin:
         ``diffuse_out=False`` holds ``v_out`` as it is (a state that has stopped living, KO-reset's first schedule
         past its end) and rolls back ``v_in`` alone. Either surface may be one row or rows x points.
         """
-        if bridge is None and diffuse_out and np.shape(v_out) == np.shape(v_in) and np.ndim(v_out) in (1, 2):
+        if bridge is None and diffuse_out and v_out.shape == v_in.shape and v_out.ndim in (1, 2):
             # both surfaces as the rows of ONE diffusion (row-wise transforms, elementwise operators: each row is
             # the result its own call gives); price and statistics both step through here
-            rows = np.vstack([v_out, v_in])
+            rows = np.array((v_out, v_in)) if v_out.ndim == 1 else np.concatenate((v_out, v_in))
             rolled = self._diffuse_fft(rows, math_utils, step.omega, step.prefactor, step.alpha, step.beta, step.tau)
+            if v_out.ndim == 1:
+                return rolled[0], rolled[1]
             half = rolled.shape[0] // 2
-            return (rolled[0], rolled[1]) if np.ndim(v_out) == 1 else (rolled[:half], rolled[half:])
+            return rolled[:half], rolled[half:]
         # The bridge correction samples BOTH surfaces at this step's slice, so retain the knocked-in surface before
         # it is rolled back.
         v_in_at_obs = v_in

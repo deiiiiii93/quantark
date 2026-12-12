@@ -138,6 +138,18 @@ class Event:
     #: event knocks in at the widest; a region's first knock-in belongs to the first record whose level it breaches)
     ki_split: tuple[float, ...] = ()
 
+    def is_switch(self, pairs, reverse):
+        """Whether every row just transfers alive to hit across a single barrier."""
+        if len(self.breaks) != 1 or len(self.rows) != 2 * len(pairs):
+            return False
+        for alive, hit in pairs:
+            safe, breach = (self.rows[alive] if reverse else self.rows[alive][::-1])
+            for action, target in ((safe, alive), (breach, hit), (self.rows[hit][0], hit), (self.rows[hit][1], hit)):
+                if (action.terms != ((target, 1.0),) or action.channel_terms
+                        or any(action.cash) or any(action.asset)):
+                    return False
+        return True
+
     def apply(self, states):
         edges = (-np.inf,) + self.breaks + (np.inf,)
         states = list(states)
@@ -191,24 +203,29 @@ class Event:
             tuple(select_channels(a) for a in row) for row in self.boundary_rows
         )
 
+        def segment(action, lo, hi):
+            """Compose either an open interval or a single boundary point with the next state."""
+            cash, asset = np.array(action.cash), np.array(action.asset)
+            sources = []
+            for index, weight in action.terms:
+                state = states[index]
+                if lo == hi:
+                    piece = dict(state.boundaries).get(lo)
+                    if piece is None:
+                        piece = next(part for part in state.pieces if part.lo <= lo < part.hi)
+                else:
+                    piece = next(part for part in state.pieces if part.lo <= lo and part.hi >= hi)
+                cash = cash + weight * piece.cash
+                asset = asset + weight * piece.asset
+                sources.extend(Source(src.grid, weight * src.weight, src.shift) for src in piece.sources)
+            return Piece(lo, hi, cash, asset, tuple(sources))
+
         def combine(action, lo, hi):
             cuts = sorted(
                 {lo, hi}
                 | {b for i, _ in action.terms for b in states[i].breaks if lo < b < hi}
             )
-            result = []
-            for a, b in zip(cuts[:-1], cuts[1:]):
-                c, s = np.array(action.cash), np.array(action.asset)
-                sources = []
-                for i, weight in action.terms:
-                    p = next(p for p in states[i].pieces if p.lo <= a and p.hi >= b)
-                    c = c + weight * p.cash
-                    s = s + weight * p.asset
-                    sources.extend(
-                        Source(q.grid, weight * q.weight, q.shift) for q in p.sources
-                    )
-                result.append(Piece(a, b, c, s, tuple(sources)))
-            return result
+            return [segment(action, start, end) for start, end in zip(cuts, cuts[1:])]
 
         result = []
         for i, row in enumerate(rows):
@@ -228,33 +245,10 @@ class Event:
             }
             for b in sorted(inherited - set(self.breaks)):
                 j = int(np.searchsorted(self.breaks, b, side="right"))
-                action = row[j]
-                c, s, sources = np.array(action.cash), np.array(action.asset), []
-                for k, weight in action.terms:
-                    p = dict(states[k].boundaries).get(b)
-                    if p is None:
-                        p = next(p for p in states[k].pieces if p.lo <= b < p.hi)
-                    c = c + weight * p.cash
-                    s = s + weight * p.asset
-                    sources.extend(
-                        Source(q.grid, weight * q.weight, q.shift) for q in p.sources
-                    )
-                boundaries.append((b, Piece(b, b, c, s, tuple(sources))))
+                boundaries.append((b, segment(row[j], b, b)))
             if boundary_rows:
-                for j, b in enumerate(self.breaks):
-                    action = boundary_rows[i][j]
-                    c, s, sources = np.array(action.cash), np.array(action.asset), []
-                    for k, weight in action.terms:
-                        p = dict(states[k].boundaries).get(b)
-                        if p is None:
-                            p = next(p for p in states[k].pieces if p.lo <= b < p.hi)
-                        c = c + weight * p.cash
-                        s = s + weight * p.asset
-                        sources.extend(
-                            Source(q.grid, weight * q.weight, q.shift)
-                            for q in p.sources
-                        )
-                    boundaries.append((b, Piece(b, b, c, s, tuple(sources))))
+                boundaries.extend((level, segment(action, level, level))
+                                  for level, action in zip(self.breaks, boundary_rows[i]))
             result.append(Function(pieces, tuple(boundaries)))
         return tuple(result)
 

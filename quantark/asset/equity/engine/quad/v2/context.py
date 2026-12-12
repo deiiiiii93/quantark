@@ -283,7 +283,7 @@ def _local_mesh(contract, query_logs, means, variances, params):
     raise ResourceLimitError("no interval's variance sizes a mesh within max_nodes")
 
 
-def prepare_compiled(contract, env, strike, params, spots, *, pending_pv=0.0, local_intervals=True):
+def prepare_compiled(contract, env, strike, params, spots, *, pending_pv=0.0, local_intervals=True, moments=None):
     """Solve ``contract`` backward onto a mesh over ``spots``.
 
     ``local_intervals``: where the mesh the shortest interval needs exceeds ``max_nodes``, price the shortest
@@ -295,9 +295,9 @@ def prepare_compiled(contract, env, strike, params, spots, *, pending_pv=0.0, lo
         raise ValidationError("prepare needs positive finite spots")
     params = deepcopy(params)
     events = contract.events
-    means, variances, discounts = interval_moments(
-        env, strike, [e.time for e in events]
-    )
+    if moments is None:
+        moments = interval_moments(env, strike, [event.time for event in events])
+    means, variances, discounts = moments
     local_variance = 0.0
     try:
         mesh = make_mesh(
@@ -324,8 +324,20 @@ def prepare_compiled(contract, env, strike, params, spots, *, pending_pv=0.0, lo
     op = Operator(mesh, params, local_variance) if mesh else None
     states = tuple(affine(np.zeros(n_channels)) for _ in range(n_states))
     continuous_pair = None
+    rolled = None
     for i in range(len(events) - 1, -1, -1):
-        functions = events[i].apply(states)
+        event = events[i]
+        if rolled is not None:
+            if (i and variances[i] > 0 and contract.continuous_barrier is None and params.backend == 'auto'
+                    and event.is_switch(contract.ki_pairs, contract.reverse)):
+                switched = op.switch(rolled, contract.ki_pairs, contract.reverse, event.breaks[0],
+                                     means[i], variances[i], discounts[i])
+                if switched is not None:
+                    rolled = switched
+                    continue
+            states = tuple(grid_function(mesh, values) for values in rolled)
+            rolled = None
+        functions = event.apply(states)
         if i == 0:
             if contract.continuous_barrier is not None:
                 pair = dict(contract.ki_pairs).get(contract.initial_state)
@@ -365,7 +377,6 @@ def prepare_compiled(contract, env, strike, params, spots, *, pending_pv=0.0, lo
                         discounts[i], contract.continuous_barrier, contract.reverse,
                         op, rolled_hit=rolled[hit],
                     )
-            states = tuple(grid_function(mesh, values) for values in rolled)
     march = None
     if contract.metadata.get("statistics"):
         from .adjoint import MarchLog

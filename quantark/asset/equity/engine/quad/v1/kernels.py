@@ -19,6 +19,7 @@ import numpy as np
 from scipy.special import erfc
 
 from quantark.asset.equity.engine.quad.v1.bridge_endpoint import ENDPOINT_DEGREE, bridge_endpoint_weights
+from quantark.asset.equity.engine.quad.tiles import convolve_tiles, tile_matrix
 from quantark.asset.equity.engine.quad.v1.local_step import (
     local_bridge_hit,
     local_step_apply,
@@ -49,8 +50,7 @@ def _full_span(math_utils: QuadratureMath) -> tuple:
     return 0, n - 1, (n - 1) % 2
 
 
-#: entries of a solve's ``QuadratureMath.step_cache`` before it is cleared (each at most two grid-length vectors or one
-#: kernel and its transform)
+#: Entries of a solve's ``QuadratureMath.step_cache`` before it is cleared.
 _STEP_CACHE_MAX = 128
 
 
@@ -103,6 +103,65 @@ def _tail_erfc(math_utils: QuadratureMath, alpha: float, tau: float) -> tuple:
     return _step_cached(math_utils, ("tail", float(tau), float(alpha)), build)
 
 
+def _short_kernel(math_utils, omega, alpha, beta, tau, prefactor):
+    """Use a spatial stencil only when the *filtered* convolution fits to roundoff.
+
+    The discarded absolute row sum bounds the error for any input of unit sup norm.
+    Check it on the original FFT period, not on the unfiltered Gaussian: filters can
+    have long oscillatory tails. The boundary erfc terms are independent of this cut.
+    """
+    if math_utils.grid_x < 512 or math_utils.integration_rule != 'trapezoid':
+        return None
+    if tau > 32 * math_utils.h ** 2:
+        return None
+
+    def build():
+        length, real = math_utils.fft_length(len(omega))
+        if not real:
+            return ()
+        centre = math_utils.grid_x - 1
+        band = max(24, math.ceil(9 * math.sqrt(2 * tau) / math_utils.h))
+        response = math_utils.apply_fft_filter(omega, length, real)[:len(omega)] * (prefactor * math_utils.h)
+        start, stop = centre - band, centre + band + 1
+        discarded = np.abs(response[:start]).sum() + np.abs(response[stop:]).sum()
+        if not discarded <= 64 * np.finfo(float).eps * np.abs(response).sum():
+            return ()
+        kernel = response[start:stop][::-1, None, None]
+        scale = 0.5 * math.exp(tau * (alpha * alpha - beta))
+        left, right = _tail_erfc(math_utils, alpha, tau)
+        extent = min(centre + 1, 6 * band)
+        if left[extent:].any() or right[:-extent].any():
+            return ()
+        left = scale * left[:extent]
+        right = scale * right[-extent:]
+        left[:band + 1] -= 0.5 * response[centre:stop]
+        right[-band - 1:] -= 0.5 * response[start:centre + 1]
+        return tile_matrix(kernel, 64), left, right
+
+    if math_utils.step_cache.get(('omega', tau, alpha, False)) is omega:
+        return _step_cached(math_utils, ('short', tau, alpha, beta, prefactor), build)
+    return build()
+
+
+def _bridge_block(math_utils, region, centre, band, barrier, reverse, tau, alpha, variance):
+    """Bridge correction when the two states already agree on the breached side.
+
+    An omitted pair inside the drift-centred band either has zero source
+    difference or both endpoints at least 20 step deviations from the barrier.
+    In the latter case the hit factor is at most exp(-800).
+    """
+    grid = math_utils.grid[region]
+    distance = np.maximum(0.0, barrier - grid if reverse else grid - barrier)
+    indices = np.arange(grid.size)
+    offsets = indices[:, None] - indices
+    live = np.abs(offsets - centre) <= band
+    shift = offsets[live] * math_utils.h
+    exponent = -2.0 * distance[:, None] * distance / variance
+    block = np.zeros_like(exponent)
+    block[live] = np.exp(-shift ** 2 / (4.0 * tau) - alpha * shift) * np.exp(exponent[live])
+    return block * math_utils.simpson_weight_vector()[region]
+
+
 class V1KernelMixin:
     """The diffusion kernels of the QUAD V1 autocallable engines (a base of ``SnowballQuadEngine``)."""
 
@@ -122,18 +181,20 @@ class V1KernelMixin:
         tau_step = float(march.tau[step_index])
         alpha = float(march.alpha_vec[step_index])
         beta = float(march.beta_vec[step_index])
+        vol = float(march.vol_vec[step_index])
+        dt = float(march.dt[step_index])
+        cache = march.math_utils.step_cache
+        key = ('step', tau_step, alpha, beta, vol, dt, self._exact_lattice_mass)
+        step = cache.get(key)
+        if step is not None:
+            return step
         prefactor = self._step_prefactor(
             math.exp(-beta * tau_step) / math.sqrt(math.pi * tau_step) / 2.0, tau_step, alpha, march.math_utils.h)
         omega_array = _step_omega(march.math_utils, tau_step, alpha)
-        return StepKernel(
-            tau=tau_step,
-            alpha=alpha,
-            beta=beta,
-            vol=float(march.vol_vec[step_index]),
-            dt=float(march.dt[step_index]),
-            prefactor=prefactor,
-            omega=omega_array,
-        )
+        step = StepKernel(tau_step, alpha, beta, vol, dt, prefactor, omega_array)
+        if len(cache) < _STEP_CACHE_MAX:
+            cache[key] = step
+        return step
 
     @staticmethod
     def _kernel_mass_error_bound(s_over_h: float, integration_rule: str = "trapezoid") -> float:
@@ -195,6 +256,14 @@ class V1KernelMixin:
     ) -> np.ndarray:
         if self._local_step(tau_step, math_utils.h):
             return local_step_apply(values, local_step_weights(float(math_utils.h), alpha, beta, tau_step))
+        short = _short_kernel(math_utils, omega_array, alpha, beta, tau_step, prefactor)
+        if short:
+            matrix, left, right = short
+            rows = values if values.ndim == 2 else values[None, :]
+            result = convolve_tiles(rows[..., None], matrix, edge=False)[..., 0]
+            result[:, :left.size] += rows[:, :1] * left
+            result[:, -right.size:] += rows[:, -1:] * right
+            return result if values.ndim == 2 else result[0]
         if values.ndim == 1:
             u_array = math_utils.simpson_weights(values, *_full_span(math_utils))
             conv = math_utils.convolution_fft(omega_array, u_array, _kernel_fft(math_utils, omega_array))
@@ -263,6 +332,23 @@ class V1KernelMixin:
             hit = local_bridge_hit(grid, log_barrier, vol * vol * dt, is_reverse)
             return base + local_step_apply(delta, weights, hit)
 
+        band = self._bridge_band(tau_step, math_utils.h, grid.size)
+        denom = vol * vol * dt
+        if delta.ndim == 1 and grid.size >= 512:
+            centre = self._bridge_centre(tau_step, alpha, math_utils.h)
+            reach = abs(centre) + band
+            width = reach + math.ceil(20 * math.sqrt(denom) / math_utils.h)
+            split = int(np.searchsorted(grid, log_barrier))
+            unsafe = delta[split:] if is_reverse else delta[:split]
+            if width <= 192 and not unsafe.any():
+                region = (slice(max(0, split - width), split + reach) if is_reverse
+                          else slice(max(0, split - reach), split + width))
+                key = ('bridge', tau_step, alpha, denom, band, log_barrier, is_reverse)
+                matrix = _step_cached(math_utils, key, lambda: _bridge_block(
+                    math_utils, region, centre, band, log_barrier, is_reverse, tau_step, alpha, denom))
+                base[region] += prefactor * (matrix @ delta[region])
+                return base
+
         # Indicator rows whose delta is identically zero contribute an exactly
         # zero correction (the kernel is finite and non-negative); reduce the
         # accumulation to the active rows and scatter back.
@@ -274,8 +360,6 @@ class V1KernelMixin:
                 active = row_active
                 work = delta[row_active]
 
-        band = self._bridge_band(tau_step, math_utils.h, grid.size)
-        denom = vol * vol * dt
         kernels = self._bridge_kernels(
             math_utils, band, tau_step, alpha, denom, log_barrier, is_reverse
         )
@@ -283,12 +367,7 @@ class V1KernelMixin:
         correction_work = np.zeros_like(work, dtype=float)
         if work.size:
             for source, target, kernel in kernels:
-                if work.ndim == 1:
-                    correction_work[target] += prefactor * kernel * work[source]
-                else:
-                    correction_work[:, target] += (
-                        prefactor * kernel.reshape(1, -1) * work[:, source]
-                    )
+                correction_work[..., target] += prefactor * kernel * work[..., source]
 
         if active is not None:
             correction = np.zeros_like(delta, dtype=float)

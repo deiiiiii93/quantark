@@ -46,7 +46,7 @@ def pl_plan(x_vec: np.ndarray, a: float, b: float) -> Optional[List[PLSegment]]:
 
 def pl_eval(plan: Optional[List[PLSegment]], values: np.ndarray) -> np.ndarray:
     """``_pl_integral`` replayed from its ``plan``: the same products and sums in the same order, so bitwise."""
-    integral = np.zeros(values.shape[1:] if values.ndim > 1 else (), dtype=float)
+    integral = np.zeros(values.shape[1:]) if values.ndim > 1 else 0.0
     if plan is None:
         return integral
     for half, (kp, cp, wp), (kq, cq, wq) in plan:

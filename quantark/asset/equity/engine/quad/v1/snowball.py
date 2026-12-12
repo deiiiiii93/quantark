@@ -9,8 +9,10 @@ from __future__ import annotations
 import copy
 import logging
 import math
+from bisect import bisect_left
 from contextlib import contextmanager
 from dataclasses import replace
+from operator import attrgetter
 from typing import TYPE_CHECKING, Optional, Sequence, Tuple
 
 import numpy as np
@@ -1928,11 +1930,19 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
         self._last_first_step = fs
         return v_out0, v_in0, float(f_out[0]), float(f_in[0])
 
-    def _match_record(self, target_time: float, records: Sequence) -> Optional[object]:
-        for rec in records:
-            if same_instant(target_time, rec.observation_time):
-                return rec
+    @staticmethod
+    def _record_index(target_time: float, records: Sequence) -> Optional[int]:
+        """First match in a resolved (ordered) schedule, including ties on the contract clock."""
+        index = bisect_left(records, target_time - Tolerance.ZERO, key=attrgetter('observation_time'))
+        while index < len(records) and records[index].observation_time <= target_time + Tolerance.ZERO:
+            if same_instant(target_time, records[index].observation_time):
+                return index
+            index += 1
         return None
+
+    def _match_record(self, target_time: float, records: Sequence) -> Optional[object]:
+        index = self._record_index(target_time, records)
+        return None if index is None else records[index]
 
     @classmethod
     def _shared_ki_instants(cls, product, ki_records: Sequence) -> dict:
@@ -2216,6 +2226,17 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             # In cell-average mode the complete survive/breach branches are
             # integrated over the threshold-straddling dual cell.  KO has
             # already been applied to both branches when it keeps precedence.
+            if not self._pointwise_events and v_out.ndim == 1:
+                level = safe_log(float(ki_barrier) / float(spot))
+                _, _, straddle, plans = self._event_geometry_entry(grid, level, is_reverse)
+                if straddle is not None:
+                    index, lower_edge, upper_edge = straddle
+                    lower, upper = (v_out, v_in) if is_reverse else (v_in, v_out)
+                    result = np.empty_like(v_out)
+                    result[:index] = lower[:index]
+                    result[index + 1:] = upper[index + 1:]
+                    result[index] = (pl_eval(plans[0], lower) + pl_eval(plans[1], upper)) / (upper_edge - lower_edge)
+                    return result
             return self._project_quad_event(
                 grid,
                 ki_barrier,

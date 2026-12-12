@@ -333,17 +333,7 @@ class QuadratureMath:
     def simpson_weights(
         self, values: np.ndarray, p_lr: int, p_ur: int, p0: int
     ) -> np.ndarray:
-        u_array = np.zeros(2 * self.grid_x - 1)
-        if self.integration_rule == "trapezoid":
-            u_array[p_lr : p_ur + 1] = values[p_lr : p_ur + 1]
-            u_array[p_lr] *= 0.5
-            u_array[p_ur] *= 0.5
-            return u_array
-        u_array[p_lr] = values[p_lr]
-        u_array[p_ur + p0] = values[p_ur + p0]
-        u_array[p_lr + 1 : p_ur + p0 : 2] = 4.0 * values[p_lr + 1 : p_ur + p0 : 2]
-        u_array[p_lr + 2 : p_ur + p0 - 1 : 2] = 2.0 * values[p_lr + 2 : p_ur + p0 - 1 : 2]
-        return u_array
+        return self.simpson_weights_many(np.asarray(values, dtype=float)[None, :], p_lr, p_ur, p0)[0]
 
     def simpson_weights_many(
         self, values: np.ndarray, p_lr: int, p_ur: int, p0: int
@@ -412,19 +402,7 @@ class QuadratureMath:
         u_array = np.asarray(u_array).ravel()
         if len(omega_array) != len(u_array):
             raise NumericalError("omega_array and u_array must have the same length.")
-        fft_len, real = self.fft_length(len(u_array))
-        if omega_fft is None:
-            omega_fft = self._get_omega_fft(omega_array, fft_len, real)
-        if real:
-            product = omega_fft * np.fft.rfft(u_array, n=fft_len)
-        else:
-            product = omega_fft * np.fft.fft(u_array, n=fft_len)
-        fft_filter = self._get_fft_filter(fft_len)
-        if fft_filter is not None:
-            product *= fft_filter[: fft_len // 2 + 1] if real else fft_filter
-        f_array = np.fft.irfft(product, n=fft_len) if real else np.fft.ifft(product).real
-        scale = self.h if self.integration_rule == "trapezoid" else self.h / 3.0
-        return f_array[self.grid_x - 1 : 2 * self.grid_x - 1] * scale
+        return self.convolution_fft_many(omega_array, u_array[None, :], omega_fft)[0]
 
     def convolution_fft_many(
         self, omega_array: np.ndarray, u_array: np.ndarray, omega_fft: Optional[np.ndarray] = None

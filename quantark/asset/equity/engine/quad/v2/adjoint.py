@@ -48,7 +48,7 @@ from quantark.asset.equity.engine.pde.core.statistics.adjoint import AdjointUnav
 from quantark.util.exceptions import NumericalError
 
 from .basis import gauss, interpolation_weights
-from .continuous import pointwise_regimes, reflection_regimes, survival_kernel, survival_points, survival_rows
+from .continuous import image_reaches_barrier, pointwise_regimes, reflection_regimes, survival_kernel, survival_points, survival_rows
 from .gaussian import _INV_SQRT_2PI, affine_moments
 
 __all__ = ["MarchLog", "ForwardPass", "forward_pass"]
@@ -386,8 +386,8 @@ class _Pass:
             diff = self.integrate_transpose(q.reshape(mesh.cells, mesh.order), regions, mean, variance, 1.0,
                                             [r for r in wanted if r in safe_regions])
             outside = ~inside
-            if np.any(outside):
-                points = 2 * barrier - x[idx[outside]]
+            points = 2 * barrier - x[idx[outside]]
+            if points.size and image_reaches_barrier(points, mean, variance, barrier, reverse, self.params):
                 coefficients = -discount * flat[idx[outside]] * w[outside]
                 self._outside_images_take_the_pointwise_readout(points, mean, variance)
                 image = self.point_transpose(points, coefficients, regions, mean, variance,

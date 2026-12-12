@@ -769,6 +769,7 @@ def compile_contract(
     # the carried trigger is the product attribute (spec A17; its lifecycle twin ``_otc_lifecycle_triggered``)
     initial_trigger = triggering and not initial_hit and bool(product.triggered_at_valuation)
     events = []
+    switches = {}
     for t in canonical:
         if t == 0 and event_phase == "after":
             continue
@@ -777,6 +778,14 @@ def compile_contract(
             kr = (t, float(product.barrier_config.ki_barrier))
         # the reset trigger observed with the knock-in record at ``t`` (``None``: none, or the knock-in itself)
         tr = triggers.get(t) if kr is not None else None
+        pure_switch = (kr is not None and pr is None and po is None and t not in chains
+                       and t < min(maturity, pre_maturity) and not terminating)
+        if pure_switch:
+            switch_key = (kr[1], tr, ki_split.get(t, ()))
+            previous = switches.get(switch_key)
+            if previous is not None:
+                events.append(Event(t, previous.breaks, previous.rows, previous.boundary_rows, previous.ki_split))
+                continue
         # an instant holding two or more knock-out records: per record of its chain ``(row, position, key, knock-in,
         # last)`` -- the knock-in observed with the last record (the instant's knock-out wins the tie as one unit, as
         # QUAD V1 and the PDE stage it), the maturity payoff after the last record
@@ -1085,6 +1094,8 @@ def compile_contract(
             boundaries.append(tuple(boundary))
         events.append(Event(t, breaks, tuple(rows), tuple(boundaries),
                             ki_split=tuple(float(np.log(level)) for level in split)))
+        if pure_switch:
+            switches[switch_key] = events[-1]
     if not events:
         events = [
             Event(0.0, (), tuple((Action(cash=zeros, asset=zeros),) for _ in names))

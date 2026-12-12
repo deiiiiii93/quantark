@@ -27,7 +27,7 @@ from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import CouponPayType, ObservationType
 from quantark.util.enum.engine_enums import KnockInMonitoringMode
 from quantark.util.exceptions import PricingError, ValidationError
-from quantark.util.numerical import safe_log, same_instant
+from quantark.util.numerical import safe_log
 
 
 @dataclass(frozen=True)
@@ -511,17 +511,12 @@ class PhoenixQuadEngine(SnowballQuadEngine):
         def terminal_lists(spot_values):
             """The per-memory-state surfaces at maturity on any points."""
             base_in_cash, base_out_cash = self._terminal_cash_surfaces(product, pricing_env, spot_values)
-            ins, outs = [], []
-            for k in range(num_obs + 1):
-                v_in_cash, v_out_cash = base_in_cash, base_out_cash
-                if fold_terminal is not None:
-                    v_in_cash = v_in_cash + fold_terminal["ki"]
-                    v_out_cash = v_out_cash + fold_terminal["no_ki"]
-                v_in_k = v_in_cash * payment_timings.terminal.delay_df
-                v_out_k = v_out_cash * payment_timings.terminal.delay_df
-                ins.append(v_in_k)
-                outs.append(v_out_k)
-            return ins, outs
+            if fold_terminal is not None:
+                base_in_cash = base_in_cash + fold_terminal["ki"]
+                base_out_cash = base_out_cash + fold_terminal["no_ki"]
+            count = num_obs + 1 if use_memory else 1
+            return ([base_in_cash * terminal_w for _ in range(count)],
+                    [base_out_cash * terminal_w for _ in range(count)])
 
         v_in_list, v_out_list = terminal_lists(spot_grid)
 
@@ -561,13 +556,8 @@ class PhoenixQuadEngine(SnowballQuadEngine):
 
             # Identify if this time step is a KO/Coupon observation
             ko_weight = None
-            ko_index = None
-            ko_record = None
-            for idx, rec in enumerate(ko_records):
-                if same_instant(obs_time, rec.observation_time):
-                    ko_index = idx
-                    ko_record = rec
-                    break
+            ko_index = self._record_index(obs_time, ko_records)
+            ko_record = None if ko_index is None else ko_records[ko_index]
             if group_of_index and ko_index is not None and ko_index in group_of_index:
                 # the instant holds several records: one zero-gap stage replaces the single record's (D14)
                 v_in_list, v_out_list, w_in, w_out, ko_weight, ki_applied_jointly = observe_group(
@@ -799,9 +789,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                     [arr.copy() for arr in v_in_list], [arr.copy() for arr in v_out_list],
                     None if w_in is None else w_in.copy(), None if w_out is None else w_out.copy(),
                 )
-                first_ko_index = next(
-                    (idx for idx, rec in enumerate(ko_records) if same_instant(obs_time, rec.observation_time)), None
-                )
+                first_ko_index = self._record_index(obs_time, ko_records)
                 first_ko = None if first_ko_index is None else ko_records[first_ko_index]
                 first_ki, first_ki_narrower = self._instant_ki(
                     self._match_record(obs_time, ki_records) if ki_records else None, shared_ki)
@@ -830,6 +818,10 @@ class PhoenixQuadEngine(SnowballQuadEngine):
             # operator, including the knock-in bridge, so the discount a rolled-up coupon earns is transported
             # exactly as the values it is applied to.
             k = len(v_in_list)
+            if k == 1 and not expiry_coupons:
+                v_out_list[0], v_in_list[0] = self._diffuse_two_state(
+                    v_out_list[0], v_in_list[0], step, math_utils, bridge)
+                return v_in_list, v_out_list, w_in, w_out
             outs = list(v_out_list) + ([w_out] if expiry_coupons else [])
             ins = list(v_in_list) + ([w_in] if expiry_coupons else [])
             rolled_out, rolled_in = self._diffuse_two_state(np.vstack(outs), np.vstack(ins), step, math_utils, bridge)
