@@ -6,6 +6,7 @@ The default's LAPACK-compatible batches solve through each event node, then call
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Callable, Optional, Tuple
 
@@ -24,6 +25,8 @@ from .plan import SPARSE_LU_SINGULAR, STATUS_NONFINITE, Unsupported, build_input
 __all__ = ["MarchInfo", "march_segmented", "request_unsupported"]
 
 #: The captures a planned march knows how to fill on a plain step (any other: every step runs in Python)
+_LOG = logging.getLogger(__name__)
+
 _KNOWN_CAPTURES = frozenset({"branch", "value_surface_pre", "t0_pre_event"})
 VALUATION_COLUMN = "valuation column (j = 0): its events stay in Python"
 
@@ -110,11 +113,14 @@ def march_segmented(prepared, *, kernel: Optional[Callable] = None, match_python
         return result
 
     if match_python:
+        # an optional accelerator of the default march: any failure to load, compile or probe it (not only a
+        # missing numba) leaves the reference march, which this path reproduces bit for bit anyway
         try:
             from .numba_kernel import lapack_matches, march_segment_numba
-        except ImportError:
-            return _march_python(prepared)
-        if not lapack_matches():
+            if not lapack_matches():
+                return _march_python(prepared)
+        except Exception as exc:  # noqa: BLE001 -- numba / LLVM / cache-locator errors are not ImportError
+            _warn_batch_unavailable(exc)
             return _march_python(prepared)
         kernel = march_segment_numba
     adapter, layout = prepared.adapter, prepared.layout
@@ -125,6 +131,11 @@ def march_segmented(prepared, *, kernel: Optional[Callable] = None, match_python
         for j in range(n_steps - 1, -1, -1):
             for group in prepared.groups:
                 adapter.boundaries(prepared, group, states, j)
+    elif match_python:
+        # the valuation column's rows once more through the scalar path: the same time-only values, and the
+        # solver's t = 0 row records (``_rows_v0_stash``, the ``_boundary_rows_v*`` calls) that diagnostics read
+        for group in prepared.groups:
+            adapter.boundaries(prepared, group, states, 0)
 
     bound = plan.bind(prepared, states)
     plain = np.array(bound.plain, dtype=bool)
@@ -157,7 +168,14 @@ def march_segmented(prepared, *, kernel: Optional[Callable] = None, match_python
     for event in reversed(events.tolist()):
         low = event if match_python else event + 1
         if low <= high:
-            code = kernel(inp, high, low)
+            if match_python:
+                try:
+                    code = kernel(inp, high, low)
+                except Exception as exc:  # noqa: BLE001 -- e.g. the first call's compile; return codes still raise
+                    _warn_batch_unavailable(exc)
+                    return _march_python(prepared)
+            else:
+                code = kernel(inp, high, low)
             if code:
                 _raise_kernel_code(inp, int(code))
             block = slice(low, high + 1)
@@ -179,6 +197,17 @@ def march_segmented(prepared, *, kernel: Optional[Callable] = None, match_python
             _check_finite(inp)
         _record(prepared, n_steps - len(events), len(events), reasons)
     return MarchResult(states=states, captures=captures)
+
+
+_WARNED = False
+
+
+def _warn_batch_unavailable(exc: BaseException) -> None:
+    """Log once per process that the default march's batch is off, and why."""
+    global _WARNED
+    if not _WARNED:
+        _WARNED = True
+        _LOG.warning("PDE batch march unavailable (%s: %s); using the reference march", type(exc).__name__, exc)
 
 
 def _check_finite(inp):

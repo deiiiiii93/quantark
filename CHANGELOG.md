@@ -7,6 +7,27 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Performance: long 1D autocall PDE marches batch through the numba kernel, bit for bit
+
+#### Changed
+
+- With `PDEParams.march_backend` and `QUANTARK_PDE_MARCH_BACKEND` both unset and numba installed, a 1D
+  Snowball / Phoenix / KO-reset march of at least 2,000 steps (built-in operator and Crank-Nicolson stepper, one
+  banded group, factorization cache on and unseeded, no statistics or surface capture) runs in the compiled segment
+  kernel, which replays the Python factorization cache (rounded keys, reverse time, eviction) when the kernel matches
+  the linked LAPACK. Prices and engine Greeks are **bitwise** the reference march's: 134 stress cells (vol 8-45 %,
+  negative rates, near-barrier spots, aged notes) and all 282 eligible marches of the PDE test subset compared byte
+  for byte. Explicit `PYTHON` keeps the scalar loop; explicit `NUMBA` is unchanged (rel 1e-9 gate).
+- Edge rows of the batched states are written for all steps at once (`SnowballPDESolver._value_edges`, through the
+  same `_knocked_in_rows` as the scalar `_boundary_rows_v1`); the valuation column's rows still pass the scalar path,
+  so `_rows_v0_stash` and the t = 0 row calls are as on the reference march.
+- A bounded process cache reuses the read-only grid geometry of identical >= 2-year requests; boundary discount
+  vectors are memoised on both curves' fingerprint memos with the exact times and settlements in the key.
+- Any failure to load, compile or probe the kernel (not only a missing numba) leaves the reference march, logged once.
+- Measured on Apple M4 Pro against 4526c495, end-to-end `price()` medians: 3Y/5Y Snowball, Phoenix and KO-reset,
+  continuous and daily KI, 7.5x-10.1x at a fixed spot (e.g. 5Y Phoenix continuous 411 -> 41 ms), 5.4x-8.1x when each
+  price needs a new grid.
+
 ### Fixed: QUAD V1 projects a discrete event's jump as the next step's exact quadrature of it
 
 #### Fixed

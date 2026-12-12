@@ -75,6 +75,43 @@ def test_unmatched_lapack_never_uses_native_arithmetic(compiled, monkeypatch):
     assert SnowballPDESolver(PDEParams()).price(snowball(3), flat_env()) == expected
 
 
+
+@pytest.mark.parametrize("broken", ["lapack_matches", "march_segment_numba"])
+def test_a_failing_accelerator_leaves_the_reference_march(compiled, monkeypatch, broken):
+    """Numba / LLVM failures other than a missing import (probe or first-call compile) price on the reference march."""
+    from quantark.asset.equity.engine.pde.core.segment import driver
+
+    def fail(*args):
+        raise RuntimeError("LLVM failure")
+
+    monkeypatch.setattr(compiled, broken, fail)
+    monkeypatch.setattr(driver, "_WARNED", False)
+    if broken == "march_segment_numba" and not compiled.lapack_matches():
+        pytest.skip("unmatched LAPACK never reaches the kernel")
+    reference = SnowballPDESolver(PDEParams(march_backend="python"))
+    candidate = SnowballPDESolver(PDEParams())
+    assert candidate.calculate_greeks(snowball(3), flat_env()) == reference.calculate_greeks(snowball(3), flat_env())
+    assert driver._WARNED
+
+
+@pytest.mark.parametrize("engine,trade", [
+    (SnowballPDESolver, lambda: snowball(3)),
+    (SnowballPDESolver, lambda: snowball(3, reverse=True)),
+    (PhoenixPDESolver, lambda: phoenix(3, ki="daily")),
+])
+def test_valuation_rows_are_recorded_as_on_the_reference_march(compiled, engine, trade):
+    """The batch writes every edge row ahead; the valuation column's rows still pass the scalar path, so the
+    solver's t = 0 row records match the reference march's."""
+    if not compiled.lapack_matches():
+        pytest.skip("unmatched LAPACK uses the reference march")
+    reference, candidate = engine(PDEParams(march_backend="python")), engine(PDEParams())
+    assert candidate.price(trade(), flat_env()) == reference.price(trade(), flat_env())
+    expected, actual = reference._rows_v0_stash, candidate._rows_v0_stash
+    assert actual[:2] == expected[:2]
+    for want, got in zip(expected[4:], actual[4:]):
+        assert got.branch == want.branch
+        assert np.asarray(got.value).tobytes() == np.asarray(want.value).tobytes()
+
 def test_kinked_market_keeps_each_interval_and_interface_row(compiled):
     trade = snowball(3)
     reference = SnowballPDESolver(PDEParams(march_backend="python"))
