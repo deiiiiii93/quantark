@@ -51,7 +51,9 @@ int64``), applied in that order after every group's solve; ``op_kind, op_dst, op
   r[i] * lam`` for every row ``i`` (the FIRST_PASSAGE correction ``v0 += G * lam``).
 - ``ADD_ZERO``: ``a[i, j] = a[i, j] + 0.0`` for every row (the correction's ``zeros_like`` where the geometry has
   none: it turns ``-0.0`` into ``+0.0``, spec A5 (iii)).
-- ``MAX_COLUMN``: ``a[i, j] = max(a[i, j], r[i])`` for every row (the American obstacle), with ``np.maximum``'s
+- ``EXERCISE_LCP`` solves continuous American exercise on the sole value group. The row is the obstacle,
+  ``val`` is the policy tie tolerance. The obstacle also clips both edges.
+- ``MAX_COLUMN``: ``a[i, j] = max(a[i, j], r[i])`` for every row (dated exercise), with ``np.maximum``'s
   NaN rule: a NaN in either operand gives NaN (a native ``max`` that drops a NaN would hide a failed solve from the
   driver's finiteness check).
 - ``SET_RANGE``: ``a[lo:hi, j] = val`` (a continuous barrier's breach value).
@@ -94,7 +96,7 @@ from ..groups import Backend
 
 __all__ = ["Unsupported", "SegmentPlan", "BoundPlan", "SegmentInputs", "OpTable", "build_inputs", "exact_plan",
            "plain_steps", "index_runs", "DISCRETE_STAGE", "SPARSE_LU_SINGULAR",
-           "COPY_RANGE", "FP_CORRECT", "ADD_ZERO", "MAX_COLUMN", "SET_RANGE", "PROJECT_KI", "OP_NAMES"]
+           "COPY_RANGE", "FP_CORRECT", "ADD_ZERO", "MAX_COLUMN", "SET_RANGE", "PROJECT_KI", "EXERCISE_LCP", "OP_NAMES"]
 
 # op kinds (D6); values are the int64 codes in ``op_kind``
 COPY_RANGE = 0
@@ -103,9 +105,11 @@ ADD_ZERO = 2
 MAX_COLUMN = 3
 SET_RANGE = 4
 PROJECT_KI = 5
+EXERCISE_LCP = 6
 STATUS_NONFINITE = 3
+STATUS_LCP_FAILED = 4
 OP_NAMES = {COPY_RANGE: "COPY_RANGE", FP_CORRECT: "FP_CORRECT", ADD_ZERO: "ADD_ZERO", MAX_COLUMN: "MAX_COLUMN",
-            SET_RANGE: "SET_RANGE", PROJECT_KI: "PROJECT_KI"}
+            SET_RANGE: "SET_RANGE", PROJECT_KI: "PROJECT_KI", EXERCISE_LCP: "EXERCISE_LCP"}
 
 
 @dataclass(frozen=True)

@@ -95,6 +95,14 @@ candidates:
   # different lattice, and a certificate covers only what it prices.
   - builder: equity.ko_reset_snowball.quad
     params: {grid_points: 1001, align_cell_stretch: 0.02}
+  # The cubic spot readout, QuadParams' default: a four-node Lagrange row at log spot
+  # (kept on the alive side of a continuous knock-in) instead of the two straddling nodes. It
+  # differs from the linear readout only where the lattice has no node at the spot, so it is
+  # certified as its own arms, plain and with the whole-cell alignment above.
+  - builder: equity.ko_reset_snowball.quad
+    params: {grid_points: 1001, readout: cubic}
+  - builder: equity.ko_reset_snowball.quad
+    params: {grid_points: 1001, align_cell_stretch: 0.02, readout: cubic}
 
 cases:
   # At inception, clear of both KO barriers and well above KI.

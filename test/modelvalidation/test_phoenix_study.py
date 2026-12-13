@@ -26,7 +26,8 @@ STUDY_PATH = Path("test/golden/modelvalidation/phoenix_flat_bsm.yaml")
 #: numbers of cells, so that every barrier lands on a node and the
 #: alignment target stops changing the price. Two lattices are two
 #: configurations, and a certificate covers only what it prices.
-CANDIDATES = ("equity.phoenix.pde", "equity.phoenix.quad", "equity.phoenix.quad.stretch_0.02")
+CANDIDATES = ("equity.phoenix.pde", "equity.phoenix.quad", "equity.phoenix.quad.stretch_0.02",
+              "equity.phoenix.quad.cubic", "equity.phoenix.quad.cubic.stretch_0.02")
 
 
 @pytest.fixture(scope="module")

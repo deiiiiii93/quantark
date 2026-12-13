@@ -170,6 +170,8 @@ class V1MarchMixin:
                 v_out, v_in = state
                 return self._diffuse_two_state(v_out, v_in, step, march.math_utils, bridge)
 
+        if self.params.readout == "cubic" and not self._first_step_exact(float(march.tau[1]), march.math_utils.h):
+            march.math_utils.bind_cubic_readout(bridge)
         times = march.times
         for step_index in range(len(times), 0, -1):
             obs_time = times[step_index - 1]

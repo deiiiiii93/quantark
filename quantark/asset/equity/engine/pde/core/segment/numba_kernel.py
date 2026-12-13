@@ -53,12 +53,14 @@ FACTOR_SLOTS = 4
 STATUS_UNKNOWN_OP = 1
 STATUS_BAD_INPUTS = 2
 STATUS_NONFINITE = _plan.STATUS_NONFINITE
+STATUS_LCP_FAILED = _plan.STATUS_LCP_FAILED
 
 # op kinds as this module's own constants: a compiled kernel freezes globals, and its on-disk cache is keyed on this
 # file alone -- the import-time check below keeps them equal to the plan's
-_COPY_RANGE, _FP_CORRECT, _ADD_ZERO, _MAX_COLUMN, _SET_RANGE, _PROJECT_KI = 0, 1, 2, 3, 4, 5
-if (_COPY_RANGE, _FP_CORRECT, _ADD_ZERO, _MAX_COLUMN, _SET_RANGE, _PROJECT_KI) != (
-        _plan.COPY_RANGE, _plan.FP_CORRECT, _plan.ADD_ZERO, _plan.MAX_COLUMN, _plan.SET_RANGE, _plan.PROJECT_KI):
+_COPY_RANGE, _FP_CORRECT, _ADD_ZERO, _MAX_COLUMN, _SET_RANGE, _PROJECT_KI, _EXERCISE_LCP = range(7)
+if (_COPY_RANGE, _FP_CORRECT, _ADD_ZERO, _MAX_COLUMN, _SET_RANGE, _PROJECT_KI, _EXERCISE_LCP) != (
+        _plan.COPY_RANGE, _plan.FP_CORRECT, _plan.ADD_ZERO, _plan.MAX_COLUMN, _plan.SET_RANGE, _plan.PROJECT_KI,
+        _plan.EXERCISE_LCP):
     raise ImportError("numba_kernel op codes differ from segment.plan's")    # pragma: no cover
 
 
@@ -425,6 +427,58 @@ def _project_ki(grid, barrier, alive, knocked_in, reverse):
 
 
 @njit(cache=True, fastmath=False)
+def _implicit_row(lower, center, upper, values, index, weight):
+    result = (1.0 - weight * center[index + 1]) * values[index]
+    if index > 0:
+        result -= weight * lower[index + 1] * values[index - 1]
+    if index + 1 < values.size:
+        result -= weight * upper[index + 1] * values[index + 1]
+    return result
+
+
+@njit(cache=True, fastmath=False)
+def _exercise_lcp(values, obstacle, lower, center, upper, weight, tie, fused):
+    """Solve min(M V - rhs, V - obstacle) = 0 on the interior by policy iteration.
+
+    Recover rhs from the unconstrained column, including the boundary
+    contributions. Each policy imposes identity rows on the exercise set.
+    """
+    size = values.size
+    if not np.any(values < obstacle - tie):
+        return 0
+    active = values < obstacle
+    rhs = np.empty(size)
+    for index in range(size):
+        rhs[index] = _implicit_row(lower, center, upper, values, index, weight)
+    below, diagonal, above = np.empty((3, size))
+    solution = np.empty(size)
+    for iteration in range(size + 2):
+        for index in range(size):
+            implicit = 0.0 if active[index] else weight
+            diagonal[index] = 1.0 - implicit * center[index + 1]
+            if index:
+                below[index - 1] = -implicit * lower[index + 1]
+            above[index] = -implicit * upper[index + 1]
+            solution[index] = obstacle[index] if active[index] else rhs[index]
+        if _gtsv(below, diagonal, above, solution, size, 1, fused):
+            return STATUS_LCP_FAILED
+        for index in range(size):
+            values[index] = obstacle[index] if active[index] else solution[index]
+        changed = False
+        for index in range(size):
+            residual = _implicit_row(lower, center, upper, values, index, weight) - rhs[index]
+            gap = residual - (values[index] - obstacle[index])
+            if not np.isfinite(gap):
+                return STATUS_NONFINITE
+            if abs(gap) > tie and (gap > 0.0) != active[index]:
+                active[index] = gap > 0.0
+                changed = True
+        if not changed:
+            return 0
+    return STATUS_LCP_FAILED
+
+
+@njit(cache=True, fastmath=False)
 def _march(surf_ptrs, nx, nt, group_offsets, group_members, coef_l, coef_c, coef_u, set_idx, set_key, dt, theta,
            op_offsets, op_kind, op_dst, op_src, op_lo, op_hi, op_row, op_val, ops_rows, ki_group, ki_mode, ki_g,
            ki_bracket, ki_w, ki_reverse, ki_row, ki_active, ki_pair_offsets, ki_alive, ki_ki, fortran, factor_dt,
@@ -520,7 +574,12 @@ def _march(surf_ptrs, nx, nt, group_offsets, group_members, coef_l, coef_c, coef
             elif kind == _ADD_ZERO:
                 for r in range(nx):
                     target[r] = target[r] + 0.0
-            elif kind == _MAX_COLUMN:
+            elif kind == _EXERCISE_LCP or kind == _MAX_COLUMN:
+                if kind == _EXERCISE_LCP:
+                    status = _exercise_lcp(target[1:-1], ops_rows[op_row[q], 1:-1], coef_l[stencil],
+                                           coef_c[stencil], coef_u[stencil], interval * theta[0, j], op_val[q], fused)
+                    if status:
+                        return status
                 for r in range(nx):
                     target[r] = _maximum(target[r], ops_rows[op_row[q], r])
             elif kind == _SET_RANGE:
@@ -573,7 +632,10 @@ def _valid(inp) -> bool:
         reads = (kinds == _COPY_RANGE) | (kinds == _FP_CORRECT) | (kinds == _PROJECT_KI)
         if reads.any() and (src[reads].min() < 0 or src[reads].max() >= S):
             return False
-        rows = (kinds == _FP_CORRECT) | (kinds == _MAX_COLUMN) | (kinds == _PROJECT_KI)
+        exercise = kinds == _EXERCISE_LCP
+        if exercise.any() and (G != 1 or members.size != 1 or np.any(dst[exercise] != members[0])):
+            return False
+        rows = (kinds == _FP_CORRECT) | (kinds == _MAX_COLUMN) | (kinds == _PROJECT_KI) | exercise
         if rows.any() and (inp.op_row[rows].min() < 0 or inp.op_row[rows].max() >= R):
             return False
         fp = kinds == _FP_CORRECT

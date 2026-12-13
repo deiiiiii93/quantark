@@ -16,7 +16,7 @@ from quantark.util.exceptions import NumericalError
 
 from ..backends import banded_advance
 from ..groups import GroupState
-from .plan import (ADD_ZERO, COPY_RANGE, FP_CORRECT, MAX_COLUMN, PROJECT_KI, SET_RANGE, SPARSE_LU_SINGULAR,
+from .plan import (ADD_ZERO, COPY_RANGE, EXERCISE_LCP, FP_CORRECT, MAX_COLUMN, PROJECT_KI, SET_RANGE, SPARSE_LU_SINGULAR,
                    SegmentInputs)
 
 __all__ = ["march_segment_reference"]
@@ -66,8 +66,14 @@ def march_segment_reference(inp: SegmentInputs, j_hi: int, j_lo: int) -> int:
                 a[:, j] += inp.ops_rows[inp.op_row[q]] * lam
             elif kind == ADD_ZERO:
                 a[:, j] += 0.0
-            elif kind == MAX_COLUMN:
-                a[:, j] = np.maximum(a[:, j], inp.ops_rows[inp.op_row[q]])
+            elif kind in (EXERCISE_LCP, MAX_COLUMN):
+                obstacle = inp.ops_rows[inp.op_row[q]]
+                if kind == EXERCISE_LCP and (a[1:-1, j] < obstacle[1:-1] - inp.op_val[q]).any():
+                    from ..adapters.american import AmericanAdapter, _StepMatrix
+
+                    matrix = _StepMatrix(s.l, s.c, s.u, dt, inp.theta[0, j], reverse=False, brennan_start=False)
+                    AmericanAdapter.solve_obstacle(matrix, a[1:-1, j], obstacle[1:-1], inp.op_val[q], False, j)
+                a[:, j] = np.maximum(a[:, j], obstacle)
             elif kind == SET_RANGE:
                 a[inp.op_lo[q]:inp.op_hi[q], j] = inp.op_val[q]
             else:

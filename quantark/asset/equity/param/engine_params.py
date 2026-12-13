@@ -712,7 +712,7 @@ class PDEParams(EngineParams):
 #: transition operator at the spot instead, which is what
 #: ``QuadratureCore._calculate_final_value`` already does for the
 #: product-agnostic path.  See docs/bucket-futures-hedge/quad-readout/.
-QUAD_READOUT_MODES = ("legacy_linear", "transition")
+QUAD_READOUT_MODES = ("legacy_linear", "transition", "cubic")
 
 
 class _Route:
@@ -816,11 +816,12 @@ class QuadParams(EngineParams):
             shift's first-order residual grows with observation spacing and
             the performance motivation only exists for dense schedules.
         readout: How the scalar price is recovered from the nodal surface,
-            one of QUAD_READOUT_MODES. "legacy_linear" (default) interpolates
-            linearly between the straddling nodes; "transition" evaluates the
+            one of QUAD_READOUT_MODES. "cubic" (default) interpolates four
+            log-price nodes on the same side of any continuous knock-in.
+            "legacy_linear" uses the two straddling nodes. "transition" evaluates the
             final backward transition operator at the spot. The mode governs
             EVERY readout of the recursion, price and event decomposition
-            alike, so their reconciliation holds under either. Changing it
+            alike, so their reconciliation holds under each mode. Changing it
             changes prices by a few basis points and rebases QUAD goldens.
     """
 
@@ -854,7 +855,7 @@ class QuadParams(EngineParams):
         KnockInMonitoringMode.EXACT_DISCRETE
     )
     bgk_min_ki_observations: int = 100
-    readout: str = "legacy_linear"
+    readout: str = "cubic"
 
     def __post_init__(self):
         """Validate quadrature parameters."""

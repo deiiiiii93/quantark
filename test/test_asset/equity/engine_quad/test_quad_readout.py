@@ -89,13 +89,29 @@ def _cell_width(engine, product, spot: float) -> float:
     return float(grid_spots[j + 1] - grid_spots[j])
 
 
-def test_the_default_readout_is_the_legacy_linear_one():
-    """Existing callers and every stored golden keep the price they had."""
+def test_default_cubic_readout_preserves_the_explicit_legacy_mode():
     product = _product()
-    assert QuadParams().readout == "legacy_linear"
+    assert QuadParams().readout == "cubic"
     default = _engine().price(product, _env())
-    explicit = _engine("legacy_linear").price(product, _env())
-    assert default == explicit
+    assert default == _engine("cubic").price(product, _env())
+    assert default != _engine("legacy_linear").price(product, _env())
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_cubic_readout_and_adjoint_stay_on_the_alive_side(reverse):
+    from quantark.asset.equity.engine.quad.v1.adjoint import interpolation_weights
+    from quantark.asset.equity.engine.quad.v1.quad_math import QuadratureMath
+
+    lattice = QuadratureMath(101, SPOT, 1.0, 0.20, align_log=0.01)
+    barrier = (1.0 if reverse else -1.0) * 0.1 * lattice.h
+    lattice.bind_cubic_readout((barrier, reverse))
+    grid = lattice.grid
+    alive = grid < barrier if reverse else grid > barrier
+    values = np.where(alive, 3.0 - grid + 7.0 * grid ** 2 - 5.0 * grid ** 3, 1000.0)
+    weights = interpolation_weights(lattice)
+    assert not weights[~alive].any()
+    assert lattice.interpolate(values) == pytest.approx(3.0, abs=1e-13)
+    assert weights @ values == pytest.approx(3.0, abs=1e-13)
 
 
 def test_an_unknown_readout_is_refused():

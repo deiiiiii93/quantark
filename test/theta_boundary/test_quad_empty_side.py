@@ -4,7 +4,7 @@ refused. No knock-in side means no knock-in monitoring; no knock-out side means 
 against the PDE solver within twice the two engines' gap on the same contract still alive."""
 import pytest
 
-from test_asset.equity.product_autocallable.test_autocallable_observation_at_valuation import (COUPON_LEVEL, KI, KO, POST_KO, AccrualConfig, BarrierConfig,
+from test_asset.equity.product_autocallable.test_autocallable_observation_at_valuation import (COUPON_LEVEL, ENGINES, KI, KO, POST_KO, AccrualConfig, BarrierConfig,
                                                         CouponBarrierConfig, KnockOutResetSnowballOption,
                                                         ObservationType, PayoffConfig, PhoenixOption, SnowballOption,
                                                         _schedule, carrying_a_knock_in, env, price)
@@ -63,18 +63,21 @@ def test_legacy_quad_prices_an_ended_side_as_the_pde_does(family, times, knocked
 
     # the lattice's own gap, measured on the readout the aged contract takes: its first step is long, so the exact
     # first step (which brings the unaged price closer to the PDE) does not apply to it
-    from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
+    from quantark.asset.equity.param import QuadParams
 
-    saved, SnowballQuadEngine._FIRST_STEP_S_F = SnowballQuadEngine._FIRST_STEP_S_F, 0.0
-    try:
-        gap = abs(price(family, "pde", build(), SPOT) - price(family, "quad_v1", build(), SPOT))
-    finally:
-        SnowballQuadEngine._FIRST_STEP_S_F = saved
+    engine_type = type(ENGINES[family]["quad_v1"]())
+    linear = engine_type(QuadParams(grid_points=801, readout="legacy_linear"))
+    linear._FIRST_STEP_S_F = 0.0
+    gap = abs(price(family, "pde", build(), SPOT) - linear.price(build(), env(SPOT)))
     aged = build()
     aged.time_shift(AGE, None, env(SPOT), keep_landing=True)
     side = aged.barrier_config.ki_observation_schedule if times is NO_KI else aged.barrier_config.ko_observation_schedule
     assert not side.records
-    assert price(family, "quad_v1", aged, SPOT) == pytest.approx(price(family, "pde", aged, SPOT), abs=2.0 * gap)
+    assert linear.price(aged, env(SPOT)) == pytest.approx(price(family, "pde", aged, SPOT), abs=2.0 * gap)
+    reference = price(family, "quad_v2", aged, SPOT)
+    assert price(family, "quad_v1", aged, SPOT) == pytest.approx(reference, abs=4e-4 if knocked_in else 5e-6)
+    refined = engine_type(QuadParams(grid_points=4001)).price(aged, env(SPOT))
+    assert refined == pytest.approx(reference, abs=2e-5)
 
 
 def test_aged_snowball_without_ko_is_stable_across_first_step_and_lattice_phases():

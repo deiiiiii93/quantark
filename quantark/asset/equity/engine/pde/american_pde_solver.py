@@ -20,9 +20,11 @@ from quantark.asset.equity.product.base_equity_product import BaseEquityProduct
 from quantark.asset.equity.param import PDEParams
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import PricingError
+from quantark.util.numerical import same_instant
 
 from .base_pde_solver import BasePDESolver
 from .core.adapters.american import AmericanAdapter
+from .grid.time import time_fill
 
 
 class AmericanPDESolver(BasePDESolver):
@@ -63,10 +65,29 @@ class AmericanPDESolver(BasePDESolver):
         return True
 
     def grid_request(self, product, market, tau):
+        """Resolve short puts' moving exercise boundary where it is steepest.
+
+        Split the last business day into quarters and halve its final
+        quarter twice. Each extra interval receives the preset day density
+        without adding exercise dates or triggering event damping.
+        """
         request = self._generic_grid_request(product, market, tau)
         date_times = self._exercise_date_times
         if date_times is None:
-            return request
+            if product.is_call() or tau > 0.25:
+                return request
+            override = self.params.grid
+            if override is None or override.points is None:
+                request = replace(request, min_points=1600 if self.params.accuracy == "high" else 800)
+            if override is not None and (override.steps_per_day is not None or override.time_steps is not None):
+                return request
+            window = min(tau, 1.0 / request.day_count)
+            extra = tuple(tau - window * fraction for fraction in (0.75, 0.5, 0.25, 0.125, 0.0625))
+            if same_instant(extra[-1], tau):
+                return request
+            refined = replace(request, extra_times=(*request.extra_times, *extra))
+            config = self.params.resolved_grid()
+            return refined if time_fill(refined, config) <= config.max_steps else request
         interior = tuple(
             float(time) for time in date_times if 0.0 < time < tau
         )

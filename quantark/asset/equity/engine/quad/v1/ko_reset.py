@@ -103,7 +103,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
     # This engine reads its price off its OWN surfaces, so the
     # transition readout is not implemented here yet; refuse it rather
     # than report a legacy-readout price under another name.
-    supported_readouts = ("legacy_linear",)
+    supported_readouts = ("legacy_linear", "cubic")
 
     def price(
         self, product: BaseEquityProduct, pricing_env: PricingEnvironment
@@ -395,7 +395,8 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             return v_out, v_in
 
         v_out, v_in = self._march_backward(
-            march, (v_out, v_in), observe=observe, diffuse=self._reset_diffuse(math_utils, bridge, pre_maturity),
+            march, (v_out, v_in), observe=observe, bridge=bridge,
+            diffuse=self._reset_diffuse(math_utils, bridge, pre_maturity),
         )
 
         first_value = None
@@ -1554,7 +1555,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             ))
 
         v_out, v_in = self._march_backward(
-            march, (v_out, v_in), observe=observe, after_event=log_step,
+            march, (v_out, v_in), observe=observe, after_event=log_step, bridge=bridge,
             diffuse=self._reset_diffuse(math_utils, bridge, pre_maturity),
         )
 

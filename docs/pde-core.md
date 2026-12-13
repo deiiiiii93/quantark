@@ -585,6 +585,18 @@ alive system, by the same `dgtsv` arithmetic. It falls under the bitwise rule ab
 local-vol routes are bit for bit PYTHON; the flat-volatility routes are within the gate, as
 their key-merged step sizes are).
 
+For continuous American exercise, the compiled `EXERCISE_LCP` operation solves
+`min(M2 V - b, V - g) = 0` by policy iteration on the interior. It initializes
+the exercise set from violations of the unconstrained solve. The Python march
+can also use a Brennan-Schwartz start. Both apply the obstacle to the edges.
+Date-based settlement keeps `MAX_COLUMN` on eligible dates only. Continuous
+puts with up to a quarter year left request at least 800 spatial points
+(1,600 for high accuracy) and five extra knots near expiry. The last
+business day is divided into quarters, then the final quarter is halved
+twice. These knots carry no event damping and are omitted if they would
+exceed the step cap.
+Explicit spatial and time settings take precedence independently.
+
 Where the kernel does not run:
 
 - **Steps explicit NUMBA cannot run in the compiled kernel** go to the Python step: discrete

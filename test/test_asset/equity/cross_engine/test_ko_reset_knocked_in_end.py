@@ -418,7 +418,7 @@ PIN_ENGINES = {
     "pde": (lambda: KOResetSnowballPDESolver(PDEParams()), False),
     "lv_pde": (lambda: LocalVolKOResetSnowballPDESolver(PDEParams()), True),
     "heston": (lambda: HestonKOResetSnowballPDESolver(HESTON, n_x=64, n_v=12, n_t=48), False),
-    "v1": (lambda: KOResetSnowballQuadEngine(params=QuadParams(grid_points=1001)), False),
+    "v1": (lambda: KOResetSnowballQuadEngine(params=QuadParams(grid_points=1001, readout="legacy_linear")), False),
     "v2": (KOResetSnowballQuadEngineV2, False),
 }
 

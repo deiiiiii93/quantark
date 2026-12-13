@@ -138,6 +138,15 @@ class TestTwoEventLadder:
         value = delta(two_event(rung["x_years"]))
         assert within(value, ref, rung["hw_delta"] + base["hw_delta"], 1e-3, 1e-6 * 100.0), (value, ref)
 
+    def test_resolved_gap_matches_refined_lattice(self):
+        """The short step is resolved. Its price error came from the final off-node readout."""
+        product, market = two_event(1e-3), env()
+        engine = SnowballQuadEngine()
+        value = engine.price(product, market)
+        assert not engine._last_local_steps and engine._last_first_step is None
+        reference = SnowballQuadEngine(QuadParams(grid_points=32001)).price(product, market)
+        assert abs(value - reference) * 100 < 0.001
+
     def test_resolved_gap_is_lattice_priced(self):
         """8.8 hours apart at vol 20% resolves (s/h ~1.05): no local step. Re-pinned 0.12.1 (owner-signed exact-mass
         run): the step's sampled kernel carried alias mass ~7e-10, now divided out (``lattice_mass_factor``) --
@@ -149,12 +158,12 @@ class TestTwoEventLadder:
         # -5.07e-4: the step after the first knock-in date is barely resolved (s/h ~1.05), where a cubic model of
         # K D across four cells is weak.
         p = two_event(1e-3)
-        e = SnowballQuadEngine(QuadParams())
+        e = SnowballQuadEngine(QuadParams(readout="legacy_linear"))
         assert e.price(p, env()) == pytest.approx(98.91824942034972, rel=PINNED_MOVE_REL_TOL, abs=0.0)
         assert not getattr(e, "_last_local_steps", ())
         saved, SnowballQuadEngine._exact_lattice_mass = SnowballQuadEngine._exact_lattice_mass, False
         try:
-            assert SnowballQuadEngine(QuadParams()).price(p, env()) == pytest.approx(
+            assert SnowballQuadEngine(QuadParams(readout="legacy_linear")).price(p, env()) == pytest.approx(
                 98.91824945642325, rel=PINNED_MOVE_REL_TOL, abs=0.0)
         finally:
             SnowballQuadEngine._exact_lattice_mass = saved

@@ -126,6 +126,17 @@ D9_CAUSES: Dict[str, str] = {
          "bit) on top of causes (s) and (t): that must reproduce the bank under every other cause, so the jump "
          "quadrature is the only new source of a move; ``test_quad_v1_jump_quadrature_moves_are_bounded`` measures the "
          "moves themselves and ``test_the_jump_quadrature_moves_every_live_quad_v1_price`` pins their class",
+    "x": "QUAD V1 cubic spot readout (tier-2 accuracy run, CHANGELOG [Unreleased]): ``QuadParams.readout`` defaults "
+         "to ``'cubic'``, a four-node Lagrange row at log spot (kept on the alive side of a continuous knock-in) that "
+         "the forward adjoint shares; it equals the linear readout wherever the lattice has a node at the spot. "
+         "Checked by recomputing every QUAD V1 record with the linear readout (``_legacy_linear_readout``: "
+         "``QuadratureMath.bind_cubic_readout`` a no-op, which leaves ``spot_stencil`` None, so ``interpolate`` and "
+         "the adjoint's ``interpolation_weights`` run the legacy linear code bit for bit) on top of causes (s), (t) "
+         "and (w). Measured 2026-12-13 over all 644 QUAD V1 records: the live default moves NONE of them, because every "
+         "banked case resolves its first step exactly and the exact first step takes priority over the readout "
+         "(``V1MarchMixin._march_backward`` binds the stencil only when it does not); the cubic row is exposed only "
+         "under cause (s)'s seam (first step off), which is why (x) rides along inside ``_without_exact_first_step``. "
+         "``test_the_cubic_readout_moves_no_banked_record`` pins that class",
 }
 
 
@@ -1680,12 +1691,31 @@ def _legacy_jump_quadrature(case_id: str):
 
 
 @contextmanager
+def _legacy_linear_readout(case_id: str):
+    """Cause (x): QUAD V1 records are recomputed with the linear spot readout (``bind_cubic_readout`` a no-op, so no
+    ``spot_stencil`` is bound and the price and its adjoint read ``np.interp`` at the spot -- the previous default
+    ``readout='legacy_linear'``, bit for bit)."""
+    if not str(BANKED["cases"][case_id]["engine"]).startswith("quad_v1"):
+        yield
+        return
+    from quantark.asset.equity.engine.quad.v1.quad_math import QuadratureMath
+
+    saved = QuadratureMath.__dict__["bind_cubic_readout"]
+    QuadratureMath.bind_cubic_readout = lambda self, bridge: None
+    try:
+        yield
+    finally:
+        QuadratureMath.bind_cubic_readout = saved
+
+
+@contextmanager
 def _without_exact_first_step(case_id: str):
     """Cause (s): QUAD V1 records are recomputed with the exact first step off (``_FIRST_STEP_S_F = 0``: the lattice
     readout every first step it resolves used before the sub-resolution run, bit for bit), so every other cause's
     check keeps comparing like with like and the first step is the only new source of a QUAD V1 move. Cause (t)'s
-    legacy KO-reset knock-outs and cause (w)'s lattice before the jump quadrature ride along
-    (``_legacy_ko_reset_knock_outs``, ``_legacy_jump_quadrature``): the bank predates all three."""
+    legacy KO-reset knock-outs, cause (w)'s lattice before the jump quadrature and cause (x)'s linear readout ride
+    along (``_legacy_ko_reset_knock_outs``, ``_legacy_jump_quadrature``, ``_legacy_linear_readout``): the bank
+    predates all four."""
     if not str(BANKED["cases"][case_id]["engine"]).startswith("quad_v1"):
         yield
         return
@@ -1694,7 +1724,7 @@ def _without_exact_first_step(case_id: str):
     saved = SnowballQuadEngine._FIRST_STEP_S_F
     SnowballQuadEngine._FIRST_STEP_S_F = 0.0
     try:
-        with _legacy_ko_reset_knock_outs(case_id), _legacy_jump_quadrature(case_id):
+        with _legacy_ko_reset_knock_outs(case_id), _legacy_jump_quadrature(case_id), _legacy_linear_readout(case_id):
             yield
     finally:
         SnowballQuadEngine._FIRST_STEP_S_F = saved
@@ -2208,6 +2238,22 @@ def test_the_jump_quadrature_moves_every_live_quad_v1_price():
         if old != cases.event_route(_case(cid))["price"]:
             moved.append(cid)
     assert moved == expected and len(expected) == 9, (moved, expected)
+
+
+def test_the_cubic_readout_moves_no_banked_record():
+    """Cause (x)'s class: under the engines' live state (exact first step on) the cubic readout moves no QUAD V1
+    record -- every banked case resolves its first step exactly, which takes priority over the readout -- and a raise
+    stays the same raise. If a case is added whose first step is not exact, this fails and its moves need a bound."""
+    assert QUAD_V1_CASES, "no QUAD V1 case is banked"
+    for cid in QUAD_V1_CASES:
+        with _legacy_linear_readout(cid):
+            old = _case_records(cid)
+        new = _case_records(cid)
+        for rid, outcome in old.items():
+            if "raises" in outcome:
+                assert new[rid].get("raises") == outcome["raises"], (rid, new[rid])
+            else:
+                assert float(new[rid]["value"]) == float(outcome["value"]), (rid, outcome, new[rid])
 
 
 def test_rebanks_absorbed_no_move_without_a_cause_check():

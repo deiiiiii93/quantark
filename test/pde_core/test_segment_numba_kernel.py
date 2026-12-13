@@ -54,7 +54,6 @@ from quantark.util.numerical import compare_arrays, is_close
 
 from pde_core.test_segment_march_autocall import ROUTES as AUTOCALL_ROUTES
 from pde_core.test_segment_march_autocall import flat_env, snowball
-from pde_core.test_segment_march_vanilla_barrier import CONTINUOUS_AMERICAN
 from pde_core.test_segment_march_vanilla_barrier import ROUTES as VANILLA_ROUTES
 
 #: the D5 gate (spec Goal, AC3): rel 1e-9, abs 1e-12 x notional scale
@@ -438,6 +437,27 @@ def test_every_op_kind_matches_the_reference():
     _assert_kernels_agree(ref, nb)
 
 
+def test_exercise_lcp_satisfies_complementarity_on_two_exercise_regions():
+    """Rebuild the implicit system independently from one step with two high obstacles."""
+    nodes = 12
+    obstacle = np.zeros(nodes)
+    obstacle[[2, 9]] = 25.0
+    states, inputs = _synthetic(
+        n_x=nodes, n_t=3, groups=((("value",), Backend.SPARSE_LU, True),), dt=[0.25, 0.25],
+        stencil=lambda index: (np.ones(nodes), np.full(nodes, -2.0), np.ones(nodes)),
+        ops=[(1, dict(kind=plan_mod.EXERCISE_LCP, dst="value", row=obstacle, val=1e-12))],
+    )
+    surface = states["value"]
+    surface[:, 2] = 4.0
+    surface[[0, -1], 1] = 4.0
+    assert march_segment_numba(inputs, 1, 1) == 0
+    column = surface[:, 1]
+    residual = column[1:-1] - 0.125 * np.diff(column, n=2) - 4.0
+    slack = column[1:-1] - obstacle[1:-1]
+    assert np.count_nonzero(slack == 0.0) == 2
+    np.testing.assert_allclose(np.minimum(residual, slack), 0.0, atol=1e-12)
+
+
 def _ops_only(ops, fill):
     """One surface 'a' (and 'b'), no group: the kernel applies the ops of step 1 alone."""
     states, inp = _synthetic(n_x=6, n_t=3, groups=_NO_GROUP, ops=[(1, op) for op in ops])
@@ -643,11 +663,10 @@ def _within_gate(got, base, scale):
     assert not bad, bad
 
 
-#: continuous American runs its exercise LCP steps in Python, no native step (test_segment_march_vanilla_barrier)
-ROUTE_CELLS = ([(name, "fast") for name in _ROUTES if name not in CONTINUOUS_AMERICAN]
+ROUTE_CELLS = ([(name, "fast") for name in _ROUTES]
                + [(name, "standard") for name in ("snowball_cont", "phoenix_cont", "ko_reset_staged_cont",
                                                   "lv_snowball_cont", "snowball_daily", "phoenix_daily", "dcn",
-                                                  "american_put_dated",
+                                                  "american_put_dated", "american_put", "american_call",
                                                   "barrier_down_in_cont_rebate", "lv_barrier_up_out_cont_rebate")])
 
 

@@ -78,8 +78,9 @@ def _price(
     priority: str,
     stretch: float | None,
     grid_points: int = GRID,
+    readout: str = "cubic",
 ) -> float:
-    kwargs = {"grid_points": grid_points, "align_priority": priority}
+    kwargs = {"grid_points": grid_points, "align_priority": priority, "readout": readout}
     if stretch is not None:
         kwargs["align_cell_stretch"] = stretch
     engine = SnowballQuadEngine(params=QuadParams(**kwargs))
@@ -238,12 +239,13 @@ def test_delta_stops_kinking_where_the_alignment_target_switches():
     """
     spots = CROSSOVER + np.array([-1.5, -1.0, -0.5, -0.1, 0.1, 0.5, 1.0, 1.5])
 
-    def worst_kink(stretch):
+    def worst_kink(stretch, readout):
         prices = np.array(
-            [_price(s, "auto", stretch, KINK_GRID) for s in spots]
+            [_price(s, "auto", stretch, KINK_GRID, readout) for s in spots]
         )
         delta = np.diff(prices) / np.diff(spots)
         return float(np.abs(np.diff(delta)).max())
 
-    off, on = worst_kink(None), worst_kink(KINK_STRETCH)
+    off, on = worst_kink(None, "legacy_linear"), worst_kink(KINK_STRETCH, "legacy_linear")
     assert off > 10.0 * on
+    assert worst_kink(KINK_STRETCH, "cubic") < worst_kink(None, "cubic") < off

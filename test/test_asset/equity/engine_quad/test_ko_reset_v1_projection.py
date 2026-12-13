@@ -320,14 +320,14 @@ def _nodal_products():
 @pytest.mark.parametrize("name", list(NODAL_PRICE_PINS))
 def test_nodal_prices_are_bitwise_the_base(name):
     (product, e), kw = _nodal_products()[name]
-    assert_pins_close(kor(**kw).price(product, e).hex(), NODAL_PRICE_PINS[name])
+    assert_pins_close(kor(readout="legacy_linear", **kw).price(product, e).hex(), NODAL_PRICE_PINS[name])
 
 
 @pytest.mark.parametrize("key", list(NODAL_STATS_PINS))
 def test_nodal_statistics_are_bitwise_the_base(key):
     name, route = key.split("/")
     (product, e), kw = _nodal_products()[name]
-    stats = kor_route(route, **kw).calculate_event_stats(product, e)
+    stats = kor_route(route, readout="legacy_linear", **kw).calculate_event_stats(product, e)
     rows, maturity, ki_settlement = NODAL_STATS_PINS[key]
     assert_pins_close(_hex(_rows(stats)), rows)
     assert_pins_close(float(stats.maturity.probability).hex(), maturity)
@@ -501,8 +501,8 @@ def _snowball_phoenix_cases():
 def _snowball_phoenix_numbers(name):
     cls, product, kw = _snowball_phoenix_cases()[name]
     e = market(r=0.03, q=0.01)
-    price = cls(QuadParams(**kw)).price(product, e)
-    stats = cls(QuadParams(**kw)).calculate_event_stats(product, e)
+    price = cls(QuadParams(readout="legacy_linear", **kw)).price(product, e)
+    stats = cls(QuadParams(readout="legacy_linear", **kw)).calculate_event_stats(product, e)
     coupons = [] if stats.coupons is None else _hex(stats.coupons.probability)
     return (price.hex(), _hex(_rows(stats)), float(stats.maturity.probability).hex(),
             float(stats.ki_settlement.probability).hex(), coupons)

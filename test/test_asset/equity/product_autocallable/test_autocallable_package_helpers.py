@@ -102,6 +102,30 @@ def as_legs(built):
     return built if isinstance(built, tuple) else (ProductLeg(built, 1.0),)
 
 
+@pytest.mark.parametrize("fixed_loss", [False, True], ids=["spot_linked", "fixed_loss"])
+def test_daily_ki_termination_at_spot_90_matches_refined_v2(fixed_loss):
+    """A unit principal, daily KI and ten KO dates. The fixed loss reaches its floor at the KI level."""
+    from quantark.asset.equity.param.quad_v2_params import QuadV2Params
+    from test_asset.equity.product_other.test_quad_v2_engine import environment
+
+    terms = dict(initial_price=100.0, maturity=1.0, contract_multiplier=0.01,
+                 ko_rate=0.15, rebate_rate=0.15, ko_barrier=100.0,
+                 ko_observation_dates=[day / 365 for day in (102, 120, 152, 182, 214, 242, 273, 305, 337, 365)],
+                 ki_observation_dates=[day / 365 for day in range(1, 366)])
+    if fixed_loss:
+        product = create_ki_fixed_loss_snowball(**terms, ki_loss=0.20, ki_barrier=80.0)
+    else:
+        product = create_ki_termination_snowball(**terms, put_strike=100.0, ki_barrier=75.0)
+    market = environment(spot=90.0, vol=0.22, r=0.02, q=0.06)
+    reference = create_quad_v2_engine(product, QuadV2Params(cells_per_sd=8.0)).price(product, market)
+    engine = KITerminationSnowballQuadEngine()
+    value = engine.price(product, market)
+    assert abs(value - reference) * 10000 < 0.01
+    statistics = engine.calculate_event_stats(product, market)
+    assert statistics.pv == value
+    assert abs(statistics.reconciliation_error) < 1e-11
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # 1. Validation
 # ---------------------------------------------------------------------------------------------------------------------

@@ -13,6 +13,7 @@ import pytest
 from golden_compare import assert_pins_close
 from quantark.asset.equity.engine.analytical import BarrierAnalyticalEngine, BlackScholesEngine
 from quantark.asset.equity.engine.pde import AmericanPDESolver, BarrierPDESolver, EuropeanPDESolver
+from quantark.asset.equity.engine.pde.grid import GridConfig
 from quantark.asset.equity.lifecycle import BarrierLifecycleState, ValuationPoint
 from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.product.option import AmericanOption, EuropeanVanillaOption
@@ -213,13 +214,22 @@ def test_zero_overnight_variance_leaves_only_carry_and_discounting_between_close
 
 
 # 5 -------------------------------------------------------------------------------------------------------------
+#: The no-arbitrage comparison runs both solvers on one explicit grid (the preset axes). On default grids a short put
+#: takes the American solver's near-expiry refinement and the European solver's does not, so the default European
+#: carries the larger time error: at spot 130, 1600 points, measured 2026-12-13, A - E = +2.2e-7 at 4 steps/day and
+#: +4.2e-7 at 64 steps/day, while the default European (1.0780e-3) sits +3.6e-5 above its 64-steps/day value.
+_MATCHED = PDEParams(grid=GridConfig(points=400, steps_per_day=4))
+
+
 def test_the_american_put_is_never_below_intrinsic_and_not_below_the_european(sse_sessions, desk):
     american = _american(option_type=OptionType.PUT, strike=110.0)
     european = _european(option_type=OptionType.PUT, strike=110.0)
     for spot in (80.0, 100.0, 110.0, 130.0):
         a = value_intraday(_engine(american), _req(sse_sessions, desk, american, spot=spot)).price
-        e = value_intraday(_engine(european), _req(sse_sessions, desk, european, spot=spot)).price
-        assert a >= max(110.0 - spot, 0.0) - 1e-12 and a >= e - 1e-12, (spot, a, e)
+        assert a >= max(110.0 - spot, 0.0) - 1e-12, (spot, a)
+        a = value_intraday(AmericanPDESolver(_MATCHED), _req(sse_sessions, desk, american, spot=spot)).price
+        e = value_intraday(EuropeanPDESolver(_MATCHED), _req(sse_sessions, desk, european, spot=spot)).price
+        assert a >= e - 1e-12, (spot, a, e)
     deep = value_intraday(_engine(american), _req(sse_sessions, desk, american, spot=70.0)).price
     assert deep == pytest.approx(40.0, abs=1e-9)           # exercised at once; the obstacle binds at the valuation instant
 

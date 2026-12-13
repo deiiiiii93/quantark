@@ -52,7 +52,7 @@ REFERENCE_PUTS = [
     ((0.03, 0.00, 85.0, 1.0), 2.1494821, 1e-4),
     ((0.03, 0.00, 115.0, 1.0), 17.0812151, 1e-4),
     ((0.03, 0.02, 100.0, 1.0), 8.1834686, 1e-4),
-    ((0.03, 0.00, 100.0, 1 / 12), 2.4232486, 1.5e-4),
+    ((0.03, 0.00, 100.0, 1 / 12), 2.4232486, 1e-5),
 ]
 
 
@@ -69,6 +69,39 @@ def test_one_year_put_converges_in_time_not_only_in_space():
     errors = [AmericanPDESolver(PDEParams(grid=GridConfig(points=pts))).price(_option(PUT, 100.0, 1.0), _env(0.03, 0.0))
               - ref for pts in (800, 1600)]
     assert max(abs(e) for e in errors) < 5e-5, errors
+
+
+@pytest.mark.parametrize("maturity", [1.0, 1 / 12])
+def test_continuous_put_numba_solves_the_exercise_steps(maturity):
+    pytest.importorskip("numba")
+    product, market = _option(PUT, 100.0, maturity), _env(0.03, 0.0)
+    reference = AmericanPDESolver(PDEParams(march_backend="python")).price(product, market)
+    compiled = AmericanPDESolver(PDEParams(march_backend="numba"))
+    assert compiled.price(product, market) == pytest.approx(reference, rel=0.0, abs=1e-10)
+    assert compiled.last_march_info.native_steps > 0
+    assert compiled.last_march_info.python_steps == 1
+
+
+@pytest.mark.parametrize("grid, points, steps", [
+    (GridConfig(points=400, steps_per_day=4), 400, 85),
+    (GridConfig(points=400), 400, 102),
+    (GridConfig(time_steps=64), 800, 65),
+    (GridConfig(max_steps=90), 800, 85),
+])
+def test_short_put_keeps_explicit_grid_axes(grid, points, steps):
+    from quantark.asset.equity.engine.pde.core.prepare import Operation, OutputRequest, prepare
+
+    solver = AmericanPDESolver(PDEParams(grid=grid))
+    problem = prepare(solver, _option(PUT, 100.0, 1 / 12), _env(0.03, 0.0), OutputRequest(Operation.PRICE))
+    assert problem.layout.spatial.s.size == points
+    assert problem.layout.time.dt.size == steps
+
+
+def test_short_put_omits_refinement_indistinguishable_from_expiry():
+    option = _option(PUT, 100.0, 1e-9)
+    market = _env(0.03, 0.0)
+    unrefined = AmericanPDESolver(PDEParams(grid=GridConfig(steps_per_day=4)))
+    assert AmericanPDESolver().price(option, market) == unrefined.price(option, market)
 
 
 def test_every_exercise_step_solves_its_complementarity_problem(monkeypatch):

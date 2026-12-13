@@ -20,7 +20,7 @@ from .. import march_backend as _backend
 from ..components import CrankNicolson
 from ..groups import Backend
 from ..march import MarchResult, _BUILTIN_STEP, _march_python, _python_step, _seed
-from .plan import SPARSE_LU_SINGULAR, STATUS_NONFINITE, Unsupported, build_inputs
+from .plan import SPARSE_LU_SINGULAR, STATUS_LCP_FAILED, STATUS_NONFINITE, Unsupported, build_inputs
 
 __all__ = ["MarchInfo", "march_segmented", "request_unsupported"]
 
@@ -236,4 +236,6 @@ def _raise_kernel_code(inp, code: int) -> None:
         raise LinAlgError("singular matrix")
     if code == STATUS_NONFINITE:
         raise NumericalError("segment march: advanced columns are not finite")
+    if code == STATUS_LCP_FAILED:
+        raise NumericalError("American exercise LCP policy iteration failed. Refine the grid.")
     raise NumericalError(f"segment march: the kernel failed with code {code} (refine the grid)")

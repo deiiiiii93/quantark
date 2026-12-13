@@ -51,6 +51,16 @@ def _reference(kind, strike, maturity, r, q):
     return 0.5 * (_crr(kind, strike, maturity, r, q, 6000) + _crr(kind, strike, maturity, r, q, 6001))
 
 
+@pytest.mark.parametrize("maturity", [1.0, 1 / 12])
+def test_atm_put_matches_extrapolated_crr(maturity):
+    """Average adjacent even/odd trees, then remove the leading error in inverse step count."""
+    cell = (OptionType.PUT, 100.0, maturity, 0.03, 0.0)
+    coarse = 0.5 * (_crr(*cell, 3000) + _crr(*cell, 3001))
+    reference = 2.0 * _reference(*cell) - coarse
+    value = AmericanPDESolver().price(_option(*cell[:3]), _env(*cell[3:]))
+    assert abs(value - reference) < 2e-5
+
+
 # the cells where the S -> 0 row was 2.7e-3 .. 5.0e-3 off at spot (measured 2026-12-11)
 @pytest.mark.parametrize("r, q, strike, maturity", [
     (0.03, 0.00, 100.0, 1 / 12), (0.03, 0.02, 100.0, 1 / 12), (-0.01, 0.00, 100.0, 1 / 12),

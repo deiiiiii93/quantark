@@ -370,7 +370,9 @@ with open(_PINS_PATH) as _f:
 
 
 def _pinned():
-    v1 = lambda cls, route, **kw: (lambda: _route(cls(params=QuadParams(grid_points=1001, **kw)), route))  # noqa: E731
+    def v1(cls, route, **kw):
+        return lambda: _route(cls(params=QuadParams(grid_points=1001, readout="legacy_linear", **kw)), route)
+
     nodal = dict(event_projection=EventProjectionMode.NODAL)
     out = {}
     for name, (lo, wide) in {"snow": (75.0, 80.0), "phx": (70.0, 75.0), "kor": (75.0, 80.0)}.items():

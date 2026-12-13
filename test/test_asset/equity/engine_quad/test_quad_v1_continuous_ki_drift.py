@@ -55,7 +55,22 @@ def test_annual_low_vol_high_carry_default_price_matches_v2():
     (-8.97 / -2.31 / -0.63 / -0.155 bp at 2001 / 4001 / 8001 / 16001 nodes). With the layer integrated exactly the
     default lattice prices +0.026 bp from V2 (0.1 bp = 1e-3 here)."""
     p, e = _bad_cell(ANNUAL)
-    assert SnowballQuadEngine().price(p, e) == pytest.approx(SnowballQuadEngineV2().price(p, e), abs=1e-3)
+    assert SnowballQuadEngine().price(p, e) == pytest.approx(SnowballQuadEngineV2().price(p, e), abs=3e-4)
+
+
+@pytest.mark.parametrize("vol", [0.15, 0.20, 0.25])
+@pytest.mark.parametrize("dividend", [0.0, 0.05])
+@pytest.mark.parametrize("barrier", [60.0, 75.0])
+def test_annual_readout_and_forward_reconciliation(vol, dividend, barrier):
+    product = snowball(times=ANNUAL, continuous=True, ki=barrier)
+    market = environment(vol=vol, q=dividend, r=0.02)
+    reference = SnowballQuadEngineV2().price(product, market)
+    engine = SnowballQuadEngine()
+    value = engine.price(product, market)
+    assert abs(value - reference) * 100 < 0.015
+    statistics = engine.calculate_event_stats(product, market)
+    assert statistics.pv == value
+    assert abs(statistics.reconciliation_error) < 1e-10
 
 
 def test_monthly_low_vol_high_carry_price_is_sized_on_its_steps():
@@ -134,7 +149,7 @@ def test_ordinary_continuous_knock_in_cells_are_pinned(vol, q, times, ki, price,
     centring and the continuous-KI sizing left it bitwise; the exact survival layer at the barrier moves it by its
     old kink error (re-pinned, moves above)."""
     p, e = snowball(times=times, continuous=True, ki=ki), environment(vol=vol, q=q, r=0.02)
-    engine = SnowballQuadEngine()
+    engine = SnowballQuadEngine(QuadParams(readout="legacy_linear"))
     assert_pins_close(engine.price(p, e), price)              # frozen literals: cross-arch tolerance
     stats = engine.calculate_event_stats(p, e)
     assert_pins_close(stats.knock_in.probability, p_ki)

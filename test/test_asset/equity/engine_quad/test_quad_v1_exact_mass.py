@@ -184,7 +184,7 @@ CASES = {
     "daily_ko_1y_vol05": (lambda: _daily_ko(1.0), 0.05, None, 101.15702928847864, 101.16391841116518, 2e-5),
     "quarter_hour_ki_8001": (
         lambda: _snowball(_monthly(1.0), sorted(set([0.5 + k * QUARTER_HOUR for k in range(64)] + [1.0]))), 0.05,
-        QuadParams(grid_points=8001), 101.12422759080776, 101.49409623375017, 1e-6),
+        QuadParams(grid_points=8001, readout="legacy_linear"), 101.12422759080776, 101.49409623375017, 1e-6),
 }
 
 

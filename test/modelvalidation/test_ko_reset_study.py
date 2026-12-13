@@ -23,7 +23,8 @@ STUDY_PATH = Path("test/golden/modelvalidation/ko_reset_flat_bsm.yaml")
 #: numbers of cells, so that every barrier lands on a node and the
 #: alignment target stops changing the price. Two lattices are two
 #: configurations, and a certificate covers only what it prices.
-CANDIDATES = ("equity.ko_reset_snowball.pde", "equity.ko_reset_snowball.quad", "equity.ko_reset_snowball.quad.stretch_0.02")
+CANDIDATES = ("equity.ko_reset_snowball.pde", "equity.ko_reset_snowball.quad", "equity.ko_reset_snowball.quad.stretch_0.02",
+              "equity.ko_reset_snowball.quad.cubic", "equity.ko_reset_snowball.quad.cubic.stretch_0.02")
 
 
 @pytest.fixture(scope="module")

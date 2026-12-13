@@ -186,9 +186,8 @@ ROUTES = {
     "double_no_touch_disc": (lambda a: DoubleOneTouchPDESolver(_p(a)), lambda: double_one_touch(DNT, DISC),
                              _BSM, False),
 }
-#: continuous American exercise solves each step's LCP in Python: no native step (test_continuous_american_...)
 CONTINUOUS_AMERICAN = ("american_call", "american_put")
-CELLS = [(name, "fast") for name in ROUTES if name not in CONTINUOUS_AMERICAN] + [
+CELLS = [(name, "fast") for name in ROUTES] + [
     (name, "standard") for name in ("european_call", "american_put_dated", "barrier_down_in_cont_rebate",
                                                  "lv_barrier_up_out_cont_rebate")]
 #: the op kinds a plain step of each family carries (the after-solve stage the plan stands in for)
@@ -271,6 +270,7 @@ def test_both_parts_of_a_knock_in_march_natively(name, recorder):
 
 @pytest.mark.parametrize("name,kinds", [
     ("european_call", set()), ("lv_european_put", set()), ("american_put_dated", {plan_mod.MAX_COLUMN}),
+    ("american_put", {plan_mod.EXERCISE_LCP}), ("american_call", {plan_mod.EXERCISE_LCP}),
     ("barrier_up_out_cont", {plan_mod.SET_RANGE}), ("lv_barrier_up_out_cont_rebate", {plan_mod.SET_RANGE}),
     ("barrier_down_out_disc", set()), ("double_ko_cont", {plan_mod.SET_RANGE}),
     ("one_touch_cont", {plan_mod.SET_RANGE}), ("double_no_touch_cont", {plan_mod.SET_RANGE}),
@@ -415,16 +415,15 @@ def test_continuous_barrier_value_surface_marches_in_python():
 
 
 @pytest.mark.parametrize("name", CONTINUOUS_AMERICAN)
-def test_continuous_american_exercise_steps_march_in_python(name):
-    """Every eligible step j > 0 solves its exercise LCP (AmericanAdapter.after_solve), which no kernel op stands in
-    for: the segment march runs them in Python, says why, and is the Python march bitwise (price and value surface)."""
+def test_continuous_american_segments_match_every_python_exercise_column(name):
+    """Every step except the valuation column runs in the segment kernel."""
     make, product, env, _ = ROUTES[name]
     for request in (OutputRequest(Operation.PRICE), VS):
         r_py, r_seg, solver = _march_both(lambda: make("fast"), product(), env(), request)
-        _same_result(r_py, r_seg)
+        np.testing.assert_allclose(r_seg.states["value"], r_py.states["value"], rtol=REL_TOL,
+                                   atol=ABS_TOL_PER_SCALE * NOTIONAL_SCALE)
         info = solver.last_march_info
-        assert info.native_steps == 0, info
-        assert any("exercise LCP" in r for r in info.python_reasons), info.python_reasons
+        assert info.native_steps > 0 and info.python_steps == 1, info
 
 
 # --- A2: exact allowlist; anything else marches exactly as Python and says why -------------------------------------

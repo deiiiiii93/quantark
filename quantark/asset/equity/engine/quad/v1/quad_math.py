@@ -292,6 +292,7 @@ class QuadratureMath:
         self._omega_fft_cache: dict[tuple[int, bool, bytes], np.ndarray] = {}
         #: one solve's step quantities on this lattice, kept by the V1 autocallable kernels (``v1/kernels.py``)
         self.step_cache: dict = {}
+        self.spot_stencil = None
 
     @property
     def barrier_cell_offset(self) -> float:
@@ -490,5 +491,36 @@ class QuadratureMath:
         self._fft_filter_cache[length] = filt
         return filt
 
+    def bind_cubic_readout(self, bridge) -> None:
+        """Share a four-node Lagrange row at log spot zero with the forward adjoint.
+
+        A continuous knock-in kinks the alive value at the barrier. Move the
+        stencil onto the alive side when spot is still alive and close to it.
+        The knocked-in value itself is smooth across the barrier.
+        """
+        grid = self.grid
+        if grid.size < 4:
+            return
+        upper = int(np.searchsorted(grid, 0.0))
+        start = min(max(upper - 2, 0), grid.size - 4)
+        if bridge is not None:
+            barrier, reverse = bridge
+            if reverse and barrier > 0.0:
+                start = min(start, int(np.searchsorted(grid, barrier, side="right")) - 4)
+            elif not reverse and barrier < 0.0:
+                start = max(start, int(np.searchsorted(grid, barrier)))
+        if start < 0 or start + 4 > grid.size:
+            return
+        nodes = slice(start, start + 4)
+        offsets = grid[nodes]
+        weights = np.ones(4)
+        for index, point in enumerate(offsets):
+            others = np.delete(offsets, index)
+            weights[index] = np.prod(others / (others - point))
+        self.spot_stencil = nodes, weights
+
     def interpolate(self, values: np.ndarray, x: float = 0.0) -> float:
+        if x == 0.0 and self.spot_stencil is not None:
+            nodes, weights = self.spot_stencil
+            return float(weights @ values[nodes])
         return float(np.interp(x, self.grid, values))

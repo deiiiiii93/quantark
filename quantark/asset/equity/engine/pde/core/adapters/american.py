@@ -41,16 +41,18 @@ class _StepMatrix:
 
     __slots__ = ("sub", "dia", "sup", "banded", "lu")
 
-    def __init__(self, l, c, u, dt, theta, reverse):
+    def __init__(self, l, c, u, dt, theta, reverse, *, brennan_start=True):
         banded = banded_factor(l, c, u, dt, theta)[0]
         self.banded = banded
         self.sub, self.dia, self.sup = banded[2, :-1].copy(), banded[1].copy(), banded[0, 1:].copy()
+        self.lu = None
+        if not brennan_start:
+            return
         if reverse:
             o_sub, o_dia, o_sup = self.sup[::-1].copy(), self.dia[::-1].copy(), self.sub[::-1].copy()
         else:
             o_sub, o_dia, o_sup = self.sub, self.dia, self.sup
         n = o_dia.size
-        self.lu = None
         if n > 1:
             mult, piv, sup_u, _, ipiv, info = _GTTRF(o_sub, o_dia, o_sup)
             if info == 0 and np.array_equal(ipiv, np.arange(1, n + 1)):
@@ -308,35 +310,39 @@ class AmericanAdapter(FamilyAdapter):
             theta = 1.0      # the march's own override (core.march)
         reverse = not prepared.product.is_call()
         mat = _step_matrix(coeffs, k, prepared.layout.time.dt[j], theta, reverse)
+        self.solve_obstacle(mat, grid[1:-1, j], obstacle, tie, reverse, j)
+
+    @staticmethod
+    def solve_obstacle(mat, unconstrained, obstacle, tie, reverse, step):
+        """Overwrite the unconstrained interior with the policy solution for this implicit matrix."""
         sub, dia, sup = mat.sub, mat.dia, mat.sup
-        x_u = grid[1:-1, j]
-        b = _apply_m2(sub, dia, sup, x_u)
+        rhs = _apply_m2(sub, dia, sup, unconstrained)
         if mat.lu is not None:
             if reverse:
-                x, top = _brennan_schwartz(mat.lu, b[::-1], obstacle[::-1])
+                x, top = _brennan_schwartz(mat.lu, rhs[::-1], obstacle[::-1])
                 x = x[::-1]
                 active = np.arange(x.size) < x.size - top
             else:
-                x, top = _brennan_schwartz(mat.lu, b, obstacle)
+                x, top = _brennan_schwartz(mat.lu, rhs, obstacle)
                 active = np.arange(x.size) >= top
         else:
-            active = x_u < obstacle
-            x = _solve_on_policy(mat, active, obstacle, b)
+            active = unconstrained < obstacle
+            x = _solve_on_policy(mat, active, obstacle, rhs)
         for _ in range(x.size + 2):
             # (M2 x - b) - (x - g): positive where the exercise side binds
             gap = _apply_m2(sub, dia, sup, x)
-            gap -= b
+            gap -= rhs
             gap -= x - obstacle
             switch = (gap > 0.0) != active
             if switch.any():
                 switch &= np.abs(gap) > tie
             if not switch.any():
-                grid[1:-1, j] = x
+                unconstrained[:] = x
                 return
             active ^= switch
-            x = _solve_on_policy(mat, active, obstacle, b)
+            x = _solve_on_policy(mat, active, obstacle, rhs)
         raise NumericalError(
-            f"American exercise LCP: policy iteration did not settle in {x.size + 1} solves at step {j} "
+            f"American exercise LCP: policy iteration did not settle in {x.size + 1} solves at step {step} "
             f"(it is finite on an M-matrix; this step's implicit matrix is not one: refine the grid)")
 
     def read(self, prepared, result):
@@ -355,12 +361,6 @@ class AmericanAdapter(FamilyAdapter):
         return max(value, valuation_obstacle)
 
     # --- segment march (adopt-numba spec D5, D6, A2) ------------------------------------------
-    #
-    # After each solve ``after_solve`` runs the solver's ``_apply_step_modifications``: on an eligible step
-    # (``timings.eligible[j]``) ``grid[:, j] = np.maximum(grid[:, j], exercise_value)`` over every node, the
-    # exercise value a function of the node and the step's ``delay_dfs[j]`` alone. A plain step (every j > 0) is the
-    # solve, then that obstacle as one MAX_COLUMN whose row is the stage's own ``exercise_value`` (same operands, same
-    # order). The rows (``set_boundary_conditions``, ``_exercise_boundary_delay_dfs[j]``) are time-only.
 
     #: The solver methods the plan stands in for (the rows written ahead, the exercise stage)
     _SEGMENT_STAGES = ("set_boundary_conditions", "_apply_step_modifications")
@@ -376,7 +376,8 @@ class AmericanAdapter(FamilyAdapter):
         return SegmentPlan(name=type(self).__name__, bind=self._bind_american_segments, value_surface=True)
 
     def _bind_american_segments(self, prepared, states):
-        from ..segment.plan import MAX_COLUMN, BoundPlan, plain_steps
+        """Bind the obstacle as an LCP for continuous exercise or a projection on eligible dates."""
+        from ..segment.plan import EXERCISE_LCP, MAX_COLUMN, BoundPlan, plain_steps
 
         plain, ops, reasons = plain_steps(prepared, lambda j: False)
         timings = self.solver._exercise_timings
@@ -386,12 +387,7 @@ class AmericanAdapter(FamilyAdapter):
                 reasons[int(j)] = "American exercise timings unresolved: the Python stage raises"
             plain[:] = False
             return BoundPlan(plain=plain, ops=ops, reasons=reasons)
-        if self.solver._exercise_lcp_payoff is not None:
-            # continuous exercise: every eligible step solves its LCP (after_solve), which no kernel op stands in for
-            for j in np.flatnonzero(plain):
-                if bool(timings.eligible[int(j)]):
-                    plain[int(j)] = False
-                    reasons[int(j)] = "American continuous exercise: the step's exercise LCP is solved in Python"
+        continuous = self.solver._exercise_lcp_payoff is not None and self._steps_by_crank_nicolson(prepared)
         product, s_vec = prepared.product, prepared.layout.spatial.s
         # _apply_step_modifications' operands, verbatim
         K = product.strike
@@ -409,5 +405,9 @@ class AmericanAdapter(FamilyAdapter):
             exercise_value = (
                 intrinsic * multiplier * delay
             )
-            ops.add(j, MAX_COLUMN, dst, row=ops.row(exercise_value, key=("obstacle", np.float64(delay).tobytes())))
+            row = ops.row(exercise_value, key=("obstacle", np.float64(delay).tobytes()))
+            if continuous:
+                ops.add(j, EXERCISE_LCP, dst, row=row, val=self.solver._exercise_lcp_tie)
+            else:
+                ops.add(j, MAX_COLUMN, dst, row=row)
         return BoundPlan(plain=plain, ops=ops, reasons=reasons)

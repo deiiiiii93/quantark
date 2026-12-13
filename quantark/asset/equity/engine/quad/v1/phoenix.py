@@ -277,7 +277,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
     # This engine reads its price off its OWN surfaces, so the
     # transition readout is not implemented here yet; refuse it rather
     # than report a legacy-readout price under another name.
-    supported_readouts = ("legacy_linear",)
+    supported_readouts = ("legacy_linear", "cubic")
 
     def _validate_product(self, product: PhoenixOption) -> None:
         if product.barrier_config.ko_observation_type != ObservationType.DISCRETE:
@@ -831,7 +831,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
             return v_in_list, v_out_list, w_in, w_out
 
         v_in_list, v_out_list, w_in, w_out = self._march_backward(
-            march, (v_in_list, v_out_list, w_in, w_out), observe=observe_node, diffuse=diffuse,
+            march, (v_in_list, v_out_list, w_in, w_out), observe=observe_node, diffuse=diffuse, bridge=bridge,
         )
 
         first_values = None

@@ -7,6 +7,24 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Fixed
+
+- QUAD V1 autocallables default to cubic interpolation at spot. The forward adjoint uses the same four
+  weights. Use `QuadParams(readout="legacy_linear")` to reproduce the old readout. Across the 12 annual
+  continuous-KI cells, V1 minus V2 moves from −0.422 to −0.030 bp into [−0.0107, +0.0104] bp. The
+  two-event 8.8-hour case moves from −0.051 to +0.000067 bp against 32,001 nodes with the same short-step
+  kernel. The annual 2% volatility, 30% yield case still uses the exact first step and measures +0.0261 bp.
+  Where the first step is resolved exactly, it still takes priority, so the readout moves nothing there. The
+  snowball, phoenix and KO-reset flat-BSM certificates are amended (2026-12-13-2): new `quad.cubic` and
+  `quad.cubic.stretch_0.02` arms are ADMITTED, and the existing `legacy_linear` arms reproduce every parent cell
+  bit for bit.
+- A fixed-loss KI termination extends the floored cash across the jump stencil. On the daily KI notes at
+  spot 90, V1 minus refined V2 is −0.0022 bp for spot-linked settlement and −0.0034 bp for fixed loss.
+- The Numba American march solves continuous exercise by policy iteration. Date-based exercise keeps its
+  projection. Short continuous puts (up to three months) refine the preset spatial and time axes, subject
+  to the configured limits. At S = K = 100, volatility 22%, r = 3%, q = 0, the one-month put error against
+  the extrapolated Leisen-Reimer reference falls from −1.20e−4 to +8.19e−7. The one-year error remains +1.18e−5.
+
 ## [0.20.2] - 2026-12-13
 
 Snowball fixes: QUAD V2 event statistics for 2Y daily-KO schedules within the default memory budget; the PDE's

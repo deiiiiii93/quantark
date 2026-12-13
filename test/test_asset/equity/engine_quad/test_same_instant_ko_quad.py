@@ -142,12 +142,12 @@ SNOWBALL_ROW_PINS = {
 
 
 def test_snowball_without_a_shared_instant_prices_bitwise():
-    assert_pins_close(v1().price(repro(drop_jul4=True), env()), float.fromhex(SNOWBALL_PIN))
+    assert_pins_close(v1(readout="legacy_linear").price(repro(drop_jul4=True), env()), float.fromhex(SNOWBALL_PIN))
 
 
 @pytest.mark.parametrize("route", ROUTES)
 def test_snowball_without_a_shared_instant_reports_bitwise(route):
-    stats = v1_route(route).calculate_event_stats(repro(drop_jul4=True), env())
+    stats = v1_route(route, readout="legacy_linear").calculate_event_stats(repro(drop_jul4=True), env())
     assert_pins_close(stats.pv, float.fromhex(SNOWBALL_PIN))
     assert_pins_close([float(p).hex() for p in _rows(stats)], SNOWBALL_ROW_PINS[route])
 
@@ -423,12 +423,12 @@ PHOENIX_ROW_PINS = {
 
 
 def test_phoenix_without_a_shared_instant_prices_bitwise():
-    assert_pins_close(phx().price(phoenix_repro("single"), env()), float.fromhex(PHOENIX_PIN))
+    assert_pins_close(phx(readout="legacy_linear").price(phoenix_repro("single"), env()), float.fromhex(PHOENIX_PIN))
 
 
 @pytest.mark.parametrize("route", ROUTES)
 def test_phoenix_without_a_shared_instant_reports_bitwise(route):
-    stats = v1_route(route, PhoenixQuadEngine).calculate_event_stats(phoenix_repro("single"), env())
+    stats = v1_route(route, PhoenixQuadEngine, readout="legacy_linear").calculate_event_stats(phoenix_repro("single"), env())
     assert_pins_close(stats.pv, float.fromhex(PHOENIX_PIN))
     ko, coupon = PHOENIX_ROW_PINS[route]
     assert_pins_close([float(p).hex() for p in _rows(stats)], ko)
@@ -869,12 +869,12 @@ def _kor_pinned_products():
 @pytest.mark.parametrize("name", list(KOR_PINS))
 def test_ko_reset_without_a_shared_instant_prices_bitwise(name):
     product, e = _kor_pinned_products()[name]
-    assert_pins_close(kor().price(product, e), float.fromhex(KOR_PINS[name]))
+    assert_pins_close(kor(readout="legacy_linear").price(product, e), float.fromhex(KOR_PINS[name]))
 
 
 @pytest.mark.parametrize("route", ROUTES)
 def test_ko_reset_without_a_shared_instant_reports_bitwise(route):
-    stats = kor_route(route).calculate_event_stats(ko_reset(), env())
+    stats = kor_route(route, readout="legacy_linear").calculate_event_stats(ko_reset(), env())
     rows, maturity, ki_settlement = KOR_ROW_PINS[route]
     assert_pins_close(stats.pv, float.fromhex(KOR_PINS["base"]))
     assert_pins_close([float(p).hex() for p in _rows(stats)], rows)

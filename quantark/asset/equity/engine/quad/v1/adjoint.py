@@ -6,7 +6,7 @@ two note states (not knocked in ``out``, knocked in ``in``) and then the diffusi
 Brownian-bridge correction on the ``out`` state under continuous knock-in). This module runs the exact transpose of
 that march forward from the readout at the spot, carrying a dual (a discounted density) on each state's nodes:
 
-* readout: the linear interpolation at the spot (``QuadratureMath.interpolate``), or the transition readout
+* readout: the spot interpolation (``QuadratureMath.interpolate``), or the transition readout
   (``_readout_at_spot``) as one row vector -- Simpson weights, the spectral filter and the tail term transposed;
 * diffusion (``_diffuse_fft``): the FFT convolution transposed as the convolution with the reversed kernel (the
   spectral filter is real and symmetric, so it transposes to itself), the Simpson weights and the tail correction
@@ -241,13 +241,17 @@ def bridge_transpose(dual_out: np.ndarray, engine, math_utils, prefactor: float,
 
 
 def interpolation_weights(math_utils) -> np.ndarray:
-    """The row vector of ``np.interp(0, grid, v)`` (``QuadratureMath.interpolate`` at the spot)."""
+    """The row vector of ``QuadratureMath.interpolate`` at the spot."""
     grid = math_utils.grid
     n = grid.size
+    row = np.zeros(n, dtype=float)
+    if math_utils.spot_stencil is not None:
+        nodes, weights = math_utils.spot_stencil
+        row[nodes] = weights
+        return row
     k = int(np.searchsorted(grid, 0.0, side="right")) - 1
     k = min(max(k, 0), n - 2)
     w = (0.0 - grid[k]) / (grid[k + 1] - grid[k])
-    row = np.zeros(n, dtype=float)
     row[k] += 1.0 - w
     row[k + 1] += w
     return row

@@ -2,8 +2,10 @@
 
 Root cause of the identity-residual failures recorded in `../gates.md`.
 
-> **Shipped.** `QuadParams.readout` now selects the rule:
-> `"legacy_linear"` (the default, unchanged) or `"transition"`. The scripts
+> **Shipped.** `QuadParams.readout` defaults to `"cubic"` on the V1 autocallable lattice.
+> It uses four log-price nodes and keeps an alive stencil on the safe side of a continuous KI.
+> The exact first step retains priority for narrow kernels. Use `"legacy_linear"` to reproduce
+> the linear results here. Discrete snowballs also support `"transition"`. The scripts
 > below were written before that and monkeypatch their candidates; they are
 > kept as the evidence the decision rested on. Measured through the shipped
 > parameter on the state below, the detrended sub-cell delta spread falls

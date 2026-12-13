@@ -464,14 +464,16 @@ def test_ac1_each_replay_day_prices_as_a_hand_built_business_day_env(kind, make)
 
 
 @pytest.mark.parametrize("on_clock, pinned", [
-    (False, -58.239029062358554),
-    (True, -58.23901821776344),
+    (False, -58.239035581539525),
+    (True, -58.23905260215586),
 ], ids=["calendar-day", "trading-clock"])
 def test_near_expiry_replay_day_with_q_above_one_prices_bitwise(on_clock, pinned):
     """A replay day whose active contract expires tomorrow at F = 0.99 S: replay's simple-basis convention (D16)
     implies q = r - (F - S)/S/T = 0.02 + 0.01 * 365 = 3.67 > 1, which the library bound of FlatDividendYield would
-    refuse; replay builds FlatDividendYield(q, bound=None) (A7). Pinned: the QUAD price this day had on 0.18.1
-    (db1391c4, the replay's own unbounded flat dividend classes on both clocks), reproduced bitwise."""
+    refuse; replay builds FlatDividendYield(q, bound=None) (A7). Pinned: the QUAD V1 price this day had on 0.18.1
+    (db1391c4, the replay's own unbounded flat dividend classes on both clocks), rebased once for the cubic spot
+    readout default (2026-12-13): calendar -58.239029062358554 -> -58.239035581539525, trading clock
+    -58.23901821776344 -> -58.23905260215586, both toward V2 (V1 - V2 +2.4e-5 -> +1.7e-5 and +3.5e-5 -> +3.9e-7)."""
     day = pd.Timestamp(SSE_WINDOW[2])
     expiry = (day + timedelta(days=1)).to_pydatetime()
     dates = pd.DatetimeIndex(SSE_WINDOW)

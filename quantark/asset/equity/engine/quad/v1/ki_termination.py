@@ -57,7 +57,7 @@ from quantark.asset.equity.product.option.observation_schedule import (
     same_instant_ko_groups,
 )
 from quantark.priceenv.term_sampling import make_df_fn
-from quantark.util.enum import ObservationType
+from quantark.util.enum import ObservationType, ProtectionType
 from quantark.util.enum.engine_enums import KnockInMonitoringMode
 from quantark.util.exceptions import PricingError, ValidationError
 from quantark.util.numerical import Tolerance, validate_positive
@@ -245,8 +245,22 @@ class KITerminationSnowballQuadEngine(SnowballQuadEngine):
         return float(self._ko_discount(t, settlement, make_df_fn(pricing_env)))
 
     def _termination_cash(self, product, pricing_env, spot_values, record) -> np.ndarray:
-        """The seed of ``record``: ``g(S) DF(t_i -> settlement_i)`` on ``spot_values`` (a new array)."""
-        return self._settlement_on(product, pricing_env, spot_values) * self._termination_unit(pricing_env, record)
+        """Extend a constant breach branch across the cut for the jump quadrature.
+
+        A fixed-loss note reaches its put floor exactly at the highest KI.
+        Sampling the unfloored put on the two safe-side stencil nodes would
+        charge a spot-dependent amount even though every KI pays the floor.
+        """
+        discount = self._termination_unit(pricing_env, record)
+        if (product.payoff_config.protection_type == ProtectionType.PARTIAL
+                and product.airbag_config.airbag_barrier is None):
+            barrier = float(record.barrier)
+            inside = np.nextafter(barrier, np.inf if product.is_reverse else 0.0)
+            if ((inside > product.strike if product.is_reverse else inside < product.strike)
+                    and product.get_knock_in_settlement_delta(inside, pricing_env) == 0.0):
+                cash = product.get_knock_in_settlement(barrier, pricing_env)
+                return np.full_like(spot_values, cash * discount, dtype=float)
+        return self._settlement_on(product, pricing_env, spot_values) * discount
 
     def _seed_knocked_in(self, product, pricing_env, spot_values, ki_record, v_in):
         if ki_record is None or not _terminates(product):
