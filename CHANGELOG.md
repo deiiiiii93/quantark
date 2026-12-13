@@ -7,6 +7,13 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-13
+
+Speed for long-dated autocalls (PDE batch march, bitwise; QUAD V1/V2 operators), plus the open-items fixes landed
+after 0.20.0: exact QUAD V1 barrier events, the American PDE's per-step LCP, V2's log-space crossing law, DCN domains
+and scenario-grid refinement. Certificates for snowball / phoenix / ko-reset flat-bsm and the intraday daily-KI study
+were re-run in full and re-banked (2026-12-13); every cell verdict is unchanged.
+
 ### Performance: QUAD V1 / V2 long-dated autocalls
 
 #### Changed
