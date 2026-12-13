@@ -7,6 +7,13 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-13
+
+Snowball fixes: QUAD V2 event statistics for 2Y daily-KO schedules within the default memory budget; the PDE's
+continuous-KI first passage on drift-dominated notes; knock-in termination (N1) priced by every consumer
+(Heston / SLV ADI, local-vol MC and PDE, SA-CVA exposure, simulated paths) instead of refused; a barrier-aware
+shared scenario-grid mesh; and QUAD V1's aged-snowball lattice band.
+
 ### Fixed: snowball pricing, event statistics and exposure
 
 - QUAD V2 uses one KO cash channel and one KO probability channel for long plain snowball schedules
