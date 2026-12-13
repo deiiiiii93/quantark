@@ -17,6 +17,8 @@ from quantark.asset.equity.engine.pde._legacy_bump import LegacyBumpCloneMixin
 from quantark.asset.equity.engine.pde.core.adapters.snowball import Heston2DSnowballAdapter, LocalVolSnowballAdapter
 from quantark.asset.equity.engine.pde.local_vol_surface import LocalVolSurfaceMixin
 from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver
+from quantark.asset.equity.engine.pde.ki_termination_snowball_pde_solver import KITerminationSnowballPDESolver
+from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
 from quantark.asset.equity.engine.pde.vol_continuous_ki import (
     Heston2DBarrierCrossingMixin,
     SLVBarrierLeverageMixin,
@@ -123,6 +125,18 @@ class LocalVolSnowballPDESolver(LocalVolSurfaceMixin, SnowballPDESolver):
     ):
         super().__init__(params=params, enable_profiling=enable_profiling)
         self._init_local_vol(local_vol_surface)
+
+    def _run(self, product, pricing_env, request, *, lifecycle_state=None):
+        if isinstance(product, KnockInTerminationSnowballOption):
+            from .ki_termination_vol_pde_solvers import LocalVolKITerminationSnowballPDESolver
+
+            surface = self._active_lv_surface if self._active_lv_surface is not None else self._prebuilt
+            solver = LocalVolKITerminationSnowballPDESolver(self.params, surface)
+            solver._frozen_base_layout = self._frozen_base_layout
+            solver._session_artefacts = self._session_artefacts
+            return solver._with_surface(pricing_env, lambda: solver._run(
+                product, pricing_env, request, lifecycle_state=lifecycle_state))
+        return super()._run(product, pricing_env, request, lifecycle_state=lifecycle_state)
 
     def price(self, product: BaseEquityProduct, pricing_env: PricingEnvironment) -> float:
         return self._with_surface(
@@ -478,22 +492,6 @@ class _Heston2DSnowballPDEBase(LegacyBumpCloneMixin, Heston2DBarrierCrossingMixi
             x_nodes=x_nodes,
         )
 
-    def _validate_product(self, product: SnowballOption) -> None:
-        from quantark.asset.equity.product.option.ki_termination_snowball_option import (
-            KnockInTerminationSnowballOption,
-        )
-
-        if isinstance(product, KnockInTerminationSnowballOption):
-            # TODO(owner): seed the knock-in termination target (g(S) at the record's settlement) on the 2D ADI
-            # march, as KITerminationSnowballPDESolver does in 1D; until then the 2D route would price N1 as the
-            # plain snowball (measured +0.74 on the reference cell 1y_flat_s85).
-            raise NotImplementedError(
-                f"TODO(owner): {type(self).__name__} has no knock-in termination seed on the 2D ADI march; "
-                "KnockInTerminationSnowballOption is not implemented on the Heston / SLV PDE routes "
-                "(use the vol-model MC engines, or LocalVolKITerminationSnowballPDESolver)"
-            )
-        super()._validate_product(product)
-
     def _primary_barrier(self, product: SnowballOption) -> float:
         ko_barriers = self._positive_levels(product.barrier_config.ko_barrier)
         if not ko_barriers:
@@ -592,6 +590,13 @@ class _Heston2DSnowballPDEBase(LegacyBumpCloneMixin, Heston2DBarrierCrossingMixi
             return None
         if float(product.get_maturity(pricing_env)) <= 0.0:
             return None
+        terminating = isinstance(product, KnockInTerminationSnowballOption)
+        if terminating and self._statistics == "native":
+            decision = self._valuation_decision(product, pricing_env)
+            if decision.knocked_out or decision.terminated_at_knock_in:
+                stats = KITerminationSnowballPDESolver(self.params).calculate_event_stats(
+                    product, pricing_env, streams=streams, npv=npv)
+                return dataclasses.replace(stats, provenance=StatisticsProvenance(self._price_model, self._price_model))
         if self._statistics == "native":
             from .vol_model_statistics import native_adi
             return native_adi(self, product, pricing_env, event_stats=True, streams=streams, npv=npv)
@@ -602,7 +607,8 @@ class _Heston2DSnowballPDEBase(LegacyBumpCloneMixin, Heston2DBarrierCrossingMixi
             )
         pde_pv = float(npv) if npv is not None else float(self.price(product, pricing_env))
         # the 1D statistics group at the strike-implied vol, pv from the 2D solve (§8)
-        stats = self._run(product, pricing_env, OutputRequest(
+        family = KITerminationSnowballPDESolver(self.params) if terminating else self
+        stats = family._run(product, pricing_env, OutputRequest(
             Operation.EVENT_STATS, price=False, event_stats=True,
             external_pv=pde_pv, streams=streams))
         if stats is None:
@@ -761,8 +767,11 @@ class _Heston2DSnowballPDEBase(LegacyBumpCloneMixin, Heston2DBarrierCrossingMixi
         T = float(product.get_maturity(pricing_env))
         if T <= 0.0 or is_zero(T):
             return ("terminal", False)
-        if self._valuation_decision(product, pricing_env).knocked_out:
+        decision = self._valuation_decision(product, pricing_env)
+        if decision.knocked_out:
             return ("immediate_ko", False)
+        if getattr(decision, "terminated_at_knock_in", False):
+            return ("ki_termination", False)
         ki_continuous = (
             product.barrier_config.ki_continuous
             or product.barrier_config.ki_observation_type
@@ -955,6 +964,10 @@ class _Heston2DSnowballPDEBase(LegacyBumpCloneMixin, Heston2DBarrierCrossingMixi
 
         spot = float(pricing_env.spot)
         T = float(product.get_maturity(pricing_env))
+        if isinstance(product, KnockInTerminationSnowballOption):
+            decision = self._valuation_decision(product, pricing_env)
+            if T <= 0.0 or is_zero(T) or decision.terminated_at_knock_in or decision.knocked_out:
+                return KITerminationSnowballPDESolver(self.params).price(product, pricing_env)
         if T <= 0.0 or is_zero(T):
             return self._calculate_terminal_value(product, spot, pricing_env)
         if self._valuation_decision(product, pricing_env).knocked_out:

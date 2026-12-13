@@ -183,9 +183,12 @@ class EnsembleResults:
     def _build_summary(self) -> pd.DataFrame:
         notional = self.notional
         terminal: Dict[int, Tuple[str, int]] = {}
+        terminating = set(self.manifest.get("ki_termination_products", ()))
         for e in self.events:                      # day order: the LAST terminal event wins
             if e.event in ("knock_out", "maturity"):
                 terminal[int(e.path)] = (e.event, int(e.index))
+            elif e.event == "knock_in" and e.product in terminating:
+                terminal[int(e.path)] = ("ki_termination", -1)
         rows = []
         for i in range(self.n_paths):
             last = int(self.last_day[i])
@@ -221,11 +224,17 @@ class EnsembleResults:
         values = summary[measure].to_numpy(dtype=float)
         finite = values[np.isfinite(values)]
         reasons = summary["termination_reason"]
+        hit = summary["knocked_in"].to_numpy(dtype=bool, copy=True)
+        terminating = set(self.manifest.get("ki_termination_products", ()))
+        if terminating:
+            for event in self.events:
+                if event.event == "knock_in" and event.product in terminating:
+                    hit[event.path] = True
         out: Dict[str, Any] = {
             "measure": measure, "n": int(finite.size), "n_paths": int(self.n_paths),
             "es_level": float(es_level), "tail": tail,
             "ko_frequency": float((reasons == "knock_out").mean()),
-            "ki_frequency": float(summary["knocked_in"].astype(bool).mean()),
+            "ki_frequency": float(hit.mean()),
             "maturity_frequency": float((reasons == "maturity").mean()),
             "data_end_frequency": float((reasons == "data_end").mean()),
         }

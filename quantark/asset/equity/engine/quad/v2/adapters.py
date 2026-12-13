@@ -357,6 +357,9 @@ def count_memory_arrears(product, env, count, event_phase="before"):
     return float(np.cumsum(historic)[-1]) if historic else 0.0
 
 
+_FORWARD_KO_THRESHOLD = 64
+
+
 def compile_contract(
     product,
     env,
@@ -366,6 +369,7 @@ def compile_contract(
     event_phase="before",
     lifecycle_state=None,
     fold=None,
+    allow_forward_ko=True,
 ):
     """Compile only known product classes; unknown subclasses fail closed.
 
@@ -612,6 +616,9 @@ def compile_contract(
                 )
     maturity, pre_maturity = mapping[maturity], mapping[pre_maturity]
     statistics = components == "events"
+    forward_ko = (statistics and allow_forward_ko and len(pre) >= _FORWARD_KO_THRESHOLD
+                  and not (phoenix or reset or terminating or instants)
+                  and not (continuous and params.continuous_grid_backend == "pointwise"))
     # the price components' aggregate channels (``price_components``); a statistics context reads every outcome from
     # its own per-row channels instead
     aggregates = ("ko", "coupon", "terminal") if components and not statistics else ()
@@ -633,7 +640,8 @@ def compile_contract(
                     key = row_keys[pos]
                     dates = (ko_records[pos].observation_date, ko_records[pos].settlement_date)
                 ko_metadata.append((key, mapping[r[0]], r[3], regime, r[0], dates[0], dates[1]))
-                channels += (f"ko_cash:{key}", f"ko_probability:{key}")
+                if not forward_ko:
+                    channels += (f"ko_cash:{key}", f"ko_probability:{key}")
                 if phoenix:
                     channels += (
                         f"coupon_cash:{key}",
@@ -643,6 +651,8 @@ def compile_contract(
                     if earned_channels:
                         # the coupon earned at the row, undiscounted (its payment time is path-dependent)
                         channels += (f"coupon_earned:{key}",)
+        if forward_ko:
+            channels += ("ko_cash:all", "ko_probability:all")
         channels += (
             "terminal_alive_cash",
             "terminal_ki_cash",
@@ -964,6 +974,8 @@ def compile_contract(
                         else "pre"
                     )
                     key = f"{regime}:{mapping[record[0]]!r}" if link is None else coupon_key
+                    if forward_ko:
+                        key = "all"
                     c[channels.index(f"ko_cash:{key}")] = record[2] * unit_df
                     c[channels.index(f"ko_probability:{key}")] = (
                         1 / env.get_discount_factor(t)

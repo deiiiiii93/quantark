@@ -82,9 +82,9 @@ def build_space_transport_sized(
     """
     base = build_space(request, market, config)
     theta = transport_theta(base, market)
-    if theta <= TRANSPORT_THETA_STAR:
+    if theta <= TRANSPORT_THETA_STAR and request.min_points <= config.points:
         return replace(base, transport_theta=theta)
-    want = math.ceil(config.points * math.sqrt(theta / TRANSPORT_THETA_STAR))
+    want = max(request.min_points, math.ceil(config.points * math.sqrt(theta / TRANSPORT_THETA_STAR)))
     delivered = min(want, config.max_points)
     if delivered == config.points:
         return replace(base, transport_theta=theta, transport_requested_points=want)

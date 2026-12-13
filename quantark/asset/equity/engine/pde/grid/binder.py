@@ -167,6 +167,7 @@ def union_request(requests: Sequence[GridRequest]) -> GridRequest:
         event_times=(),
         day_count=requests[0].day_count,
         enclosed_prices=tuple(sorted({p for r in requests for p in r.enclosed_prices})),
+        min_points=max(request.min_points for request in requests),
     )
 
 

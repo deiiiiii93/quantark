@@ -145,9 +145,30 @@ def _n1_short_snowball():
         accrual_config=copy.deepcopy(plain.accrual_config), contract_multiplier=1.0)
 
 
-def test_a_knock_in_termination_snowball_is_not_implemented():
-    """The vector lifecycle keeps a knocked-in path alive; an N1 note ends on its knock-in. Before this refusal the
-    run crashed on the first knock-in day (the tracker refuses a knocked-in N1)."""
-    with pytest.raises(NotImplementedError, match="TODO\\(owner\\)"):
-        ensemble_config(products=[ReplayProduct(product=_n1_short_snowball(), quantity=-1.0, position_id=1,
-                                                has_lifecycle=True)])
+@pytest.mark.parametrize("surface", [False, True])
+@pytest.mark.parametrize("delayed", [False, True])
+def test_knock_in_termination_books_the_first_close_only(surface, delayed):
+    from dataclasses import replace
+    from quantark.backtest.simulation.engine import EnsembleBacktestEngine
+    from test_asset.equity.product_autocallable.test_ki_termination_snowball import _records
+    from .conftest import make_market_path
+
+    product = _n1_short_snowball()
+    if delayed:
+        schedule = _records(product.barrier_config.ki_barrier, [1 / 365, 3 / 365], {1 / 365: 3 / 365})
+        product.barrier_config = replace(product.barrier_config, ki_observation_dates=None,
+                                         ki_observation_schedule=schedule)
+        product.validate()
+    config = ensemble_config(products=[ReplayProduct(product=product, quantity=-2.0, position_id=1,
+                                                     has_lifecycle=True)], **({"pricing": surface_pricing()} if surface else {}))
+    paths = make_market_path()
+    paths.spot[:2, 1] = product.initial_price * np.array([0.60, 0.65])
+    results = EnsembleBacktestEngine(config).run(paths)
+    for path in range(2):
+        events = [event for event in results.events if event.path == path and event.event != "settlement"]
+        assert [(event.day, event.event) for event in events] == [(1, "knock_in")]
+        assert events[0].cashflow == pytest.approx(-2 * product.get_knock_in_settlement(paths.spot[path, 1]))
+        assert results.summary.iloc[path].termination_reason == "ki_termination"
+        assert not results.summary.iloc[path].knocked_in
+        payments = [event for event in results.events if event.path == path and event.event == "settlement"]
+        assert [event.day for event in payments] == ([3] if delayed else [])

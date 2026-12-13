@@ -528,6 +528,21 @@ class TestCreateVolModelEngine:
         assert isinstance(engine, LocalVolSnowballMCEngine)
         assert engine._prebuilt is calibrated.local_vol_surface
 
+    @pytest.mark.parametrize("model", ["heston", "heston_slv"])
+    def test_replay_factory_prices_n1_on_first_adi_call(self, calibrated_models, model):
+        from test_asset.equity.product_autocallable.test_ki_termination_snowball import _two_level, flat_env
+
+        product = _two_level(103.0, 75.0, (0.5, 1.0), (0.25, 0.5, 1.0))
+        market = flat_env(85.0)
+        engine = create_vol_model_engine(vol_model=model, solver="pde", calibrated=calibrated_models[model],
+                                         product=product, engine_options={"n_x": 96, "n_v": 21, "n_t": 60})
+        value = engine.price(product, market)
+        stats = engine.calculate_event_stats(product, market)
+        assert value == stats.pv
+        assert stats.product_family == "ki_termination"
+        assert 0.0 < stats.termination.probability.sum() < 1.0
+        assert abs(stats.reconciliation_error) < 1e-10
+
     def test_heston_pde_with_grid_options(self, calibrated_models):
         calibrated = calibrated_models["heston"]
         engine = create_vol_model_engine(

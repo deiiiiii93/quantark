@@ -162,6 +162,11 @@ class KITerminationSnowballQuadEngine(SnowballQuadEngine):
             return amount * float(pricing_env.get_discount_factor(settlement_time))
         return amount
 
+    def _recording_settlements(self, product, pricing_env, ko_records):
+        if _terminates(product) and product.has_ki_barrier:
+            return [*ko_records, *product.resolve_ki_settlements(pricing_env)]
+        return ko_records
+
     def _price_once(self, product, pricing_env, *, fold=None) -> float:
         if not _terminates(product):
             return super()._price_once(product, pricing_env, fold=fold)

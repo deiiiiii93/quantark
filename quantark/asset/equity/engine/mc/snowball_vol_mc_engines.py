@@ -13,6 +13,7 @@ from scipy.special import ndtr, ndtri
 from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
 from quantark.asset.equity.engine.mc.term_inputs import build_mc_term_inputs
 from quantark.asset.equity.param import MCParams
+from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
 from quantark.param import GridVolSurface
 from quantark.priceenv import PricingEnvironment
 from quantark.montecarlo.qe_kernels import qe_variance_step
@@ -837,24 +838,12 @@ class LocalVolSnowballMCEngine(_VolModelSnowballMCBase):
             raise ValidationError(
                 "estimator='one_step_survival' does not support KO-reset snowballs"
             )
-        from quantark.asset.equity.product.option.ki_termination_snowball_option import (
-            KnockInTerminationSnowballOption,
-        )
-
-        if isinstance(product, KnockInTerminationSnowballOption):
-            # TODO(owner): factor the knock-in termination into the KO-survival branches (a knock-in before any
-            # knock-out ends the path with g(S_ki)); the override of _compute_payoffs skips the N1 kernel and
-            # priced N1 as the plain snowball (measured z +11.9 on the reference cell 1y_flat_s85).
-            raise NotImplementedError(
-                "TODO(owner): estimator='one_step_survival' has no knock-in termination; "
-                "KnockInTerminationSnowballOption is not implemented on it (use estimator='plain')"
-            )
         if product.barrier_config.ko_observation_type == ObservationType.CONTINUOUS:
             raise ValidationError(
                 "estimator='one_step_survival' requires DISCRETE KO observation "
                 "(the conditioning acts at KO observation dates)"
             )
-        if product.barrier_config.disable_ko_after_ki:
+        if product.barrier_config.disable_ko_after_ki and not isinstance(product, KnockInTerminationSnowballOption):
             raise ValidationError(
                 "estimator='one_step_survival' does not support "
                 "disable_ko_after_ki (the KO survival factorization assumes KO "
@@ -1180,6 +1169,23 @@ class LocalVolSnowballMCEngine(_VolModelSnowballMCBase):
                 "the survival conditioning is inconsistent with the barrier "
                 "comparison"
             )
+        terminating = isinstance(product, KnockInTerminationSnowballOption)
+        if terminating:
+            records = product.resolve_ki_settlements(pricing_env) if product.has_ki_barrier else []
+            if len(records) != len(ki_indices):
+                raise PricingError("knock-in termination records disagree with the survival path grid")
+            hit = np.zeros(n_paths, dtype=bool)
+            termination_pv = np.zeros(n_paths)
+            if records:
+                indices = np.asarray(ki_indices, dtype=int)
+                hit, first = self._check_ki_barriers(paths, indices, np.array([row.barrier for row in records]), False)
+                rows = first[hit]
+                closes = paths[np.flatnonzero(hit), indices[rows] + 1]
+                payment = np.array([row.settlement_time for row in records])[rows]
+                termination_pv[hit] = np.asarray([product.get_knock_in_settlement(close, pricing_env)
+                                                  for close in closes]) * self._df(payment)
+                q_ko = q_ko.copy()
+                q_ko[hit] *= np.asarray(ko_indices)[None, :] <= indices[rows, None]
         surv = 1.0 - q_ko
         # W_prev[:, k] = prod_{j<k}(1 - q_j); W_final = prod over all KO dates
         W_prev = np.cumprod(
@@ -1212,7 +1218,8 @@ class LocalVolSnowballMCEngine(_VolModelSnowballMCBase):
         # Maturity leg on the steered (never-KO) paths, with the KI indicator
         # replaced by its smooth survival weight. Payoff variants stay in the
         # product's own certified methods.
-        w_ki = self._oss_ki_survival_weight(product, pricing_env, paths, ki_indices)
+        w_ki = (~hit).astype(float) if terminating else self._oss_ki_survival_weight(
+            product, pricing_env, paths, ki_indices)
         terminal_spots = paths[:, -1]
         v0_payoffs = np.zeros(n_paths)
         v1_payoffs = np.zeros(n_paths)
@@ -1225,7 +1232,7 @@ class LocalVolSnowballMCEngine(_VolModelSnowballMCBase):
                     for spot in terminal_spots[need_v0]
                 ]
             )
-        if need_v1.any():
+        if not terminating and need_v1.any():
             v1_payoffs[need_v1] = np.array(
                 [
                     product.get_maturity_payoff_v1(spot, pricing_env)
@@ -1240,6 +1247,8 @@ class LocalVolSnowballMCEngine(_VolModelSnowballMCBase):
             W_final * (w_ki * v0_payoffs + (1.0 - w_ki) * v1_payoffs) * terminal_df
         )
         pv = branch_pv + maturity_pv
+        if terminating:
+            pv += W_final * termination_pv
 
         # Weighted event stats (probabilities exact; counts rounded, reporting-only).
         ko_prob_path = ko_w.sum(axis=1)

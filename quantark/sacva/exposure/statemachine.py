@@ -37,6 +37,7 @@ class BarrierStateMachine:
     continuous_ko: bool = False
     vol: float = 0.0
     initial_knocked_in: bool = False   # seasoned: knocked in before valuation
+    terminate_on_ki: bool = False
 
     def __post_init__(self) -> None:
         if self.ki_direction not in ("up", "down"):
@@ -113,6 +114,7 @@ class BarrierStateMachine:
         knocked_in = np.zeros((n_paths, n_t), dtype=bool)
         alive = np.ones((n_paths, n_t), dtype=bool)
         ko_idx = np.full(n_paths, -1, dtype=int)
+        termination_idx = np.full(n_paths, -1, dtype=int)
         rng = np.random.default_rng(self.seed)
         # seasoned trades may already be knocked in at valuation (the QUAD engine
         # prices such a trade from v_in); seed the KI history so t0 and every later
@@ -157,10 +159,16 @@ class BarrierStateMachine:
                 ko_idx[newly] = j
                 ko_post[newly] = True
                 dead = dead | hit
+            if self.terminate_on_ki:
+                termination_idx[ki & ~dead] = j
+                dead |= ki
+                ki.fill(False)
             knocked_in[:, j] = ki
             alive[:, j] = ~dead
-        return {"knocked_in": knocked_in, "alive": alive, "ko_idx": ko_idx,
-                "ko_post": ko_post}
+        result = {"knocked_in": knocked_in, "alive": alive, "ko_idx": ko_idx, "ko_post": ko_post}
+        if self.terminate_on_ki:
+            result["termination_idx"] = termination_idx
+        return result
 
     def _bridge_cross(self, s0, s1, barrier, dt, direction, rng):
         return _brownian_bridge_cross(s0, s1, barrier, (self.vol ** 2) * dt,

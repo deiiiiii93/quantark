@@ -408,6 +408,7 @@ class MonteCarloExposureEngine(ExposureEngine):
                                     if spec.post_ko_barrier is not None else None),
             times=times, seed=self.config.seed + 1,
             continuous=spec.ki_continuous, vol=spec.vol,
+            terminate_on_ki=spec.ki_settle_idx is not None,
             initial_knocked_in=spec.initial_knocked_in).run(paths[snow_key])
 
         ref_curve = trades[0].env
@@ -433,6 +434,14 @@ class MonteCarloExposureEngine(ExposureEngine):
             recv = recv + self._ko_receivable(
                 ko_idx, df, spec.post_ko_monitoring_idx, spec.post_ko_payoffs,
                 spec.post_ko_settle_idx, regime_mask=ko_post)
+        if spec.ki_settle_idx is not None:
+            for observation, settlement in zip(spec.ki_monitoring_idx, spec.ki_settle_idx):
+                if settlement <= observation:
+                    continue
+                mask = snow_state["termination_idx"] == observation
+                amounts = np.array([snow.product.get_knock_in_settlement(float(close), snow.env)
+                                    for close in paths[snow_key][mask, observation]])
+                recv[mask, observation:settlement] += amounts[:, None] * df[settlement] / df[observation:settlement]
         snow_value = snow_value + float(snow.quantity) * recv
         values = {id(snow): snow_value}
         for t in trades:

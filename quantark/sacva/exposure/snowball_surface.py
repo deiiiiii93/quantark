@@ -25,6 +25,7 @@ from quantark.asset.equity.engine.quad.v1.ko_reset import (
     KOResetSnowballQuadEngine,
 )
 from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
+from quantark.asset.equity.engine.quad.v1.ki_termination import KITerminationSnowballQuadEngine
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
 from quantark.sacva.exposure.value_surface import GridValueSurface
 from quantark.util.enum import ObservationType
@@ -51,7 +52,7 @@ class SnowballExposureSurface:
 
     times: np.ndarray                 # exposure grid (sorted backward-grid keys, t0=0)
     surface: GridValueSurface         # {t: {"alive": (g, v_out), "knocked_in": (g, v_in)}}
-    ko_barrier: float
+    ko_barrier: Optional[float]
     ko_direction: str                 # "up" (standard) / "down" (reverse)
     ko_monitoring_idx: List[int]
     ko_payoffs: List[float]           # KO redemption per observation (aligned to ko_monitoring_idx)
@@ -68,6 +69,7 @@ class SnowballExposureSurface:
     post_ko_monitoring_idx: List[int] = field(default_factory=list)
     post_ko_payoffs: List[float] = field(default_factory=list)
     post_ko_settle_idx: List[int] = field(default_factory=list)
+    ki_settle_idx: Optional[List[int]] = None
 
 
 def _grid_index(times: np.ndarray, t_obs: float) -> int:
@@ -150,19 +152,17 @@ def build_snowball_surface(trade) -> SnowballExposureSurface:
         KnockInTerminationSnowballOption,
     )
 
-    if isinstance(product, KnockInTerminationSnowballOption):
-        # TODO(owner): an absorbing "terminated" state (g(S_ki) paid at the record's settlement, then zero) in
-        # the state machine and the recorded grids; the two-regime surface moves a knocked-in path to the
-        # knocked-in continuation surface, i.e. prices N1 as the plain snowball (measured 88.54 for 87.81).
-        raise NotImplementedError(
-            "TODO(owner): stateful exposure has no knock-in termination state; "
-            "KnockInTerminationSnowballOption is not implemented on the SA-CVA snowball surface"
-        )
+    terminating = isinstance(product, KnockInTerminationSnowballOption)
+    if terminating:
+        if type(engine) is SnowballQuadEngine:
+            engine = KITerminationSnowballQuadEngine(params=engine.params)
+        if type(engine) is not KITerminationSnowballQuadEngine:
+            raise ValidationError(f"{trade.trade_id}: N1 exposure requires the QUAD V1 termination surface")
     # Two-regime (alive / knocked-in) exposure supports the plain SnowballQuadEngine and
     # the KO-reset engine (its KO barrier merely resets on KI — still two regimes). Phoenix
     # carries coupon-memory state the two-regime surface cannot represent -> deferred.
     ko_reset = type(engine) is KOResetSnowballQuadEngine
-    if not (type(engine) is SnowballQuadEngine or ko_reset):
+    if not terminating and type(engine) is not SnowballQuadEngine and not ko_reset:
         raise ValidationError(
             "stateful exposure supports SnowballQuadEngine and KOResetSnowballQuadEngine "
             f"(got {type(engine).__name__}); Phoenix is deferred")
@@ -170,7 +170,7 @@ def build_snowball_surface(trade) -> SnowballExposureSurface:
     # ---- v1 fences, validated BEFORE the expensive priced recording ----------
     # KO disabled after KI: the state machine cannot suppress KO for knocked-in
     # paths yet, while the recorded v_in surface assumes it can — would mis-zero.
-    if product.barrier_config.disable_ko_after_ki:
+    if not terminating and product.barrier_config.disable_ko_after_ki:
         raise ValidationError(
             f"{trade.trade_id}: disable_ko_after_ki exposure is deferred in v1 (the "
             "state machine would wrongly knock out an already-knocked-in path)")
@@ -221,7 +221,7 @@ def build_snowball_surface(trade) -> SnowballExposureSurface:
                     f"{trade.trade_id}: BGK_APPROXIMATION KI monitoring is deferred in v1 "
                     "(surface is continuous-shifted but the state machine is discrete); "
                     "use KnockInMonitoringMode.EXACT_DISCRETE")
-            ki_records = product.resolve_ki_observations(env)
+            ki_records = product.resolve_ki_settlements(env) if terminating else product.resolve_ki_observations(env)
             if not ki_records:
                 raise ValidationError(
                     f"{trade.trade_id}: KI barrier set but empty KI schedule")
@@ -242,6 +242,17 @@ def build_snowball_surface(trade) -> SnowballExposureSurface:
     finally:
         engine.record_backward_grids = prev
     grids = dict(engine._backward_grids)
+    if terminating and not grids:
+        decision = product.decide_observations_at_valuation(env.spot, env)
+        if decision.terminated_at_knock_in and decision.ki_record.settlement_time > Tolerance.ZERO:
+            ki_records = [decision.ki_record]
+            ko_records = []
+            ko_barrier = None
+            times = {0.0, float(decision.ki_record.settlement_time)}
+            if not any(same_instant(maturity, time) for time in times):
+                times.add(maturity)
+            for time in times:
+                grids[time] = (np.array([0.5 * env.spot, 2 * env.spot]), np.zeros(2), np.zeros(2))
     if not grids:
         # immediate KO (valuation spot breaches a t0 KO barrier) or zero maturity:
         # no forward surface exists. Signal termination; the exposure engine maps it
@@ -249,12 +260,18 @@ def build_snowball_surface(trade) -> SnowballExposureSurface:
         raise SnowballTerminatedAtValuation(trade.trade_id)
 
     # exposure grid = sorted recorded times; per-(t, state) surface
+    if terminating:
+        for record in ki_records:
+            payment = float(record.settlement_time)
+            if payment > maturity and not any(same_instant(payment, time) for time in grids):
+                grid = grids[0.0][0]
+                grids[payment] = (grid, np.zeros_like(grid), np.zeros_like(grid))
     times = np.array(sorted(grids), dtype=float)
     surface_grids = {}
     for t, (spot_grid, v_in, v_out) in grids.items():
         surface_grids[float(t)] = {
             "alive": (spot_grid, v_out),         # not yet knocked in
-            "knocked_in": (spot_grid, v_in),     # knock-in has occurred
+            "knocked_in": (spot_grid, np.zeros_like(v_in) if terminating else v_in),
         }
     surface = GridValueSurface(times, surface_grids, currency=trade.trade_currency)
 
@@ -287,6 +304,8 @@ def build_snowball_surface(trade) -> SnowballExposureSurface:
         ko_payoffs=ko_payoffs, ko_settle_idx=ko_settle_idx,
         ki_barrier=ki_barrier, ki_direction=ki_direction,
         ki_monitoring_idx=ki_monitoring_idx, ki_continuous=ki_continuous, vol=vol,
+        ki_settle_idx=([_grid_index(times, float(record.settlement_time)) for record in ki_records]
+                       if terminating else None),
         initial_knocked_in=initial_knocked_in,
         post_ko_barrier=post_ko_barrier,
         post_ko_monitoring_idx=post_ko_monitoring_idx,

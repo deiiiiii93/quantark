@@ -41,7 +41,7 @@ zero on every day (``retire_if_matured_before_run``).
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any, Callable, Dict, List, Optional
 
@@ -808,6 +808,8 @@ class AutocallableLifecycleTracker:
             )
         )
         ki_due, ki_barrier = [], []
+        ki_settle, ki_delay = [], []
+        terminating = _terminates_at_knock_in(product)
         continuous_barrier: Optional[float] = None
         if ki_continuous:
             barrier = product.barrier_config.ki_barrier
@@ -818,6 +820,9 @@ class AutocallableLifecycleTracker:
             for rec in self._scheduled_records(product, env, "ki"):
                 ki_due.append(self._record_first_due(dates, rec, product))
                 ki_barrier.append(float(rec["barrier"]) if rec["barrier"] is not None else np.nan)
+                if terminating:
+                    ki_settle.append(settlement_position(rec["settlement_date"], ki_due[-1]))
+                    ki_delay.append(float(rec["settlement_time"]) - float(rec["time"]))
 
         terminal_due, terminal_settle, terminal_delay = self._calendar_terminal(
             product, env, first_due, settlement_position, terminal_payment_date)
@@ -829,6 +834,8 @@ class AutocallableLifecycleTracker:
             ko_settlement_day=np.array(ko_settle, dtype=np.int64),
             ki_due_day=np.array(ki_due, dtype=np.int64),
             ki_barrier=np.array(ki_barrier, dtype=float),
+            ki_settlement_day=np.asarray(ki_settle, dtype=np.int64) if terminating else None,
+            ki_settlement_delay=np.asarray(ki_delay, dtype=float) if terminating else None,
             ki_continuous=ki_continuous,
             ki_continuous_barrier=continuous_barrier,
             terminal_due_day=int(terminal_due),
@@ -1283,3 +1290,5 @@ class CalendarSchedule:
     terminal_settlement_delay: float
     clock_origin: Optional[pd.Timestamp]
     matured_before_run: bool
+    ki_settlement_day: Optional[np.ndarray] = field(default=None, kw_only=True)
+    ki_settlement_delay: Optional[np.ndarray] = field(default=None, kw_only=True)

@@ -93,6 +93,45 @@ def _family_of(product):
     return "phoenix" if isinstance(product, PhoenixOption) else "snowball"
 
 
+@pytest.mark.parametrize("model", ["heston", "slv"])
+def test_adi_absorbs_ki_and_reconciles_each_settlement(model):
+    from quantark.asset.equity.engine.mc import HestonSnowballMCEngine
+    from quantark.asset.equity.param import MCParams
+    from test_asset.equity.product_autocallable.test_ki_termination_snowball import _two_level, flat_env
+
+    times = (0.25, 0.5, 0.75, 1.0)
+    product = _two_level(103.0, 75.0, times, times, ki_settlement={0.25: 0.35, 0.5: 0.6}, protection=None)
+    market = flat_env(85.0, rate=0.03)
+    engine = _adi(model, "snowball", n_x=160, n_v=24, n_t=120)()
+    stats = engine.calculate_event_stats(product, market)
+    assert stats.product_family == "ki_termination"
+    np.testing.assert_allclose(stats.termination.payment_times, [0.35, 0.6, 0.75, 1.0])
+    assert stats.pv == engine.price(product, market)
+    assert abs(stats.probability_residual) < RESIDUAL_BOUND
+    assert abs(stats.reconciliation_error) < RECONCILIATION_BOUND
+    assert stats.termination.probability.sum() == pytest.approx(stats.knock_in.probability)
+    reference = HestonSnowballMCEngine(HP, params=MCParams(num_paths=100000, seed=421), substeps_per_interval=12)
+    assert abs(stats.pv - reference.price(product, market)) < 5 * reference.get_last_std_error()
+
+
+@pytest.mark.parametrize("model", ["heston", "slv"])
+def test_adi_n1_valuation_close_and_priority(model):
+    from test_asset.equity.product_autocallable.test_ki_termination_snowball import _two_level, flat_env
+
+    market = flat_env(70.0, rate=0.03)
+    engine = _adi(model, "snowball")()
+    for level in (103.0, 68.0):
+        product = _two_level(level, 75.0, (0.0, 1.0), (0.0, 1.0), ki_settlement={0.0: 0.1})
+        stats = engine.calculate_event_stats(product, market)
+        assert stats.pv == engine.price(product, market)
+        assert stats.termination.probability[0] == float(level > 70.0)
+        if level > 70.0:
+            assert stats.pv == pytest.approx(product.get_knock_in_settlement(70.0, market)
+                                             * market.get_discount_factor(0.1))
+        else:
+            assert stats.observations.probability[0] == 1.0
+
+
 #: name -> (solver factory, product factory, env factory)
 ROUTES = {
     "h_sb_dki": (_adi("heston", "snowball"), lambda: grid.snowball("discrete"), grid.flat_env),

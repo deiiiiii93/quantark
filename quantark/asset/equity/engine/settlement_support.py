@@ -355,6 +355,8 @@ def validate_settlement_capability(
         )
     required = requested_settlement_support(product, lifecycle_state)
     declared = getattr(engine, "settlement_support", SettlementSupport.NONE)
+    if required is not SettlementSupport.NONE and hasattr(type(engine), "settlement_support_for"):
+        declared = engine.settlement_support_for(product)
     if not isinstance(declared, SettlementSupport):
         raise ValidationError(
             f"{type(engine).__name__}.settlement_support must be "

@@ -26,6 +26,7 @@ from quantark.asset.equity.product.option.ki_termination_snowball_option import 
 from quantark.util.enum.engine_enums import EngineType
 from quantark.execution.errors import CapabilityError
 from quantark.util.exceptions import NumericalError, ValidationError
+from quantark.util.numerical import is_zero
 from .adapters import compile_contract
 from .context import prepare_compiled, interval_moments
 from .contract import Action, Event, CompiledContract
@@ -267,6 +268,10 @@ class AutocallableQuadEngineV2(BaseEngine):
         self._validate_market(product, pricing_env, contract)
         pending = pending_receivable_pv(lifecycle_state, pricing_env)
         moments = interval_moments(pricing_env, product.strike, [event.time for event in contract.events])
+        if "ko_probability:all" in contract.channels and any(is_zero(v) for v in moments[1][1:]):
+            contract = compile_contract(product, pricing_env, self.params, components=components,
+                                        event_phase=event_phase, lifecycle_state=lifecycle_state, fold=fold,
+                                        allow_forward_ko=False)
         key = (contract, tuple(array.tobytes() for array in moments), repr(asdict(self.params)), pending,
                contract.metadata.get("continuous_model"), fold)
         spot = pricing_env.spot
@@ -447,9 +452,9 @@ class AutocallableQuadEngineV2(BaseEngine):
     ):
         """``EventStatistics`` of the contract (unified event statistics spec §Contracts; ``quad/v2/statistics.py``).
 
-        Every termination outcome is its own backward channel of the price's recursion, read at the spot; the
-        knock-in path statistics come from the forward adjoint pass of the same recursion (``quad/v2/adjoint.py``),
-        run only when ``streams`` asks for the knock-in stream (``None``: everything). ``pv`` is ``price()``'s value
+        Long snowball schedules share a pair of KO channels, split per observation by the same forward adjoint
+        pass that supplies the knock-in path statistics (``quad/v2/adjoint.py``). Other termination outcomes
+        use individual backward channels. ``pv`` is ``price()``'s value
         (pending receivables included). A terminated lifecycle state returns its receivables alone, or ``None``
         when nothing is left unpaid (spec AC17).
         """

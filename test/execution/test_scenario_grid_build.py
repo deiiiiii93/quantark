@@ -658,3 +658,21 @@ def test_two_short_snowballs_share_a_mesh_that_reaches_past_the_reporting_axis(s
               f"samples {len(p.gate.samples)}")
         assert p.gate.passed and not p.gate.shared_mesh_failed
         assert any(s.spot == 90.0 and s.timestamp == TS for s in p.gate.samples)
+
+
+@pytest.mark.slow
+def test_mixed_book_shares_barrier_mesh_through_the_last_pre_expiry_close():
+    from execution.benchmark_scenario_grid import build_book
+    from quantark.execution import ScenarioGridSpec
+    from quantark.intraday import VarianceProfile
+
+    book, fixings, sessions = build_book(20)
+    spec = ScenarioGridSpec(session_calendar=sessions, horizon_trading_days=21, fixings=fixings,
+                            variance_profile=VarianceProfile("desk", "1", 244, 0.25, (0.35, 0.35), (0.05,)))
+    grid = build_scenario_grid(book, spec)["IDX"]
+    assert len(grid.positions) == 20
+    for position in grid.positions:
+        assert position.mesh == "shared" and position.gate.passed, position.position_id
+        if position.position_id in ("p006", "p015"):
+            assert any(sample.timestamp.strftime("%Y-%m-%d %H:%M") == "2026-10-14 15:00"
+                       and np.isclose(sample.spot, 110.0) and sample.passed for sample in position.gate.samples)

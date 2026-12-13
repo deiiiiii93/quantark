@@ -1495,6 +1495,10 @@ class SnowballPDESolver(BasePDESolver):
         already-knocked-in products). Requires the solve state and the
         environment first — the adapter's solve state guarantees the order;
         external callers go through ``core.prepare.request_geometry``.
+
+        For continuous KI, daily log drift above half a daily standard deviation makes repeated
+        backward Euler event damping materially broaden the first-passage distribution. Refine both
+        axes together. The daily and monthly first-passage tests cover the chosen preset floors.
         """
         strike = float(product.strike)
         align = self._ko_coupon_align_times(product, tau)
@@ -1505,6 +1509,15 @@ class SnowballPDESolver(BasePDESolver):
         )
         criticals = [market.spot, strike]
         criticals += [b for b in self._get_barriers(product) if b and b > 0]
+        min_points = min_steps = 0
+        if self._ki_continuous and product.has_ki_barrier:
+            drift = market.r_ref - market.q_ref - 0.5 * market.sigma_ref ** 2
+            drift_per_sd = abs(drift) / (market.sigma_ref * np.sqrt(market.bus_days_in_year))
+            if drift_per_sd > 0.5:
+                min_points = 1600
+                override = self.params.grid
+                if override is None or (override.steps_per_day is None and override.time_steps is None):
+                    min_steps = 24
         return GridRequest(
             tau=tau,
             bound_anchors=(market.spot, strike),
@@ -1515,6 +1528,8 @@ class SnowballPDESolver(BasePDESolver):
             extra_times=() if extra_times is None else tuple(extra_times),
             refinement=self._time_refinement(product),
             day_count=market.bus_days_in_year,
+            min_points=min_points,
+            min_steps_per_day=min_steps,
         )
 
     def _populate_observation_maps(

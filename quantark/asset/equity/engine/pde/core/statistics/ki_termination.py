@@ -147,13 +147,17 @@ class KITerminationStatistics(SnowballStatistics):
 
     def _forward_split(self, states, captures, unavailable):
         """``(probability, discounted cash)`` per knock-in record, and the knock-in fields, from one forward pass."""
-        result = adjoint.forward_pass(self, states, captures)
+        runner = getattr(self, "forward_runner", None)
+        result = runner() if runner is not None else adjoint.forward_pass(self, states, captures)
         self.forward_runner = lambda: result
         try:
             probability_total, expected_time, ki_table, reason = adjoint.knock_in_from_forward_pass(
                 self, states, captures)
         finally:
-            del self.forward_runner
+            if runner is None:
+                del self.forward_runner
+            else:
+                self.forward_runner = runner
         times = np.array([float(r.observation_time) for r in self.ki_records], dtype=float)
         if ki_table.times.size != times.size or np.any(np.abs(ki_table.times - times) >= Tolerance.ZERO):
             raise PricingError("the forward pass's knock-in rows are not the product's knock-in settlement records")
@@ -174,7 +178,8 @@ class KITerminationStatistics(SnowballStatistics):
         cash = np.zeros(times.size)
         duals = result.ki_duals or {}
         for k, record in enumerate(self.ki_records):
-            j = adjoint._column_of(layout, float(record.observation_time), tau)
+            j = (result.column_of(float(record.observation_time)) if result.column_of is not None
+                 else adjoint._column_of(layout, float(record.observation_time), tau))
             moved = duals.get(j)
             if moved is not None:
                 seed = solver._termination_cash(product, env, self.s, record)

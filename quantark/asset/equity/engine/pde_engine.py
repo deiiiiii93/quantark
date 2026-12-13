@@ -115,6 +115,9 @@ class PDEEngine(BaseEngine):
         super().__init__(self.params)
         self._solver_cache: Dict[Type[BaseEquityProduct], BasePDESolver] = {}
 
+    def settlement_support_for(self, product):
+        return self._get_solver(product).settlement_support
+
     def _get_solver(self, product: BaseEquityProduct) -> BasePDESolver:
         """
         Get the appropriate PDE solver for the given product type.

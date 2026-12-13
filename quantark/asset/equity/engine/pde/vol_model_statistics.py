@@ -67,8 +67,18 @@ class _VarianceClaimBreach:
         base = self.stats.breach.seed(np.zeros((block.shape[0], self.stats.n_cols)))
         return np.repeat(base[:, None, :], self.n_v, axis=1).reshape(block.shape)
 
+    def seed_termination(self, block, cash, record):
+        base = np.zeros((block.shape[0], self.stats.n_cols))
+        self.stats.breach.seed_termination(base, cash, record)
+        block.reshape(block.shape[0], self.n_v, self.stats.n_cols)[...] = base[:, None, :]
+
 
 def _family(owner, product):
+    from .ki_termination_snowball_pde_solver import KITerminationSnowballPDESolver
+    from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
+
+    if isinstance(product, KnockInTerminationSnowballOption):
+        return KITerminationSnowballPDESolver(params=owner.params)
     from .snowball_pde_solver import SnowballPDESolver
     from .phoenix_pde_solver import PhoenixPDESolver
     from .ko_reset_snowball_pde_solver import KOResetSnowballPDESolver

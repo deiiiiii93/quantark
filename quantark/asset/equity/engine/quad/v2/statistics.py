@@ -1,18 +1,19 @@
 """``EventStatistics`` of the QUAD V2 engines (unified event statistics spec §Contracts, T16).
 
-The statistics context compiles one backward channel per termination outcome beside the price (``adapters.py``,
+The statistics context compiles backward channels for termination outcomes beside the price (``adapters.py``,
 ``components="events"``): per knock-out record its probability (``1 / DF(t)`` paid on the knock-out) and redemption
 cash, per Phoenix row the coupon probability, the coupon cash (memory arrears and the coupon paid with a knock-out
 included, attributed to the earning row), the coupon paid at each ending event and, under EXPIRY pay, the coupon earned
 at the row undiscounted; the maturity (never knocked in) and knocked-in settlement units and cash. This module reads
 them at the spot into the one result type:
 
-* every outcome from its own channel (DESIGN §4.7); cash to pay ``discounted / DF(payment)`` on rows paid at a
+* long single-record snowball schedules share KO channels split by the forward pass at each event.
+  Other outcomes use their own channels. Cash to pay is ``discounted / DF(payment)`` on rows paid at a
   deterministic time, the undiscounted earned-coupon channel on EXPIRY rows (path-dependent payment), whose cash the
   ledger books at the ending events;
 * the knock-in path statistics by the valuation-date rules (DESIGN §4.5); elsewhere P(knock in before any knock-out),
   the expected first knock-in time and the per-date knock-in table from the forward adjoint pass (``adjoint.py``), run
-  only when the request asks for the knock-in stream (spec D17);
+  when the request asks for the knock-in stream or needs the KO split;
 * the expected knocked-in loss ``principal DF(payment) P(KI settlement) - KI settlement cash``;
 * receivables (DESIGN §4.9c): the lifecycle state's pending flows, inside the cash identity, never events; a
   terminated note reports them alone, or nothing when they are settled (spec AC17).
@@ -256,7 +257,7 @@ def _valuation_decisions(context, spot):
 # --- the knock-in table from the forward pass -----------------------------------------------------------------------
 
 
-def knock_in_table(product, env, context, spot):
+def knock_in_table(product, env, context, spot, result=None):
     """``(probability, expected_time, KnockInTable, expected_time_reason)`` from the forward pass (DESIGN §4.5): rows
     on the product's KI schedule (discrete), or one per trading day of the window (continuous, each interval's crossing
     mass split by its first-passage law, rows ``interpolated`` where a day boundary is not an event time).
@@ -268,7 +269,8 @@ def knock_in_table(product, env, context, spot):
     log = context._march
     metadata = context.diagnostics
     contract = log.contract
-    result = forward_pass(log, spot)
+    if result is None:
+        result = forward_pass(log, spot)
     t = result.times
     df = np.array([_df(env, x) for x in t])
     event_p = result.first_knock_in / df
@@ -371,8 +373,26 @@ def v2_event_statistics(product, env, context, values: Dict[str, float], *, pv: 
     # knock-out table: one row per record (KO-reset: both schedules, the pre record first at a tie)
     times = np.array([float(r[4]) for r in records], dtype=float)
     payment = np.array([float(r[2]) for r in records], dtype=float)
-    probability = np.array([values[f"ko_probability:{r[0]}"] for r in records], dtype=float)
-    discounted = np.array([values[f"ko_cash:{r[0]}"] for r in records], dtype=float)
+    forward = None
+    if "ko_probability:all" in values:
+        law_intervals = set()
+        if metadata["continuous"] and es.want_knock_in_path(streams):
+            days, _ = knock_in_day_axis(product, env, float(metadata["ki_horizon"]))
+            event_times = np.asarray([event.time for event in context._march.contract.events])
+            law_intervals.update(np.searchsorted(event_times, days[not_a_grid_time(days, event_times)]))
+        forward = forward_pass(context._march, spot, law_intervals=law_intervals)
+        probability_channel = context.channels.index("ko_probability:all")
+        cash_channel = context.channels.index("ko_cash:all")
+        by_time = dict(zip(forward.times, forward.actions))
+        probability = np.zeros(len(records))
+        discounted = np.zeros(len(records))
+        for index, record in enumerate(records):
+            for _, action, mass, _ in by_time[record[1]]:
+                probability[index] += mass * action.cash[probability_channel]
+                discounted[index] += mass * action.cash[cash_channel]
+    else:
+        probability = np.array([values[f"ko_probability:{r[0]}"] for r in records], dtype=float)
+        discounted = np.array([values[f"ko_cash:{r[0]}"] for r in records], dtype=float)
     tags = np.array([0 if r[3] == "pre" else 1 for r in records])
     order = np.lexsort((tags, times)) if records else np.zeros(0, dtype=int)
     records = [records[i] for i in order]
@@ -429,7 +449,7 @@ def v2_event_statistics(product, env, context, values: Dict[str, float], *, pv: 
                             discounted_cash=ki_settlement.discounted_cash, payment_time=ki_settlement.payment_time)
     knock_in, ki_table = es.knock_in_fields(
         rule, want=es.want_knock_in_path(streams), probability_no_ko=ki_settlement.probability, expected_loss=loss,
-        unavailable=unavailable, forward=lambda: knock_in_table(product, env, context, spot),
+        unavailable=unavailable, forward=lambda: knock_in_table(product, env, context, spot, forward),
         valuation_dates=es.at_valuation_dates(product, env),
     )
 

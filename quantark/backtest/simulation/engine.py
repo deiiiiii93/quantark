@@ -16,6 +16,7 @@ import pandas as pd
 from quantark.asset.equity.lifecycle import AutocallableLifecycleTracker, tracker_for
 from quantark.asset.equity.lifecycle.ko_reset import KOResetCalendarSchedule
 from quantark.asset.equity.lifecycle.state import AutocallableLifecycleState
+from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
 from quantark.backtest.replay.market import derive_implied_dividend_yield
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
@@ -241,7 +242,9 @@ class EnsembleBacktestEngine:
         )
 
     def _check_calendar(self, schedules, n_days: int) -> None:
-        short = [s for s in schedules if s.terminal_settlement_day < 0]
+        short = [schedule for schedule in schedules if schedule.terminal_settlement_day < 0
+                 or (schedule.ki_settlement_day is not None
+                     and np.any((schedule.ki_due_day >= 0) & (schedule.ki_settlement_day < 0)))]
         if short and not self.config.allow_data_end:
             raise ValidationError(
                 f"the path calendar of {n_days} days ends before {len(short)} product(s) "
@@ -399,7 +402,10 @@ class EnsembleBacktestEngine:
                 div_yield=div_yield[i],
                 valuation_date=pd.Timestamp(day).to_pydatetime(),
             )
-            out[n] = float(product.get_payoff(float(spot[i]), env, knocked_in=bool(knocked_in[n])))
+            if knocked_in[n] and isinstance(pricer.product, KnockInTerminationSnowballOption):
+                out[n] = pricer.product.get_knock_in_settlement(float(spot[i]), env)
+            else:
+                out[n] = float(product.get_payoff(float(spot[i]), env, knocked_in=bool(knocked_in[n])))
         return out
 
     def _ko_reset_payoffs(self, product, day, idx, knocked_in, spot, vol, rate, div_yield, basis, tenors):
@@ -508,6 +514,8 @@ class EnsembleBacktestEngine:
             "path_meta": dict(paths.meta),
             "engine_fingerprint": pricers[0].fingerprint(),
             "product_fingerprints": [p.product_fingerprint for p in pricers],
+            "ki_termination_products": [index for index, schedule in enumerate(lifecycle.schedules)
+                                        if schedule.ki_settlement_day is not None],
             "provider": self.config.pricing.provider,
             "mode": self.config.pricing.mode,
             "gate": gate.as_dict(),

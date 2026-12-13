@@ -229,7 +229,7 @@ class KITerminationSnowballPDESolver(SnowballPDESolver):
         termination, in place."""
         cash = self._termination_cash(product, pricing_env, s_vec, record)
         if breach is None:
-            v1[...] = cash
+            v1[...] = cash[:, None] if v1.ndim == 2 else cash
         else:
             breach.seed_termination(v1, cash, record)
 

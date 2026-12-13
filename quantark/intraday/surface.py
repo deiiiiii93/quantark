@@ -743,10 +743,19 @@ def bind_shared_surface_layouts(plans: Sequence[SurfacePlan], taus: Sequence[flo
     from quantark.asset.equity.engine.pde.core.prepare import Operation, OutputRequest, request_geometry
     from quantark.asset.equity.engine.pde.grid import GridConfig, Layout, validate_external_layout
     from quantark.asset.equity.engine.pde.grid.binder import union_request, widest_market
+    from quantark.asset.equity.engine.pde.grid.config import ACCURACY_PROFILES
+    from quantark.asset.equity.product.option.barrier_option import BarrierOption
 
     spots = _validated_spots(spots)
     members = [plan.shared_member(taus) for plan in plans]
     layouts = bind_shared_surface_layout(members, points=points)
+    spatial = layouts[0].spatial
+    if (points is None and spatial.transport_theta is not None and len(members) > 1
+            and any(isinstance(member.product, BarrierOption) for member in members)):
+        base = GridConfig(**dict(zip((field.name for field in fields(GridConfig)), layouts[0].config_key)))
+        target = min(ACCURACY_PROFILES["high"]["points"], base.max_points)
+        if len(spatial.x) < target:
+            layouts = bind_shared_surface_layout(members, points=target)
     requests = [layout.request for layout in layouts]
     markets = []
     for m in members:

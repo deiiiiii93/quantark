@@ -407,7 +407,8 @@ class _Pass:
         crossed = float(np.sum(hit_side.m0))
         if crossed != 0.0:
             interval["mass"] += crossed
-            interval["laws"].append((x.copy(), discount * flat.copy()))
+            if interval["laws"] is not None:
+                interval["laws"].append((x.copy(), discount * flat.copy()))
 
     def survival_transpose(self, x, coefficients, event, regions, mean, variance, wanted, edges) -> _FunctionDual:
         """The dual of ``Σ_i c_i S(x_i)``, ``S`` the survival integral of ``alive - hit`` by
@@ -525,7 +526,7 @@ class _Pass:
         self.valuation_law = (float(np.sum(hit_side.m0)), (np.array([x0]), np.array([discount])))
         return duals
 
-    def run(self, x0) -> ForwardPass:
+    def run(self, x0, law_intervals=None) -> ForwardPass:
         log, contract = self.log, self.contract
         events = contract.events
         n = len(events)
@@ -574,7 +575,8 @@ class _Pass:
                 )
             regions = _regions(nxt)
             duals = {}
-            interval = {"mass": 0.0, "laws": []}
+            retain = law_intervals is None or i + 1 in law_intervals
+            interval = {"mass": 0.0, "laws": [] if retain else None}
             for state, g in sorted(grids.items()):
                 hit = self.pairs.get(state) if contract.continuous_barrier is not None else None
                 if hit is None:
@@ -637,8 +639,11 @@ class _Pass:
         return self.ki_terminal is not None and action.cash[self.ki_terminal] != 0.0
 
 
-def forward_pass(log: MarchLog, spot: float) -> ForwardPass:
+def forward_pass(log: MarchLog, spot: float, *, law_intervals=None) -> ForwardPass:
     """The forward adjoint pass of ``log``'s recursion read at ``spot``.
+
+    ``law_intervals`` restricts saved mesh-sized crossing laws to intervals needing a day split.
+    Interval masses and event actions are always reported.
 
     Raises:
         AdjointUnavailable: a route whose maps the pass does not transpose (module docstring); the reason says why.
@@ -661,4 +666,4 @@ def forward_pass(log: MarchLog, spot: float) -> ForwardPass:
     channels = contract.channels
     runner.ko_channels = [i for i, name in enumerate(channels) if name.startswith("ko_probability:")]
     runner.ki_terminal = channels.index("terminal_ki_probability") if "terminal_ki_probability" in channels else None
-    return runner.run(float(np.log(spot)))
+    return runner.run(float(np.log(spot)), law_intervals)

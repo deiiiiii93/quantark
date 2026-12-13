@@ -62,6 +62,7 @@ class VectorLifecycle:
         shape = (self.n_products, self.n_paths)
         self.alive = np.ones(shape, dtype=bool)
         self.knocked_in = np.zeros(shape, dtype=bool)
+        self.terminated_at_knock_in = np.zeros(shape, dtype=bool)
         self.knocked_out = np.zeros(shape, dtype=bool)
         self.matured = np.zeros(shape, dtype=bool)
         self.settled = np.zeros(shape, dtype=bool)
@@ -107,7 +108,7 @@ class VectorLifecycle:
         # silence another product's knock-in on the same path.
         ko_records, today_ko = self._knock_out(p, schedule, d, spot)
         records = list(ko_records)
-        records += self._knock_in(p, schedule, d, spot, today_ko)
+        records += self._knock_in(p, schedule, d, spot, today_ko, payoff_fn)
         records += self._maturity(p, schedule, d, spot, payoff_fn)
         records += self._settle(p, schedule, d)
         return records
@@ -150,7 +151,7 @@ class VectorLifecycle:
                                                float(schedule.ko_barrier[idx]), cashflow))
         return records, today_ko
 
-    def _knock_in(self, p, schedule, d, spot, today_ko: np.ndarray) -> List[LifecycleRecord]:
+    def _knock_in(self, p, schedule, d, spot, today_ko: np.ndarray, payoff_fn=None) -> List[LifecycleRecord]:
         records: List[LifecycleRecord] = []
         # ``observe`` returns as soon as a knock-out fires, so a path that
         # knocked out today never reaches its knock-in test.
@@ -169,6 +170,14 @@ class VectorLifecycle:
             self.observed_ki[p][due, idx] = True
             barrier = float(schedule.ki_barrier[idx])
             hit = due & ~self.knocked_in[p] & _barrier_hit(spot, barrier, schedule.is_reverse, is_ko=False)
+            if schedule.ki_settlement_day is not None and hit.any():
+                paths = np.flatnonzero(hit)
+                amounts = self.quantities[p] * np.asarray(payoff_fn(p, paths, np.ones(paths.size, dtype=bool)))
+                self._terminate(p, schedule, d, hit, amounts, settle_day=int(schedule.ki_settlement_day[idx]),
+                                delay=float(schedule.ki_settlement_delay[idx]), knocked_out=False, ki_termination=True)
+                records.extend(LifecycleRecord(p, int(path), d, "knock_in", idx, float(spot[path]), barrier,
+                                               float(amount)) for path, amount in zip(paths, amounts))
+                continue
             self.knocked_in[p][hit] = True
             for i in np.flatnonzero(hit):
                 records.append(LifecycleRecord(p, int(i), d, "knock_in", idx, float(spot[i]),
@@ -194,8 +203,8 @@ class VectorLifecycle:
             for i, c in zip(due, cashflows)
         ]
 
-    def _terminate(self, p, schedule, d, mask, cashflow: float, *, settle_day: int,
-                   delay: float, knocked_out: bool) -> None:
+    def _terminate(self, p, schedule, d, mask, cashflow, *, settle_day: int,
+                   delay: float, knocked_out: bool, ki_termination: bool = False) -> None:
         """Book a terminal cashflow the way ``mark_ko`` / ``mark_maturity`` do.
 
         A flow whose payment is not after its determination is paid and
@@ -203,7 +212,9 @@ class VectorLifecycle:
         until the settlement day, and on the numeric clock the ledger pays
         it as soon as the valuation point reaches its payment time.
         """
-        if knocked_out:
+        if ki_termination:
+            self.terminated_at_knock_in[p][mask] = True
+        elif knocked_out:
             self.knocked_out[p][mask] = True
         else:
             self.matured[p][mask] = True

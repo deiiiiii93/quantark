@@ -97,6 +97,12 @@ knock-outs and touches, and knock-in barrier options, are solved on their own. E
 then compared with the independent intraday PDE route at sample points: now, the first and
 last intraday instant and the latest close, each at 90%, 95%, 100%, 105% and 110% of spot.
 
+When a shared book includes a discrete barrier option, the automatic union mesh uses at least the high
+profile's 800 spatial points before extending the edges, subject to the selected mesh's `max_points`.
+Spreading the standard 400 points over the union can underresolve a barrier one close before expiry, even
+after refining time. An explicit `shared_mesh_points` still takes precedence. The gate and own-mesh
+fallback apply regardless of the point count.
+
 A sample passes when `|ΔPV| ≤ 1 bp` of the position's notional per contract (initial price ×
 multiplier; a DCN's `notional`; a one-touch's payout × multiplier) and
 `|Δdelta| ≤ max(1% × |delta|, 1e-3 × multiplier)`. A position that fails on the shared mesh

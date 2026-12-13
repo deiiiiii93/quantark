@@ -3,9 +3,10 @@
 * Local-vol 1D PDE: ``LocalVolKITerminationSnowballPDESolver`` prices N1 (the termination seed on the local-vol
   march); at a flat local-vol surface it is the BSM N1 PDE, on a skewed surface it agrees with the local-vol MC
   engine's N1 kernel.  The replay routes N1 to it under ``vol_model='localvol'``, ``solver='pde'``.
-* Heston / SLV 2D ADI: no termination seed and no reset-trigger surface on the native march, so N1 and a KO-reset
-  with a reset trigger raise ``NotImplementedError`` on every 2D entry point that would return a number (measured
-  before: N1 priced as the plain snowball, +0.74 on 1y_flat_s85; a triggered KO-reset +1.05 / +2.62 off).
+* Heston / SLV 2D ADI: N1 is seeded with its knock-in termination on each variance slice and tends to the BSM N1
+  PDE at the flat-vol limit (it used to price as the plain snowball, +0.74 on 1y_flat_s85). There is no
+  reset-trigger surface on the native march, so a KO-reset with a reset trigger raises ``NotImplementedError`` on
+  every 2D entry point that would return a number (measured before: +1.05 / +2.62 off).
 
 The plain products' numbers are pinned at values computed before the change (same small grids, same machine).
 """
@@ -145,23 +146,48 @@ def test_replay_day_engines_hand_the_product_to_the_vol_model_factory(monkeypatc
     assert seen == [product]
 
 
-# --- Heston / SLV 2D ADI: N1 refused --------------------------------------------------------------------------------
+# --- Heston / SLV 2D ADI: N1 priced with the knock-in termination seed -------------------------------------------
 
-@pytest.mark.parametrize("operation", ["price", "calculate_greeks", "calculate_event_stats"])
-def test_heston_and_slv_adi_refuse_n1(operation):
+#: HESTON is the 22% flat-vol limit, so the ADI N1 price tends to the 1D BSM termination PDE (87.8230). Measured
+#: 2026-12-13, ADI - 1D: +0.0704 (60x12x126, SMALL_ADI), +0.0621 (120x12x252), +0.0109 (240x12x504) -- grid error,
+#: shrinking. The old route priced N1 as the plain snowball, 0.78 higher on the same ADI grid.
+N1_ADI_SMALL_GRID_TOL = 0.1
+N1_TERMINATION_EFFECT_FLOOR = 0.6
+
+
+def _adi_routes(env):
+    return ((HestonSnowballPDESolver(HESTON, **SMALL_ADI), env),
+            (HestonSLVSnowballPDESolver(HESTON, leverage_surface=_unit_leverage(), **SMALL_ADI), _flat(env)))
+
+
+def test_heston_and_slv_adi_price_n1_with_its_termination():
     product, env = _n1("1y_flat_s85")
-    for solver, pricing_env in ((HestonSnowballPDESolver(HESTON, **SMALL_ADI), env),
-                                (HestonSLVSnowballPDESolver(HESTON, leverage_surface=_unit_leverage(), **SMALL_ADI),
-                                 _flat(env))):
-        with pytest.raises(NotImplementedError, match="TODO\\(owner\\)"):
-            getattr(solver, operation)(product, pricing_env)
+    plain, _ = _plain("1y_flat_s85")
+    reference = KITerminationSnowballPDESolver().price(product, env)
+    for solver, pricing_env in _adi_routes(env):
+        value = solver.price(product, pricing_env)
+        assert value == pytest.approx(reference, abs=N1_ADI_SMALL_GRID_TOL)
+        assert solver.price(plain, pricing_env) - value > N1_TERMINATION_EFFECT_FLOOR
+        assert math.isfinite(solver.calculate_greeks(product, pricing_env)["delta"])
 
 
-def test_heston_adi_refuses_n1_on_the_flat_vol_surrogate_statistics():
+def test_heston_and_slv_adi_n1_event_statistics_reconcile():
+    product, env = _n1("1y_flat_s85")
+    for solver, pricing_env in _adi_routes(env):
+        stats = solver.calculate_event_stats(product, pricing_env)
+        assert stats.product_family == "ki_termination"
+        assert stats.pv == solver.price(product, pricing_env)
+        assert abs(stats.reconciliation_error) < 1e-10
+        assert stats.termination.probability.sum() == pytest.approx(stats.knock_in.probability, abs=1e-12)
+
+
+def test_heston_adi_n1_on_the_flat_vol_surrogate_statistics():
     product, env = _n1("1y_flat_s85")
     solver = HestonSnowballPDESolver(HESTON, statistics="flat_vol_surrogate", **SMALL_ADI)
-    with pytest.raises(NotImplementedError, match="TODO\\(owner\\)"):
-        solver.calculate_event_stats(product, env, npv=88.0)
+    stats = solver.calculate_event_stats(product, env, npv=88.0)
+    assert stats.product_family == "ki_termination"
+    assert stats.pv == 88.0
+    assert 0.0 < stats.termination.probability.sum() < 1.0
 
 
 #: The Heston / SLV ADI pins below were captured on arm64 (numpy 2.4.6, scipy 1.17.1). x86_64 CI (numpy 2.5.5,

@@ -175,12 +175,25 @@ def _n1_product():
     )
 
 
-def test_oss_refuses_a_knock_in_termination_snowball():
-    """The OSS factorization has no knock-in termination: it priced N1 as the plain snowball (measured +0.74 on
-    the reference cell 1y_flat_s85, z +11.9), so it refuses; the plain estimator runs the N1 kernel."""
+def test_oss_termination_matches_seeded_plain_paths():
     _, n1 = _n1_product()
-    with pytest.raises(NotImplementedError, match="TODO\\(owner\\)"):
-        _engine("one_step_survival", num_paths=1000).price(n1, _env())
+    market = _env(85.0)
+    plain = _engine("plain", seed=29)
+    survival = _engine("one_step_survival", seed=48)
+    gap = survival.price(n1, market) - plain.price(n1, market)
+    assert abs(gap) < 5 * np.hypot(plain.get_last_std_error(), survival.get_last_std_error())
+
+
+def test_local_vol_direct_call_uses_n1_values_and_statistics():
+    from quantark.asset.equity.engine.pde import LocalVolKITerminationSnowballPDESolver, LocalVolSnowballPDESolver
+
+    _, product = _n1_product()
+    market = _env(85.0)
+    surface = _steep_surface()
+    direct = LocalVolSnowballPDESolver(local_vol_surface=surface)
+    dedicated = LocalVolKITerminationSnowballPDESolver(local_vol_surface=surface)
+    assert direct.price(product, market) == dedicated.price(product, market)
+    assert direct.calculate_event_stats(product, market).product_family == "ki_termination"
 
 
 def test_oss_plain_snowball_with_discrete_knock_in_is_unchanged():

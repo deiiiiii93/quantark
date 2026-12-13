@@ -362,6 +362,7 @@ class _Masses:
     clean_ko: np.ndarray
     ki_edge: np.ndarray
     ki_parts: dict = field(default_factory=dict)
+    ki_duals: Optional[dict] = None
 
 
 def _events_t(stages, P: np.ndarray, at: int, masses: _Masses) -> np.ndarray:
@@ -407,6 +408,8 @@ def _events_t(stages, P: np.ndarray, at: int, masses: _Masses) -> np.ndarray:
         mass = float(np.sum(moved[KI]))
         if kind == "copy":
             masses.ki_copy[at] += mass
+            if masses.ki_duals is not None:
+                masses.ki_duals[at] = masses.ki_duals.get(at, 0.0) + moved[KI].sum(axis=1)
         elif kind == "fp":
             masses.ki_fp[at] += mass
         else:
@@ -449,6 +452,8 @@ def adi_forward_pass(*, owner, family, prepared, core, statistics, log, fp_2d, c
 
     n_nodes = times.size
     masses = _Masses(np.zeros(n_nodes), np.zeros(n_nodes), np.zeros(n_nodes), np.zeros(n_nodes))
+    if getattr(statistics, "records_knock_in_duals", False):
+        masses.ki_duals = {}
     ops = AdjointOps(core.N_S)
     reverse = bool(statistics.product.is_reverse)
     weights = readout_weights_2d(core, float(owner.model_params.v0), prepared, read_block)
@@ -471,7 +476,10 @@ def adi_forward_pass(*, owner, family, prepared, core, statistics, log, fp_2d, c
             zero = affine_events(entry)
             recon[...] += (np.einsum("ik,ikc->c", P[ALIVE], zero["stats_v0"])
                            + np.einsum("ik,ikc->c", P[KI], zero["stats_v1"]))
-        return _events_t(stages_at(entry), P, at, masses)
+        result = _events_t(stages_at(entry), P, at, masses)
+        if masses.ki_duals is not None and at in masses.ki_duals:
+            result[KI] = 0.0
+        return result
 
     try:
         first = True
@@ -521,4 +529,4 @@ def adi_forward_pass(*, owner, family, prepared, core, statistics, log, fp_2d, c
 
     return ForwardResult(times=times, ki_copy=masses.ki_copy, ki_fp=masses.ki_fp, clean_ko=masses.clean_ko,
                          ki_edge=masses.ki_edge, reconstructed=recon, column_of=column_of,
-                         ki_parts=masses.ki_parts)
+                         ki_parts=masses.ki_parts, ki_duals=masses.ki_duals)

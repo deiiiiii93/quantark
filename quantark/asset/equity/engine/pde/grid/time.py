@@ -96,6 +96,12 @@ def _base_fill(request: GridRequest, config: GridConfig):
     else:
         days = np.maximum(1.0, lengths * float(request.day_count))
         fill = np.maximum(1, np.round(days * float(config.steps_per_day)).astype(int))
+        if request.min_steps_per_day > config.steps_per_day:
+            target = np.maximum(1, np.round(days * request.min_steps_per_day).astype(int))
+            if target.sum() <= config.max_steps:
+                fill = target
+            else:
+                fill = np.maximum(fill, np.floor(days * (config.max_steps / days.sum())).astype(int))
         requested = int(fill.sum())
     return nodes, boundaries, fill, requested
 

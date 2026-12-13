@@ -537,7 +537,7 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             [rec.observation_time for rec in ki_records],
             maturity,
             ki_continuous=ki_continuous,
-            settlement_records=ko_records if record_grids else None,
+            settlement_records=self._recording_settlements(product, pricing_env, ko_records) if record_grids else None,
         )
 
         def lattice_targets(reachable_ko):
@@ -551,6 +551,8 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
                     if active and record.barrier is not None
                 ],
             )
+            if not ko_records and not ki_continuous and self._resolve_align_priority() == "auto":
+                align_log = 0.0
             return align_log, self._barrier_logs(
                 spot,
                 [record.barrier for record in ko_records],
@@ -745,6 +747,9 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
                 )
             )
         return math_utils.interpolate(value_surface, x=0.0)
+
+    def _recording_settlements(self, product, pricing_env, ko_records):
+        return ko_records
 
     def _transition_readout(self, ki_continuous) -> bool:
         """Whether the march reads the value off its last transition evaluated at the spot (``readout='transition'``).

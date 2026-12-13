@@ -19,6 +19,7 @@ import pandas as pd
 
 from quantark.asset.equity.lifecycle import snap_contract
 from quantark.asset.equity.lifecycle.autocallable import lifecycle_clock_origin
+from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
 from quantark.backtest.replay.engine_factory import create_pricing_engine
 from quantark.param.carry import FlatDividendYield
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
@@ -423,6 +424,7 @@ class LifeSurfacePricer:
                              float(bucket_centre(np.array([rate_s]), self.q_step)[0]))
         low, high = float(grid.x[0]), float(grid.x[-1])
         cases: List[StressCase] = []
+        regimes = (False,) if isinstance(self.product, KnockInTerminationSnowballOption) else (False, True)
         for day in days:
             level = self._ki_barrier_on(day)
             if level is None:
@@ -431,7 +433,7 @@ class LifeSurfacePricer:
                 spot = level * (1.0 + float(offset))
                 if not (low <= float(np.log(spot)) <= high):
                     continue
-                for knocked_in in (False, True):
+                for knocked_in in regimes:
                     # The run steps the lifecycle BEFORE it prices, so on a
                     # knock-in observation date a path below the barrier is
                     # already marked. Alive-and-below is not a state the run

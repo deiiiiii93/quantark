@@ -41,15 +41,7 @@ def make(family, ko_times, ki_times, post_times=None):
         payoff_config=PayoffConfig(rebate_rate=0.05, include_principal=False))
 
 
-#: The aged snowball NO_KO case sits in a V1 lattice-size band (701..901 points; the test's engine is 801) where the
-#: default lattice is 1.7e-3 off the 6400-point PDE (-0.75787) and V2 (-0.75779), while 301..601 and 1001+ points land
-#: within 1e-4 of them: the empty side is priced right, the lattice is not. The band predates the jump quadrature
-#: (dual-cell path: 3.0e-3 at 801, same band), which hid it behind its own larger gap on the alive contract (the
-#: tolerance below); measured 2026-12-12, open item. ``raises=AssertionError``: a refusal still fails.
-_V1_LATTICE_BAND = pytest.mark.xfail(raises=AssertionError, strict=True,
-                                     reason="V1 lattice-size band 701..901 points on the aged contract (open item)")
-
-CASES = [("snowball", NO_KI, False), pytest.param("snowball", NO_KO, False, marks=_V1_LATTICE_BAND),
+CASES = [("snowball", NO_KI, False), ("snowball", NO_KO, False),
          ("phoenix", NO_KI, False),
          ("phoenix", NO_KO, False), ("ko_reset", NO_KI, False),
          # a KO-reset whose pre-knock-in schedule ended un-knocked has matured; knocked in, it runs on schedule 2
@@ -63,7 +55,7 @@ CASES = [("snowball", NO_KI, False), pytest.param("snowball", NO_KO, False, mark
 
 @pytest.mark.parametrize("family, times, knocked_in", CASES,
                          ids=[f"{f}-{'no_ki' if t is NO_KI else 'no_ko'}{'-knocked_in' if k else ''}"
-                              for f, t, k in (c.values if hasattr(c, "values") else c for c in CASES)])
+                              for f, t, k in CASES])
 def test_legacy_quad_prices_an_ended_side_as_the_pde_does(family, times, knocked_in):
     def build():
         product = make(family, *times)
@@ -83,6 +75,21 @@ def test_legacy_quad_prices_an_ended_side_as_the_pde_does(family, times, knocked
     side = aged.barrier_config.ki_observation_schedule if times is NO_KI else aged.barrier_config.ko_observation_schedule
     assert not side.records
     assert price(family, "quad_v1", aged, SPOT) == pytest.approx(price(family, "pde", aged, SPOT), abs=2.0 * gap)
+
+
+def test_aged_snowball_without_ko_is_stable_across_first_step_and_lattice_phases():
+    from quantark.asset.equity.engine.quad.v1.snowball import SnowballQuadEngine
+    from quantark.asset.equity.param import QuadParams
+
+    product = make("snowball", *NO_KO)
+    market = env(SPOT)
+    product.time_shift(AGE, None, market, keep_landing=True)
+    reference = price("snowball", "quad_v2", product, SPOT)
+    for points in (601, 701, 801, 901, 999, 1001, 1201):
+        engine = SnowballQuadEngine(QuadParams(grid_points=points))
+        assert engine.price(product, market) == pytest.approx(reference, abs=1e-4), points
+    for params in (QuadParams(), QuadParams(auto_converge=True)):
+        assert SnowballQuadEngine(params).price(product, market) == pytest.approx(reference, abs=1e-4)
 
 
 def test_knocked_in_ko_reset_theta_is_the_knocked_in_snowball_theta_on_schedule_2():

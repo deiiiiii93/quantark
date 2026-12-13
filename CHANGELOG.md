@@ -7,6 +7,31 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Fixed: snowball pricing, event statistics and exposure
+
+- QUAD V2 uses one KO cash channel and one KO probability channel for long plain snowball schedules
+  (64 or more observations, one record per instant, transposable recursion). The forward pass splits both
+  by event, including KO after KI, and keeps continuous crossing laws only for intervals containing a day
+  boundary. A 504-date schedule takes seven channels rather than 1,013, within the original workspace limit.
+- The 6M, 126-KO, continuous-KI-90 discrepancy was **KI**, not KO: at spot 100, KO 103, rate 2%, yield 30%,
+  vol 2%, the chance of even a continuous KO is below 1e-16. Two backward Euler damping steps at every KO
+  broadened the first-passage distribution. Refining time alone also exposed a spatial error. When daily
+  log drift exceeds half a daily standard deviation in magnitude, continuous KI requests at least 1,600
+  spatial points and 24 steps/day on preset axes, subject to the configured limits. PDE P(KI) moves from
+  0.99265068 to 0.99409730 vs analytic 0.99410546. Monthly KO on the same note gives 0.99414082.
+- Knock-in termination (N1): Heston and SLV use the termination adapter on each variance slice, including
+  replay, and attribute the first KI cash to its own record. Direct local-vol PDE uses the dedicated solver;
+  one-step survival MC stops KO weights after KI. SA-CVA and simulated paths stop the claim on the KI close,
+  keep only the unpaid settlement, and give KO priority on a tie. The PDE dispatcher checks the selected
+  solver's settlement support. Simulation reports `ki_termination` separately from maturity or data end.
+- The scenario-grid mixed barrier book now uses the high spatial preset as a floor for automatic shared
+  meshes. The 20-position, 21-day benchmark keeps all 20 shared, including p006/p015, with 475 gate samples
+  and a largest PV gap of 0.548 bp or less. The earlier axis extension already fixed the 8-month snowball.
+- QUAD V1 auto-aligns a discrete snowball with no KO records left on spot. The old KI-aligned grid forced
+  linear interpolation after the first step switched from exact to lattice integration. The aged 801-point
+  regression now differs from V2 by 1.2e-6 price units (previously 1.76e-3). Default: 1,001 points;
+  auto-convergence accepts 2,001 on that contract. The strict xfail is removed.
+
 ## [0.20.1] - 2026-12-13
 
 Speed for long-dated autocalls (PDE batch march, bitwise; QUAD V1/V2 operators), plus the open-items fixes landed

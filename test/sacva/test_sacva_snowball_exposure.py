@@ -587,15 +587,50 @@ def _discrete_ki_n1():
 
 
 @pytest.mark.parametrize("engine_name", ["SnowballQuadEngine", "KITerminationSnowballQuadEngine"])
-def test_knock_in_termination_snowball_is_not_implemented(engine_name):
-    """The two-regime state machine moves a knocked-in path to the knocked-in surface; an N1 note ends there and
-    settles, so the surface would be the plain snowball's (measured 88.54 for 87.81 on 1y_flat_s85)."""
+def test_knock_in_termination_surface_uses_the_termination_engine(engine_name):
     import quantark.asset.equity.engine as engines
 
     engine = getattr(engines, engine_name)(params=QuadParams(grid_points=301))
     trade = CVATrade("n1", _discrete_ki_n1(), engine, _env(), trade_currency="USD")
-    with pytest.raises(NotImplementedError, match="TODO\\(owner\\)"):
-        build_snowball_surface(trade)
+    spec = build_snowball_surface(trade)
+    assert spec.ki_settle_idx == spec.ki_monitoring_idx
+    reference = engines.KITerminationSnowballQuadEngine(params=engine.params)
+    reference.record_backward_grids = True
+    reference.price(trade.product, trade.env)
+    for time, (_, _, alive) in reference._backward_grids.items():
+        np.testing.assert_array_equal(spec.surface.grids[time]["alive"][1], alive)
+        assert not spec.surface.grids[time]["knocked_in"][1].any()
+
+
+def test_n1_exposure_carries_only_the_close_amount_until_settlement(monkeypatch):
+    from quantark.sacva.exposure.simulator import StatePathGenerator
+    from test_asset.equity.product_autocallable.test_ki_termination_snowball import _two_level
+
+    product = _two_level(103.0, 75.0, (0.5, 1.0), (0.25, 1.0), ki_settlement={0.25: 0.625}, protection=None)
+    trade = CVATrade("n1", product, SnowballQuadEngine(), _env(), quantity=2.0, trade_currency="USD")
+    spec = build_snowball_surface(trade)
+    paths = np.full((2, len(spec.times)), 110.0)
+    paths[:, 0] = 100.0
+    paths[:, spec.ki_monitoring_idx[0]] = [65.0, 72.0]
+    monkeypatch.setattr(StatePathGenerator, "generate", lambda self: {trade.env.spot_quote.asset_name: paths})
+    exposure = MonteCarloExposureEngine(MonteCarloExposureConfig(num_paths=2, seed=7)).compute(_counterparty([trade]))
+    cash = sum(product.get_knock_in_settlement(close, trade.env) for close in (65.0, 72.0))
+    expected = cash * trade.env.get_discount_factor(0.625)
+    for time, value in zip(exposure.times, exposure.epe_discounted):
+        if time >= 0.25:
+            assert value == pytest.approx(expected if time < 0.625 else 0.0)
+
+
+def test_n1_exposure_retains_a_receivable_decided_today():
+    from test_asset.equity.product_autocallable.test_ki_termination_snowball import _two_level
+
+    product = _two_level(103.0, 75.0, (0.5, 1.0), (0.0, 1.0), ki_settlement={0.0: 0.125})
+    trade = CVATrade("n1", product, SnowballQuadEngine(), _env(70.0), quantity=1.0, trade_currency="USD")
+    engine = MonteCarloExposureEngine(MonteCarloExposureConfig(num_paths=16, seed=7))
+    profile = engine.compute(_counterparty([trade]))
+    amount = product.get_knock_in_settlement(70.0, trade.env)
+    assert profile.epe_discounted[0] == pytest.approx(amount * trade.env.get_discount_factor(0.125))
+    assert not profile.epe_discounted[profile.times >= 0.125].any()
 
 
 def test_plain_discrete_ki_surface_is_unchanged():
