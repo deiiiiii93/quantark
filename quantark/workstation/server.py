@@ -2,11 +2,12 @@
 
 Endpoints: ``GET /`` the page; ``GET /stream?tab=<id>`` snapshots as SSE; ``POST /view`` a tab's view; ``POST /price``
 a manual price (``ManualFeed`` only); ``POST /action`` a screen action (``Screen.act``: a side effect such as booking a
-fill); ``GET /panel/<screen>/<path>`` a screen's standalone HTML panel.
+fill); ``GET /panel/<screen>/<path>`` a screen's standalone HTML panel; ``POST /upload/<screen>?name=<file>`` a file's
+raw bytes for ``Screen.upload`` (at most 8 MiB); ``GET /download/<screen>/<path>`` a file from ``Screen.download``.
 
 Local guard: it binds to 127.0.0.1 by default. Every request must carry a ``Host`` naming the bound address (so a
-rebinding DNS name cannot read the page, which carries the token), and every POST must carry the per-start token in
-``X-Workstation-Token``.
+rebinding DNS name cannot read the page, which carries the token), and every POST and every download must carry the
+per-start token in ``X-Workstation-Token`` (the page fetches downloads, so the token never enters a URL).
 """
 from __future__ import annotations
 
@@ -32,6 +33,7 @@ __all__ = ["WorkstationHandle", "serve"]
 
 _SCREEN_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 _MAX_BODY = 64 * 1024
+_MAX_UPLOAD = 8 * 1024 * 1024
 _TICK = 0.05                    # how often the hub is pumped
 _KEEPALIVE = 15.0               # SSE comment line on an idle stream
 PAGE_POLICY = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
@@ -56,6 +58,7 @@ class _Workstation:
                 raise ValidationError(f"a screen name is lower-case letters, digits and '-', got {screen!r}")
         self.feed = as_feed(feed)
         self.manual = isinstance(self.feed, ManualFeed)
+        self.simulated_clock = bool(simulated_clock)
         self.clock = clock
         self.poll_interval = float(poll_interval)
         self.board = PriceBoard(stale_after=stale_after)
@@ -88,7 +91,8 @@ class _Workstation:
     def start(self) -> None:
         """Start the screens, take a first poll and start the threads; on any failure, release everything."""
         try:
-            context = ScreenContext(clock=self.clock, notify=self.hub.mark_all_dirty)
+            context = ScreenContext(clock=self.clock, notify=self.hub.mark_all_dirty,
+                                    feed_source=feed_source(self.feed), simulated_clock=self.simulated_clock)
             for screen in self.hub.screens:
                 screen.start(context)
             self._guarded("feed", self.poll_once)
@@ -201,12 +205,17 @@ def _handler_for(ws: _Workstation):
             self._json(403, {"error": "forbidden host"})
             return False
 
-        def _body(self) -> Optional[Dict[str, Any]]:
+        def _token_ok(self) -> bool:
             given = self.headers.get("X-Workstation-Token")
             # headers arrive decoded as latin-1; compare bytes so any byte fails closed with a 403
             if given is None or not secrets.compare_digest(given.encode("latin-1", "replace"),
                                                            ws.token.encode("ascii")):
                 self._json(403, {"error": "missing or wrong token"})
+                return False
+            return True
+
+        def _body(self) -> Optional[Dict[str, Any]]:
+            if not self._token_ok():
                 return None
             try:
                 length = int(self.headers.get("Content-Length", "0"))
@@ -236,13 +245,19 @@ def _handler_for(ws: _Workstation):
                 self._stream(parse_qs(parts.query).get("tab", [""])[0])
             elif parts.path.startswith("/panel/"):
                 self._panel(parts.path[len("/panel/"):], parts.query)
+            elif parts.path.startswith("/download/"):
+                self._download(parts.path[len("/download/"):], parts.query)
             else:
                 self._json(404, {"error": "not found"})
 
         def do_POST(self) -> None:
             if not self._host_ok():
                 return
-            path = urlsplit(self.path).path
+            parts = urlsplit(self.path)
+            path = parts.path
+            if path.startswith("/upload/"):
+                self._upload(path[len("/upload/"):], parts.query)
+                return
             if path == "/price" and not ws.manual:
                 self._json(404, {"error": "this feed takes no manual prices"})
                 return
@@ -270,6 +285,59 @@ def _handler_for(ws: _Workstation):
                     self._send(204)
             except ValidationError as exc:
                 self._json(400, {"error": str(exc)})
+
+        def _upload(self, screen_name: str, query: str) -> None:
+            if not self._token_ok():
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = -1
+            if length <= 0 or length > _MAX_UPLOAD:
+                self.close_connection = True              # the body is never read: drop the connection after
+                self._json(400, {"error": f"a file of 1 byte to {_MAX_UPLOAD // (1024 * 1024)} MiB is required"})
+                return
+            data = self.rfile.read(length)
+            screen_name = unquote(screen_name)
+            try:
+                ws.hub.screen(screen_name)
+            except ValidationError:
+                self._json(404, {"error": "no such screen"})
+                return
+            name = parse_qs(query).get("name", [""])[0]
+            try:
+                result = ws.hub.upload(screen_name, name, data, ws.hub.clock())
+            except ValidationError as exc:
+                self._json(400, {"error": str(exc)})
+                return
+            self._json(200, {"result": jsonable(result)})
+
+        def _download(self, rest: str, query: str) -> None:
+            if not self._token_ok():
+                return
+            screen_name, _, path = rest.partition("/")
+            path = unquote(path)
+            found = None
+            if path and ".." not in path.split("/") and not path.startswith("/"):
+                try:
+                    screen = ws.hub.screen(unquote(screen_name))
+                    found = screen.download(path, {k: v[0] for k, v in parse_qs(query).items()})
+                except ValidationError:
+                    found = None
+            if found is None:
+                self._json(404, {"error": "no such file"})
+                return
+            filename, content_type, data = found
+            safe = re.sub(r"[^A-Za-z0-9._-]+", "_", str(filename)).strip("._") or "download"
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", f'attachment; filename="{safe}"')
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            self.wfile.write(data)
 
         def _panel(self, rest: str, query: str) -> None:
             screen_name, _, path = rest.partition("/")

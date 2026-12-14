@@ -9,7 +9,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from quantark.util.exceptions import ValidationError
 
@@ -38,10 +38,13 @@ class Alert:
 
 @dataclass(frozen=True)
 class ScreenContext:
-    """What the shell hands a screen when it starts: the clock and a way to ask for a push now."""
+    """What the shell hands a screen when it starts: the clock, a way to ask for a push now, and where prices and
+    time come from (``feed_source``: live, manual or replay; ``simulated_clock``: the clock is a demo clock)."""
 
     clock: Callable[[], datetime]
     notify: Callable[[], None]
+    feed_source: str = "live"
+    simulated_clock: bool = False
 
 
 class Screen(ABC):
@@ -82,6 +85,20 @@ class Screen(ABC):
             ValidationError: the screen has no such action, or refuses this one.
         """
         raise ValidationError(f"{self.name} has no actions")
+
+    def upload(self, name: str, data: bytes, prices: Any, now: datetime) -> Dict[str, Any]:
+        """Take a file the page uploaded (``POST /upload/<screen>?name=<file>``): ``name`` as the page gave it,
+        ``data`` its bytes. Returns a JSON-ready result. Default: no uploads.
+
+        Raises:
+            ValidationError: the screen takes no uploads, or refuses this one.
+        """
+        raise ValidationError(f"{self.name} takes no uploads")
+
+    def download(self, path: str, query: Mapping[str, str]) -> Optional[Tuple[str, str, bytes]]:
+        """A file for ``GET /download/<screen>/<path>``: ``(filename, content type, bytes)``, or None (404).
+        Default: None."""
+        return None
 
     def panel(self, path: str, query: Mapping[str, str]) -> Optional[str]:
         """A complete, escaped HTML document for ``GET /panel/<name>/<path>``, or None (404). Default: None."""

@@ -181,6 +181,22 @@ class Hub:
                     tab.mark()
         return result
 
+    def upload(self, screen: str, name: Any, data: bytes, now: datetime) -> Dict[str, Any]:
+        """Hand an uploaded file to a screen and push that screen's tabs; returns the screen's result.
+
+        Raises:
+            ValidationError: unknown screen, a name that is not a string, or the screen refused the file.
+        """
+        target = self.screen(screen)
+        if not isinstance(name, str):
+            raise ValidationError("an upload has a file name")
+        result = target.upload(name, data, self.board, now)          # screen code runs outside the hub's lock
+        with self._cond:
+            for tab in self._tabs.values():
+                if tab.screen == screen:
+                    tab.mark()
+        return result
+
     def view_of(self, tab_id: str) -> Tuple[str, Dict[str, Any]]:
         """A tab's ``(screen name, view)``."""
         with self._cond:
