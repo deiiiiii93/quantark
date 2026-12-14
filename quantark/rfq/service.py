@@ -36,7 +36,15 @@ class _NormalizedRFQContext:
 
 
 class RFQService:
-    """In-memory RFQ solver."""
+    """In-memory RFQ solver.
+
+    The unknown is solved by a safeguarded secant inside ``[lower_bound, upper_bound]``. When the bounds do not
+    bracket the target (a price that is not monotone in the unknown, such as a knock-out option in vol), a bracket
+    is first grown outward from the initial guess, if one is given; failing that, the interval is scanned at
+    ``bracket_scan_points`` evenly spaced interior points and the solve runs in the bracket nearest the guess, or
+    the lowest bracket without one. ``engine_summary["bracket"]`` says which:
+    ``bounds`` or ``scan``. ``bracket_scan_points=0`` turns the scan off.
+    """
 
     def __init__(
         self,
@@ -44,10 +52,12 @@ class RFQService:
         price_tolerance: float = 1e-8,
         value_tolerance: float = 1e-10,
         max_iterations: int = 100,
+        bracket_scan_points: int = 16,
     ) -> None:
         self.price_tolerance = price_tolerance
         self.value_tolerance = value_tolerance
         self.max_iterations = max_iterations
+        self.bracket_scan_points = int(bracket_scan_points)
 
     def quote(self, request: RFQRequest) -> RFQQuote:
         """Solve a single-unknown RFQ request."""
@@ -55,7 +65,7 @@ class RFQService:
         adapter = resolve_unknown_adapter(
             request.unknown, context.product, context.pricing_env
         )
-        solved_value, achieved_price = self._solve(
+        solved_value, achieved_price, bracket = self._solve(
             context.product,
             context.pricing_env,
             context.engine,
@@ -82,6 +92,7 @@ class RFQService:
                     "name",
                     str(getattr(context.engine, "engine_type", "unknown")),
                 ),
+                "bracket": bracket,
             },
             request_summary=context.request_summary,
             valid_until=request.valid_until,
@@ -162,32 +173,36 @@ class RFQService:
         engine: Any,
         adapter: Any,
         request: RFQRequest,
-    ) -> Tuple[float, float]:
+    ) -> Tuple[float, float, str]:
         lower = request.unknown.lower_bound
         upper = request.unknown.upper_bound
 
-        f_lower = self._objective(
-            base_product, base_pricing_env, engine, adapter, request, lower
-        )
+        def objective(x: float) -> float:
+            return self._objective(base_product, base_pricing_env, engine, adapter, request, x)
+
+        f_lower = objective(lower)
         if is_close(f_lower, 0.0, abs_tol=self.price_tolerance):
-            return lower, request.target.value
+            return lower, request.target.value, "bounds"
 
-        f_upper = self._objective(
-            base_product, base_pricing_env, engine, adapter, request, upper
-        )
+        f_upper = objective(upper)
         if is_close(f_upper, 0.0, abs_tol=self.price_tolerance):
-            return upper, request.target.value
+            return upper, request.target.value, "bounds"
 
+        bracket = "bounds"
+        x_low, x_high, y_low, y_high = lower, upper, f_lower, f_upper
         if f_lower * f_upper > 0:
-            raise PricingError(
-                "RFQ target is not bracketed by the supplied unknown bounds"
-            )
+            found = self._scan(objective, lower, upper, f_lower, f_upper, request.unknown.initial_guess)
+            if found is None:
+                raise PricingError(
+                    "RFQ target is not bracketed by the supplied unknown bounds"
+                )
+            if len(found) == 1:
+                return found[0], request.target.value, "scan"
+            x_low, x_high, y_low, y_high = found
+            bracket = "scan"
 
-        x_low = lower
-        x_high = upper
-        y_low = f_lower
-        y_high = f_upper
-        x_mid = request.unknown.initial_guess
+        guess = request.unknown.initial_guess
+        x_mid = guess if guess is not None and x_low < guess < x_high else None
 
         for _ in range(self.max_iterations):
             if x_mid is None or not (x_low < x_mid < x_high):
@@ -207,7 +222,7 @@ class RFQService:
                 achieved = self._evaluate_candidate(
                     base_product, base_pricing_env, engine, adapter, x_mid
                 )
-                return x_mid, achieved
+                return x_mid, achieved, bracket
 
             if y_low * y_mid < 0:
                 x_high = x_mid
@@ -224,12 +239,75 @@ class RFQService:
                 if is_close(
                     achieved, request.target.value, abs_tol=self.price_tolerance
                 ):
-                    return best, achieved
+                    return best, achieved, bracket
                 break
 
             x_mid = None
 
         raise PricingError("RFQ solver did not converge within max_iterations")
+
+    def _scan(
+        self,
+        objective: Any,
+        lower: float,
+        upper: float,
+        f_lower: float,
+        f_upper: float,
+        guess: Any,
+    ) -> Any:
+        """A sign change of ``objective`` inside the bounds: ``(x_low, x_high, y_low, y_high)``, ``(x,)`` for a point
+        already on the target, or None. Picks the bracket nearest ``guess``, else the lowest."""
+        n = self.bracket_scan_points
+        if n <= 0:
+            return None
+        if guess is not None and lower < guess < upper:
+            local = self._expand_from(objective, lower, upper, guess)
+            if local is not None:
+                return local
+        step = (upper - lower) / (n + 1)
+        xs = [lower] + [lower + (i + 1) * step for i in range(n)] + [upper]
+        ys = [f_lower] + [objective(x) for x in xs[1:-1]] + [f_upper]
+        brackets = []
+        for i in range(len(xs) - 1):
+            if is_close(ys[i], 0.0, abs_tol=self.price_tolerance):
+                brackets.append((xs[i],))
+            elif ys[i] * ys[i + 1] < 0:
+                brackets.append((xs[i], xs[i + 1], ys[i], ys[i + 1]))
+        if not brackets:
+            return None
+        if guess is None:
+            return brackets[0]
+
+        def distance(b: Tuple[float, ...]) -> float:
+            if len(b) == 1:
+                return abs(b[0] - guess)
+            return 0.0 if b[0] <= guess <= b[1] else min(abs(b[0] - guess), abs(b[1] - guess))
+
+        return min(brackets, key=distance)
+
+    def _expand_from(self, objective: Any, lower: float, upper: float, guess: float) -> Any:
+        """A bracket grown outward from ``guess`` (half-width doubling from 1/1000 of the bounds), so two roots
+        close together around a guess are told apart; None when the growth reaches both bounds first."""
+        y_guess = objective(guess)
+        if is_close(y_guess, 0.0, abs_tol=self.price_tolerance):
+            return (guess,)
+        width = (upper - lower) / 1000.0
+        left, right = guess, guess
+        y_left = y_right = y_guess
+        while left > lower or right < upper:
+            new_left, new_right = max(lower, guess - width), min(upper, guess + width)
+            if new_right > right:
+                y_new = objective(new_right)
+                if y_new * y_right <= 0:
+                    return (right, new_right, y_right, y_new)
+                right, y_right = new_right, y_new
+            if new_left < left:
+                y_new = objective(new_left)
+                if y_new * y_left <= 0:
+                    return (new_left, left, y_new, y_left)
+                left, y_left = new_left, y_new
+            width *= 2.0
+        return None
 
 
 def quote_rfq(request: RFQRequest, **service_kwargs: Any) -> RFQQuote:

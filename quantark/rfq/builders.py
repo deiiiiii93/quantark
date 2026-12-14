@@ -91,16 +91,18 @@ def build_pricing_env_from_market_kwargs(market_kwargs: Dict[str, Any]) -> Prici
         elif "q" in market_kwargs:
             div_yield = FlatDividendYield(div_yield=float(market_kwargs["q"]))
 
+    # conventions the mapping leaves out (or gives as None) keep PricingEnvironment's own defaults
+    conventions = {
+        name: market_kwargs[name]
+        for name in ("day_count_convention", "bus_days_in_year", "calendar", "rate_curve_quoting",
+                     "div_yield_quoting", "trading_clock_horizon")
+        if market_kwargs.get(name) is not None
+    }
     return PricingEnvironment(
         rate_curve=rate_curve,
         valuation_date=valuation_date,
         spot_quote=spot_quote,
         vol_surface=vol_surface,
         div_yield=div_yield,
-        day_count_convention=market_kwargs.get("day_count_convention"),
-        bus_days_in_year=market_kwargs.get("bus_days_in_year", 252),
-        calendar=market_kwargs.get("calendar"),
-        rate_curve_quoting=market_kwargs.get("rate_curve_quoting"),
-        div_yield_quoting=market_kwargs.get("div_yield_quoting"),
-        trading_clock_horizon=market_kwargs.get("trading_clock_horizon"),
+        **conventions,
     )
