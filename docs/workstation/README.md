@@ -186,12 +186,82 @@ off when neither is given. Set the bp limit from the basis's own day-to-day move
 fires on every other day. A cash limit alone is a hidden bp limit that differs by index and drifts with the hedge's
 size.
 
+## The RFQ screen
+
+RFQ quotes option requests. Give every term of a product but one, and a target price; the screen solves the
+missing term (the unknown) so that the product prices at the target, with `quantark.rfq.RFQService`. Traders fill
+one RFQ on the form, or many in the xlsx template and upload it. Every RFQ goes into a quote blotter and is solved
+in the background, one at a time, while the page stays live.
+
+```
+python -m quantark.workstation --rfq rfq_blotter.json [--port N] [--open]          # RFQ alone
+python -m quantark.workstation book.npz --rfq rfq_blotter.json [--manual]          # beside SGRID
+python example/workstation/rfq_workstation_demo.py [--blotter PATH] [--open]
+python example/workstation/rfq_workstation_demo.py --check     # upload the template, solve every row, print OK, exit
+```
+
+`--rfq PATH` names the blotter: a JSON file, created when missing. Uploaded workbooks are kept next to it in
+`<name>_uploads/`. A file that is not a blotter prints one error line and exits with code 2. Alone, RFQ runs on a
+manual feed and the real clock. Beside a simulated artifact (no `--manual`), the feed is a replay, so every RFQ
+must carry its own spot.
+
+**Products.** The template has one sheet per product and one RFQ per row. The sheets are European, American,
+Digital, Asian, Barrier, DoubleBarrier, OneTouch, DoubleOneTouch, Snowball, KITermination, KOReset, Phoenix,
+RangeAccrual and Futures. The form offers the same products with the same columns. Hover over a header in the
+template, or a field on the form, for its help text. The README sheet of the template lists the rules.
+
+**Common columns.**
+
+| Column | Meaning |
+|---|---|
+| `rfq_ref` | your reference, shown in the blotter |
+| `underlying`, `spot` | blank spot: the feed's fresh price of the underlying (see below) |
+| `valuation_date` | blank: today |
+| `rate`, `div_yield`, `vol` | flat, as fractions (0.02 is 2%) |
+| `trade_date`, `tenor` or `maturity_date` | blank trade date: the valuation date; tenor such as `3M`, `1Y` |
+| `levels` | `pct` (default): strikes and barriers in percent of the initial price, `103` is 103%; `abs`: price units |
+| `unknown` | the term to solve, from the product's list |
+| `lower`, `upper`, `guess` | optional search bounds and start, in the unknown's units |
+| `target_label`, `target_value` | the price to hit (`price`: the engine's raw price per unit of notional) |
+| `engine`, `engine_params` | blank: the product's default engine; any registered engine name; `key=value; ...` |
+
+The dated products build their schedules from rule columns: a frequency, a lockout in periods, and KI monitoring
+(daily, continuous or none), or from an explicit list of dates (`YYYY-MM-DD; YYYY-MM-DD`). Dates are rolled off
+weekends, and the last observation is the maturity date. Only new trades are quoted: a trade date before the
+valuation date is refused.
+
+**Spot.** A blank spot takes the bar's price of the underlying when it is fresh. It is never taken when the feed
+is a replay or the clock is a demo clock: then the row fails with "feed prices are simulated: type spot". The form
+shows next to spot whether a live price is there (LIVE, STALE, NO PRICE, SIM).
+
+**Statuses.** QUEUED, SOLVING, SOLVED and FAILED. A form row that cannot become an RFQ is refused at once, with
+the column named, and nothing is recorded. A workbook row that cannot is a FAILED record whose error names its cell,
+such as `Snowball!H7: ko_barrier: ...`; the other rows still run. A solver failure is a FAILED record with the
+engine's reason. RFQs still queued or solving when the workstation stops read back as `failed: interrupted`.
+
+**Outputs and downloads.** A solved RFQ shows `solved_value` in the row's units (percent of the initial price for
+a pct-mode level, a fraction for a rate), `solved_abs` in absolute units, the `achieved_price`, the `residual` and a
+`quote_id`. TEMPLATE downloads the blank template. Choose a batch and XLSX downloads it back: an uploaded batch
+comes back as your own workbook with the output columns filled in, and a form batch as a workbook in the template
+layout. The blotter lists the newest 500 RFQs; the file keeps them all.
+
+```python
+from quantark.workstation import ManualFeed, serve
+from quantark.workstation.screens.rfq import RFQScreen
+
+rfq = RFQScreen("rfq_blotter.json", service_kwargs={"max_iterations": 200})
+handle = serve([rfq], ManualFeed(), open_browser=True)
+```
+
 ## Security
 
 - The server binds `127.0.0.1` by default. Binding anything else exposes the page: pass `host` on purpose.
 - Every request must carry a `Host` header naming the bound address. This stops a DNS-rebinding name from reading
   the page.
 - The page carries a per-start token. Every POST must send it, so another site cannot post a view change.
+- Uploads (`POST /upload/<screen>`, at most 8 MiB, the RFQ screen takes `.xlsx` only, at most 500 rows and 64 MiB
+  unpacked) and downloads (`GET /download/<screen>/<path>`) need the token header too. The page fetches a
+  download and saves it from memory, so the token never appears in a URL.
 - The page has a Content-Security-Policy with `default-src 'none'`. Scripts and styles are inline, and the page
   connects only back to itself.
 - There are no external requests: no fonts, scripts, images or analytics from anywhere else. Panel HTML is escaped.
