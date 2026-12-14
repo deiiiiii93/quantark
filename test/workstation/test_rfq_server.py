@@ -5,6 +5,7 @@ import io
 import json
 import threading
 import time
+from datetime import date
 
 import openpyxl
 import pytest
@@ -56,7 +57,8 @@ def test_template_round_trip_over_http(served):
     response, payload = _send(handle, "GET", "/download/rfq/template.xlsx")
     assert response.status == 200
     assert response.getheader("Content-Disposition") == 'attachment; filename="quantark_rfq_template.xlsx"'
-    response, payload = _send(handle, "POST", "/upload/rfq?name=desk.xlsx", payload)
+    response, payload = _send(handle, "POST", "/upload/rfq?name=desk.xlsx",
+                              build_template(valuation_date=date(2026, 12, 14)))   # same schedules on any day
     assert response.status == 200, payload
     result = json.loads(payload)["result"]
     assert result["rows"] == len(PRODUCT_SPECS) and result["failed"] == 0

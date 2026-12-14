@@ -118,6 +118,9 @@ def test_the_rfq_page_is_scanned_builds_its_form_from_the_catalog_and_keeps_engi
     assert 'el("datalist")' in js                                      # engine names are suggestions, not a choice
     assert "SIM \\u2014 TYPE SPOT" in js                               # a simulated feed never fills spot
     assert "MAX_UPLOAD = 8 * 1024 * 1024" in js and "f.size > MAX_UPLOAD" in js      # refused before sending
+    assert "if (ui.blotterKey === key) return;" in js and "scroll.scrollTop = top;" in js   # no reset every second
+    assert "if (ui.detailKey === key) return;" in js
+    assert "if (!document.body.contains(form)) return;" in js       # a late catalog posts no view for another screen
     assert "textContent" in js
 
 

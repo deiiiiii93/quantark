@@ -16,10 +16,13 @@ import json
 import sys
 import tempfile
 import time
+from datetime import date
 from pathlib import Path
 
 from quantark.rfq.workbook import build_template
 from quantark.workstation.__main__ import run_until_interrupt, serve_rfq, wait_for_snapshot
+
+CHECK_VALUATION = date(2026, 12, 14)
 
 
 def _request(handle, method, path, body=None):
@@ -39,7 +42,9 @@ def check(handle, timeout: float = 300.0) -> int:
     import openpyxl
 
     wait_for_snapshot(handle, timeout=30.0)
-    status, body = _request(handle, "POST", "/upload/rfq?name=rfq_template.xlsx", build_template())
+    # the example rows are pinned to one valuation date: the same schedules on any day, inside the SSE holiday file
+    status, body = _request(handle, "POST", "/upload/rfq?name=rfq_template.xlsx",
+                            build_template(valuation_date=CHECK_VALUATION))
     if status != 200:
         print(f"upload failed: HTTP {status} {body[:300]!r}", file=sys.stderr)
         return 1

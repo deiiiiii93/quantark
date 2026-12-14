@@ -8,6 +8,7 @@ from datetime import date, datetime
 import pytest
 
 from quantark.rfq.catalog import OUTPUT_COLUMNS, PRODUCT_SPECS, row_to_request
+from quantark.rfq.schedule import as_date
 from quantark.rfq.workbook import (
     WorkbookRow,
     build_results_workbook,
@@ -229,3 +230,10 @@ def test_a_workbook_without_formulas_is_loaded_once(monkeypatch):
     monkeypatch.setattr(wbmod, "_load", lambda data, data_only: calls.append(data_only) or real(data, data_only=data_only))
     read_workbook(build_template())
     assert calls == [True]
+
+
+def test_template_example_rows_can_be_pinned_to_a_valuation_date():
+    rows = read_workbook(build_template(valuation_date=date(2026, 12, 14)))
+    assert len(rows) == len(PRODUCT_SPECS)
+    assert all(as_date(r.values["valuation_date"]) == date(2026, 12, 14) for r in rows)
+    assert all("valuation_date" not in r.values for r in read_workbook(build_template()))

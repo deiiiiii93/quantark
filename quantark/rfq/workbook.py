@@ -14,7 +14,7 @@ import re
 import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime, time
-from typing import Any, Dict, List, Mapping, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from quantark.rfq.catalog import OUTPUT_COLUMNS, PRODUCT_SPECS, ProductSpec
 from quantark.util.exceptions import ValidationError
@@ -45,7 +45,8 @@ _README = (
     "Maturity: give a tenor (6M, 1Y, 2Y) or a maturity_date.",
     "Schedules come from the rule columns; an explicit date list overrides them (ISO dates separated by ; or ,).",
     "Calendar: rule dates and the maturity roll to the exchange's next open day (default china_sse, the Shanghai "
-    "Stock Exchange; its holidays are known 2019-2030). none skips weekends only. Explicit dates are used as given.",
+    "Stock Exchange; its holidays are known 2019-2030; for a later maturity set calendar to none, weekends only). "
+    "Explicit dates are used as given.",
     "Blank engine: the desk default engine. Any registered engine name may be typed.",
     "target_value is the engine's raw price for one product (it includes the contract multiplier).",
     "",
@@ -225,8 +226,13 @@ def _spec_for_sheet(title: str) -> Tuple[str, ProductSpec] | None:
 # --------------------------------------------------------------------------- public API
 
 
-def build_template() -> bytes:
-    """The blank workbook: README, then one sheet per product with headers, comments, dropdowns, an example."""
+def build_template(*, valuation_date: Optional[date] = None) -> bytes:
+    """The blank workbook: README, then one sheet per product with headers, comments, dropdowns, an example.
+
+    Args:
+        valuation_date: written into every example row (default: left blank, so a row is valued on the day it is
+            read). Pin it for a check that must give the same schedules on any day.
+    """
     from openpyxl import Workbook
     from openpyxl.utils import get_column_letter
 
@@ -239,6 +245,8 @@ def build_template() -> bytes:
         for idx, col in enumerate(spec.columns, start=1):
             if col.name in spec.example:
                 ws.cell(2, idx, _cell_value(spec.example[col.name]))
+            elif col.name == "valuation_date" and valuation_date is not None:
+                ws.cell(2, idx, valuation_date.isoformat())
     wb.move_sheet(_LISTS_SHEET, offset=len(wb.sheetnames))
     return _dump(wb)
 

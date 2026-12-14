@@ -101,7 +101,7 @@ class TradingCalendar:
         day = as_date(day)
         if self.years is not None and not self.years[0] <= day.year <= self.years[1]:
             raise ValidationError(f"the {self.name} holiday calendar covers {self.years[0]}-{self.years[1]}; "
-                                  f"{day} is outside it: give the dates explicitly, or set calendar to none")
+                                  f"{day} is outside it: set calendar to none (weekends only) or choose a maturity within it")
         return day.weekday() < 5 and day not in self._holidays
 
     def roll(self, day: date) -> date:
@@ -210,8 +210,9 @@ _PERIOD = {"monthly": (1, "M"), "quarterly": (3, "M"), "weekly": (1, "W")}
 def periodic_dates(start: date, end: date, frequency: str, lockout: int = 0,
                    calendar: Optional[TradingCalendar] = None) -> List[date]:
     """Observation dates of a rule: ``start + k x period`` (k = 1, 2, ...), rolled to an open day of ``calendar``
-    (default: off a weekend only), before ``end``, then ``end`` itself; the first ``lockout`` dates are dropped.
-    ``daily`` is every open day after ``start``.
+    (default: off a weekend only), before ``end``, then ``end`` itself; the first ``lockout`` periods are dropped.
+    ``daily`` is every open day after ``start``. ``lockout`` counts periods, before two periods that roll onto one
+    open day are merged.
 
     Raises:
         ValidationError: an unknown frequency, ``end`` not after ``start``, a negative lock-out, a lock-out that
@@ -226,20 +227,24 @@ def periodic_dates(start: date, end: date, frequency: str, lockout: int = 0,
         raise ValidationError(f"frequency must be one of {list(FREQUENCIES)}, got {frequency!r}")
     if isinstance(lockout, bool) or int(lockout) != lockout or lockout < 0:
         raise ValidationError(f"lock-out must be a whole number of periods >= 0, got {lockout!r}")
-    if frequency == "daily":
-        dates = weekday_dates(start, end, cal)
+    if frequency == "daily":                      # every open day is a period
+        dates = weekday_dates(start, end, cal)[int(lockout):]
     else:
+        # the lock-out counts periods, before rolling: a closure that rolls two periods onto one open day (a week of
+        # Spring Festival) still locks out two periods; the exercise date is the last period
         count, unit = _PERIOD[frequency]
-        dates, k = [], 1
+        periods, k = [], 1
         while True:
             day = cal.roll(_shift(start, k * count, unit))
             if day >= end:
                 break
+            periods.append(day)
+            k += 1
+        periods.append(end)
+        dates = []
+        for day in periods[int(lockout):]:
             if not dates or day > dates[-1]:
                 dates.append(day)
-            k += 1
-        dates.append(end)
-    dates = dates[int(lockout):]
     if not dates:
         raise ValidationError(f"a lock-out of {lockout} periods leaves no {frequency} observation before {end}")
     return dates

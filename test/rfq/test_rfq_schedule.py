@@ -144,3 +144,27 @@ def test_rule_calendars_and_none():
     assert us.is_trading_day(date(2045, 3, 1))                              # rule-generated: any year
     none = trading_calendar("none")
     assert none.is_trading_day(date(2026, 10, 1)) and not none.is_trading_day(date(2026, 10, 3))
+
+
+def test_lockout_counts_periods_when_a_closure_merges_two():
+    # weekly from 2027-01-29: periods 1 (02-05) and 2 (02-12) both fall in Spring Festival and roll to 02-15
+    two = periodic_dates(date(2027, 1, 29), date(2027, 4, 29), "weekly", lockout=2, calendar=SSE)
+    assert two[0] == date(2027, 2, 19)                                     # period 3
+    one = periodic_dates(date(2027, 1, 29), date(2027, 4, 29), "weekly", lockout=1, calendar=SSE)
+    assert one[0] == date(2027, 2, 15)                                     # period 2, rolled, stays
+    none = periodic_dates(date(2027, 1, 29), date(2027, 4, 29), "weekly", calendar=SSE)
+    assert none[:2] == [date(2027, 2, 15), date(2027, 2, 19)]               # the merged periods are one date
+    assert two[-1] == one[-1] == date(2027, 4, 29)
+
+
+def test_lockout_past_every_period_is_refused():
+    with pytest.raises(ValidationError, match="lock-out"):
+        periodic_dates(date(2026, 12, 14), date(2027, 3, 15), "monthly", lockout=3, calendar=SSE)
+    assert periodic_dates(date(2026, 12, 14), date(2027, 3, 15), "monthly", lockout=2, calendar=SSE) == [
+        date(2027, 3, 15)]
+
+
+def test_coverage_refusal_gives_advice_that_works():
+    with pytest.raises(ValidationError) as err:
+        add_tenor(date(2030, 6, 3), "1Y", calendar=SSE)
+    assert "calendar to none" in str(err.value) and "explicitly" not in str(err.value)

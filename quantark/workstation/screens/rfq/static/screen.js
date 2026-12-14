@@ -322,6 +322,13 @@
   }
 
   function paintBlotter() {
+    /* a snapshot arrives every second: repaint only when what the blotter shows changed, and keep its scroll */
+    var key = JSON.stringify([data.records, data.worker, data.total, data.view && data.view.selected,
+                              data.view && data.view.batch]);
+    if (ui.blotterKey === key) return;
+    ui.blotterKey = key;
+    var old = ui.blotter.querySelector(".rq-scroll");
+    var top = old ? old.scrollTop : 0, left = old ? old.scrollLeft : 0;
     var box = api.clear(ui.blotter);
     var w = data.worker || {};
     var status = w.solving ? "SOLVING " + w.solving + (w.queued ? " \u00B7 " + w.queued + " QUEUED" : "")
@@ -342,12 +349,17 @@
     var scroll = el("div", "rq-scroll");
     scroll.appendChild(t);
     box.appendChild(scroll);
+    scroll.scrollTop = top;
+    scroll.scrollLeft = left;
     if (data.total > data.records.length && !(data.view && data.view.batch)) {
       box.appendChild(el("p", "note", "Showing the newest " + data.records.length + " of " + data.total + "."));
     }
   }
 
   function paintDetail() {
+    var key = JSON.stringify(data.selected || null);
+    if (ui.detailKey === key) return;                  /* unchanged: keep a selection the trader is copying */
+    ui.detailKey = key;
     var box = api.clear(ui.detail), r = data.selected;
     if (!r) return;
     box.appendChild(heading("RFQ " + r.id, (r.title || "") + (r.file ? " \u00B7 " + r.file + " " + r.sheet + "!" +
@@ -425,8 +437,10 @@
   }
 
   function loadCatalog() {
+    var form = ui.form;
     api.postAction("catalog", {}).then(function (c) {
       catalog = c;
+      if (!document.body.contains(form)) return;      /* the trader moved to another screen: build on next mount */
       var stored = null;
       try { stored = api.store.get("rfq-product"); } catch (e) { stored = null; }
       current = (stored && spec(stored)) ? stored : catalog.products[0].product_type;
