@@ -33,6 +33,8 @@ def json_safe(value: Any) -> Any:
     Workbook cells reach the blotter as they were typed (a "9:30" cell is a ``datetime.time``), and one value
     ``json`` cannot write would stop every later save.
     """
+    if hasattr(value, "item") and type(value).__module__ == "numpy":   # a numpy scalar: its Python number
+        value = value.item()
     if value is None or isinstance(value, (bool, str, int)):
         return value
     if isinstance(value, float):

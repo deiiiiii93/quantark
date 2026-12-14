@@ -338,3 +338,12 @@ def test_worker_stop_drops_what_is_queued():
     stopper.join(5)
     time.sleep(0.1)
     assert ran == ["r0"]
+
+
+def test_blotter_stores_numpy_scalars_as_numbers(tmp_path):
+    import numpy as np
+    blotter = RFQBlotter(tmp_path / "b.json")
+    blotter.add([{"id": "a", "batch": "x", "state": "solved", "quote": {"n": np.int64(3), "ok": np.bool_(True),
+                                                                        "v": np.float32(0.5)}}])
+    record = json.loads((tmp_path / "b.json").read_text())["records"][0]
+    assert record["quote"] == {"n": 3, "ok": True, "v": 0.5}

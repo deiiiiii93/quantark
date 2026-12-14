@@ -220,3 +220,12 @@ def test_a_stray_cell_far_down_is_refused_without_reading_the_rectangle():
     wb["Snowball"].cell(900_000, 1).value = "x"
     with pytest.raises(ValidationError, match="Snowball.*900000"):
         read_workbook(_save(wb))
+
+
+def test_a_workbook_without_formulas_is_loaded_once(monkeypatch):
+    import quantark.rfq.workbook as wbmod
+    calls = []
+    real = wbmod._load
+    monkeypatch.setattr(wbmod, "_load", lambda data, data_only: calls.append(data_only) or real(data, data_only=data_only))
+    read_workbook(build_template())
+    assert calls == [True]

@@ -99,6 +99,16 @@ def _load(data: bytes, *, data_only: bool):
         raise ValidationError(f"cannot read workbook: {exc}") from exc
 
 
+def _has_formulas(data: bytes) -> bool:
+    """Whether any worksheet of the package holds a formula (an ``<f>`` element)."""
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        for name in zf.namelist():
+            if name.startswith("xl/worksheets/") and name.endswith(".xml"):
+                if re.search(rb"<(?:\w+:)?f[ >/]", zf.read(name)):
+                    return True
+    return False
+
+
 def _dump(wb: Any) -> bytes:
     buf = io.BytesIO()
     wb.save(buf)
@@ -253,6 +263,7 @@ def read_workbook(data: bytes, *, max_rows: int = 500) -> List[WorkbookRow]:
 
     wb = _load(data, data_only=True)
     formulas = None                                   # the same workbook with formulas, loaded only when needed
+    has_formulas = _has_formulas(data)
     out: List[WorkbookRow] = []
     for ws in wb.worksheets:
         match = _spec_for_sheet(ws.title)
@@ -281,6 +292,8 @@ def read_workbook(data: bytes, *, max_rows: int = 500) -> List[WorkbookRow]:
                     continue
                 value = cell.value
                 if value is None:
+                    if not has_formulas:
+                        continue
                     if formulas is None:
                         formulas = _load(data, data_only=False)
                     source = formulas[ws.title].cell(cell.row, cell.column).value
