@@ -1,7 +1,7 @@
 """Duration-balanced test sharding for CI.
 
 The full suite is ~9 worker-hours on a GitHub-hosted runner, so CI splits it
-into shards that run as parallel jobs. Three options, all no-ops by default:
+into shards that run as parallel jobs. Four options, all no-ops by default:
 
 ``--shard=K/N``
     Run only shard ``K`` (1-based) of ``N``. Tests are packed into shards by
@@ -23,6 +23,12 @@ into shards that run as parallel jobs. Three options, all no-ops by default:
     the format read back from ``test/ci_durations.json``. Every CI test job
     stores one and uploads it as a ``durations-*`` artifact.
 
+``--trace-after=SECONDS``
+    Print the running test and its stacks once after the threshold. A Python
+    timer takes the GIL before walking frames. The native timer used by
+    faulthandler_timeout can hang mid-dump on busy workers. A native call
+    holding the GIL delays this diagnostic until it releases the GIL.
+
 ``test/ci_durations.json`` holds GitHub-runner seconds, merged from the
 artifacts of a push run's 3.12 shards, which between them run every test
 once. Refresh it after large test changes::
@@ -39,9 +45,11 @@ in every job's selection until the file is refreshed.
 
 from __future__ import annotations
 
+import faulthandler
 import heapq
 import json
 import os
+import threading
 import time
 from collections import defaultdict
 
@@ -64,6 +72,8 @@ def pytest_addoption(parser):
                     help="deselect tests whose recorded duration is at least SECONDS")
     group.addoption("--store-durations", default=None, metavar="PATH",
                     help="write per-test durations (setup+call+teardown) to PATH as JSON")
+    group.addoption("--trace-after", type=float, default=0, metavar="SECONDS",
+                    help="dump worker stacks once when a test runs past this many seconds")
 
 
 def _parse_shard(spec):
@@ -134,6 +144,32 @@ def pytest_configure(config):
     # Under xdist only the controller (no ``workerinput``) sees every report.
     if path and not hasattr(config, "workerinput"):
         config.pluginmanager.register(_DurationRecorder(path), "ci_shard_recorder")
+    seconds = config.getoption("trace_after")
+    if seconds > 0:
+        stderr = os.dup(2)
+        config.add_cleanup(lambda: os.close(stderr))
+        config.pluginmanager.register(_SlowTestTrace(seconds, stderr), "ci_slow_test_trace")
+
+
+class _SlowTestTrace:
+    def __init__(self, seconds, stderr):
+        self.seconds = seconds
+        self.stderr = stderr
+
+    def _dump(self, nodeid):
+        os.write(self.stderr, f"\nStill running after {self.seconds:g}s: {nodeid}\n".encode())
+        faulthandler.dump_traceback(file=self.stderr)
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_protocol(self, item):
+        timer = threading.Timer(self.seconds, self._dump, args=(item.nodeid,))
+        timer.daemon = True
+        timer.start()
+        try:
+            yield
+        finally:
+            timer.cancel()
+            timer.join()
 
 
 @pytest.hookimpl(trylast=True)  # after -m / -k deselection, so shards balance what runs

@@ -46,7 +46,7 @@ concurrency:
 # tests hold multi-GB grids, and four of them at once exceeded the 16 GB runner,
 # which was shut down mid-suite. compat skips those tests, so it uses all four.
 # -rfE names every failure in the final summary; a test running past 5 minutes
-# dumps its stack (faulthandler_timeout), so a job killed at its limit shows why.
+# dumps its stack (--trace-after), so a job killed at its limit shows why.
 
 jobs:
   test:
@@ -71,7 +71,7 @@ jobs:
         run: |
           grep -m1 "model name" /proc/cpuinfo; nproc
           ARGS="-n 2 -rfE --shard=${{ matrix.shard }}/12 --durations=15 --store-durations=durations.json"
-          ARGS="$ARGS -o faulthandler_timeout=300"
+          ARGS="$ARGS --trace-after=300"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             python -m pytest $ARGS -m "not slow"
           else
@@ -110,7 +110,7 @@ jobs:
           grep -m1 "model name" /proc/cpuinfo; nproc
           python -m pytest -n 4 -rfE -m "not slow" --max-recorded-duration=1 \
             --shard=${{ matrix.shard }}/2 --durations=15 --store-durations=durations.json \
-            -o faulthandler_timeout=300
+            --trace-after=300
       - name: Upload durations
         if: always()
         uses: actions/upload-artifact@v7
@@ -176,7 +176,7 @@ jobs:
           grep -m1 "model name" /proc/cpuinfo; nproc
           # Two workers, as in test: the heavy numerics tests are back in.
           python -m pytest -n 2 -rfE --shard=${{ matrix.shard }}/12 --durations=15 \
-            --store-durations=durations.json -o faulthandler_timeout=300
+            --store-durations=durations.json --trace-after=300
       - name: Upload durations
         if: always()
         uses: actions/upload-artifact@v7

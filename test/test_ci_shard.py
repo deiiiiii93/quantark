@@ -1,7 +1,11 @@
 """Tests for the duration-balanced CI sharding plugin (test/ci_shard.py)."""
 
 import json
+import os
+import subprocess
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
@@ -80,6 +84,26 @@ def test_shipped_durations_file_loads(tmp_path):
     path = tmp_path / "d.json"
     path.write_text(json.dumps({"default": 0.5, "durations": {"a::b": 2.0}}))
     assert load_durations(str(path)) == ({"a::b": 2.0}, 0.5)
+
+
+def test_slow_test_trace_reaches_the_log_once_and_the_worker_continues(tmp_path):
+    (tmp_path / "test_probe.py").write_text(
+        "import time\n"
+        "def test_slow():\n"
+        "    time.sleep(0.4)\n"
+        "def test_next():\n"
+        "    pass\n"
+    )
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "ci_shard", "-n1", "--max-worker-restart=0",
+         "--trace-after=0.1", "-q", "test_probe.py"],
+        cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(Path(__file__).parent)},
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60,
+    )
+    assert run.returncode == 0, run.stdout
+    assert run.stdout.count("Still running after 0.1s: test_probe.py::test_slow") == 1
+    assert "in test_slow" in run.stdout
+    assert "2 passed" in run.stdout
 
 
 def test_merge_unions_shards_and_keeps_an_exact_default(tmp_path):

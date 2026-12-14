@@ -105,12 +105,18 @@ def test_the_desk_lunch_carries_variance_and_the_sessions_only_lunch_does_not(st
 
 
 def test_quick_certification_runs_end_to_end(tmp_path_factory, study):
+    """Keep the September KO before maturity so the short wiring run exercises early redemption."""
     by_name = {case.name: case for case in study.cases}
-    small = dataclasses.replace(study, cases=(by_name["ordinary"], by_name["on_ki_barrier_at_close"]))
+    cases = tuple(
+        dataclasses.replace(case, product_params={**case.product_params, "initial_date": "2026-08-11", "months": 2})
+        for case in (by_name["ordinary"], by_name["on_ki_barrier_at_close"])
+    )
+    small = dataclasses.replace(study, cases=cases)
     certificate = certify(small, out_dir=tmp_path_factory.mktemp("intraday"), quick=True)
     payload = certificate.payload
     validate_payload(payload)
     assert set(payload["decisions"]) == set(CANDIDATES)
+    assert len(payload["cells"]) == len(CANDIDATES) * len(cases) * len(study.quantities)
     # Review R10: every arm ran under the policy the payload records -- the quick one, wiring ladder included
     sampling = quick_policy(small.sampling)
     assert payload["study"]["sampling"]["paths_per_batch"] == sampling.paths_per_batch == 4096
@@ -122,8 +128,9 @@ def test_quick_certification_runs_end_to_end(tmp_path_factory, study):
     for case in small.cases:
         block = payload["references"][case.name]
         assert block["kind"] == "deterministic" and block["identity_hash"] == identity_hash(bound.identity(case))
+        assert {grid["instants"] for grid in block["evidence"]["grids"]} == {17}
         assert payload["qualification"][case.name]["identity_hash"] == identity_hash(qualifier.identity(case))
-        assert payload["qualification"][case.name]["batches"] == sampling.max_batches
+        assert payload["qualification"][case.name]["batches"] == sampling.max_batches == 4
     assert set(payload["qualification"]["ordinary"]["checks"]) == {"pv", "desk_delta", "desk_gamma", "desk_theta"}
     assert set(payload["qualification"]["on_ki_barrier_at_close"]["checks"]) == {"pv", "desk_delta", "desk_gamma"}
     assert set(payload["references"]["on_ki_barrier_at_close"]["undefined"]) == {"desk_theta", "point_delta", "point_gamma"}
