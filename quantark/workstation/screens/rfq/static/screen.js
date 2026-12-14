@@ -446,7 +446,8 @@
       current = (stored && spec(stored)) ? stored : catalog.products[0].product_type;
       buildForm();
     }).catch(function (e) {
-      api.clear(ui.form).appendChild(el("p", "note am", "catalog not loaded: " + e.message));
+      if (!document.body.contains(form)) return;
+      api.clear(form).appendChild(el("p", "note am", "catalog not loaded: " + e.message));
     });
   }
 
@@ -471,8 +472,9 @@
       }
       paintFields();
       paintBatches();
-      paintBlotter();
-      paintDetail();
+      /* a paint that throws forgets its key, so the next snapshot paints again instead of keeping a half table */
+      try { paintBlotter(); } catch (e) { ui.blotterKey = null; throw e; }
+      try { paintDetail(); } catch (e) { ui.detailKey = null; throw e; }
       paintSpot();
     }
   });
