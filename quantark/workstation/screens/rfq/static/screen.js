@@ -290,7 +290,7 @@
     note(ui.formMsg, "submitting\u2026");
     api.postAction("submit", { product_type: current, values: values }).then(function (res) {
       note(ui.formMsg, "queued " + res.id);
-      api.postView(viewWith({ selected: res.id })).catch(function () {});
+      api.postView(viewWith({ batch: res.batch, selected: res.id })).catch(function () {});
     }).catch(function (e) {
       note(ui.formMsg, e.message, "am");
     }).then(function () { ui.solve.disabled = false; });
@@ -398,7 +398,7 @@
   function paintFields() {
     var f = api.clear(api.fields());
     var w = data.worker || {};
-    var worker = el("span", null, "WORKER");
+    var worker = el("span", "hide-narrow", "WORKER");
     worker.appendChild(el("b", w.solving ? "am" : null, w.solving ? "SOLVING" : (w.queued ? "QUEUED " + w.queued : "IDLE")));
     f.appendChild(worker);
     var spot = el("span", "hide-narrow", "SPOT");
