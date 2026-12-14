@@ -7,6 +7,12 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.20.3] - 2026-12-14
+
+Accuracy fixes: QUAD V1 autocallables read the price at spot with a four-node cubic row by default (V1 annual
+cells within about ±0.01 bp of V2); the fixed-loss knock-in termination floor; and short continuous American
+puts by policy iteration on refined axes.
+
 ### Fixed
 
 - QUAD V1 autocallables default to cubic interpolation at spot. The forward adjoint uses the same four
