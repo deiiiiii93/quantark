@@ -38,7 +38,18 @@ from quantark.rfq.models import (
     RFQTermsheetInput,
     RFQUnknownSpec,
 )
-from quantark.rfq.schedule import FREQUENCIES, add_tenor, as_date, parse_dates, periodic_dates, roll_weekday, weekday_dates
+from quantark.rfq.schedule import (
+    CALENDARS,
+    DEFAULT_CALENDAR,
+    FREQUENCIES,
+    TradingCalendar,
+    add_tenor,
+    as_date,
+    parse_dates,
+    periodic_dates,
+    trading_calendar,
+    weekday_dates,
+)
 from quantark.util.enum import (
     AsianStrikeType,
     AveragingType,
@@ -306,6 +317,7 @@ class _Row:
         self.pct = True
         self.trade: date = date.min           # set by row_to_request before the product is built
         self.exercise: date = date.min
+        self.calendar: TradingCalendar = trading_calendar(DEFAULT_CALENDAR)
         self.unknown: Optional[Unknown] = None
 
     def get(self, name: str) -> Any:
@@ -357,9 +369,16 @@ class _Row:
                                          f"{end}")
             return list(explicit)
         try:
-            return periodic_dates(self.trade, end, frequency or "monthly", lockout)
+            return periodic_dates(self.trade, end, frequency or "monthly", lockout, self.calendar)
         except ValidationError as exc:
-            raise RowError(cell, str(exc)) from None
+            raise RowError("calendar" if "holiday calendar" in str(exc) else cell, str(exc)) from None
+
+    def open_days(self) -> List[date]:
+        """Every open day of the row's calendar after the trade date up to the exercise date."""
+        try:
+            return weekday_dates(self.trade, self.exercise, self.calendar)
+        except ValidationError as exc:
+            raise RowError("calendar", str(exc)) from None
 
 
 # --------------------------------------------------------------------------- common columns
@@ -390,14 +409,19 @@ COMMON_COLUMNS: Tuple[Column, ...] = (
 
 _LEVELS = Column("levels", "choice", default="pct", choices=LEVEL_MODES, group="quote",
                  help="pct: levels are % of the reference (initial price, or spot); abs: prices")
+_CALENDAR = Column("calendar", "choice", default=DEFAULT_CALENDAR, choices=CALENDARS, group="dates",
+                   help="exchange calendar of the schedule rules and the maturity roll: dates the exchange is "
+                        "closed roll to its next open day; none skips weekends only")
 _DATES = (
     Column("trade_date", "date", help="blank: the valuation date (new trades only)", group="dates"),
     Column("tenor", "tenor", help="e.g. 3M, 1Y, 2Y from the trade date (or give maturity_date)", group="dates"),
     Column("maturity_date", "date", help="the exercise date (overrides tenor)", group="dates"),
+    _CALENDAR,
 )
 _MATURITY_ONLY = (
     Column("tenor", "tenor", help="e.g. 3M from the valuation date (or give maturity_date)", group="dates"),
     Column("maturity_date", "date", help="the futures maturity date (overrides tenor)", group="dates"),
+    _CALENDAR,
 )
 
 
@@ -520,7 +544,7 @@ def _ki_config(row: _Row, allowed: Sequence[str]) -> Dict[str, Any]:
     if row.get("ki_dates") is not None:
         dates = row.dates("ki_dates", None)
     elif mode == "daily":
-        dates = weekday_dates(row.trade, row.exercise)
+        dates = row.open_days()
     else:
         dates = [row.exercise]
     return {"ki_barrier": ki, "ki_observation_type": ObservationType.DISCRETE,
@@ -974,12 +998,18 @@ def row_to_request(product_type: str, values: Mapping[str, Any], *,
                                          f"valuation date {valuation}")
     else:
         trade = valuation
-    if parsed["maturity_date"] is not None:
-        exercise = roll_weekday(parsed["maturity_date"])
-    elif parsed["tenor"] is not None:
-        exercise = add_tenor(trade, parsed["tenor"])
-    else:
-        raise RowError("tenor", "give a tenor or a maturity_date")
+    row.calendar = trading_calendar(parsed["calendar"])
+    try:
+        if parsed["maturity_date"] is not None:
+            exercise = row.calendar.roll(parsed["maturity_date"])
+        elif parsed["tenor"] is not None:
+            exercise = add_tenor(trade, parsed["tenor"], row.calendar)
+        else:
+            raise RowError("tenor", "give a tenor or a maturity_date")
+    except RowError:
+        raise
+    except ValidationError as exc:
+        raise RowError("calendar", str(exc)) from None
     if exercise <= trade:
         raise RowError("maturity_date", f"the exercise date {exercise} must be after the trade date {trade}")
     row.trade, row.exercise = trade, exercise

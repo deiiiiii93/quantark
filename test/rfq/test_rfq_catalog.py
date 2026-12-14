@@ -365,3 +365,49 @@ def test_ko_reset_schedule_two_ends_on_schedule_one():
     product = build_product_from_termsheet(row.request.termsheet_input)
     post = product.post_barrier_config.ko_observation_schedule.records
     assert post[-1].observation_date == datetime(2027, 9, 14)
+
+
+# --------------------------------------------------------------------------- exchange calendar
+
+def _schedules(values):
+    row = row_to_request("snowball_option", values, today=TODAY)
+    product = build_product_from_termsheet(row.request.termsheet_input)
+    ko = [r.observation_date.date() for r in product.barrier_config.ko_observation_schedule.records]
+    ki = [r.observation_date.date() for r in product.barrier_config.ki_observation_schedule.records]
+    return product, ko, ki
+
+
+def test_rule_schedules_follow_the_sse_calendar_by_default():
+    from quantark.rfq.schedule import trading_calendar
+    sse = trading_calendar("china_sse")
+    product, ko, ki = _schedules(_snowball(trade_date="2026-01-16", valuation_date="2026-01-16", tenor="1Y",
+                                           ko_lockout=0))
+    assert all(sse.is_trading_day(d) for d in ko + ki)
+    assert date(2026, 2, 24) in ko and date(2026, 2, 16) not in ko
+    assert date(2026, 10, 1) not in ki and date(2026, 10, 8) in ki
+    _, ko_plain, ki_plain = _schedules(_snowball(trade_date="2026-01-16", valuation_date="2026-01-16", tenor="1Y",
+                                                 ko_lockout=0, calendar="none"))
+    assert date(2026, 2, 16) in ko_plain and date(2026, 10, 1) in ki_plain
+
+
+def test_maturity_rolls_by_the_calendar():
+    product, ko, _ = _schedules(_snowball(trade_date="2025-10-01", valuation_date="2025-10-01", tenor="1Y"))
+    assert product.exercise_date == datetime(2026, 10, 8) and ko[-1] == date(2026, 10, 8)
+    product, _, _ = _schedules(_snowball(trade_date="2025-09-01", valuation_date="2025-09-01",
+                                         maturity_date="2026-10-01", tenor=None))
+    assert product.exercise_date == datetime(2026, 10, 8)
+
+
+def test_a_schedule_past_the_holiday_file_names_the_calendar_column():
+    with pytest.raises(RowError, match="china_sse") as err:
+        row_to_request("snowball_option", _snowball(trade_date="2030-06-03", valuation_date="2030-06-03"),
+                       today=TODAY)
+    assert err.value.column == "calendar"
+    row_to_request("snowball_option", _snowball(trade_date="2030-06-03", valuation_date="2030-06-03",
+                                                calendar="none"), today=TODAY)
+
+
+def test_every_dated_sheet_has_the_calendar_column():
+    for spec in PRODUCT_SPECS.values():
+        names = [c.name for c in spec.columns]
+        assert "calendar" in names, spec.product_type

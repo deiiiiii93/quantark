@@ -86,3 +86,61 @@ def test_parse_dates_accepts_strings_and_excel_values():
 def test_parse_dates_refuses_garbage():
     with pytest.raises(ValidationError, match="2027-13-01"):
         parse_dates("2027-01-01, 2027-13-01")
+
+
+# --------------------------------------------------------------------------- exchange calendars
+
+from quantark.rfq.schedule import CALENDARS, DEFAULT_CALENDAR, trading_calendar  # noqa: E402
+
+SSE = trading_calendar("china_sse")
+
+
+def test_calendar_names_and_default():
+    assert DEFAULT_CALENDAR == "china_sse"
+    assert set(CALENDARS) == {"china_sse", "china", "us", "uk", "target", "none"}
+    with pytest.raises(ValidationError, match="calendar"):
+        trading_calendar("mars")
+    assert trading_calendar(" China_SSE ").name == "china_sse"
+
+
+def test_sse_closes_on_spring_festival_and_national_day():
+    assert not SSE.is_trading_day(date(2026, 2, 17))
+    assert not SSE.is_trading_day(date(2026, 10, 1))
+    assert not SSE.is_trading_day(date(2026, 12, 12))                 # a Saturday
+    assert SSE.is_trading_day(date(2026, 12, 14))
+    assert SSE.roll(date(2026, 10, 1)) == date(2026, 10, 8)
+    assert SSE.roll(date(2026, 12, 14)) == date(2026, 12, 14)
+
+
+def test_monthly_rule_rolls_past_exchange_holidays():
+    dates = periodic_dates(date(2026, 1, 16), date(2027, 1, 18), "monthly", calendar=SSE)
+    assert date(2026, 2, 16) not in dates and date(2026, 2, 24) in dates   # Spring Festival: next open day
+    assert all(SSE.is_trading_day(d) for d in dates)
+    plain = periodic_dates(date(2026, 1, 16), date(2027, 1, 18), "monthly")
+    assert date(2026, 2, 16) in plain                                       # weekends-only rule is unchanged
+
+
+def test_daily_rule_skips_holidays():
+    days = weekday_dates(date(2026, 9, 28), date(2026, 10, 12), calendar=SSE)
+    assert days == [date(2026, 9, 29), date(2026, 9, 30), date(2026, 10, 8), date(2026, 10, 9),
+                    date(2026, 10, 12)]
+
+
+def test_tenor_lands_on_an_open_day():
+    assert add_tenor(date(2025, 10, 1), "1Y", calendar=SSE) == date(2026, 10, 8)
+    assert add_tenor(date(2025, 10, 1), "1Y") == date(2026, 10, 1)          # weekends only: a Thursday
+
+
+def test_a_date_past_the_holiday_file_is_refused_not_guessed():
+    with pytest.raises(ValidationError, match=r"china_sse.*2019.*2030"):
+        add_tenor(date(2030, 6, 3), "1Y", calendar=SSE)
+    with pytest.raises(ValidationError, match="china_sse"):
+        periodic_dates(date(2030, 6, 3), date(2031, 6, 3), "monthly", calendar=SSE)
+
+
+def test_rule_calendars_and_none():
+    us = trading_calendar("us")
+    assert not us.is_trading_day(date(2026, 11, 26))                        # Thanksgiving
+    assert us.is_trading_day(date(2045, 3, 1))                              # rule-generated: any year
+    none = trading_calendar("none")
+    assert none.is_trading_day(date(2026, 10, 1)) and not none.is_trading_day(date(2026, 10, 3))

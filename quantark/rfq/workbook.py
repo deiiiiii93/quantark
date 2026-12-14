@@ -44,6 +44,8 @@ _README = (
     "Blank spot: the live price of the underlying. Blank trade_date: the valuation date (new trades only).",
     "Maturity: give a tenor (6M, 1Y, 2Y) or a maturity_date.",
     "Schedules come from the rule columns; an explicit date list overrides them (ISO dates separated by ; or ,).",
+    "Calendar: rule dates and the maturity roll to the exchange's next open day (default china_sse, the Shanghai "
+    "Stock Exchange; its holidays are known 2019-2030). none skips weekends only. Explicit dates are used as given.",
     "Blank engine: the desk default engine. Any registered engine name may be typed.",
     "target_value is the engine's raw price for one product (it includes the contract multiplier).",
     "",
