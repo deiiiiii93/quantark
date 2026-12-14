@@ -38,9 +38,10 @@
     if (r.unit && r.unit.indexOf("%") === 0) return num(q.solved_value, 4) + "%";
     return num(q.solved_value, 4);
   }
+  function price(v) { return num(v, finite(v) && Math.abs(v) >= 100 ? 2 : 4); }
   function unitLabel(r) {
     if (!r.unit) return "";
-    if (r.unit === "fraction") return "RATE";
+    if (r.unit === "fraction") return "";                /* the value already reads as a percent */
     if (r.unit.indexOf("%") === 0) return r.unit.replace("% of ", "% ").toUpperCase();
     return "ABS";
   }
@@ -194,6 +195,7 @@
     node.addEventListener("input", function () {
       draft(productType)[column.name] = node.value;
       if (column.name === "underlying") askSpot(node.value);
+      if (column.name === "spot") paintSpot();
     });
     node.addEventListener("change", function () { draft(productType)[column.name] = node.value; });
     return node;
@@ -263,7 +265,10 @@
     if (!ui.spotHint || !data) return;
     var s = data.spot, input = ui.inputs && ui.inputs.spot;
     if (!s || !input) { ui.spotHint.textContent = ""; return; }
-    if (s.simulated) {
+    if (input.value.trim()) {
+      ui.spotHint.textContent = "TYPED";
+      ui.spotHint.className = "rq-hint";
+    } else if (s.simulated) {
       ui.spotHint.textContent = "SIM \u2014 TYPE SPOT";
       ui.spotHint.className = "rq-hint am";
       input.placeholder = "type spot";
@@ -292,20 +297,21 @@
   }
 
   /* ---- the blotter --------------------------------------------------------------------------------------- */
-  var COLS = [["TIME", "txt"], ["REF", "txt hide-narrow"], ["PRODUCT", "txt"], ["UNDERLYING", "txt hide-narrow"],
-              ["UNKNOWN", "txt"], ["TARGET", ""], ["SOLVED", ""], ["UNIT", "txt hide-narrow"],
-              ["ACHIEVED", "hide-narrow"], ["RESID", "hide-narrow"], ["ENGINE", "txt hide-narrow"], ["STATE", "txt"]];
+  var COLS = [["TIME", "txt"], ["STATE", "txt"], ["REF", "txt hide-narrow"], ["PRODUCT", "txt"],
+              ["UNDERLYING", "txt hide-narrow rq-wide"], ["UNKNOWN", "txt"], ["TARGET", ""], ["SOLVED", ""],
+              ["UNIT", "txt hide-narrow"], ["ACHIEVED", "hide-narrow"], ["RESID", "hide-narrow"]];
+  var STATE_COL = 1, SOLVED_COL = 7;
 
   function blotterRow(r, selectedId) {
     var tr = el("tr", "click" + (r.id === selectedId ? " sel" : "") + (r.state === "failed" ? " rq-failed" : ""));
-    var cells = [hms(r.submitted_at), r.rfq_ref || (r.sheet ? r.sheet + "!" + r.row : DASH), r.title,
-                 r.underlying || DASH, r.unknown || DASH, finite(r.target_value) ? num(r.target_value, 4) : DASH,
-                 solved(r), unitLabel(r), r.quote ? num(r.quote.achieved_price, 4) : DASH,
-                 r.quote ? sci(r.quote.residual) : DASH, r.engine || DASH, STATE_LABEL[r.state] || r.state];
+    var cells = [hms(r.submitted_at), STATE_LABEL[r.state] || r.state,
+                 r.rfq_ref || (r.sheet ? r.sheet + "!" + r.row : DASH), r.title, r.underlying || DASH,
+                 r.unknown || DASH, finite(r.target_value) ? price(r.target_value) : DASH, solved(r), unitLabel(r),
+                 r.quote ? price(r.quote.achieved_price) : DASH, r.quote ? sci(r.quote.residual) : DASH];
     cells.forEach(function (text, i) {
       var td = el("td", COLS[i][1] || null, text);
-      if (i === 11) td.className = "txt rq-state rq-" + r.state;
-      if (i === 6 && r.state === "solved") td.className = "am";
+      if (i === STATE_COL) td.className = "txt rq-state rq-" + r.state;
+      if (i === SOLVED_COL && r.state === "solved") td.className = "am";
       tr.appendChild(td);
     });
     if (r.error) tr.title = r.error;
