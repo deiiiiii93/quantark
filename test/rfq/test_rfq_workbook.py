@@ -191,3 +191,32 @@ def test_results_workbook_round_trips():
 def test_workbookrow_cell():
     r = WorkbookRow("S", 7, "snowball", {}, {"a": "H"})
     assert r.cell("a") == "S!H7"
+
+
+# --- CP2 review ----------------------------------------------------------------------------------------------------
+
+def test_a_formula_without_a_saved_value_is_refused_naming_its_cell():
+    wb = _load(build_template())
+    ws = wb["Snowball"]
+    col = _snowball_col("div_yield")
+    ws.cell(2, col).value = "=0.01+0.02"              # written by a script: no cached value
+    from openpyxl.utils import get_column_letter
+    with pytest.raises(ValidationError, match=rf"Snowball!{get_column_letter(col)}2: .*saved value"):
+        read_workbook(_save(wb))
+
+
+def test_a_literal_percent_format_does_not_scale_a_level():
+    wb = _load(build_template())
+    ws = wb["Snowball"]
+    cell = ws.cell(2, _snowball_col("ko_barrier"))
+    cell.value = 103
+    cell.number_format = '0"%"'
+    rows = [r for r in read_workbook(_save(wb)) if r.sheet == "Snowball"]
+    assert rows[0].values["ko_barrier"] == 103
+
+
+def test_a_stray_cell_far_down_is_refused_without_reading_the_rectangle():
+    wb = _load(build_template())
+    wb["Snowball"].cell(900_000, 1).value = "x"
+    with pytest.raises(ValidationError, match="Snowball.*900000"):
+        read_workbook(_save(wb))

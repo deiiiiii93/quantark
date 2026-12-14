@@ -10,19 +10,40 @@ from __future__ import annotations
 import json
 import os
 import re
+import math
 import threading
+from datetime import date, datetime, time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from quantark.util.exceptions import ValidationError
 
-__all__ = ["RFQBlotter", "STATES", "TERMINAL_STATES"]
+__all__ = ["RFQBlotter", "STATES", "TERMINAL_STATES", "json_safe"]
 
 _VERSION = 1
 STATES = ("queued", "solving", "solved", "failed")
 TERMINAL_STATES = ("solved", "failed")
 INTERRUPTED = "interrupted: the workstation stopped before this RFQ was solved"
 _BATCH_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+
+
+def json_safe(value: Any) -> Any:
+    """``value`` as plain JSON: dates and times as ISO text, NaN/inf as None, any other type as its text.
+
+    Workbook cells reach the blotter as they were typed (a "9:30" cell is a ``datetime.time``), and one value
+    ``json`` cannot write would stop every later save.
+    """
+    if value is None or isinstance(value, (bool, str, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    if isinstance(value, Mapping):
+        return {str(k): json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(v) for v in value]
+    return str(value)
 
 
 class RFQBlotter:
@@ -82,20 +103,23 @@ class RFQBlotter:
     # --- changes ------------------------------------------------------------------------------------------------
 
     def add(self, records: Sequence[Dict[str, Any]]) -> None:
-        """Append records (each with a unique ``id``) and save once."""
+        """Append records (each with a unique ``id``) and save once; all of them or, on a repeated id, none."""
+        clean = [json_safe(dict(record)) for record in records]
         with self._lock:
-            for record in records:
-                if record["id"] in self._index:
-                    raise ValidationError(f"RFQ record {record['id']} exists")
+            ids = [record["id"] for record in clean]
+            repeated = sorted({i for i in ids if i in self._index or ids.count(i) > 1})
+            if repeated:
+                raise ValidationError(f"RFQ records exist already: {repeated[:5]}")
+            for record in clean:
                 self._index[record["id"]] = len(self._records)
-                self._records.append(dict(record))
+                self._records.append(record)
             self._write()
 
     def update(self, record_id: str, **fields: Any) -> Dict[str, Any]:
         """Set fields of one record, save, and return a copy of it."""
         with self._lock:
             record = self._records[self._index[record_id]]
-            record.update(fields)
+            record.update(json_safe(fields))
             self._write()
             return dict(record)
 

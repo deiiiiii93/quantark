@@ -268,3 +268,73 @@ def test_snapshot_shape_and_view(screen):
     with pytest.raises(ValidationError):
         screen.validate_view({"batch": 3})
     json.dumps(snap)
+
+
+# --- CP2 review ----------------------------------------------------------------------------------------------------
+
+def test_cells_that_are_not_json_still_persist_the_blotter(screen, tmp_path):
+    import datetime as dt
+
+    import openpyxl
+    _start(screen)
+    wb = openpyxl.load_workbook(io.BytesIO(build_template()))
+    ws = wb["Snowball"]
+    headers = [c.value for c in ws[1]]
+    ws.cell(2, headers.index("rfq_ref") + 1).value = dt.time(9, 30)            # "9:30" typed into a cell
+    ws.cell(2, headers.index("underlying") + 1).value = dt.date(2026, 1, 2)    # nonsense, but must not break saving
+    buf = io.BytesIO()
+    wb.save(buf)
+    result = screen.upload("book.xlsx", buf.getvalue(), _board(), NOW)
+    ids = [r["id"] for r in screen.blotter.records() if r["batch"] == result["batch"]]
+    _wait(screen, ids, timeout=120.0)
+    assert screen.blotter.write_error is None
+    saved = json.loads((tmp_path / "blotter.json").read_text())["records"]
+    assert len(saved) == len(PRODUCT_SPECS)
+    snowball = [r for r in saved if r["sheet"] == "Snowball"][0]
+    assert snowball["rfq_ref"] == "09:30:00" and snowball["inputs"]["rfq_ref"] == "09:30:00"
+
+
+def test_blotter_add_is_all_or_nothing(tmp_path):
+    blotter = RFQBlotter(tmp_path / "b.json")
+    blotter.add([{"id": "a", "batch": "x", "state": "solved"}])
+    with pytest.raises(ValidationError):
+        blotter.add([{"id": "b", "batch": "y", "state": "queued"}, {"id": "a", "batch": "y", "state": "queued"}])
+    assert [r["id"] for r in blotter.records()] == ["a"]
+    with pytest.raises(ValidationError):
+        blotter.add([{"id": "c", "batch": "y"}, {"id": "c", "batch": "y"}])
+    assert [r["id"] for r in blotter.records()] == ["a"]
+
+
+def test_blotter_stores_only_json_values(tmp_path):
+    import datetime as dt
+    blotter = RFQBlotter(tmp_path / "b.json")
+    blotter.add([{"id": "a", "batch": "x", "state": "queued", "inputs": {"t": dt.time(9, 30),
+                                                                         "d": dt.timedelta(days=1), "n": None}}])
+    blotter.update("a", state="solved", quote={"quoted_at": dt.datetime(2026, 1, 2, 3, 4)})
+    record = json.loads((tmp_path / "b.json").read_text())["records"][0]
+    assert record["inputs"] == {"t": "09:30:00", "d": "1 day, 0:00:00", "n": None}
+    assert record["quote"]["quoted_at"] == "2026-01-02T03:04:00"
+    assert blotter.write_error is None
+
+
+def test_worker_stop_drops_what_is_queued():
+    from quantark.workstation.screens.rfq.worker import RFQWorker
+    ran, gate, entered = [], threading.Event(), threading.Event()
+
+    def job(record_id, payload):
+        entered.set()
+        gate.wait(5)
+        ran.append(record_id)
+
+    worker = RFQWorker(job)
+    worker.start()
+    for i in range(5):
+        worker.submit(f"r{i}", None)
+    assert entered.wait(5)
+    stopper = threading.Thread(target=worker.stop)
+    stopper.start()
+    time.sleep(0.05)
+    gate.set()
+    stopper.join(5)
+    time.sleep(0.1)
+    assert ran == ["r0"]

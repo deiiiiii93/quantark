@@ -3,7 +3,7 @@
    from the snapshot, formatted. All text goes through textContent. */
 (function () {
   "use strict";
-  var MINUS = "\u2212", DASH = "\u2013";
+  var MINUS = "\u2212", DASH = "\u2013", MAX_UPLOAD = 8 * 1024 * 1024;
   var GROUPS = [["quote", "QUOTE"], ["market", "MARKET"], ["solve", "SOLVE"], ["dates", "DATES"],
                 ["contract", "CONTRACT"], ["schedule", "SCHEDULE"], ["engine", "ENGINE"]];
   var STATE_LABEL = { queued: "QUEUED", solving: "SOLVING", solved: "SOLVED", failed: "FAILED" };
@@ -76,6 +76,10 @@
       var f = file.files && file.files[0];
       file.value = "";
       if (!f) return;
+      if (f.size > MAX_UPLOAD) {                     /* the server would drop the connection without an answer */
+        note(ui.topMsg, f.name + " is over 8 MiB: split it into smaller workbooks", "am");
+        return;
+      }
       note(ui.topMsg, "uploading " + f.name + "\u2026");
       api.upload(f).then(function (res) {
         var text = f.name + ": " + res.rows + " RFQ" + (res.rows === 1 ? "" : "s") + ", " + res.queued + " queued";

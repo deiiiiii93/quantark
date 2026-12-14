@@ -10,6 +10,7 @@ openpyxl is imported lazily inside the functions.
 from __future__ import annotations
 
 import io
+import re
 import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime, time
@@ -22,6 +23,11 @@ __all__ = ["WorkbookRow", "build_results_workbook", "build_template", "fill_resu
 
 MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
 TEMPLATE_ROWS = 500
+#: a sheet whose used range runs past this row or column is refused before its cells are read (a stray cell far
+#: away would otherwise make the reader walk a huge rectangle)
+MAX_SHEET_ROWS = 20_000
+MAX_SHEET_COLUMNS = 512
+_FORMAT_LITERAL = re.compile(r'"[^"]*"|\\.')
 _BOOL_CHOICES = ("yes", "no", "true", "false")
 _LISTS_SHEET = "_lists"
 
@@ -225,6 +231,11 @@ def build_template() -> bytes:
     return _dump(wb)
 
 
+def _is_percent_format(number_format: Any) -> bool:
+    """A number format that shows the value x100 with a % sign (a quoted or escaped literal % does not)."""
+    return "%" in _FORMAT_LITERAL.sub("", str(number_format or ""))
+
+
 def read_workbook(data: bytes, *, max_rows: int = 500) -> List[WorkbookRow]:
     """Read every RFQ row of a filled workbook.
 
@@ -233,16 +244,21 @@ def read_workbook(data: bytes, *, max_rows: int = 500) -> List[WorkbookRow]:
     percent points (x100).
 
     Raises:
-        ValidationError: not an xlsx, too large, or more than ``max_rows`` RFQ rows.
+        ValidationError: not an xlsx, too large, more than ``max_rows`` RFQ rows, a sheet used far past its rows,
+            or a formula with no saved value (a workbook written by a program and never saved in Excel).
     """
     from openpyxl.utils import get_column_letter
 
     wb = _load(data, data_only=True)
+    formulas = None                                   # the same workbook with formulas, loaded only when needed
     out: List[WorkbookRow] = []
     for ws in wb.worksheets:
         match = _spec_for_sheet(ws.title)
         if match is None:
             continue
+        if ws.max_row > MAX_SHEET_ROWS or ws.max_column > MAX_SHEET_COLUMNS:
+            raise ValidationError(f"sheet {ws.title} is used down to row {ws.max_row}, column {ws.max_column} "
+                                  f"(limit {MAX_SHEET_ROWS} rows, {MAX_SHEET_COLUMNS} columns): clear stray cells")
         key, spec = match
         kinds = {c.name: c.kind for c in spec.columns}
         headers: Dict[int, str] = {}
@@ -262,10 +278,19 @@ def read_workbook(data: bytes, *, max_rows: int = 500) -> List[WorkbookRow]:
                 if name is None:
                     continue
                 value = cell.value
-                if value is None or (isinstance(value, str) and not value.strip()):
+                if value is None:
+                    if formulas is None:
+                        formulas = _load(data, data_only=False)
+                    source = formulas[ws.title].cell(cell.row, cell.column).value
+                    if isinstance(source, str) and source.startswith("="):
+                        raise ValidationError(f"{ws.title}!{get_column_letter(cell.column)}{cell.row}: the formula "
+                                              f"{source[:60]} has no saved value; open and save the workbook in "
+                                              f"Excel, or type the value")
+                    continue
+                if isinstance(value, str) and not value.strip():
                     continue
                 if (kinds[name] == "level" and isinstance(value, (int, float)) and not isinstance(value, bool)
-                        and "%" in (cell.number_format or "")):
+                        and _is_percent_format(cell.number_format)):
                     value = value * 100.0
                 values[name] = value
             if not values:

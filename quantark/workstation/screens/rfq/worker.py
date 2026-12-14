@@ -29,6 +29,7 @@ class RFQWorker:
         self._name = name
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
+        self._stopping = threading.Event()
         self._current: Optional[str] = None
 
     def start(self) -> None:
@@ -36,6 +37,7 @@ class RFQWorker:
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 return
+            self._stopping.clear()
             self._thread = threading.Thread(target=self._run, name=self._name, daemon=True)
             self._thread.start()
 
@@ -47,6 +49,12 @@ class RFQWorker:
             self._thread = None
         if thread is None:
             return
+        self._stopping.set()
+        while True:                                       # drop what is queued: it reads back as interrupted
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                break
         self._queue.put(_STOP)
         thread.join(timeout)
 
@@ -67,7 +75,7 @@ class RFQWorker:
     def _run(self) -> None:
         while True:
             item = self._queue.get()
-            if item is _STOP:
+            if item is _STOP or self._stopping.is_set():
                 return
             record_id, payload = item  # type: Tuple[str, Any]
             self._current = record_id

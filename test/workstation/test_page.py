@@ -117,6 +117,7 @@ def test_the_rfq_page_is_scanned_builds_its_form_from_the_catalog_and_keeps_engi
     assert "api.upload(" in js and 'api.download("template.xlsx")' in js and 'api.download("batch/"' in js
     assert 'el("datalist")' in js                                      # engine names are suggestions, not a choice
     assert "SIM \\u2014 TYPE SPOT" in js                               # a simulated feed never fills spot
+    assert "MAX_UPLOAD = 8 * 1024 * 1024" in js and "f.size > MAX_UPLOAD" in js      # refused before sending
     assert "textContent" in js
 
 
