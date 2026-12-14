@@ -94,3 +94,33 @@ def test_the_hedge_screen_serves_its_script_and_styles():
     from quantark.workstation.screens.hedge.screen import HedgeScreen
 
     assert 'QA.register("hedge"' in HedgeScreen.script(None) and ".hg-book" in HedgeScreen.styles(None)
+
+
+RFQ_JS = Path(workstation_pkg.__file__).parent / "screens" / "rfq" / "static" / "screen.js"
+
+
+def test_the_frame_uploads_and_downloads_with_the_token_header_never_in_a_url():
+    js = next(p for p in STATIC if p.name == "frame.js").read_text(encoding="utf-8")
+    assert "upload: upload" in js and "download: download" in js
+    assert '"/upload/" + encodeURIComponent(active) + "?name=" + encodeURIComponent(' in js
+    assert '"/download/" + encodeURIComponent(active) + "/"' in js
+    assert js.count('"X-Workstation-Token": boot.token') == 3          # JSON posts, uploads, downloads
+    assert "token=" not in js                                          # the token never enters a URL
+    assert "URL.revokeObjectURL" in js                                 # a downloaded blob is released
+
+
+def test_the_rfq_page_is_scanned_builds_its_form_from_the_catalog_and_keeps_engines_free_text():
+    assert RFQ_JS in SCRIPTS
+    js = RFQ_JS.read_text(encoding="utf-8")
+    assert 'QA.register("rfq"' in js
+    assert 'api.postAction("catalog"' in js and 'api.postAction("submit"' in js
+    assert "api.upload(" in js and 'api.download("template.xlsx")' in js and 'api.download("batch/"' in js
+    assert 'el("datalist")' in js                                      # engine names are suggestions, not a choice
+    assert "SIM \\u2014 TYPE SPOT" in js                               # a simulated feed never fills spot
+    assert "textContent" in js
+
+
+def test_the_rfq_screen_serves_its_script_and_styles():
+    from quantark.workstation.screens.rfq import RFQScreen
+
+    assert 'QA.register("rfq"' in RFQScreen.script(None) and ".rq-table" in RFQScreen.styles(None)

@@ -77,6 +77,49 @@
     }).catch(function (e) { showLocalAlert(e.message); throw e; });
   }
 
+  /* a file for the active screen (POST /upload/<screen>?name=): the raw bytes; resolves with the screen's result */
+  function upload(file) {
+    return fetch("/upload/" + encodeURIComponent(active) + "?name=" + encodeURIComponent(file.name), {
+      method: "POST", headers: { "Content-Type": "application/octet-stream", "X-Workstation-Token": boot.token },
+      body: file, credentials: "same-origin", cache: "no-store"
+    }).then(function (r) {
+      return r.text().then(function (t) {
+        var data = null;
+        try { data = t ? JSON.parse(t) : null; } catch (e) { data = null; }
+        if (!r.ok) throw new Error((data && data.error) || ("HTTP " + r.status));
+        return data.result;
+      });
+    });
+  }
+  /* a file from the active screen (GET /download/<screen>/<path>): fetched with the token header, then saved from a
+     blob, so the token never enters a URL; resolves with the file name */
+  function download(path) {
+    return fetch("/download/" + encodeURIComponent(active) + "/" + path, {
+      method: "GET", headers: { "X-Workstation-Token": boot.token }, credentials: "same-origin", cache: "no-store"
+    }).then(function (r) {
+      if (!r.ok) {
+        return r.text().then(function (t) {
+          var data = null;
+          try { data = t ? JSON.parse(t) : null; } catch (e) { data = null; }
+          throw new Error((data && data.error) || ("HTTP " + r.status));
+        });
+      }
+      var m = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "");
+      var name = m ? m[1] : "download";
+      return r.blob().then(function (blob) {
+        var url = URL.createObjectURL(blob), a = el("a");
+        a.href = url;
+        a.download = name;
+        a.hidden = true;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+        return name;
+      });
+    });
+  }
+
   /* ---- chrome ------------------------------------------------------------------------------------------ */
   function paintScreens() {
     var box = clear($("screens"));
@@ -155,7 +198,7 @@
 
   /* ---- screens ----------------------------------------------------------------------------------------- */
   var api = {
-    el: el, clear: clear, postView: postView, postAction: postAction,
+    el: el, clear: clear, postView: postView, postAction: postAction, upload: upload, download: download,
     fields: function () { return $("screen-fields"); },
     top: function () { return $("screen-top"); },
     main: function () { return $("screen-main"); },
