@@ -87,6 +87,8 @@ def _unknown_cases():
 def test_every_dropdown_unknown_solves_back_to_its_value(product_type, unknown):
     spec = PRODUCT_SPECS[product_type]
     values = dict(spec.example, unknown=unknown, target_value=1.0, lower=None, upper=None, guess=None)
+    if unknown == "initial_price":                      # solvable against absolute levels only
+        values = dict(_abs_example(product_type), unknown=unknown, target_value=1.0, initial_price=6150.0)
     if unknown == "reset_trigger_barrier":
         values["reset_trigger_barrier"] = 85.0
     row = row_to_request(product_type, values, today=TODAY)
@@ -256,3 +258,110 @@ def test_ki_monitoring_modes(mode, expect):
         assert [r.observation_date for r in config.ki_observation_schedule.records] == [datetime(2027, 12, 14)]
     else:
         assert config.ki_barrier is None
+
+
+# --------------------------------------------------------------------------- CP1 review fixes
+
+def _abs_example(product_type):
+    """The example row with every level column converted to absolute (reference = spot = 6150)."""
+    spec = PRODUCT_SPECS[product_type]
+    values = dict(spec.example, levels="abs")
+    for column in spec.columns:
+        if column.kind == "level" and values.get(column.name) is not None:
+            values[column.name] = values[column.name] * values["spot"] / 100.0
+    if "strike" in {c.name for c in spec.columns} and values.get("strike") is None:
+        values["strike"] = values["spot"]
+    return values
+
+
+def test_initial_price_unknown_needs_abs_levels():
+    with pytest.raises(RowError, match="levels=abs") as err:
+        row_to_request("snowball_option", dict(PRODUCT_SPECS["snowball_option"].example, unknown="initial_price"),
+                       today=TODAY)
+    assert err.value.column == "unknown"
+
+
+def test_initial_price_bounds_are_around_spot_and_levels_stay_put():
+    values = dict(_abs_example("snowball_option"), unknown="initial_price", initial_price=None)
+    row = row_to_request("snowball_option", values, today=TODAY)
+    assert row.request.unknown.lower_bound == pytest.approx(0.5 * 6150.0)
+    assert row.request.unknown.upper_bound == pytest.approx(2.0 * 6150.0)
+    product = build_product_from_termsheet(row.request.termsheet_input)
+    assert product.barrier_config.ko_barrier == pytest.approx(6334.5)
+    assert product.strike == pytest.approx(6150.0)
+
+
+def test_initial_price_unknown_needs_a_typed_strike():
+    values = dict(_abs_example("snowball_option"), unknown="initial_price", initial_price=None, strike=None)
+    with pytest.raises(RowError) as err:
+        row_to_request("snowball_option", values, today=TODAY)
+    assert err.value.column == "strike"
+
+
+@pytest.mark.parametrize("product_type,unknown,extra", [
+    ("double_barrier_option", "strike", {}),
+    ("knock_out_reset_snowball_option", "reset_trigger_barrier", {"reset_trigger_barrier": 85.0}),
+    ("barrier_option", "barrier", {}),
+    ("snowball_option", "ko_barrier", {}),
+])
+def test_abs_mode_bounds_are_in_absolute_units(product_type, unknown, extra):
+    pct_row = row_to_request(product_type, dict(PRODUCT_SPECS[product_type].example, unknown=unknown, **extra),
+                             today=TODAY)
+    extra_abs = {k: v * 61.5 for k, v in extra.items()}
+    abs_row = row_to_request(product_type, dict(_abs_example(product_type), unknown=unknown, **extra_abs),
+                             today=TODAY)
+    assert abs_row.request.unknown.lower_bound == pytest.approx(pct_row.request.unknown.lower_bound)
+    assert abs_row.request.unknown.upper_bound == pytest.approx(pct_row.request.unknown.upper_bound)
+    assert 0.1 * 6150.0 < abs_row.request.unknown.upper_bound < 4.0 * 6150.0
+
+
+def test_any_registered_engine_is_accepted():
+    values = dict(PRODUCT_SPECS["snowball_option"].example, engine="koreset_snowball_quad_engine")
+    row = row_to_request("snowball_option", values, today=TODAY)
+    assert row.request.termsheet_input.engine_spec.engine_name == "koreset_snowball_quad_engine"
+
+
+@pytest.mark.parametrize("column,value", [("ko_barrier", -5), ("ki_barrier", 0), ("strike", -1)])
+def test_a_bad_level_names_its_cell_with_the_typed_value(column, value):
+    with pytest.raises(RowError) as err:
+        row_to_request("snowball_option", dict(PRODUCT_SPECS["snowball_option"].example, **{column: value}),
+                       today=TODAY)
+    assert err.value.column == column
+    assert str(value) in str(err.value)
+
+
+def test_percent_text_bounds_of_a_level_unknown_are_percent_points():
+    values = dict(PRODUCT_SPECS["snowball_option"].example, unknown="ko_barrier", lower="95%", upper="120%",
+                  guess="103%")
+    row = row_to_request("snowball_option", values, today=TODAY)
+    assert row.request.unknown.lower_bound == pytest.approx(95.0 * 61.5)
+    assert row.request.unknown.upper_bound == pytest.approx(120.0 * 61.5)
+    assert row.request.unknown.initial_guess == pytest.approx(103.0 * 61.5)
+
+
+def test_percent_text_in_an_abs_level_is_refused():
+    with pytest.raises(RowError) as err:
+        row_to_request("snowball_option", dict(_abs_example("snowball_option"), ko_barrier="103%"), today=TODAY)
+    assert err.value.column == "ko_barrier"
+
+
+def test_nan_in_a_text_cell_is_blank():
+    row = row_to_request("snowball_option", dict(PRODUCT_SPECS["snowball_option"].example, rfq_ref=float("nan")),
+                         today=TODAY)
+    assert row.request.metadata["rfq_ref"] == ""
+
+
+@pytest.mark.parametrize("mode", ["continuous", "none"])
+def test_ki_dates_without_discrete_ki_are_refused(mode):
+    values = dict(PRODUCT_SPECS["snowball_option"].example, ki_monitoring=mode, ki_dates="2027-06-14")
+    with pytest.raises(RowError) as err:
+        row_to_request("snowball_option", values, today=TODAY)
+    assert err.value.column == "ki_dates"
+
+
+def test_ko_reset_schedule_two_ends_on_schedule_one():
+    values = dict(PRODUCT_SPECS["knock_out_reset_snowball_option"].example, ko_dates="2027-03-15; 2027-09-14")
+    row = row_to_request("knock_out_reset_snowball_option", values, today=TODAY)
+    product = build_product_from_termsheet(row.request.termsheet_input)
+    post = product.post_barrier_config.ko_observation_schedule.records
+    assert post[-1].observation_date == datetime(2027, 9, 14)

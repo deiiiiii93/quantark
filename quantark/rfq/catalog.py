@@ -115,8 +115,9 @@ class Unknown:
     """A field a trader may solve for.
 
     ``scale`` says how its numbers read: ``level`` (a price level, in the row's ``levels`` unit), ``rate`` (a
-    fraction), ``abs`` (absolute), ``spot`` (absolute, with default bounds as fractions of spot). ``bounds`` are the
-    default ``(lower, upper)`` in those units (for ``level``: percent points), or a function of the parsed row.
+    fraction), ``abs`` (absolute), ``spot`` (absolute, with default bounds as multiples of spot). ``bounds`` are the
+    default ``(lower, upper)``: a constant pair (for ``level``: percent points), or a function of the parsed row
+    returning the row's own units.
     ``column`` is the row column that holds the field's value (None for market fields).
     """
 
@@ -128,7 +129,15 @@ class Unknown:
     needs: Optional[Callable[["_Row"], Optional[str]]] = None
 
     def default_bounds(self, row: "_Row") -> Tuple[float, float]:
-        lower, upper = self.bounds(row) if callable(self.bounds) else self.bounds
+        """The default bounds in the row's units."""
+        if callable(self.bounds):
+            lower, upper = self.bounds(row)
+            return float(lower), float(upper)
+        lower, upper = self.bounds
+        if self.scale == "level":
+            return row.from_pct(float(lower)), row.from_pct(float(upper))
+        if self.scale == "spot":
+            return float(lower) * row.spot, float(upper) * row.spot
         return float(lower), float(upper)
 
 
@@ -184,6 +193,9 @@ _FALSE = {"false", "no", "n", "0", "f"}
 
 
 def _blank(value: Any) -> bool:
+    """None, an empty string, or a float NaN (an empty spreadsheet cell or a form's NaN)."""
+    if isinstance(value, float) and math.isnan(value):
+        return True
     return value is None or (isinstance(value, str) and not value.strip())
 
 
@@ -215,13 +227,14 @@ def _parse(column: Column, value: Any) -> Any:
         return _number(name, value, percent_points=column.kind == "level")
     if column.kind == "int":
         number = _number(name, value, percent_points=False)
-        if number != int(number):
+        if not number.is_integer():
             raise RowError(name, f"must be a whole number, got {value!r}")
         return int(number)
     if column.kind == "text":
-        if isinstance(value, float) and value == int(value):
+        if isinstance(value, float) and value.is_integer():
             value = int(value)
-        return str(value).strip()
+        text = str(value).strip()
+        return text.lower() if column.name == "engine" else text
     if column.kind == "bool":
         if isinstance(value, bool):
             return value
@@ -305,11 +318,21 @@ class _Row:
         return value
 
     def level(self, name: str, *, required: bool = True) -> Optional[float]:
-        """A level column in the product's own units (percent points times the reference in ``pct`` mode)."""
+        """A level column in the product's own units (percent points times the reference in ``pct`` mode).
+
+        Raises:
+            RowError: the typed level is not positive (the message quotes it as typed).
+        """
         value = self.need(name) if required else self.values.get(name)
         if value is None:
             return None
+        if not value > 0.0:
+            raise RowError(name, f"must be a positive level, got {value:g}")
         return value * self.reference / 100.0 if self.pct else value
+
+    def from_pct(self, points: float) -> float:
+        """Percent points of the reference in the row's level unit (itself in ``pct`` mode)."""
+        return points if self.pct else points * self.reference / 100.0
 
     def level_units(self, name: str) -> Optional[float]:
         """A level column as typed (percent points in ``pct`` mode)."""
@@ -322,17 +345,19 @@ class _Row:
     def dt(self, day: date) -> datetime:
         return datetime(day.year, day.month, day.day)
 
-    def dates(self, cell: str, frequency: Optional[str], lockout: int = 0) -> List[date]:
-        """An explicit list from ``cell``, else the rule; nothing after exercise, nothing on or before trade."""
+    def dates(self, cell: str, frequency: Optional[str], lockout: int = 0, end: Optional[date] = None) -> List[date]:
+        """An explicit list from ``cell``, else the rule up to ``end`` (default the exercise date); nothing after
+        ``end``, nothing on or before the trade date."""
+        end = end or self.exercise
         explicit = self.values.get(cell)
         if explicit is not None:
             for day in explicit:
-                if day <= self.trade or day > self.exercise:
-                    raise RowError(cell, f"{day} must be after the trade date {self.trade} and on or before the "
-                                         f"exercise date {self.exercise}")
+                if day <= self.trade or day > end:
+                    raise RowError(cell, f"{day} must be after the trade date {self.trade} and on or before "
+                                         f"{end}")
             return list(explicit)
         try:
-            return periodic_dates(self.trade, self.exercise, frequency or "monthly", lockout)
+            return periodic_dates(self.trade, end, frequency or "monthly", lockout)
         except ValidationError as exc:
             raise RowError(cell, str(exc)) from None
 
@@ -397,7 +422,10 @@ def _level_unknown(name: str, field_path: str, bounds: Any, column: Optional[str
 
 
 def _up_or_down(direction_up: Callable[["_Row"], bool]) -> Callable[["_Row"], Tuple[float, float]]:
-    return lambda row: (100.01, 300.0) if direction_up(row) else (20.0, 99.99)
+    def bounds(row: "_Row") -> Tuple[float, float]:
+        lower, upper = (100.01, 300.0) if direction_up(row) else (20.0, 99.99)
+        return row.from_pct(lower), row.from_pct(upper)
+    return bounds
 
 
 def _ki_needed(row: "_Row") -> Optional[str]:
@@ -408,7 +436,7 @@ def _inside_barriers(row: "_Row") -> Tuple[float, float]:
     """A double-barrier strike lies strictly between its barriers (in the row's unit, so before any scaling)."""
     lower, upper = row.get("lower_barrier"), row.get("upper_barrier")
     if lower is None or upper is None or not lower < upper:
-        return 20.0, 300.0
+        return row.from_pct(20.0), row.from_pct(300.0)
     span = upper - lower
     return lower + 0.001 * span, upper - 0.001 * span
 
@@ -420,7 +448,7 @@ def _trigger_needed(row: "_Row") -> Optional[str]:
 def _trigger_bounds(row: "_Row") -> Tuple[float, float]:
     ki, ko = row.get("ki_barrier"), row.get("ko_barrier")
     if ki is None or ko is None:
-        return 20.0, 120.0
+        return row.from_pct(20.0), row.from_pct(120.0)
     span = ko - ki
     return ki + 0.01 * span, ko - 0.01 * span
 
@@ -482,6 +510,8 @@ def _ki_config(row: _Row, allowed: Sequence[str]) -> Dict[str, Any]:
     mode = row.need("ki_monitoring")
     if mode not in allowed:
         raise RowError("ki_monitoring", f"{row.spec.title} allows {', '.join(allowed)}, got {mode!r}")
+    if mode in ("none", "continuous") and row.get("ki_dates") is not None:
+        raise RowError("ki_dates", f"has no use with ki_monitoring {mode}")
     if mode == "none":
         return {}
     ki = row.level("ki_barrier")
@@ -530,7 +560,8 @@ def _build_ko_reset(row: _Row) -> Dict[str, Any]:
     allowed = ("daily", "maturity") if trigger is not None else ("daily", "continuous", "maturity")
     kwargs = _snowball_kwargs(row, allowed)
     post_ko = row.level("post_ko_barrier")
-    dates = row.dates("post_dates", row.get("post_frequency"), row.need("post_lockout"))
+    schedule_one_end = kwargs["barrier_config"]["ko_observation_schedule"].records[-1].observation_date.date()
+    dates = row.dates("post_dates", row.get("post_frequency"), row.need("post_lockout"), end=schedule_one_end)
     kwargs["post_barrier_config"] = {"ko_barrier": post_ko, "ko_rate": row.need("post_ko_rate"),
                                      "ko_observation_type": ObservationType.DISCRETE,
                                      "ko_observation_schedule": _records(row, dates, post_ko)}
@@ -771,8 +802,9 @@ def _with_common(spec: ProductSpec) -> ProductSpec:
             column = Column("unknown", "choice", required=True, choices=names, group="solve",
                             help="the field to solve for")
         elif column.name == "engine":
-            column = Column("engine", "choice", choices=spec.engines, group="engine",
-                            help=f"blank: {spec.engines[0]}")
+            # suggestions only: any registered engine name is accepted (no wrong-engine refusal)
+            column = Column("engine", "text", choices=spec.engines, group="engine",
+                            help=f"blank: {spec.engines[0]}; any registered engine name")
         elif column.name == "vol" and spec.product_type != "futures":
             column = Column("vol", "number", required=True, help=column.help, group="market")
         common.append(column)
@@ -894,25 +926,38 @@ def row_to_request(product_type: str, values: Mapping[str, Any], *,
     row.spot = spot
     row.pct = parsed.get("levels", "abs") == "pct"
 
-    # the unknown's own cell may be blank: a placeholder (guess, else mid-bounds) builds the product
-    lower_u, upper_u = unknown.default_bounds(row) if unknown.scale != "spot" else (None, None)
-    if spec.reference == "initial_price" and parsed.get("initial_price") is None:
-        parsed["initial_price"] = spot if unknown.name != "initial_price" else None
+    for column in spec.columns:             # "103%" is percent text: only a pct-mode level may hold it
+        value = raw.get(column.name)
+        if column.kind == "level" and not row.pct and isinstance(value, str) and "%" in value:
+            raise RowError(column.name, f"is a price in levels=abs mode, got percent text {value!r}")
+
+    if unknown.name == "initial_price":
+        # the levels must not move with a placeholder initial price: solve it only against absolute levels
+        if row.pct:
+            raise RowError("unknown", "initial_price can only be solved with levels=abs (percent levels are "
+                                      "percents of it)")
+        if "strike" in names and parsed.get("strike") is None:
+            raise RowError("strike", "type the strike when solving initial_price (blank means the initial price)")
+    if spec.reference == "initial_price" and parsed.get("initial_price") is None and unknown.name != "initial_price":
+        parsed["initial_price"] = spot
     row.reference = parsed["initial_price"] if spec.reference == "initial_price" and parsed["initial_price"] \
         else spot
-    if unknown.scale == "spot":
-        lo, hi = unknown.default_bounds(row)
-        base = 0.0 if unknown.name == "basis" else spot
-        lower_u, upper_u = base + lo * spot, base + hi * spot
-    if unknown.scale == "level" and not row.pct:
-        lower_u, upper_u = lower_u * row.reference / 100.0, upper_u * row.reference / 100.0
-    lower = parsed["lower"] if parsed["lower"] is not None else lower_u
-    upper = parsed["upper"] if parsed["upper"] is not None else upper_u
-    guess = parsed["guess"]
+
+    # lower / upper / guess read in the unknown's units: percent text is percent points for a pct-mode level
+    points = unknown.scale == "level" and row.pct
+    typed = {}
+    for name in ("lower", "upper", "guess"):
+        value = raw.get(name)
+        typed[name] = None if _blank(value) else _number(name, value, percent_points=points)
+    lower_u, upper_u = unknown.default_bounds(row)
+    lower = typed["lower"] if typed["lower"] is not None else lower_u
+    upper = typed["upper"] if typed["upper"] is not None else upper_u
+    guess = typed["guess"]
     if not lower < upper:
         raise RowError("lower", f"must be below upper ({lower!r} >= {upper!r})")
     if guess is not None and not lower <= guess <= upper:
         raise RowError("guess", f"must lie in [{lower}, {upper}], got {guess!r}")
+    # the unknown's own cell may be blank: a placeholder (guess, else mid-bounds) builds the product
     if unknown.column is not None and parsed.get(unknown.column) is None:
         parsed[unknown.column] = guess if guess is not None else 0.5 * (lower + upper)
         if unknown.name == "initial_price":
@@ -929,7 +974,6 @@ def row_to_request(product_type: str, values: Mapping[str, Any], *,
                                          f"valuation date {valuation}")
     else:
         trade = valuation
-    trade = trade if not spec.dated else trade
     if parsed["maturity_date"] is not None:
         exercise = roll_weekday(parsed["maturity_date"])
     elif parsed["tenor"] is not None:
