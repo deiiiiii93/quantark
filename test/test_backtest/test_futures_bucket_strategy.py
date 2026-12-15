@@ -259,6 +259,7 @@ def test_the_strategy_has_no_product_quantity_argument():
         "delta_q",
         "spot",
         "held_contracts",
+        "rebalance_to_plan",
     }
 
 

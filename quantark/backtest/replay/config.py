@@ -413,7 +413,8 @@ def _validate_term_dividend_source(
     ):
         raise ValidationError(
             "flat_carry_convention='continuous' gives a signed yield read from the hedge contract; "
-            "fixed_dividend_yield and a spot hedge replace that yield, and calculate_surfaces floors its q grid at zero"
+            "fixed_dividend_yield and a spot hedge replace that yield, and calculate_surfaces floors its q grid at zero "
+            "(set calculate_surfaces=False)"
         )
     if not engine_config.uses_term_dividend_source():
         return
