@@ -1125,9 +1125,9 @@ class ReplayBacktestEngine:
             # No feasibility question to ask and no pricer to invoke: a dead
             # book closes whatever it holds, even with one eligible node.
             return None, {c: 0.0 for c in carried}
-        # The curve gained or lost a node: a delta-limited hedge moves to its whole plan that day, as a
-        # single-contract hedge rolls; between those days only the delta limit trades it.
-        curve_changed = self._eligible_contracts not in (None, risk.contracts)
+        # Opening, reopening, or a curve that gained or lost a node: a delta-limited hedge takes its whole plan that
+        # day, as a single-contract hedge rolls; on other days only the delta limit trades it.
+        whole_plan = not any(carried.values()) or self._eligible_contracts != risk.contracts
         self._eligible_contracts = risk.contracts
         try:
             targets = self.strategy.target_legs(
@@ -1135,7 +1135,7 @@ class ReplayBacktestEngine:
                 delta_q=risk.delta_q,
                 spot=risk.spot,
                 held_contracts=carried,
-                rebalance_to_plan=curve_changed,
+                rebalance_to_plan=whole_plan,
             )
         except ValidationError as error:
             self._hedge_infeasibility = {

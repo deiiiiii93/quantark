@@ -61,7 +61,7 @@ of the replay engine's product delta) and return contracts to hold; `should_reba
 - `delta_limit=0.05` (with `rounding="down"`) leaves the hedge alone while the net delta is within 5% of the product's
   delta. Outside, it trades one hand at a time toward the rounded-down plan and stops at the edge of the limit. It is a
   limit on spot delta only: between trades the rho-q buckets of a bucket hedge drift. The replay moves a bucket hedge
-  to its full plan on the days its eligible contracts change.
+  to its full plan on the day it opens and on the days its eligible contracts change.
 
 Both need `round_contracts=True`, `hedge_ratio=1`, `delta_threshold=0` and no `target_delta`; a bucket hedge also needs
 a spot-neutral objective (not `"nodes"`). The simulated-path engine and the HEDGE screen refuse them. The planners are

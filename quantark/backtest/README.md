@@ -510,12 +510,16 @@ ReplayBacktestConfig(
   model price.
 - The date must be a market day of the run. The hedge closes when no issued trade is alive and opens again with the
   next issue; the run ends only after every trade has been issued and settled.
-- `entry_date` is refused with `pnl_explain` and `trade_value`.
+- `entry_date` is refused with `pnl_explain`, `trade_value` and `surface_vol_mode="flat_atm_remaining"` (that mode
+  reads one vol a day, at the first product's remaining maturity).
+- Read a rolling book's result from `total_pnl`. `portfolio_value` steps by the new trade's value at each issue, so
+  total return, Sharpe and drawdown have no meaning for it, and on an issue day the carry attribution's remainder
+  includes the new trade's day-one mark.
 
 `flat_carry_convention` sets how the flat carry channel reads `q` from one futures price. `"simple"` (default) uses
 the simple basis yield and floors `q` at zero. `"continuous"` uses `q = r - ln(F/S)/T`, signed, so the flat curve
 reprices that contract exactly. It is refused with a term `dividend_source`, `vol_source="surface"`,
-`fixed_dividend_yield` and a spot hedge, which would ignore it.
+`fixed_dividend_yield`, a spot hedge and `calculate_surfaces`.
 
 ## Multi-leg futures carry hedging
 

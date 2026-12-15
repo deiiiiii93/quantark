@@ -146,6 +146,9 @@ def test_entry_date_refusals():
     with pytest.raises(ValidationError, match="entry_date"):
         ReplayProduct(product=fixtures.market_product(), quantity=-1.0, position_id=0, has_lifecycle=True,
                       entry_date="soon")
+    surface = AutocallableEngineConfig(vol_source="surface")
+    with pytest.raises(ValidationError, match="flat_atm_remaining"):
+        run([trade(), trade(position_id=1, entry=SECOND)], market=market, engine_config=surface)
     from quantark.pnlexplain import PnLExplainConfig
 
     with pytest.raises(ValidationError, match="entry_date"):
@@ -164,7 +167,7 @@ def test_round_down_never_over_hedges(bucket):
     for _, net, option, held in _net_and_option_delta(engine, results):
         assert all(q == int(q) for q in held.values())
         assert net * math.copysign(1.0, option) >= -1e-6
-        assert abs(net) < (2 if bucket else 1) * 210.0
+        assert abs(net) < 210.0                          # under one hand, with one leg or several
 
 
 @pytest.mark.parametrize("bucket", [False, True])
@@ -175,18 +178,32 @@ def test_the_delta_limit_trades_only_on_a_breach_a_roll_or_a_listing(bucket):
     path, full = _net_and_option_delta(engine, results), _net_and_option_delta(engine, plain)
     trades = results.trades_df()
     traded = set(pd.to_datetime(trades["date"]))
-    quiet, previous_set = 0, None
+    quiet, previous_set, before = 0, None, {}
     for (day, net, option, held), (_, _, _, plan) in zip(path, full):
         assert abs(net) <= 0.05 * abs(option) * (1 + 1e-9)
         chain = engine.config.market_data.get_futures_slice(day)
         eligible = set(chain[(chain["expiry_date"] - day).dt.days >= fixtures.MARKET_MIN_TENOR_DAYS]["contract"])
-        if bucket and previous_set is not None and eligible != previous_set:
-            assert held == plan and day in traded         # the curve changed: the whole plan
-        previous_set = eligible
+        if bucket and eligible != previous_set:           # the opening day, or the curve changed: the whole plan
+            assert held == plan and day in traded
+        elif day in traded and day != LISTING:             # any other trade answers a breach
+            chain = chain.set_index("contract")
+            carried = sum(q * chain.loc[c, "multiplier"] * chain.loc[c, "futures_price"] / float(
+                engine.config.market_data.get_market_row(day)["spot"]) for c, q in before.items())
+            assert abs(option + carried) > 0.05 * abs(option)
+        previous_set, before = eligible, held
         quiet += day not in traded
     assert quiet >= 3
     assert LISTING in traded
     assert len(trades) < len(plain.trades_df())
+
+
+def test_a_delta_limited_bucket_hedge_reopens_on_its_whole_plan():
+    early = trade(quantity=-200.0, ko_barrier=fixtures.MARKET_SPOT * 0.5, ki_barrier=fixtures.MARKET_SPOT * 0.4,
+                  ko_observation_days=(3.0, 200.0), ki_observation_days=(100.0,))
+    books = [run([early, trade(position_id=1, quantity=-200.0, entry=SECOND)],
+                 strategy=FuturesBucketHedgeStrategy(rounding="down", delta_limit=limit)) for limit in (0.05, None)]
+    limited, plain = ({day: held for day, _, _, held in _net_and_option_delta(*book)} for book in books)
+    assert limited[SECOND] == plain[SECOND] and len(limited[SECOND]) > 1
 
 
 def test_whole_hand_options_need_a_futures_hedge():
@@ -226,6 +243,8 @@ def test_continuous_flat_carry_refusals():
     config = AutocallableEngineConfig(flat_carry_convention="continuous")
     with pytest.raises(ValidationError, match="flat_carry_convention"):
         run([trade()], engine_config=config, fixed_dividend_yield=0.03)
+    with pytest.raises(ValidationError, match="flat_carry_convention"):
+        run([trade()], engine_config=config, calculate_surfaces=True)
     with pytest.raises(ValidationError, match="flat_carry_convention"):
         run([trade()], engine_config=config, hedge=HedgeSpec(kind="spot"),
             strategy=ProportionalFuturesDeltaHedgeStrategy())

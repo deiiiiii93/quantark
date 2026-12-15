@@ -408,10 +408,12 @@ def _validate_term_dividend_source(
     scalar centre; under ``futures_curve`` / ``surface_forwards`` either one
     would swap the pricing model behind the recorded provenance.
     """
-    if engine_config.flat_carry_convention != "simple" and (fixed_dividend_yield is not None or hedge_kind != "futures"):
+    if engine_config.flat_carry_convention != "simple" and (
+        fixed_dividend_yield is not None or hedge_kind != "futures" or calculate_surfaces
+    ):
         raise ValidationError(
-            "flat_carry_convention inverts the hedge contract's price; fixed_dividend_yield and a spot hedge replace "
-            "that yield and would ignore it"
+            "flat_carry_convention='continuous' gives a signed yield read from the hedge contract; "
+            "fixed_dividend_yield and a spot hedge replace that yield, and calculate_surfaces floors its q grid at zero"
         )
     if not engine_config.uses_term_dividend_source():
         return
@@ -929,6 +931,12 @@ class ReplayBacktestConfig:
         # TODO(rolling book): the PnL explain recorder and the cash-leg books open on the run's first day.
         if self.pnl_explain is not None or self.trade_value:
             raise ValidationError("ReplayProduct.entry_date is not supported with pnl_explain or trade_value")
+        ec = self.engine_config
+        if ec.vol_source == "surface" and ec.surface_vol_mode == "flat_atm_remaining":
+            raise ValidationError(
+                "ReplayProduct.entry_date is not supported with surface_vol_mode='flat_atm_remaining': the day's one "
+                "vol is read at the first product's remaining maturity; use 'term_structure' or 'full_grid'"
+            )
         dates = self.market_data.dates
         if self.start_date is not None:
             dates = dates[dates >= pd.Timestamp(self.start_date).normalize()]
