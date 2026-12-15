@@ -41,8 +41,8 @@ Up to version 0.19.1 these lived in `quantark.backtest.strategy`, `quantark.back
 | `MinimumVarianceDeltaStrategy` | delta, skew-adjusted | `vol_spot_slope` (float or callable), `delta_threshold` |
 | `BarrierTriggerHedgeStrategy` | delta, zoned | `barrier_level`, `proximity_band`, `far/near/post_ki_delta_threshold`; knock-in state latches |
 | `AutocallableDeltaHedgeStrategy` | delta, futures lots | `delta_threshold` (lots), `hedge_ratio`, `target_delta`, `round_contracts`; lots = −Δ/m |
-| `ProportionalFuturesDeltaHedgeStrategy` | delta, futures lots | as above; lots = −Δ·S/(m·F), spot neutral at a frozen carry |
-| `FuturesBucketHedgeStrategy` | delta + carry buckets | `objective` (`HEDGE_OBJECTIVES`); several contracts at once |
+| `ProportionalFuturesDeltaHedgeStrategy` | delta, futures lots | as above, plus `rounding`, `delta_limit`; lots = −Δ·S/(m·F), spot neutral at a frozen carry |
+| `FuturesBucketHedgeStrategy` | delta + carry buckets | `objective` (`HEDGE_OBJECTIVES`), `rounding`, `delta_limit`; several contracts at once |
 | `DV01NeutralStrategy` | DV01 | `dv01_threshold`, `futures_dv01` |
 | `ConvexityNeutralStrategy` | convexity | `convexity_threshold` |
 | `FXDeltaNeutralStrategy` | FX delta | `delta_threshold`, `hedge_instrument` (spot/forward) |
@@ -50,6 +50,22 @@ Up to version 0.19.1 these lived in `quantark.backtest.strategy`, `quantark.back
 
 The futures strategies take the book's delta in currency per index point (the unit of a scenario grid's delta and
 of the replay engine's product delta) and return contracts to hold; `should_rebalance(held, target)` is the band.
+
+### Whole hands and a delta limit
+
+`ProportionalFuturesDeltaHedgeStrategy` and `FuturesBucketHedgeStrategy` take two more settings:
+
+- `rounding="down"` never over-hedges the product delta. One leg is truncated toward zero. With several legs, the
+  truncated hands can add up to a few open hands, so whole hands go back to the legs with the largest discarded
+  fraction while the book stays on the under-hedged side. The default, `"nearest"`, rounds each leg on its own.
+- `delta_limit=0.05` (with `rounding="down"`) leaves the hedge alone while the net delta is within 5% of the product's
+  delta. Outside, it trades one hand at a time toward the rounded-down plan and stops at the edge of the limit. It is a
+  limit on spot delta only: between trades the rho-q buckets of a bucket hedge drift. The replay moves a bucket hedge
+  to its full plan on the days its eligible contracts change.
+
+Both need `round_contracts=True`, `hedge_ratio=1`, `delta_threshold=0` and no `target_delta`; a bucket hedge also needs
+a spot-neutral objective (not `"nodes"`). The simulated-path engine and the HEDGE screen refuse them. The planners are
+plain functions, `round_down_hands` and `hands_within_limit`.
 
 ### Multi-instrument (joint linear solve)
 
@@ -95,7 +111,8 @@ class MyStrategy(BaseStrategy):
 
 `FuturesHedgeBook` holds futures legs by contract code with average-cost accounting: `trade(...)` books a fill,
 `quantity(contract)` is the holding, `mark_to_market(prices)` the P&L against entry, `spot_delta(prices, spot)` the
-book's spot delta. `FuturesRollPolicy` picks the contract to hold. `futures_risk` measures a held futures book
+book's spot delta. `FuturesRollPolicy` picks the contract to hold; `NextQuarterRollPolicy` always holds the longest
+listed one. `futures_risk` measures a held futures book
 (`held_book_risk`, `FuturesBookRisk`) in currency per bucket, as the bucket strategy and the replay carry reports
 use it. Units and the bucket conventions are documented in the module docstrings.
 

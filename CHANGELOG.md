@@ -18,6 +18,11 @@ During 0.x the public API may still change between minor versions.
 - `futures_curve_tail_anchor_days` and `CarryCurveContext.anchored(horizon)` hold the last zero yield at a far date,
   so a bump of the last contract fades to zero there. Prices do not change, but the last bucket does: at one year, with
   a 225-day last contract and a 5000-day anchor, it is about 40% smaller. Only `flat_q_log_linear` takes an anchor.
+- Rolling books in the replay: `ReplayProduct(entry_date=...)` issues a trade on a later market day.
+- Whole-hand futures hedging: `rounding="down"` and `delta_limit` on `ProportionalFuturesDeltaHedgeStrategy` and
+  `FuturesBucketHedgeStrategy`, and `NextQuarterRollPolicy`, which always holds the longest listed contract.
+- `AutocallableEngineConfig(flat_carry_convention="continuous")` reads the flat `q` from a future with continuous
+  compounding and no floor, so the pricer reprices that contract. The default, `"simple"`, is unchanged.
 
 ## [0.20.3] - 2026-12-14
 

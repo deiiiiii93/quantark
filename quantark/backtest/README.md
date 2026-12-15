@@ -489,6 +489,34 @@ FI-specific metrics include:
 - `dv01_hedge_effectiveness()`: Hedge effectiveness ratio (0-1)
 - `average_duration()`: Portfolio weighted-average duration
 
+## Rolling books and flat carry
+
+`ReplayProduct(entry_date=...)` issues a trade during a replay, so one run can hold a book that writes a new contract
+every month:
+
+```python
+ReplayBacktestConfig(
+    products=[ReplayProduct(product=note, quantity=-1.0, position_id=i, has_lifecycle=True,
+                            initial_price=0.0, entry_date=issue) for i, (issue, note) in enumerate(issues)],
+    market_data=dataset,
+    hedge=HedgeSpec(kind="futures", roll_policy=NextQuarterRollPolicy()),
+    strategy=ProportionalFuturesDeltaHedgeStrategy(rounding="down", delta_limit=0.05),
+    engine_config=AutocallableEngineConfig(flat_carry_convention="continuous"),
+)
+```
+
+- Before its entry date a trade has no price, hedge, events or cash, and no product row. It enters at `initial_price`,
+  or at its model price when that is None. With a given `initial_price`, the first mark books the difference to the
+  model price.
+- The date must be a market day of the run. The hedge closes when no issued trade is alive and opens again with the
+  next issue; the run ends only after every trade has been issued and settled.
+- `entry_date` is refused with `pnl_explain` and `trade_value`.
+
+`flat_carry_convention` sets how the flat carry channel reads `q` from one futures price. `"simple"` (default) uses
+the simple basis yield and floors `q` at zero. `"continuous"` uses `q = r - ln(F/S)/T`, signed, so the flat curve
+reprices that contract exactly. It is refused with a term `dividend_source`, `vol_source="surface"`,
+`fixed_dividend_yield` and a spot hedge, which would ignore it.
+
 ## Multi-leg futures carry hedging
 
 A single futures contract can neutralise spot delta. It cannot neutralise
