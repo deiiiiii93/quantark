@@ -24,6 +24,13 @@ During 0.x the public API may still change between minor versions.
 - `AutocallableEngineConfig(flat_carry_convention="continuous")` reads the flat `q` from a future with continuous
   compounding and no floor, so the pricer reprices that contract. The default, `"simple"`, is unchanged.
 
+### Removed
+
+- **Breaking:** `quantark.workstation` is a package of its own now, `quantark-workstation` (`import
+  quantark_workstation`, command `quantark-workstation`), with its screens SGRID, HEDGE and RFQ, its tests, examples and
+  guide. Importing the old module raises an `ImportError` that says so, and `python -m quantark.workstation` prints the
+  same and ends with code 2. What the screens read stays here: the scenario grid, `quantark.hedging` and `quantark.rfq`.
+
 ## [0.20.3] - 2026-12-14
 
 Accuracy fixes: QUAD V1 autocallables read the price at spot with a four-node cubic row by default (V1 annual

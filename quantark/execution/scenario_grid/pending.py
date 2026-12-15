@@ -6,7 +6,7 @@ it writes this marker before its first solve, refreshes it as each solve starts 
 once the patched grid is saved. An update that raises leaves the marker in state ``failed`` with the error, until a
 later update of the same artifact succeeds, the artifact is saved over (a rebuild), or someone deletes the file.
 
-Readers (the workstation screens) alert while a marker exists: ``pending`` (an update is being solved),
+Readers (the screens of ``quantark-workstation``) alert while a marker exists: ``pending`` (an update is being solved),
 ``failed``, or stalled (``pending`` with a heartbeat older than the reader's limit: the writer died or hangs).
 Times ``started`` and ``heartbeat`` are wall-clock epoch seconds of the writer's machine; ``at`` is the update
 instant (book time).

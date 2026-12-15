@@ -2,7 +2,7 @@
 
 Relocated from ``quantark.backtest`` (strategy package, ``futures_ledger``,
 ``futures_risk``). This package depends on neither the backtest engine nor the
-execution kernel nor the workstation; they depend on it.
+execution kernel nor ``quantark-workstation``; they depend on it.
 """
 
 from quantark.hedging.strategy import *  # noqa: F401,F403

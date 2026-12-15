@@ -209,10 +209,7 @@ class TestStrategies:
 
     def test_callers_that_would_ignore_the_options_refuse_them(self):
         from quantark.backtest.simulation.hedge import target_contracts_vector
-        from quantark.workstation.screens.hedge.contract import HedgeContract
 
-        with pytest.raises(ValidationError):
-            HedgeContract(underlying="X", contract="Y", multiplier=200.0, strategy=self._single())
         with pytest.raises(ValidationError, match="rounding"):
             target_contracts_vector(self._single(), np.array([-1000.0]), 200.0)
 

@@ -1,13 +1,14 @@
-"""QuantArk workstation shell: price feeds, the price board, the screen contract and the local server.
+"""The workstation moved to a package of its own, ``quantark-workstation``; this module only says so."""
+import sys
 
-Imports nothing from ``quantark.execution``. Screens live in ``quantark.workstation.screens`` (the scenario-grid
-screen: ``quantark.workstation.screens.scenario_grid.ScenarioGridScreen``). Guide: ``docs/workstation/README.md``.
-"""
+_MOVED = """the workstation is not part of quantark any more. It is the package quantark-workstation now:
+  install it:  pip install quantark-workstation
+  import it:   import quantark_workstation   (was: quantark.workstation)
+  start it:    quantark-workstation book.npz (was: python -m quantark.workstation book.npz)"""
 
-from quantark.workstation.feed import Feed, ManualFeed, ReplayFeed, as_feed
-from quantark.workstation.prices import PriceBoard, Quote
-from quantark.workstation.screen import Alert, Screen, ScreenContext
-from quantark.workstation.server import WorkstationHandle, serve
-
-__all__ = ["Alert", "Feed", "ManualFeed", "ReplayFeed", "PriceBoard", "Quote", "Screen", "ScreenContext",
-           "WorkstationHandle", "as_feed", "serve"]
+# ``python -m quantark.workstation`` imports this package before it looks for ``__main__``, and would hide an ImportError
+# behind a message of its own. While it looks, ``sys.argv[0]`` is "-m"; ``orig_argv`` tells whose command it is.
+if sys.argv[:1] == ["-m"] and any(__name__ in arg for arg in getattr(sys, "orig_argv", [__name__])):
+    print(f"error: {_MOVED}", file=sys.stderr)
+    raise SystemExit(2)
+raise ImportError(_MOVED)

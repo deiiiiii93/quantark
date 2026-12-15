@@ -75,8 +75,8 @@ separates concerns across composable layers:
   gamma, theta and vega for the 1D-PDE equity products, gated against the intraday PDE route, with an instant
   `(S, t)` lookup, a saved artifact and an HTML heatmap report; see
   [scenario grid](docs/execution/scenario-grid.md)
-- **Workstation** (`python -m quantark.workstation book.npz`): a local browser screen for a saved scenario grid with
-  live prices, a horizon slider and state toggles; see [workstation guide](docs/workstation/README.md)
+- **Workstation**: a local browser page that reads a saved scenario grid at live prices, with hedge tickets and RFQ, is
+  a package of its own now: `quantark-workstation` (`import quantark_workstation`)
 
 #### Cross-cutting
 - **Greeks**: analytical (closed-form) and numerical (finite-difference) — Delta, Gamma, Vega, Theta, Rho, DV01
@@ -698,12 +698,11 @@ quantark/
 ├── priceenv/           # Pricing environments (equity & FX)
 ├── intraday/           # Timestamp valuation: sessions, variance profiles, provisional fixings, routes, Greeks
 ├── execution/          # PricingSession kernel: capability matrix, determinism policy, batch / scenarios
-├── workstation/        # Local browser workstation: price feeds, server, scenario-grid screen
 ├── portfolio/          # Position tracking: equity/, fi/, fx/, credit/
 ├── var/                # Value-at-Risk (historical / parametric / monte_carlo) + backtest/
 ├── stresstest/         # Scenario-based stress testing (all asset classes)
 ├── dynamicscenario/    # Multi-day scenario simulation
-├── hedging/            # Hedging strategies, futures hedge ledger and futures book risk (shared by backtest and the workstation)
+├── hedging/            # Hedging strategies, futures hedge ledger and futures book risk (shared by backtest and quantark-workstation)
 ├── backtest/           # Hedging-strategy backtesting (delta / DV01 / convexity-neutral)
 ├── simm/               # ISDA SIMM v2.6 initial margin (engines, crif, calibration, dashboard)
 ├── saccr/              # Basel SA-CCR counterparty EAD (RC + PFE)

@@ -176,7 +176,7 @@ from quantark.execution import load_scenario_grid, update_scenario_grid
 
 book = load_scenario_grid(path)
 book, report = update_scenario_grid(book, portfolio, spec, at=now, spots={"000852": 6123.4})
-book.save(path)            # atomic: the workstation's watcher swaps the new book in on its next poll
+book.save(path)            # atomic: the watcher of quantark-workstation swaps the new book in on its next poll
 ```
 
 - `portfolio` is **today's whole book**; its pricing environments must be **the build market** (the
@@ -250,7 +250,7 @@ loads, updates and saves `path`, and before its first solve writes a pending mar
 `done` of `total`, a wall-clock heartbeat every `heartbeat` seconds, the writer's pid and host, `label`). The marker
 is removed once the save is done. An update with nothing to solve writes none. If the update raises, the marker
 stays in state `failed` with the error and the artifact is untouched. It goes when a later update of the same
-file succeeds, or when a book is saved over the file (tonight's rebuild clears a failed or stalled update). `read_pending(path)` reads it, and an unreadable marker reads as `failed`. The workstation alerts on it
+file succeeds, or when a book is saved over the file (tonight's rebuild clears a failed or stalled update). `read_pending(path)` reads it, and an unreadable marker reads as `failed`. The package `quantark-workstation` alerts on it
 (see its guide); a pending marker whose heartbeat is older than the reader's limit reads as stalled.
 `update_scenario_grid(..., progress=callback)` sends the same steps (`UpdateProgress`) to a writer of your own.
 
@@ -269,4 +269,5 @@ a table per measure, the gate table, the uncovered list, the provenance panel an
 lookup that applies the rules above to the totals at default states. The Python `query` is
 the authority; the page is for reading.
 
-To read a saved artifact live in the browser, with prices and a horizon slider, see the [workstation guide](../workstation/README.md).
+To read a saved artifact live in the browser, with prices and a horizon slider, use the package
+`quantark-workstation`: `quantark-workstation book.npz`.

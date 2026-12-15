@@ -2,11 +2,11 @@
 
 `quantark.hedging` holds the hedging logic that several parts of QuantArk share: the hedging strategies, the
 futures hedge ledger and futures book risk. The backtest engines (`quantark.backtest`, including product replay)
-and the workstation's HEDGE screen size hedges with the same objects, so a hedge a backtest would place and a ticket
+and the HEDGE screen of the package `quantark-workstation` size hedges with the same objects, so a hedge a backtest would place and a ticket
 the screen shows come from one piece of code.
 
 The package depends on util, asset, param, priceenv and portfolio only. It never imports `quantark.backtest`,
-`quantark.execution` or `quantark.workstation`; they import it (a test enforces this).
+`quantark.execution` or `quantark_workstation`; they import it (a test enforces this).
 
 ## Layout
 
@@ -117,4 +117,4 @@ listed one. `futures_risk` measures a held futures book
 use it. Units and the bucket conventions are documented in the module docstrings.
 
 Where these are used: the backtest engines (`quantark/backtest/README.md`), product replay
-(`quantark.backtest.replay`) and the workstation HEDGE screen (`docs/workstation/README.md`).
+(`quantark.backtest.replay`) and the HEDGE screen of the package `quantark-workstation`.

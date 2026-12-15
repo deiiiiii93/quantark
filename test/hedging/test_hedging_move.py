@@ -136,7 +136,7 @@ def test_importing_backtest_alone_emits_no_deprecation():
 # ---------------------------------------------------------------- AC2 (static)
 
 FORBIDDEN_IN_HEDGING = ("quantark.backtest", "quantark.execution",
-                        "quantark.workstation")
+                        "quantark.workstation", "quantark_workstation")
 OLD_PATHS = ("quantark.backtest.strategy", "quantark.backtest.futures_ledger",
              "quantark.backtest.futures_risk")
 SHIMS = {
