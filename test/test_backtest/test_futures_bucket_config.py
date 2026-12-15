@@ -102,7 +102,7 @@ def test_the_tail_anchor_is_validated_at_config_time():
     assert anchored.futures_curve_tail_anchor_days == 5000.0
     assert book_config(engine_config=anchored).carry_recording.record is True
     assert engine_config().futures_curve_tail_anchor_days is None
-    for bad in (0.0, -1.0, float("nan"), float("inf")):
+    for bad in (0.0, -1.0, float("nan"), float("inf"), "x"):
         with pytest.raises(ValidationError):
             engine_config(futures_curve_extrapolation="flat_q_log_linear", futures_curve_tail_anchor_days=bad)
     for other in ("flat_q", "flat_forward_carry", "surface_forward_carry"):

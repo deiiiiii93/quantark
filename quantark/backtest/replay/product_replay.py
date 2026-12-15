@@ -514,8 +514,11 @@ class ProductReplay:
         with continuous compounding, signed (strictly increasing maturities,
         fail-closed).  ``flat_q`` holds the endpoint zero yield beyond the
         last node; ``flat_forward_carry`` continues the last segment's
-        forward carry (a log-linear ``CarryCurve``).  One eligible
-        contract is the one-node limit of both conventions: a flat
+        forward carry (a log-linear ``CarryCurve``); ``flat_q_log_linear``
+        holds the endpoint zero yield with the forward q flat between nodes,
+        and is anchored here, at THIS day's last zero yield, when
+        ``futures_curve_tail_anchor_days`` is set.  One eligible
+        contract is the one-node limit of these conventions: a flat
         carry at that node.  None fails closed.  Every futures-built object is
         carry input (A16): q is derived from the environment's rate.
 

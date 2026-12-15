@@ -738,6 +738,9 @@ class ReplayBacktestEngine:
             info["event_stats_unsupported"] = unsupported
         if self._trading_clock is not None:
             info["trading_clock"] = self._trading_clock_info()
+        anchor_days = getattr(self.config.engine_config, "futures_curve_tail_anchor_days", None)
+        if anchor_days is not None:             # an anchored run's last bucket is a different hedge
+            info["futures_curve_tail_anchor_days"] = anchor_days
         return info
 
     def _trading_clock_info(self) -> dict[str, Any]:

@@ -106,16 +106,44 @@ def test_a_bucket_run_holds_every_eligible_node():
     assert set(engine.hedge_book.contracts()) == {"IM2402", "IM2403"}
 
 
-@pytest.mark.parametrize("anchor_days", [None, 5000.0])
-def test_a_log_linear_q_bucket_hedge_closes_its_daily_audit(anchor_days):
-    results, risks, _ = run_capturing_risk(make_engine(
+def run_log_linear_q(anchor_days):
+    """Two days of a one-year book on ``flat_q_log_linear``: the results, and each day's context and book risk."""
+    engine = make_engine(
+        dataset=fixtures.market_dataset(dates=fixtures.MARKET_DATES[:2]),
+        product_kwargs=dict(maturity_days=365.0, ko_observation_days=(100.0, 200.0, 300.0, 365.0),
+                            ki_observation_days=(50.0, 150.0, 250.0, 350.0)),
         engine_config=fixtures.market_engine_config("flat_q_log_linear", futures_curve_tail_anchor_days=anchor_days),
-        carry_audit_mode="daily"))
-    anchors = {risk.context.tail_anchor is not None for risk in risks.values() if hasattr(risk, "context")}
-    assert anchors <= {anchor_days is not None}
-    attribution = results.hedge_attribution_df()
-    assert len(attribution) == len(fixtures.MARKET_DATES)
-    assert set(attribution["audit_status"]) <= {"pass"}
+        carry_audit_mode="daily",
+    )
+    original, days = engine._measure_book_carry_risk, []
+
+    def measure(date, env, context, alive_specs):
+        risk = original(date, env, context, alive_specs)
+        days.append((context, risk))
+        return risk
+
+    engine._measure_book_carry_risk = measure
+    return engine.run(), days
+
+
+def test_the_tail_anchor_reaches_the_bucket_hedge_and_shrinks_only_the_last_bucket():
+    """The book lives to 365 days, past the last contract (73 days), so its tail exposure sits on that bucket."""
+    (plain_run, plain), (held_run, held) = run_log_linear_q(None), run_log_linear_q(5000.0)
+    assert len(plain) == len(held) == 2
+    for (free, free_risk), (pinned, pinned_risk) in zip(plain, held):
+        assert free.tail_anchor is None
+        assert pinned.tail_anchor == (5000.0 / 365.0, pinned.implied_yield(pinned.contracts[-1]))
+        before = [b.bucket_currency for b in free_risk.buckets]
+        after = [b.bucket_currency for b in pinned_risk.buckets]
+        # the tail hangs off the last node alone, so the other buckets do not see the anchor
+        assert after[:-1] == pytest.approx(before[:-1], rel=1e-6)
+        # exposure at T in [T_n, 1y] keeps T_n (A - T) / (T (A - T_n)) of its bump: between that at 1y and 1
+        horizon, last = pinned.tail_anchor[0], pinned.quotes[-1].maturity
+        assert last * (horizon - 1.0) / (horizon - last) < after[-1] / before[-1] < 0.9
+    for run in (plain_run, held_run):
+        assert set(run.hedge_attribution_df()["audit_status"]) == {"pass"}
+    assert "futures_curve_tail_anchor_days" not in plain_run.get_summary()
+    assert held_run.get_summary()["futures_curve_tail_anchor_days"] == 5000.0
 
 
 def test_the_ideal_targets_meet_the_policy_residual_table():

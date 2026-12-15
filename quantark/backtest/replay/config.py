@@ -331,9 +331,14 @@ class AutocallableEngineConfig:
             raise ValidationError(f"futures_curve_extrapolation must be one of {EXTRAPOLATIONS}")
         if self.futures_curve_tail_anchor_days is not None:
             require_anchorable(self.futures_curve_extrapolation)
-            self.futures_curve_tail_anchor_days = float(self.futures_curve_tail_anchor_days)
-            if not (math.isfinite(self.futures_curve_tail_anchor_days) and self.futures_curve_tail_anchor_days > 0.0):
-                raise ValidationError("futures_curve_tail_anchor_days must be finite and positive")
+            try:
+                anchor_days = float(self.futures_curve_tail_anchor_days)
+            except (TypeError, ValueError):
+                anchor_days = math.nan
+            if not (is_valid_number(anchor_days) and anchor_days > 0.0):
+                raise ValidationError("futures_curve_tail_anchor_days must be finite and positive, got "
+                                      f"{self.futures_curve_tail_anchor_days!r}")
+            self.futures_curve_tail_anchor_days = anchor_days
         if int(self.futures_curve_min_tenor_days) < 1:
             # a contract expiring today has T = 0 and no defined yield
             raise ValidationError("futures_curve_min_tenor_days must be at least 1")
