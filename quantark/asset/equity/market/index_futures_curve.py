@@ -6,9 +6,10 @@ Continuous-compounding inversion of F = S * exp((r - q) * T):
     q(T_i) = r(T_i) - ln(F_i / S) / T_i
 
 Observed basis is intentionally folded into implied carry (tradable futures
-risk). Interpolation between nodes is linear in nodal q ("linear_q");
-extrapolation outside [T_first, T_last] is flat in nodal q (the default
-``DividendCurve`` menu).
+risk). By default interpolation between nodes is linear in nodal q ("linear_q")
+and extrapolation outside [T_first, T_last] is flat in nodal q (the default
+``DividendCurve`` menu). ``to_dividend_yield_curve(interpolation=LOG_LINEAR_DF)``
+keeps the flat-q tail and makes the forward q flat between nodes instead.
 
 Params redesign 0.19.0 (owner ruling 10, T5 controller ruling): the curve is the
 q ``DividendCurve`` built at ``rate_curve``, wrapped as
@@ -20,9 +21,11 @@ forwards are held (a rate bump is pure discounting).
 import math
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Optional, Sequence
+from typing import Optional, Sequence, Tuple
 
 from quantark.param.carry import Carry, DividendCurve
+from quantark.param.curve.interpolation import CurveInterpolation
+from quantark.param.node_roles import NodeRole
 from quantark.param.rrf.rate_curve import RateCurve
 from quantark.util.enum import FuturesCarryRiskMode
 from quantark.util.exceptions import ValidationError
@@ -77,6 +80,43 @@ def bump_term_yield_node(term_div, node_index: int, bump: float):
     return term_div.pillar_bumped(pillars[node_index], float(bump))
 
 
+def futures_q_curve(
+    times: Sequence[float],
+    yields: Sequence[float],
+    rate_curve: RateCurve,
+    *,
+    interpolation: CurveInterpolation = CurveInterpolation.LINEAR_ZERO,
+    tail_anchor: Optional[Tuple[float, float]] = None,
+) -> Carry:
+    """The q ``DividendCurve`` through futures nodes, its last zero q held beyond them, carry-invariant at
+    ``rate_curve``.
+
+    ``interpolation``: ``LINEAR_ZERO`` (zero q linear between nodes) or ``LOG_LINEAR_DF`` (forward q flat between
+    nodes). ``tail_anchor``: an extra ``(time, zero_q)`` pillar beyond the last node (``LOG_LINEAR_DF`` only). It is
+    tagged ``EXTRAPOLATED``, so node-based risk does not report it as a listed contract.
+    """
+    if interpolation not in (CurveInterpolation.LINEAR_ZERO, CurveInterpolation.LOG_LINEAR_DF):
+        raise ValidationError(f"a futures q curve interpolates LINEAR_ZERO or LOG_LINEAR_DF, got {interpolation!r}")
+    times, yields = list(times), list(yields)
+    metadata = {}
+    if tail_anchor is not None:
+        if interpolation is not CurveInterpolation.LOG_LINEAR_DF:
+            raise ValidationError("a tail anchor needs LOG_LINEAR_DF interpolation")
+        if len(tail_anchor) != 2 or not all(math.isfinite(float(x)) for x in tail_anchor):
+            raise ValidationError(f"tail_anchor must be a finite (time, zero_q) pair, got {tail_anchor!r}")
+        anchor_time, anchor_q = (float(x) for x in tail_anchor)
+        if anchor_time <= times[-1]:
+            raise ValidationError(f"the tail anchor ({anchor_time}) must lie beyond the last future ({times[-1]})")
+        metadata = {
+            "node_roles": (NodeRole.CALIBRATED,) * len(times) + (NodeRole.EXTRAPOLATED,),
+            "last_observable_tenor": float(times[-1]),
+        }
+        times.append(anchor_time)
+        yields.append(anchor_q)
+    return DividendCurve(times=times, yields=yields, interpolation=interpolation, **metadata).carry_invariant(
+        rate_curve, futures_built=True)
+
+
 @dataclass(frozen=True)
 class IndexFuturesCurve:
     underlying: str
@@ -129,14 +169,23 @@ class IndexFuturesCurve:
             for q in self.quotes
         ]
 
-    def to_dividend_yield_curve(self, rate_curve: RateCurve) -> Carry:
+    def to_dividend_yield_curve(
+        self,
+        rate_curve: RateCurve,
+        *,
+        interpolation: CurveInterpolation = CurveInterpolation.LINEAR_ZERO,
+        tail_anchor: Optional[Tuple[float, float]] = None,
+    ) -> Carry:
         """The futures-implied carry for ``PricingEnvironment.div_yield``: the q ``DividendCurve`` of
         :meth:`implied_yields` at ``rate_curve``, held as ``.carry_invariant(rate_curve, futures_built=True)`` --
-        bitwise the pre-0.19.0 q curve under ``rate_curve``; the forwards are held under any other rate."""
-        return DividendCurve(
-            times=[q.maturity for q in self.quotes],
-            yields=self.implied_yields(rate_curve),
-        ).carry_invariant(rate_curve, futures_built=True)
+        by default bitwise the pre-0.19.0 q curve under ``rate_curve``; the forwards are held under any other rate.
+
+        ``interpolation`` (this argument, not the ``interpolation`` field) and ``tail_anchor``: see
+        :func:`futures_q_curve`."""
+        return futures_q_curve(
+            [q.maturity for q in self.quotes], self.implied_yields(rate_curve), rate_curve,
+            interpolation=interpolation, tail_anchor=tail_anchor,
+        )
 
     def bump_contract(self, contract: str, price_bump: float) -> "IndexFuturesCurve":
         quote = self.get_quote(contract)

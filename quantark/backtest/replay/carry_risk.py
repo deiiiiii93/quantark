@@ -142,12 +142,14 @@ class ProductCarryRisk:
 
     def provenance(self) -> Dict[str, Any]:
         """Flat record of how each Greek was produced, for the artifacts."""
+        anchor = self.context.tail_anchor
         return {
             "effective_points": self.effective_points,
             "base_price": self.base_price,
             "price_calls": self.price_calls,
             "elapsed_seconds": self.elapsed_seconds,
             "extrapolation": self.context.extrapolation,
+            **({} if anchor is None else {"tail_anchor": anchor}),
             "spot": self.context.spot,
             "samples": tuple(
                 {

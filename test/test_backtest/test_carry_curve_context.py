@@ -9,8 +9,10 @@ conventions.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from datetime import datetime
 
+import numpy as np
 import pytest
 
 from bucket_hedge_fixtures import (
@@ -18,13 +20,13 @@ from bucket_hedge_fixtures import (
     flat_forward_carry_forward,
     flat_q_forward,
 )
-from quantark.asset.equity.market import IndexFuturesQuote
+from quantark.asset.equity.market import IndexFuturesCurve, IndexFuturesQuote
 from quantark.backtest.replay.carry_context import (
     SUPPORTED_EXTRAPOLATIONS,
     CarryCurveContext,
 )
 from quantark.backtest.replay.dividend_source import term_dividend_yield
-from quantark.param import FlatRateCurve
+from quantark.param import CurveInterpolation, FlatRateCurve, NodeRole, ZeroCurve
 from quantark.util.exceptions import ValidationError
 
 RATE = 0.02
@@ -369,3 +371,162 @@ def test_coordinate_comparison_notices_every_axis():
         make_context(extrapolation="flat_forward_carry")
     )
     assert not base.same_coordinates_as(make_context(quotes=QUOTES[:2]))
+
+
+# ---------------------------------------------------------------------------
+# flat_q_log_linear: flat-forward q inside, last zero q beyond, optional anchor
+# ---------------------------------------------------------------------------
+
+NEW = "flat_q_log_linear"
+ANCHOR = 5000.0 / 365.0
+TERM_RATE = ZeroCurve([(0.1, 0.012), (0.5, 0.018), (1.0, 0.024), (3.0, 0.031)])
+CUM_TIMES = (0.05, 0.1, 0.25, 0.375, 0.5, 0.625, 0.75, 1.0, 2.0, 5.0, ANCHOR, 20.0)
+
+
+def new_context(*, rate_curve=_R, quotes=QUOTES, horizon=None) -> CarryCurveContext:
+    context = CarryCurveContext(quotes=quotes, spot=SPOT, rate_curve=rate_curve, extrapolation=NEW,
+                                underlying="index", valuation_date=VALUATION)
+    return context if horizon is None else context.anchored(horizon)
+
+
+def cum_q(context: CarryCurveContext, time: float) -> float:
+    return float(context.dividend().dividend_yield(time, context.rate_curve)) * time
+
+
+def closed_form_cum_q(context: CarryCurveContext, time: float, anchor=None) -> float:
+    """``Q(t) = q(t) t``: the chord through (0, 0) and the pillars; past the last pillar its zero q is held."""
+    nodes = [(q.maturity, float(context.rate_curve.get_rate(q.maturity)) - math.log(q.price / context.spot) / q.maturity)
+             for q in context.quotes]
+    if anchor is not None:
+        nodes.append(anchor)
+    times = [0.0] + [t for t, _ in nodes]
+    cums = [0.0] + [t * q for t, q in nodes]
+    if time > times[-1]:
+        return nodes[-1][1] * time
+    return float(np.interp(time, times, cums))
+
+
+def last_zero_q(context: CarryCurveContext) -> float:
+    return context.implied_yield(context.contracts[-1])
+
+
+@pytest.mark.parametrize("rate_curve", [_R, TERM_RATE], ids=["flat", "term"])
+@pytest.mark.parametrize("node_count", [1, 2, 3])
+def test_log_linear_q_is_the_closed_form_and_holds_the_last_zero_q(rate_curve, node_count):
+    context = new_context(rate_curve=rate_curve, quotes=QUOTES[:node_count])
+    for time in CUM_TIMES:
+        if node_count == 1 and rate_curve is TERM_RATE:
+            continue  # the shared one-node limit holds the futures carry, see the test below
+        assert cum_q(context, time) == pytest.approx(closed_form_cum_q(context, time), abs=1e-12)
+
+
+def test_one_quote_without_an_anchor_is_the_shared_one_node_limit():
+    ours = new_context(rate_curve=TERM_RATE, quotes=QUOTES[:1]).dividend()
+    shared = CarryCurveContext(quotes=QUOTES[:1], spot=SPOT, rate_curve=TERM_RATE, extrapolation="flat_q",
+                               underlying="index", valuation_date=VALUATION).dividend()
+    for time in CUM_TIMES:
+        assert ours.dividend_yield(time, TERM_RATE) == shared.dividend_yield(time, TERM_RATE)
+
+
+@pytest.mark.parametrize("rate_curve", [_R, TERM_RATE], ids=["flat", "term"])
+@pytest.mark.parametrize("node_count", [1, 2, 3])
+def test_an_anchor_changes_nothing_on_the_unbumped_curve(rate_curve, node_count):
+    anchored = new_context(rate_curve=rate_curve, quotes=QUOTES[:node_count], horizon=ANCHOR)
+    assert anchored.tail_anchor == (ANCHOR, last_zero_q(anchored))
+    for time in CUM_TIMES:
+        assert cum_q(anchored, time) == pytest.approx(closed_form_cum_q(anchored, time), abs=1e-12)
+
+
+@pytest.mark.parametrize("horizon", [None, ANCHOR])
+@pytest.mark.parametrize("node_count", [2, 3])
+def test_a_futures_bump_is_the_rebuilt_curve_with_the_anchor_held(horizon, node_count):
+    base = new_context(quotes=QUOTES[:node_count], horizon=horizon)
+    for contract in base.contracts:
+        bumped = base.bump_future(contract, 0.005 * base.quote(contract).price)
+        assert bumped.tail_anchor == base.tail_anchor
+        for time in CUM_TIMES:
+            assert cum_q(bumped, time) == pytest.approx(
+                closed_form_cum_q(bumped, time, base.tail_anchor), abs=1e-12)
+
+
+@pytest.mark.parametrize("node_count", [1, 3])
+def test_the_last_bump_fades_to_the_anchor_and_grows_without_one(node_count):
+    quotes = QUOTES[:node_count]
+    last = quotes[-1]
+    d = -math.log(1.005) / last.maturity
+    for time in (last.maturity, 1.0, 2.0, 5.0, ANCHOR):
+        plain, held = new_context(quotes=quotes), new_context(quotes=quotes, horizon=ANCHOR)
+        moved = [cum_q(c.bump_future(last.contract, 0.005 * last.price), time) - cum_q(c, time) for c in (plain, held)]
+        assert moved[0] == pytest.approx(d * time, abs=1e-12)
+        assert moved[1] == pytest.approx(d * last.maturity * (ANCHOR - time) / (ANCHOR - last.maturity), abs=1e-12)
+
+
+def test_every_scenario_keeps_the_anchor_and_coordinates_compare_it():
+    base = new_context(horizon=ANCHOR)
+    first = base.contracts[0]
+    for moved in (base.with_spot(SPOT * 1.01), base.bump_future(first, 1.0), base.bump_node_yield(first, 1e-3),
+                  base.parallel_yield_shift(1e-3)):
+        assert moved.tail_anchor == base.tail_anchor
+    assert not base.same_coordinates_as(new_context())
+    assert base.same_coordinates_as(new_context(horizon=ANCHOR))
+
+
+def test_proportional_scaling_leaves_an_anchored_curve_unchanged():
+    base = new_context(horizon=ANCHOR)
+    scaled = replace(base, spot=SPOT * 1.037, quotes=tuple(replace(q, price=q.price * 1.037) for q in QUOTES))
+    for time in CUM_TIMES:
+        assert cum_q(scaled, time) == pytest.approx(cum_q(base, time), abs=1e-12)
+
+
+def test_an_anchored_curve_keeps_the_chain_rule_and_the_parallel_sum():
+    base = new_context(horizon=ANCHOR)
+
+    def value(context, spot=None):  # a smooth claim on forwards inside, between and beyond the quotes
+        s = context.spot if spot is None else spot
+        return sum((s * math.exp(RATE * t - cum_q(context, t)) / SPOT) ** 2 for t in (0.3, 0.6, 1.0, 2.0))
+
+    h = 1e-3 * SPOT
+    pinned = (value(base.with_spot(SPOT + h)) - value(base.with_spot(SPOT - h))) / (2 * h)
+    frozen = (value(base, SPOT + h) - value(base, SPOT - h)) / (2 * h)
+    buckets = sum(q.price / SPOT * (value(base.bump_future(q.contract, 1.0)) - value(base.bump_future(q.contract, -1.0)))
+                  / 2.0 for q in QUOTES)
+    assert pinned == pytest.approx(frozen - buckets, rel=1e-4)
+
+    e = 1e-5
+    parallel = value(base.parallel_yield_shift(e)) - value(base.parallel_yield_shift(-e))
+    nodes = sum(value(base.bump_node_yield(c, e)) - value(base.bump_node_yield(c, -e)) for c in base.contracts)
+    assert parallel == pytest.approx(nodes, rel=1e-6)
+
+
+def test_the_anchor_is_tagged_as_extrapolated_not_as_a_quote():
+    for count in (1, 3):
+        div = new_context(quotes=QUOTES[:count], horizon=ANCHOR).dividend()
+        assert list(div.times) == [q.maturity for q in QUOTES[:count]] + [ANCHOR]
+        assert div.node_roles == (NodeRole.CALIBRATED,) * count + (NodeRole.EXTRAPOLATED,)
+        assert div.last_observable_tenor == QUOTES[count - 1].maturity
+
+
+def test_bad_anchors_are_refused():
+    context = new_context()
+    for horizon in (QUOTES[-1].maturity, 0.1, float("nan"), float("inf")):
+        with pytest.raises(ValidationError):
+            context.anchored(horizon)
+    for bad in ((0.1, 0.02), (ANCHOR, float("nan")), (ANCHOR,)):
+        with pytest.raises(ValidationError):
+            replace(context, tail_anchor=bad).dividend()
+    for other in ("flat_q", "flat_forward_carry"):
+        with pytest.raises(ValidationError):
+            make_context(extrapolation=other).anchored(ANCHOR)
+        with pytest.raises(ValidationError):
+            term_dividend_yield(QUOTES, spot=SPOT, rate_curve=_R, extrapolation=other, tail_anchor=(ANCHOR, 0.02))
+    curve = IndexFuturesCurve(underlying="index", spot=SPOT, quotes=QUOTES)
+    with pytest.raises(ValidationError):
+        curve.to_dividend_yield_curve(_R, tail_anchor=(ANCHOR, 0.02))
+    with pytest.raises(ValidationError):
+        curve.to_dividend_yield_curve(_R, interpolation=CurveInterpolation.CUBIC_ZERO)
+
+
+def test_the_default_futures_curve_object_is_unchanged():
+    div = IndexFuturesCurve(underlying="index", spot=SPOT, quotes=QUOTES).to_dividend_yield_curve(_R)
+    assert div.node_roles is None and div.last_observable_tenor is None
+    assert div.base.interpolation is CurveInterpolation.LINEAR_ZERO

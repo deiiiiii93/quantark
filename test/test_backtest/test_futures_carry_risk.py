@@ -408,6 +408,15 @@ def test_measure_records_its_own_provenance():
     assert provenance["samples"][0]["price_up"] != provenance["samples"][0]["price_down"]
 
 
+def test_provenance_names_the_tail_anchor_only_when_one_is_set():
+    plain = context(extrapolation="flat_q_log_linear")
+    anchored = plain.anchored(5000.0 / 365.0)
+    assert "tail_anchor" not in measure_product_carry_risk(
+        forward_claim_pricer(0.1), plain, delta_q=1.0, points=0.5).provenance()
+    assert measure_product_carry_risk(
+        forward_claim_pricer(0.1), anchored, delta_q=1.0, points=0.5).provenance()["tail_anchor"] == anchored.tail_anchor
+
+
 def test_a_supplied_base_price_is_not_re_priced():
     ctx = context()
     pricer = forward_claim_pricer(0.9)

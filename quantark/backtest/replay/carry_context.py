@@ -23,12 +23,24 @@ The transformations follow design section 6.1:
     applies that transformation to every quote using its own tenor, which
     moves the whole rebuilt zero curve by ``shift``.
 
-Only ``flat_q`` and ``flat_forward_carry`` are accepted.  Both satisfy the
+``flat_q``, ``flat_forward_carry`` and ``flat_q_log_linear`` are accepted.  All satisfy the
 two invariances of design section 2.2 -- proportional spot/quote scaling
 leaves the zero curve unchanged, and the exponential quote transformation
 shifts it by ``shift`` at every pricing time -- which is what establishes
-``R_parallel = sum_i R_i`` and the chain rule the policies rely on.  A tail
-or interpolation-shape stress is NOT a quote transformation and lives in
+``R_parallel = sum_i R_i`` and the chain rule the policies rely on.
+
+:meth:`CarryCurveContext.anchored` (``flat_q_log_linear`` only) adds one pillar
+beyond the last quote, at the CURRENT last zero q, which no scenario moves.
+Proportional scaling, the chain rule and ``R_parallel = sum_i R_i`` still hold,
+but a shift of the last node no longer reaches the whole tail: past ``T_n`` the
+move of ``q(t) t`` fades linearly to zero at the anchor instead of growing with
+``t``.  The two tails are different hedges.  With ``T_n`` = 225 days and the
+anchor at 5000 days, the last bucket of a one-year claim is about 40% smaller
+when anchored.  The next day's context anchors at its own last zero q, so a
+realized move of ``q_n`` marks the whole tail, which the anchored bucket does
+not cover.
+
+A tail or interpolation-shape stress is NOT a quote transformation and lives in
 :mod:`quantark.backtest.replay.carry_stress` instead.
 """
 
@@ -36,14 +48,14 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from typing import Any, Callable, Dict, Sequence, Tuple
+from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
 from quantark.asset.equity.market import IndexFuturesQuote
-from quantark.backtest.replay.dividend_source import term_dividend_yield
+from quantark.backtest.replay.dividend_source import require_anchorable, tail_anchor_at, term_dividend_yield
 from quantark.util.exceptions import ValidationError
 
 #: The conventions whose Jacobian the bucket policies are derived for.
-SUPPORTED_EXTRAPOLATIONS: Tuple[str, ...] = ("flat_q", "flat_forward_carry")
+SUPPORTED_EXTRAPOLATIONS: Tuple[str, ...] = ("flat_q", "flat_forward_carry", "flat_q_log_linear")
 
 __all__ = ["SUPPORTED_EXTRAPOLATIONS", "CarryCurveContext"]
 
@@ -57,7 +69,11 @@ def _finite_positive(value, name: str) -> float:
 
 @dataclass(frozen=True)
 class CarryCurveContext:
-    """One valuation date's spot, quote universe and curve convention."""
+    """One valuation date's spot, quote universe and curve convention.
+
+    ``tail_anchor`` is ``(time, zero_q)``, held by every scenario; set it
+    with :meth:`anchored`.
+    """
 
     quotes: Tuple[IndexFuturesQuote, ...]
     spot: float
@@ -65,6 +81,7 @@ class CarryCurveContext:
     extrapolation: str
     underlying: str
     valuation_date: Any
+    tail_anchor: Optional[Tuple[float, float]] = None
 
     def __post_init__(self) -> None:
         quotes = tuple(self.quotes)
@@ -96,6 +113,8 @@ class CarryCurveContext:
                 f"{self.extrapolation!r}; an option-implied tail is not a "
                 "tradable futures coordinate"
             )
+        if self.tail_anchor is not None:
+            require_anchorable(self.extrapolation)
         if not isinstance(self.underlying, str) or not self.underlying.strip():
             raise ValidationError("underlying must be a non-empty identifier")
         if not hasattr(self.rate_curve, "get_rate"):
@@ -125,7 +144,7 @@ class CarryCurveContext:
         """``(contract, maturity, price, multiplier)`` in curve order.
 
         Two risk samples may only be added when this tuple, the spot, the
-        convention and the valuation date all agree; the node COUNT alone is
+        convention, the tail anchor and the valuation date all agree; the node COUNT alone is
         not evidence of the same coordinates.
         """
         return tuple(
@@ -140,6 +159,7 @@ class CarryCurveContext:
             and self.extrapolation == other.extrapolation
             and self.underlying == other.underlying
             and self.valuation_date == other.valuation_date
+            and self.tail_anchor == other.tail_anchor
         )
 
     # -- pricing input --------------------------------------------------
@@ -152,6 +172,7 @@ class CarryCurveContext:
             rate_curve=self.rate_curve,
             extrapolation=self.extrapolation,
             underlying=self.underlying,
+            tail_anchor=self.tail_anchor,
         )
 
     def implied_yield(self, contract: str) -> float:
@@ -162,6 +183,11 @@ class CarryCurveContext:
         ) / float(quote.maturity)
 
     # -- scenarios ------------------------------------------------------
+
+    def anchored(self, horizon: float) -> "CarryCurveContext":
+        """This context with its tail anchored at ``horizon`` years, at the CURRENT last zero q."""
+        return replace(self, tail_anchor=tail_anchor_at(
+            self.quotes, spot=self.spot, rate_curve=self.rate_curve, horizon=horizon))
 
     def with_spot(self, spot: float) -> "CarryCurveContext":
         """Move spot; every listed quote is pinned."""
