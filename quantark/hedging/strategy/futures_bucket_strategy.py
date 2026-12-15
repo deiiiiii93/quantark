@@ -40,6 +40,7 @@ from quantark.hedging.futures_risk import FuturesBookRisk, held_book_risk
 from quantark.util.exceptions import ValidationError
 
 from .base_strategy import AssetClass, BaseStrategy, HedgingTarget
+from .hand_rounding import HandLeg, check_rounding_policy, hands_within_limit, round_down_hands
 
 #: The objectives of design section 4.  There is no fourth, and no implicit
 #: substitution between them.
@@ -161,7 +162,16 @@ class FuturesHedgeTargets:
 
 
 class FuturesBucketHedgeStrategy(BaseStrategy):
-    """Joint spot-delta and carry hedging with several futures legs."""
+    """Joint spot-delta and carry hedging with several futures legs.
+
+    Args:
+        rounding: "nearest" (default) rounds each leg on its own; "down" uses
+            ``round_down_hands``, which never over-hedges the product delta.
+        delta_limit: with ``rounding="down"``, the fraction of the product
+            delta that may stay open.  Inside it the held legs are the plan;
+            outside it the legs trade back to the limit's edge.  Legs that are
+            no longer eligible always go to zero.
+    """
 
     def __init__(
         self,
@@ -170,6 +180,8 @@ class FuturesBucketHedgeStrategy(BaseStrategy):
         delta_threshold: float = 0.0,
         round_contracts: bool = True,
         hedge_ratio: float = 1.0,
+        rounding: str = "nearest",
+        delta_limit: Optional[float] = None,
     ) -> None:
         super().__init__(
             name="FuturesBucketHedge",
@@ -194,11 +206,20 @@ class FuturesBucketHedgeStrategy(BaseStrategy):
             raise ValidationError("delta_threshold must be finite and non-negative")
         if not math.isfinite(hedge_ratio) or hedge_ratio < 0:
             raise ValidationError("hedge_ratio must be finite and non-negative")
+        check_rounding_policy(
+            rounding=rounding,
+            delta_limit=delta_limit,
+            round_contracts=round_contracts,
+            hedge_ratio=hedge_ratio,
+            delta_threshold=delta_threshold,
+        )
         self.objective = objective
         self.correction_pair = correction_pair
         self.delta_threshold = float(delta_threshold)
         self.round_contracts = bool(round_contracts)
         self.hedge_ratio = float(hedge_ratio)
+        self.rounding = rounding
+        self.delta_limit = delta_limit
 
     # ------------------------------------------------------------------
     # Native multi-leg API
@@ -231,11 +252,14 @@ class FuturesBucketHedgeStrategy(BaseStrategy):
         )
         ideal_delta, ideal_rho = held_book_risk(risk, ideal)
         scaled = {c: self.hedge_ratio * h for c, h in ideal.items()}
-        rounded = {
-            c: (float(round(h)) if self.round_contracts else float(h))
-            for c, h in scaled.items()
-        }
         eligible = set(risk.contracts)
+        if self.rounding == "down":
+            rounded = self._whole_hands(risk, scaled, held_contracts)
+        else:
+            rounded = {
+                c: (float(round(h)) if self.round_contracts else float(h))
+                for c, h in scaled.items()
+            }
         retired = tuple(
             sorted(c for c in held_contracts if c not in eligible)
         )
@@ -258,6 +282,22 @@ class FuturesBucketHedgeStrategy(BaseStrategy):
             rounded_requested=self.round_contracts,
         )
 
+    def _whole_hands(self, risk: FuturesBookRisk, scaled, held_contracts) -> Dict[str, float]:
+        legs = tuple(
+            HandLeg(b.contract, b.multiplier * b.price / risk.spot, scaled[b.contract])
+            for b in risk.buckets
+        )
+        if self.delta_limit is None:
+            return round_down_hands(risk.delta_q, legs)
+        if not isinstance(held_contracts, Mapping):
+            if held_contracts:
+                raise ValidationError(
+                    "delta_limit needs the held quantities: pass held_contracts as a mapping"
+                )
+            held_contracts = {}
+        held = {c: q for c, q in held_contracts.items() if c in risk.contracts}
+        return hands_within_limit(risk.delta_q, legs, held, self.delta_limit)
+
     def should_rebalance(
         self, current_contracts: float, target_contracts: float
     ) -> bool:
@@ -273,13 +313,18 @@ class FuturesBucketHedgeStrategy(BaseStrategy):
         )
 
     def get_parameters(self) -> Dict[str, Any]:
-        return {
+        params = {
             "objective": self.objective,
             "correction_pair": self.correction_pair,
             "delta_threshold": self.delta_threshold,
             "round_contracts": self.round_contracts,
             "hedge_ratio": self.hedge_ratio,
         }
+        if self.rounding != "nearest":
+            params["rounding"] = self.rounding
+        if self.delta_limit is not None:
+            params["delta_limit"] = self.delta_limit
+        return params
 
     # ------------------------------------------------------------------
     # BaseStrategy protocol: explicitly unavailable

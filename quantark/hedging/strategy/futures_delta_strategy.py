@@ -16,6 +16,7 @@ from typing import Any, Dict, Optional
 from quantark.util.exceptions import ValidationError
 
 from .base_strategy import AssetClass, BaseStrategy, HedgingTarget
+from .hand_rounding import HandLeg, check_rounding_policy, hands_within_limit, round_down_hands
 
 
 class AutocallableDeltaHedgeStrategy(BaseStrategy):
@@ -109,7 +110,7 @@ class AutocallableDeltaHedgeStrategy(BaseStrategy):
         the contract band (``current_contracts`` defaults to flat)."""
         current = float(kwargs.get("current_contracts", 0.0))
         target = self.calculate_hedge_size(
-            current_time, portfolio_greeks, market_data
+            current_time, portfolio_greeks, market_data, current_contracts=current
         )
         return self.should_rebalance(current, target)
 
@@ -131,6 +132,13 @@ class ProportionalFuturesDeltaHedgeStrategy(AutocallableDeltaHedgeStrategy):
     ``target_contracts`` keeps its own signature and output, and both scalar
     protocol adapters are overridden here so an inherited caller cannot reach
     the new method without supplying the two prices it needs.
+
+    Args:
+        rounding: "nearest" (default), or "down" to truncate toward zero so
+            the hedge never overshoots the product delta.
+        delta_limit: with ``rounding="down"``, the fraction of the product
+            delta that may stay open.  Inside it ``target_contracts`` returns
+            ``current_contracts``; outside it trades back to the limit's edge.
     """
 
     def __init__(
@@ -139,7 +147,17 @@ class ProportionalFuturesDeltaHedgeStrategy(AutocallableDeltaHedgeStrategy):
         hedge_ratio: float = 1.0,
         target_delta: float = 0.0,
         round_contracts: bool = True,
+        rounding: str = "nearest",
+        delta_limit: Optional[float] = None,
     ) -> None:
+        check_rounding_policy(
+            rounding=rounding,
+            delta_limit=delta_limit,
+            round_contracts=round_contracts,
+            hedge_ratio=hedge_ratio,
+            delta_threshold=delta_threshold,
+            target_delta=target_delta,
+        )
         super().__init__(
             delta_threshold=delta_threshold,
             hedge_ratio=hedge_ratio,
@@ -147,6 +165,16 @@ class ProportionalFuturesDeltaHedgeStrategy(AutocallableDeltaHedgeStrategy):
             round_contracts=round_contracts,
         )
         self.name = "ProportionalFuturesDeltaHedge"
+        self.rounding = rounding
+        self.delta_limit = delta_limit
+
+    def get_parameters(self) -> Dict[str, Any]:
+        params = super().get_parameters()
+        if self.rounding != "nearest":
+            params["rounding"] = self.rounding
+        if self.delta_limit is not None:
+            params["delta_limit"] = self.delta_limit
+        return params
 
     def target_contracts(
         self,
@@ -156,6 +184,7 @@ class ProportionalFuturesDeltaHedgeStrategy(AutocallableDeltaHedgeStrategy):
         futures_multiplier: float,
         spot: float,
         futures_price: float,
+        current_contracts: Optional[float] = None,
     ) -> float:
         values = (futures_multiplier, spot, futures_price)
         if any(not math.isfinite(float(v)) or float(v) <= 0 for v in values):
@@ -169,6 +198,16 @@ class ProportionalFuturesDeltaHedgeStrategy(AutocallableDeltaHedgeStrategy):
             / (float(futures_multiplier) * float(futures_price))
         )
         target *= self.hedge_ratio
+        if self.rounding == "down":
+            net_delta = float(product_delta) * float(product_quantity)
+            hand_delta = float(futures_multiplier) * float(futures_price) / float(spot)
+            legs = (HandLeg("hedge", hand_delta, target),)
+            if self.delta_limit is None:
+                return round_down_hands(net_delta, legs)["hedge"]
+            if current_contracts is None:
+                raise ValidationError("delta_limit needs current_contracts, the hands held before the trade")
+            held = {"hedge": float(current_contracts)}
+            return hands_within_limit(net_delta, legs, held, self.delta_limit)["hedge"]
         return float(round(target)) if self.round_contracts else float(target)
 
     def _prices_from(self, market_data: Optional[Dict[str, Any]]) -> tuple:
@@ -193,4 +232,5 @@ class ProportionalFuturesDeltaHedgeStrategy(AutocallableDeltaHedgeStrategy):
             futures_multiplier=self._multiplier_from(market_data),
             spot=spot,
             futures_price=futures_price,
+            current_contracts=kwargs.get("current_contracts"),
         )

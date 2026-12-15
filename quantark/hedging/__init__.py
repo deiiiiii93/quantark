@@ -12,6 +12,7 @@ from quantark.hedging.futures_ledger import (
     FuturesHedgePosition,
     FuturesRollPolicy,
     LegState,
+    NextQuarterRollPolicy,
     apply_trade,
 )
 from quantark.hedging.futures_risk import (
@@ -33,6 +34,7 @@ __all__ = list(_strategy_all) + [
     "FuturesHedgePosition",
     "FuturesRollPolicy",
     "LegState",
+    "NextQuarterRollPolicy",
     "apply_trade",
     "CarryRiskSettings",
     "FuturesBookRisk",

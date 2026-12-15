@@ -59,6 +59,28 @@ class FuturesRollPolicy:
         return candidates.sort_values(["expiry_date", "contract"]).iloc[0]
 
 
+@dataclass
+class NextQuarterRollPolicy(FuturesRollPolicy):
+    """Always hold the longest listed contract, the next quarter month.
+
+    An equity index future lists four months: the current month, the next month and the next two quarter months. The
+    last one gives the longest carry quote. The hedge moves on the day the exchange lists a new quarter month, so
+    ``roll_days_before_expiry`` is never reached.
+    """
+
+    def select_contract(
+        self, futures_slice, valuation_date, current_contract: Optional[str] = None
+    ):
+        """Select the unexpired contract with the latest expiry."""
+        valuation_date = valuation_date.normalize()
+        rows = futures_slice[futures_slice["expiry_date"] > valuation_date]
+        if rows.empty:
+            raise ValidationError(
+                f"No non-expired futures contract on {valuation_date.date()}"
+            )
+        return rows.sort_values(["expiry_date", "contract"]).iloc[-1]
+
+
 #: The historical flat threshold.  A trade smaller than this is a no-op and a
 #: residual quantity smaller than this closes the leg.
 FLAT_QUANTITY = 1e-12

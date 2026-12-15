@@ -23,6 +23,7 @@ from quantark.hedging.strategy.futures_bucket_strategy import (
     FuturesHedgeTargets,
     ideal_targets,
 )
+from quantark.hedging.strategy.hand_rounding import HandLeg, hands_within_limit, round_down_hands
 from quantark.hedging.strategy.delta_neutral_strategy import DeltaNeutralStrategy
 from quantark.hedging.strategy.dv01_neutral_strategy import DV01NeutralStrategy
 from quantark.hedging.strategy.convexity_neutral_strategy import ConvexityNeutralStrategy
@@ -69,6 +70,10 @@ __all__ = [
     'FuturesHedgeTargets',
     'HEDGE_OBJECTIVES',
     'ideal_targets',
+    # Whole-hand rounding
+    'HandLeg',
+    'hands_within_limit',
+    'round_down_hands',
     # Base
     'BaseStrategy',
     'AssetClass',

@@ -61,6 +61,9 @@ class HedgeContract:
                                   f"ProportionalFuturesDeltaHedgeStrategy, got {type(self.strategy).__name__}")
         if not self.strategy.round_contracts:
             raise ValidationError("a HEDGE strategy must round to whole contracts (round_contracts=True)")
+        if getattr(self.strategy, "rounding", "nearest") != "nearest":
+            raise ValidationError("HEDGE sizes to the nearest contract; a strategy with rounding='down' or a "
+                                  "delta_limit is not supported")
         params = {**self.strategy.get_parameters(), "hedge_ratio": 1.0, "target_delta": 0.0,
                   "round_contracts": False}
         try:

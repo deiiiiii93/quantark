@@ -114,6 +114,11 @@ def target_contracts_vector(strategy, net_delta: np.ndarray, multiplier: float) 
     """``AutocallableDeltaHedgeStrategy.target_contracts`` over an array."""
     if multiplier <= 0:
         raise ValidationError("futures_multiplier must be positive")
+    if getattr(strategy, "rounding", "nearest") != "nearest":
+        raise ValidationError(
+            "the simulated-path engine rounds to the nearest contract; rounding='down' and delta_limit need the "
+            "historical replay"
+        )
     target = -((np.asarray(net_delta, dtype=float) - float(strategy.target_delta)) / float(multiplier))
     target = target * float(strategy.hedge_ratio)
     if getattr(strategy, "round_contracts", True):
