@@ -508,8 +508,8 @@ All three start from the exact bucket positions `h_i = -B_i / m_i`, where
 | `spot_parallel` | 0 | 0 | `2 abs(K)` |
 
 `D_F` is the spot delta with every listed quote *pinned*. It is not a
-tail artefact and it is generally not zero: on the first interval both
-supported builders interpolate the forward log-linearly from spot to the
+tail artefact and it is generally not zero: on the first interval every
+supported builder interpolates the forward log-linearly from spot to the
 first quote, so a product monitoring tomorrow against a barrier keeps
 `1 - t/T_1` of its spot delta outside what the futures span. A claim
 observing tomorrow with the first contract 30 days out keeps 29/30 of it.
@@ -536,7 +536,7 @@ config = ReplayBacktestConfig(
     market_data=dataset,
     engine_config=AutocallableEngineConfig(
         dividend_source="futures_curve",        # ACTUAL quotes, required
-        futures_curve_extrapolation="flat_q",   # or "flat_forward_carry"
+        futures_curve_extrapolation="flat_q",   # or "flat_forward_carry", "flat_q_log_linear"
     ),
     strategy=FuturesBucketHedgeStrategy(objective="spot_parallel"),
     carry_audit_mode="daily",
@@ -548,11 +548,41 @@ results.hedge_attribution_df()   # one daily exposure and P&L row
 results.hedge_stresses_df()      # finite unquoted-carry scenarios
 ```
 
-`dividend_source="futures_curve"` is mandatory, with `flat_q` or
-`flat_forward_carry`. A flat carry channel has no nodes to hedge, and
+`dividend_source="futures_curve"` is mandatory, with `flat_q`,
+`flat_forward_carry` or `flat_q_log_linear`. A flat carry channel has no nodes to hedge, and
 `surface_forwards` is an option-implied forward — a different instrument
 from the future the hedge trades, so sizing against it would leave an
 unreported cross-market basis. Both are rejected at configuration time.
+
+### The futures curve conventions
+
+| `futures_curve_extrapolation` | Between contracts | Beyond the last contract | QUAD V2 continuous KI |
+|---|---|---|---|
+| `flat_q` (default) | zero q linear in time | last zero q held | refused in exact mode |
+| `flat_q_log_linear` | flat forward q (`q T` linear) | last zero q held | yes |
+| `flat_forward_carry` | flat forward carry (`(r - q) T` linear) | last forward carry continues | yes |
+| `surface_forward_carry` | log-linear forward | the IV artifact's forward carry | yes |
+
+The bucket hedge takes the first three. Despite its name, `flat_q` is only flat in the tail. `flat_q_log_linear` and
+`flat_forward_carry` agree between contracts under a flat rate and differ in
+the tail. The QUAD V2 column is for the calendar clock with rate and
+volatility curves that are piecewise linear in `r T` and `sigma^2 T`.
+
+`futures_curve_tail_anchor_days` (with `flat_q_log_linear` only) pins the last
+zero q at a far date, for example 5000 days. It does not change a price, but
+it changes the last bucket. Let `d` be the move of the last zero q at `T_n`
+and `A` the anchor time. Past `T_n`, the cumulative `q(T) T` moves by
+
+- `d T` without an anchor: the bump grows with maturity;
+- `d T_n (A - T) / (A - T_n)` with one: the bump fades to zero at `A`.
+
+With a 225-day last contract and a 5000-day anchor, the last bucket of a
+one-year claim is about 40% smaller, so choose the mode on purpose. The
+anchor is set again each day at that day's last zero q. A real move of the
+last zero q therefore marks the whole tail, while the anchored bucket hedged
+only the faded part; the rest appears in the daily remainder. Node-based rho-q
+does not report the anchor as a contract, so those nodes need not add up to a
+full parallel shift.
 
 ### Units
 

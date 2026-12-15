@@ -7,6 +7,18 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- A third futures-curve convention, `futures_curve_extrapolation="flat_q_log_linear"`: the forward dividend yield
+  is flat between contracts and the last zero yield is held beyond the last one. It works in the replay and simulation
+  backtests, in the futures bucket hedge, and through
+  `IndexFuturesCurve.to_dividend_yield_curve(interpolation=CurveInterpolation.LOG_LINEAR_DF)`. QUAD V2 prices
+  continuous knock-ins on it, where `flat_q` (linear in zero yield between contracts) is refused. The defaults are
+  unchanged.
+- `futures_curve_tail_anchor_days` and `CarryCurveContext.anchored(horizon)` hold the last zero yield at a far date,
+  so a bump of the last contract fades to zero there. Prices do not change, but the last bucket does: at one year, with
+  a 225-day last contract and a 5000-day anchor, it is about 40% smaller. Only `flat_q_log_linear` takes an anchor.
+
 ## [0.20.3] - 2026-12-14
 
 Accuracy fixes: QUAD V1 autocallables read the price at spot with a four-node cubic row by default (V1 annual
