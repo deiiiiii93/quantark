@@ -213,6 +213,10 @@ class FuturesBucketHedgeStrategy(BaseStrategy):
             hedge_ratio=hedge_ratio,
             delta_threshold=delta_threshold,
         )
+        if rounding == "down" and objective == "nodes":
+            raise ValidationError(
+                "rounding='down' needs a spot-neutral objective; 'nodes' leaves spot delta open by design"
+            )
         self.objective = objective
         self.correction_pair = correction_pair
         self.delta_threshold = float(delta_threshold)
@@ -232,13 +236,17 @@ class FuturesBucketHedgeStrategy(BaseStrategy):
         delta_q: float,
         spot: float,
         held_contracts: Mapping[str, float] | Sequence[str] = (),
+        rebalance_to_plan: bool = False,
     ) -> FuturesHedgeTargets:
         """The date's complete leg plan from already weighted book Greeks.
 
         ``buckets`` carries each eligible contract's tenor, price, multiplier
         and signed ``B_i``; ``delta_q`` is the signed ``D``.  Contracts that
         are held but no longer eligible get an explicit zero target, so a
-        retired leg is closed rather than forgotten.
+        retired leg is closed rather than forgotten.  ``rebalance_to_plan``
+        skips the ``delta_limit`` check for this date: the replay sets it when
+        the eligible contracts changed, because a delta limit alone would
+        leave the hedge on the old curve nodes.
         """
         risk = (
             buckets
@@ -254,7 +262,7 @@ class FuturesBucketHedgeStrategy(BaseStrategy):
         scaled = {c: self.hedge_ratio * h for c, h in ideal.items()}
         eligible = set(risk.contracts)
         if self.rounding == "down":
-            rounded = self._whole_hands(risk, scaled, held_contracts)
+            rounded = self._whole_hands(risk, scaled, held_contracts, rebalance_to_plan)
         else:
             rounded = {
                 c: (float(round(h)) if self.round_contracts else float(h))
@@ -282,12 +290,14 @@ class FuturesBucketHedgeStrategy(BaseStrategy):
             rounded_requested=self.round_contracts,
         )
 
-    def _whole_hands(self, risk: FuturesBookRisk, scaled, held_contracts) -> Dict[str, float]:
+    def _whole_hands(
+        self, risk: FuturesBookRisk, scaled, held_contracts, rebalance_to_plan: bool
+    ) -> Dict[str, float]:
         legs = tuple(
             HandLeg(b.contract, b.multiplier * b.price / risk.spot, scaled[b.contract])
             for b in risk.buckets
         )
-        if self.delta_limit is None:
+        if self.delta_limit is None or rebalance_to_plan:
             return round_down_hands(risk.delta_q, legs)
         if not isinstance(held_contracts, Mapping):
             if held_contracts:

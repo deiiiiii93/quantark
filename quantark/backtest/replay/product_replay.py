@@ -452,11 +452,13 @@ class ProductReplay:
         self._require_clock_business_day(date)
         expiry = pd.Timestamp(selected["expiry_date"]).normalize()
         futures_ttm = (expiry - date).days / 365.0
+        convention = getattr(self.engine_config, "flat_carry_convention", "simple")
         basis_yield, hedge_implied_q = derive_implied_dividend_yield(
             rate=market["rate"],
             spot=market["spot"],
             futures_price=float(selected["futures_price"]),
             time_to_maturity=futures_ttm,
+            convention=convention,
         )
         if dividend_row is None:
             implied_q = hedge_implied_q
@@ -467,6 +469,7 @@ class ProductReplay:
                 spot=market["spot"],
                 futures_price=float(dividend_row["futures_price"]),
                 time_to_maturity=(div_expiry - date).days / 365.0,
+                convention=convention,
             )
         pricing_q = self.pricing_dividend_yield(implied_q)
         vol_surface, div_yield = self._vol_and_dividend(date, market, pricing_q)

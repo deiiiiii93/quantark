@@ -8,6 +8,8 @@ from datetime import datetime
 import math
 from typing import Any, Literal, Optional
 
+import pandas as pd
+
 from quantark.asset.equity.engine.quad.engine_switch import QuadEngineChoice, validate_quad_engine_fields
 from quantark.asset.equity.param import MCParams, PDEParams, QuadParams
 from quantark.asset.equity.param.quad_v2_params import QuadV2Params
@@ -18,7 +20,7 @@ from quantark.util.numerical import is_valid_number
 
 from .carry_context import SUPPORTED_EXTRAPOLATIONS
 from .dividend_source import EXTRAPOLATIONS, require_anchorable
-from .market import AutocallableMarketDataSet
+from .market import FLAT_CARRY_CONVENTIONS, AutocallableMarketDataSet
 from .strategy_state import AutocallableDeltaHedgeStrategy
 
 
@@ -257,6 +259,8 @@ class AutocallableEngineConfig:
     quad_v2_params: Optional[QuadV2Params] = None
     # Tail anchor of ``flat_q_log_linear`` in calendar days; None leaves the last zero q free to move with the quotes.
     futures_curve_tail_anchor_days: Optional[float] = None
+    # How the flat carry channel inverts its contract: "simple" (floored at zero, the historical form) or "continuous".
+    flat_carry_convention: Literal["simple", "continuous"] = "simple"
 
     def uses_term_dividend_source(self) -> bool:
         """True when the day's dividend object is a term structure chosen by
@@ -327,6 +331,17 @@ class AutocallableEngineConfig:
                 "dividend_source must be None, 'active_contract', "
                 "'futures_curve', or 'surface_forwards'"
             )
+        if self.flat_carry_convention not in FLAT_CARRY_CONVENTIONS:
+            raise ValidationError(
+                f"flat_carry_convention must be one of {FLAT_CARRY_CONVENTIONS}, got {self.flat_carry_convention!r}"
+            )
+        if self.flat_carry_convention != "simple" and (
+            self.uses_term_dividend_source() or self.vol_source == "surface"
+        ):
+            raise ValidationError(
+                "flat_carry_convention applies to the flat carry channel; a term dividend_source or "
+                "vol_source='surface' builds its own carry curve and would ignore it"
+            )
         if self.futures_curve_extrapolation not in EXTRAPOLATIONS:
             raise ValidationError(f"futures_curve_extrapolation must be one of {EXTRAPOLATIONS}")
         if self.futures_curve_tail_anchor_days is not None:
@@ -384,6 +399,7 @@ def _validate_term_dividend_source(
     fixed_dividend_yield: Optional[float],
     calculate_surfaces: bool,
     dividend_roll_policy: Optional[FuturesRollPolicy] = None,
+    hedge_kind: str = "futures",
 ) -> None:
     """Reject run options that would silently flatten a term dividend source.
 
@@ -392,6 +408,11 @@ def _validate_term_dividend_source(
     scalar centre; under ``futures_curve`` / ``surface_forwards`` either one
     would swap the pricing model behind the recorded provenance.
     """
+    if engine_config.flat_carry_convention != "simple" and (fixed_dividend_yield is not None or hedge_kind != "futures"):
+        raise ValidationError(
+            "flat_carry_convention inverts the hedge contract's price; fixed_dividend_yield and a spot hedge replace "
+            "that yield and would ignore it"
+        )
     if not engine_config.uses_term_dividend_source():
         return
     source = engine_config.dividend_source
@@ -727,6 +748,10 @@ class ReplayProduct:
     start) and ``entry_trade_value`` (the signed trade total at entry, legs included) are read only in trade mode
     (``ReplayBacktestConfig.trade_value``; spec 2026-10-23 portfolio-trade-value D9). Appended after
     ``initial_price`` so positional construction keeps its slots.
+
+    ``entry_date`` issues the trade during the run (a rolling book): before that market day it is not priced, not
+    hedged and has no events, cash or value; on it the trade enters at ``initial_price`` (its model price when None),
+    and a contract without its own dates starts its clock there. None (default) enters on the run's first day.
     """
 
     product: Any
@@ -736,12 +761,21 @@ class ReplayProduct:
     initial_price: Optional[float] = None
     cash_legs: list = field(default_factory=list)
     entry_trade_value: Optional[float] = None
+    entry_date: Optional[datetime] = None
 
     def __post_init__(self):
         if self.product is None:
             raise ValidationError("ReplayProduct.product is required")
         if self.quantity == 0:
             raise ValidationError("ReplayProduct.quantity must be non-zero")
+        if self.entry_date is not None:
+            try:
+                entry = pd.Timestamp(self.entry_date)
+            except (TypeError, ValueError) as exc:
+                raise ValidationError(f"ReplayProduct.entry_date is not a date: {self.entry_date!r}") from exc
+            if pd.isna(entry):
+                raise ValidationError(f"ReplayProduct.entry_date is not a date: {self.entry_date!r}")
+            self.entry_date = entry.normalize()
         if self.entry_trade_value is not None and not is_valid_number(self.entry_trade_value):
             raise ValidationError(
                 f"ReplayProduct.entry_trade_value must be a finite number, got {self.entry_trade_value!r}"
@@ -826,7 +860,11 @@ class ReplayBacktestConfig:
             fixed_dividend_yield=self.fixed_dividend_yield,
             calculate_surfaces=self.calculate_surfaces,
             dividend_roll_policy=self.dividend_roll_policy,
+            hedge_kind=self.hedge.kind,
         )
+        if self.hedge.kind != "futures" and getattr(self.strategy, "rounding", "nearest") != "nearest":
+            raise ValidationError("rounding='down' and delta_limit size whole futures hands; the hedge must be futures")
+        self._validate_entry_dates()
         self.carry_recording = _validate_carry_hedge(
             self.strategy,
             hedge_kind=self.hedge.kind,
@@ -882,6 +920,25 @@ class ReplayBacktestConfig:
                         f"{self.engine_config.vol_model!r} needs vol_model_solver='mc'; the vol-model PDE "
                         "solvers ignore its second schedule"
                     )
+
+    def _validate_entry_dates(self) -> None:
+        """Refuse an ``entry_date`` the run cannot honour."""
+        dated = [bp for bp in self.products if bp.entry_date is not None]
+        if not dated:
+            return
+        # TODO(rolling book): the PnL explain recorder and the cash-leg books open on the run's first day.
+        if self.pnl_explain is not None or self.trade_value:
+            raise ValidationError("ReplayProduct.entry_date is not supported with pnl_explain or trade_value")
+        dates = self.market_data.dates
+        if self.start_date is not None:
+            dates = dates[dates >= pd.Timestamp(self.start_date).normalize()]
+        if self.end_date is not None:
+            dates = dates[dates <= pd.Timestamp(self.end_date).normalize()]
+        for bp in dated:
+            if bp.entry_date not in dates:
+                raise ValidationError(
+                    f"position_id={bp.position_id}: entry_date {bp.entry_date.date()} is not a market day of the run"
+                )
 
 
 def _validate_rebased_providers(config: "ReplayBacktestConfig") -> None:

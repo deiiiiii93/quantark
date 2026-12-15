@@ -283,6 +283,10 @@ class ReplayBacktestEngine:
         """
         return self.hedge_book.single_leg
 
+    def _live_replays(self) -> list[ProductReplay]:
+        """The trades issued so far (every trade, from the first day, unless an ``entry_date`` says otherwise)."""
+        return [replay for replay, entered in zip(self._replays, self._entered) if entered]
+
     def _selected_contracts(self, selected) -> float:
         """Quantity held in the SELECTED reference contract.
 
@@ -327,8 +331,11 @@ class ReplayBacktestEngine:
         if len(dates) == 0:
             raise ValidationError("No common market-data dates for backtest")
         self._start_date = pd.Timestamp(dates[0]).normalize()
-        for replay in self._replays:
-            replay.start_date = self._start_date
+        for bp, replay in zip(self.config.products, self._replays):
+            # a rolling book's trade starts its run on its own entry date
+            replay.start_date = self._start_date if bp.entry_date is None else bp.entry_date
+        self._entered = [False] * len(self._replays)
+        self._eligible_contracts: Optional[tuple] = None
 
         current_contract: Optional[str] = None
         # The carry leg rolls on its OWN policy when the run decouples it.
@@ -380,11 +387,11 @@ class ReplayBacktestEngine:
             # falls back to the flat carry channel.  A day with a live
             # product always requires the proper curve; substituting a zero
             # initial PV to evade missing data is never acceptable.
-            already_dead = (
-                self._is_bucket
-                and self._initial_book_value is not None
-                and not any(r.lifecycle.alive for r in self._replays)
-            )
+            entering = [
+                index for index, replay in enumerate(self._replays)
+                if not self._entered[index] and replay.start_date <= date
+            ]
+            already_dead = self._is_bucket and not entering and not any(r.lifecycle.alive for r in self._live_replays())
             env, basis_yield, implied_q, futures_ttm = self._replays[0].build_env(
                 date,
                 market,
@@ -420,8 +427,7 @@ class ReplayBacktestEngine:
             # model-consistent. Skipped once all products are dead.
             day_calibration_record = None
             if self._calibrator is not None and (
-                any(r.lifecycle.alive for r in self._replays)
-                or self._initial_book_value is None
+                entering or any(r.lifecycle.alive for r in self._live_replays())
             ):
                 day_calibration_record = self._calibrate_day(date)
             pricing_started = time.perf_counter()
@@ -430,15 +436,19 @@ class ReplayBacktestEngine:
             if self._explain_recorder is not None:
                 self._explain_recorder.begin_day(self, date, env)
 
-            # Initial book value: priced BEFORE lifecycle on the first day,
-            # mirroring the single engine's pre-lifecycle initial value.
-            if self._initial_book_value is None:
-                if self._trade_value:
+            # Initial book value: priced BEFORE lifecycle on a trade's entry
+            # day (the run's first day unless it has an entry_date), mirroring
+            # the single engine's pre-lifecycle initial value.
+            first_day = self._initial_book_value is None
+            if first_day or entering:
+                if first_day and self._trade_value:
                     self._register_leg_books(env)
-                initial_book_value = 0.0
-                for index, (bp, replay, engine) in enumerate(zip(
-                    self.config.products, self._replays, self._pricing_engines
-                )):
+                initial_book_value = 0.0 if first_day else self._initial_book_value
+                for index in entering:
+                    bp, replay, engine = (
+                        self.config.products[index], self._replays[index], self._pricing_engines[index]
+                    )
+                    self._entered[index] = True
                     if replay.retire_if_matured_before_run(env):
                         # matured before the run (user ruling 2026-10-09): no cash, zero value every day
                         initial_price = 0.0
@@ -473,6 +483,8 @@ class ReplayBacktestEngine:
                 self.config.products, self._quantities, self._replays,
                 self._pricing_engines,
             )):
+                if not self._entered[index]:
+                    continue
                 if index in self._leg_books:
                     # the day's lifecycle events decide the legs' termination (one buffer per date)
                     replay.events_today = []
@@ -564,9 +576,9 @@ class ReplayBacktestEngine:
 
                 book_cashflows += replay.lifecycle.realized_cashflows
 
-            any_alive = any(replay.lifecycle.alive for replay in self._replays)
+            any_alive = any(replay.lifecycle.alive for replay in self._live_replays())
             book_receivable_pv = 0.0
-            for replay in self._replays:
+            for replay in self._live_replays():
                 book_receivable_pv += replay.pending_receivable_pv(env, date)
             if self._leg_books:
                 # leg cash is part of the book's cash totals (spec 2026-10-23 D9/D15)
@@ -1001,6 +1013,7 @@ class ReplayBacktestEngine:
                     futures_multiplier=multiplier,
                     spot=float(spot),
                     futures_price=float(selected["futures_price"]),
+                    current_contracts=current_contracts,
                 )
             else:
                 target = self.strategy.target_contracts(
@@ -1112,12 +1125,17 @@ class ReplayBacktestEngine:
             # No feasibility question to ask and no pricer to invoke: a dead
             # book closes whatever it holds, even with one eligible node.
             return None, {c: 0.0 for c in carried}
+        # The curve gained or lost a node: a delta-limited hedge moves to its whole plan that day, as a
+        # single-contract hedge rolls; between those days only the delta limit trades it.
+        curve_changed = self._eligible_contracts not in (None, risk.contracts)
+        self._eligible_contracts = risk.contracts
         try:
             targets = self.strategy.target_legs(
                 buckets=risk.buckets,
                 delta_q=risk.delta_q,
                 spot=risk.spot,
                 held_contracts=carried,
+                rebalance_to_plan=curve_changed,
             )
         except ValidationError as error:
             self._hedge_infeasibility = {
@@ -1473,7 +1491,7 @@ class ReplayBacktestEngine:
         # Book-level aggregates: alive=ANY product alive (hedge-control field);
         # knocked_out/matured=ALL products in that terminal state (book is only
         # fully exited when every leg has terminated).
-        knocked_in = any(r.lifecycle.knocked_in for r in self._replays)
+        knocked_in = any(r.lifecycle.knocked_in for r in self._live_replays())
         knocked_out = all(r.lifecycle.knocked_out for r in self._replays)
         matured = all(r.lifecycle.matured for r in self._replays)
 

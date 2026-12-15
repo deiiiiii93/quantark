@@ -192,6 +192,17 @@ class TestStrategies:
         twin = cls(**cls(rounding="down", delta_limit=0.05).get_parameters())
         assert twin.rounding == "down" and twin.delta_limit == 0.05
 
+    def test_a_changed_curve_moves_to_the_whole_plan(self):
+        strategy = FuturesBucketHedgeStrategy(rounding="down", delta_limit=0.05)
+        legs = dict(buckets=_buckets(), delta_q=-5300.0, spot=100.0, held_contracts={"F": 28.0})
+        assert strategy.target_legs(**legs).rounded == {"N": 0.0, "F": 28.0}
+        plan = FuturesBucketHedgeStrategy(rounding="down").target_legs(**legs).rounded
+        assert strategy.target_legs(**legs, rebalance_to_plan=True).rounded == plan != {"N": 0.0, "F": 28.0}
+
+    def test_the_nodes_objective_is_refused_with_round_down(self):
+        with pytest.raises(ValidationError, match="spot-neutral"):
+            FuturesBucketHedgeStrategy(objective="nodes", rounding="down")
+
     def test_target_delta_is_refused_with_round_down(self):
         with pytest.raises(ValidationError):
             ProportionalFuturesDeltaHedgeStrategy(rounding="down", target_delta=5.0)

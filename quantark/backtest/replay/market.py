@@ -7,6 +7,7 @@ objects built through public constructors (``FlatDividendYield(q, bound=None)``)
 (params redesign 0.19.0, D16 / A7).
 """
 
+import math
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
@@ -40,13 +41,25 @@ def calculate_basis_yield(
     )
 
 
+#: How the flat carry channel inverts one futures price.
+FLAT_CARRY_CONVENTIONS = ("simple", "continuous")
+
+
 def derive_implied_dividend_yield(
-    rate: float, spot: float, futures_price: float, time_to_maturity: float
+    rate: float, spot: float, futures_price: float, time_to_maturity: float, convention: str = "simple"
 ) -> tuple[float, float]:
     """
-    Return ``(basis_yield, implied_q)`` where ``q = max(0, r - basis_yield)``.
+    Return ``(basis_yield, implied_q)``.
+
+    ``convention="simple"`` (default): ``q = max(0, r - basis_yield)`` with the simple basis yield. ``"continuous"``:
+    ``q = r - ln(F / S) / T``, signed, so a flat ``q`` reprices the contract's own forward exactly. The basis yield
+    is the simple one in both.
     """
+    if convention not in FLAT_CARRY_CONVENTIONS:
+        raise ValidationError(f"convention must be one of {FLAT_CARRY_CONVENTIONS}, got {convention!r}")
     basis_yield = calculate_basis_yield(spot, futures_price, time_to_maturity)
+    if convention == "continuous":
+        return basis_yield, float(rate) - math.log(float(futures_price) / float(spot)) / float(time_to_maturity)
     return basis_yield, max(0.0, float(rate) - basis_yield)
 
 

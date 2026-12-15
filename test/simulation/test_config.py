@@ -172,3 +172,17 @@ def test_knock_in_termination_books_the_first_close_only(surface, delayed):
         assert not results.summary.iloc[path].knocked_in
         payments = [event for event in results.events if event.path == path and event.event == "settlement"]
         assert [event.day for event in payments] == ([3] if delayed else [])
+
+
+def test_historical_replay_only_settings_are_refused_not_ignored():
+    from datetime import datetime
+
+    from quantark.hedging import ProportionalFuturesDeltaHedgeStrategy
+
+    with pytest.raises(ValidationError, match="rounding"):
+        ensemble_config(strategy=ProportionalFuturesDeltaHedgeStrategy(rounding="down"))
+    with pytest.raises(ValidationError, match="flat_carry_convention"):
+        ensemble_config(engine_config=pde_engine_config(flat_carry_convention="continuous"))
+    with pytest.raises(ValidationError, match="entry_date"):
+        ensemble_config(products=[ReplayProduct(product=short_snowball(), quantity=-1.0, position_id=1,
+                                                has_lifecycle=True, entry_date=datetime(2024, 1, 3))])

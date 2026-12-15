@@ -216,6 +216,17 @@ class EnsembleConfig:
             )
         if self.strategy is None:
             raise ValidationError("EnsembleConfig.strategy is required")
+        if getattr(self.strategy, "rounding", "nearest") != "nearest":
+            raise ValidationError(
+                "the simulated-path engine rounds to the nearest contract; rounding='down' and delta_limit need the "
+                "historical replay"
+            )
+        if self.engine_config.flat_carry_convention != "simple":
+            raise ValidationError("flat_carry_convention is a historical-replay setting; a simulated path inverts "
+                                  "its contract with the simple form")
+        if any(bp.entry_date is not None for bp in self.products):
+            raise ValidationError("ReplayProduct.entry_date is a historical-replay setting; every trade of a "
+                                  "simulated path starts on its first day")
         if getattr(self.engine_config, "trading_clock", None) is not None:
             # TODO(run 7 D7): the simulated-path engine on a business-day clock (a non-goal of the replay clock
             # run): its market paths, ladders and life surfaces are on ACT/365 day times.
