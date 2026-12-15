@@ -16,6 +16,8 @@ from quantark.util.enum.engine_enums import EngineType
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import is_valid_number
 
+from .carry_context import SUPPORTED_EXTRAPOLATIONS
+from .dividend_source import EXTRAPOLATIONS, require_anchorable
 from .market import AutocallableMarketDataSet
 from .strategy_state import AutocallableDeltaHedgeStrategy
 
@@ -176,6 +178,9 @@ class AutocallableEngineConfig:
       through ``IndexFuturesCurve`` — continuous compounding, signed, linear
       in nodal q.  Beyond the last listed tenor ``futures_curve_extrapolation``
       picks ``"flat_q"`` (the endpoint zero yield is held) or
+      ``"flat_q_log_linear"`` (the endpoint zero yield is held too, but
+      between contracts the FORWARD q is flat instead of the zero q linear;
+      the only convention that takes ``futures_curve_tail_anchor_days``) or
       ``"flat_forward_carry"`` (the last segment's forward carry continues,
       via a log-linear ``CarryCurve``) or ``"surface_forward_carry"`` (the chain is
       held in log-forward space and continued past its last contract with
@@ -186,10 +191,17 @@ class AutocallableEngineConfig:
       drops delivery-week contracts, whose annualised basis is noise (a 1%
       basis two days out reads as a 180% yield); a day left with ONE eligible
       contract prices off that node as a flat continuous signed yield — the
-      exact one-node limit of both extrapolation conventions — and a day
+      exact one-node limit of the extrapolation conventions — and a day
       with none fails closed.  The state row's ``pricing_q`` is the term
       yield at the product's remaining maturity (for a multi-product book:
       the FIRST product's; pricing itself samples each product's own).
+      ``futures_curve_tail_anchor_days`` (calendar days from the valuation)
+      pins one extra zero q beyond the last contract at the day's own last
+      zero q.  Prices do not change; a futures bump of the last contract
+      then fades to zero at the anchor instead of moving the whole tail, so
+      the last bucket of a long trade is materially smaller (about 40% at
+      one year with a 225-day last contract and a 5000-day anchor).  Each
+      day anchors afresh; an anchor inside the listed chain fails that day.
     - ``"surface_forwards"``: the admitted IV-surface artifact's parity
       forward pillars as a ``DividendCurve``, usable with the
       scalar vol channel (requires ``market_data.surface_history``).
@@ -235,7 +247,7 @@ class AutocallableEngineConfig:
         Literal["active_contract", "futures_curve", "surface_forwards"]
     ] = None
     futures_curve_extrapolation: Literal[
-        "flat_q", "flat_forward_carry", "surface_forward_carry"
+        "flat_q", "flat_forward_carry", "surface_forward_carry", "flat_q_log_linear"
     ] = "flat_q"
     futures_curve_min_tenor_days: int = 7
     # Run 7 (replay on a business-day clock, D1): None keeps today's calendar-day envs, byte-identical.
@@ -243,6 +255,8 @@ class AutocallableEngineConfig:
     # 0.19.1 (#4 option B): the autocallable QUAD family; appended so positional construction is unchanged.
     quad_engine: QuadEngineChoice = "v2"
     quad_v2_params: Optional[QuadV2Params] = None
+    # Tail anchor of ``flat_q_log_linear`` in calendar days; None leaves the last zero q free to move with the quotes.
+    futures_curve_tail_anchor_days: Optional[float] = None
 
     def uses_term_dividend_source(self) -> bool:
         """True when the day's dividend object is a term structure chosen by
@@ -313,13 +327,13 @@ class AutocallableEngineConfig:
                 "dividend_source must be None, 'active_contract', "
                 "'futures_curve', or 'surface_forwards'"
             )
-        if self.futures_curve_extrapolation not in (
-            "flat_q", "flat_forward_carry", "surface_forward_carry"
-        ):
-            raise ValidationError(
-                "futures_curve_extrapolation must be 'flat_q', 'flat_forward_carry' "
-                "or 'surface_forward_carry'"
-            )
+        if self.futures_curve_extrapolation not in EXTRAPOLATIONS:
+            raise ValidationError(f"futures_curve_extrapolation must be one of {EXTRAPOLATIONS}")
+        if self.futures_curve_tail_anchor_days is not None:
+            require_anchorable(self.futures_curve_extrapolation)
+            self.futures_curve_tail_anchor_days = float(self.futures_curve_tail_anchor_days)
+            if not (math.isfinite(self.futures_curve_tail_anchor_days) and self.futures_curve_tail_anchor_days > 0.0):
+                raise ValidationError("futures_curve_tail_anchor_days must be finite and positive")
         if int(self.futures_curve_min_tenor_days) < 1:
             # a contract expiring today has T = 0 and no defined yield
             raise ValidationError("futures_curve_min_tenor_days must be at least 1")
@@ -513,10 +527,7 @@ def _validate_carry_hedge(
             raise ValidationError(
                 "bucket hedge requires actual futures_curve quotes"
             )
-        if engine_config.futures_curve_extrapolation not in {
-            "flat_q",
-            "flat_forward_carry",
-        }:
+        if engine_config.futures_curve_extrapolation not in SUPPORTED_EXTRAPOLATIONS:
             raise ValidationError(
                 "bucket hedge does not support external tail coordinates"
             )

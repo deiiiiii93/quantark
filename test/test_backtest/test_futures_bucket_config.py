@@ -80,7 +80,7 @@ def single_config(**kwargs) -> AutocallableBacktestConfig:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("extrapolation", ["flat_q", "flat_forward_carry"])
+@pytest.mark.parametrize("extrapolation", ["flat_q", "flat_forward_carry", "flat_q_log_linear"])
 def test_both_configs_accept_the_bucket_hedge_on_actual_quotes(extrapolation):
     for config in (
         book_config(engine_config=engine_config(
@@ -95,6 +95,19 @@ def test_both_configs_accept_the_bucket_hedge_on_actual_quotes(extrapolation):
         assert plan.audit_mode == "none"
         assert plan.reference_notional is not None
         assert plan.reference_notional > 0.0
+
+
+def test_the_tail_anchor_is_validated_at_config_time():
+    anchored = engine_config(futures_curve_extrapolation="flat_q_log_linear", futures_curve_tail_anchor_days=5000)
+    assert anchored.futures_curve_tail_anchor_days == 5000.0
+    assert book_config(engine_config=anchored).carry_recording.record is True
+    assert engine_config().futures_curve_tail_anchor_days is None
+    for bad in (0.0, -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValidationError):
+            engine_config(futures_curve_extrapolation="flat_q_log_linear", futures_curve_tail_anchor_days=bad)
+    for other in ("flat_q", "flat_forward_carry", "surface_forward_carry"):
+        with pytest.raises(ValidationError):
+            engine_config(futures_curve_extrapolation=other, futures_curve_tail_anchor_days=5000.0)
 
 
 def test_a_bucket_strategy_turns_recording_on_by_itself():

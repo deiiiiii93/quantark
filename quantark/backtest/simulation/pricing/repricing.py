@@ -89,6 +89,9 @@ def engine_fingerprint(
     marker = _numba_march_marker(engine_config)
     if marker:                       # only a PDE run whose march resolves NUMBA: default fingerprints are unchanged
         h.update(marker)
+    anchor_days = getattr(engine_config, "futures_curve_tail_anchor_days", None)
+    if anchor_days is not None:      # opt-in field: default fingerprints are unchanged
+        h.update(repr(("futures_curve_tail_anchor_days", float(anchor_days))).encode())
     h.update(repr(("ladder" if spot_step is not None else "exact", spot_step, vol_step, q_step)).encode())
     return h.hexdigest()
 

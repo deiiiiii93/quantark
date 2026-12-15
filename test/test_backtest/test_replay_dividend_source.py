@@ -345,7 +345,7 @@ class TestBuildEnv:
 
     def test_one_eligible_contract_is_a_flat_continuous_signed_yield(self):
         dataset = _market_data(chain=CHAIN[:1])
-        for extrapolation in ("flat_q", "flat_forward_carry"):
+        for extrapolation in ("flat_q", "flat_forward_carry", "flat_q_log_linear"):
             replay = _replay(
                 dataset,
                 AutocallableEngineConfig(
@@ -591,7 +591,7 @@ class TestSharedDividendRule:
             for c, e, q in CHAIN
         ]
         artifact = VolSurfaceHistory(history_dir).surface_for(d)
-        for extrapolation in ("flat_q", "flat_forward_carry", "surface_forward_carry"):
+        for extrapolation in ("flat_q", "flat_forward_carry", "surface_forward_carry", "flat_q_log_linear"):
             replay = _replay(dataset, AutocallableEngineConfig(
                 dividend_source="futures_curve", futures_curve_extrapolation=extrapolation,
                 futures_curve_min_tenor_days=1))
@@ -623,7 +623,7 @@ class TestCarryContextAttachment:
             ),
         )
 
-    @pytest.mark.parametrize("extrapolation", ("flat_q", "flat_forward_carry"))
+    @pytest.mark.parametrize("extrapolation", ("flat_q", "flat_forward_carry", "flat_q_log_linear"))
     def test_supported_conventions_keep_the_day_context(self, extrapolation):
         dataset = _market_data()
         replay = self._supported_replay(dataset, extrapolation)
@@ -640,6 +640,36 @@ class TestCarryContextAttachment:
             assert context.dividend().dividend_yield(t, env.rate_curve) == pytest.approx(
                 env.get_div_yield(t), abs=1e-15
             )
+
+    def test_each_day_anchors_at_its_own_last_zero_q(self):
+        """The last contract re-marks from 9% to 14% overnight: day two's anchor is day two's q, not day one's."""
+        dates = list(DATES[:2])
+        remarked = CHAIN[:-1] + ((CHAIN[-1][0], CHAIN[-1][1], CHAIN[-1][2] + 0.05),)
+        dataset = AutocallableMarketDataSet.from_dataframes(
+            spot_data=pd.DataFrame({"date": dates, "spot": [SPOT] * 2}),
+            vol_data=pd.DataFrame({"date": dates, "volatility": [VOL] * 2}),
+            rate_data=pd.DataFrame({"date": dates, "rate": [RATE] * 2}),
+            futures_data=pd.DataFrame(_futures_rows(dates[:1], CHAIN) + _futures_rows(dates[1:], remarked)),
+        )
+        replay = _replay(dataset, AutocallableEngineConfig(
+            dividend_source="futures_curve", futures_curve_extrapolation="flat_q_log_linear",
+            futures_curve_min_tenor_days=1, futures_curve_tail_anchor_days=5000.0))
+        seen = []
+        for date in dates:
+            env, *_ = _build_env(replay, dataset, date)
+            context = replay.last_carry_context
+            assert context.tail_anchor == (5000.0 / 365.0, context.implied_yield(CHAIN[-1][0]))
+            assert env.get_div_yield(2.0) == pytest.approx(context.tail_anchor[1], abs=1e-12)
+            seen.append(context.tail_anchor[1])
+        assert seen[1] - seen[0] == pytest.approx(0.05, abs=1e-9)
+
+    def test_an_anchor_inside_the_listed_chain_fails_on_the_day(self):
+        dataset = _market_data()
+        replay = _replay(dataset, AutocallableEngineConfig(
+            dividend_source="futures_curve", futures_curve_extrapolation="flat_q_log_linear",
+            futures_curve_min_tenor_days=1, futures_curve_tail_anchor_days=30.0))
+        with pytest.raises(ValidationError):
+            _build_env(replay, dataset, DATES[0])
 
     def test_the_context_carries_the_eligible_quotes_only(self):
         dataset = _market_data()

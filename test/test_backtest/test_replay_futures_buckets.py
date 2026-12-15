@@ -106,6 +106,18 @@ def test_a_bucket_run_holds_every_eligible_node():
     assert set(engine.hedge_book.contracts()) == {"IM2402", "IM2403"}
 
 
+@pytest.mark.parametrize("anchor_days", [None, 5000.0])
+def test_a_log_linear_q_bucket_hedge_closes_its_daily_audit(anchor_days):
+    results, risks, _ = run_capturing_risk(make_engine(
+        engine_config=fixtures.market_engine_config("flat_q_log_linear", futures_curve_tail_anchor_days=anchor_days),
+        carry_audit_mode="daily"))
+    anchors = {risk.context.tail_anchor is not None for risk in risks.values() if hasattr(risk, "context")}
+    assert anchors <= {anchor_days is not None}
+    attribution = results.hedge_attribution_df()
+    assert len(attribution) == len(fixtures.MARKET_DATES)
+    assert set(attribution["audit_status"]) <= {"pass"}
+
+
 def test_the_ideal_targets_meet_the_policy_residual_table():
     engine = make_engine()
     _, risks, targets = run_capturing_risk(engine)

@@ -6,10 +6,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from quantark.asset.equity.market import IndexFuturesQuote
 from quantark.backtest.replay import AutocallableEngineConfig
+from quantark.backtest.replay.carry_context import CarryCurveContext
 from quantark.backtest.replay.market import derive_implied_dividend_yield
 from quantark.backtest.simulation.carry import carry_at, day_chain
 from quantark.backtest.simulation.dividends import CurveTailPillars, dividend_yield_for_day, legacy_implied_q
+from quantark.backtest.simulation.pricing.repricing import engine_fingerprint
 from quantark.util.exceptions import ValidationError
 
 from quantark.param import FlatRateCurve
@@ -82,3 +85,35 @@ def test_no_eligible_contract_fails_closed():
     with pytest.raises(ValidationError):
         dividend_yield_for_day(chain, 0, spot=mp.spot[0, 0], rate=RATE, engine_config=cfg,
                                active_contract="IM2401", curve_tenors=mp.tenor_grid, curve_carry=mp.carry[0, 0])
+
+
+@pytest.mark.parametrize("anchor_days", [None, 5000.0])
+def test_the_simulation_and_the_replay_build_the_same_log_linear_q_curve(anchor_days):
+    mp, chain = _chain_and_path()
+    cfg = AutocallableEngineConfig(dividend_source="futures_curve", futures_curve_extrapolation="flat_q_log_linear",
+                                   futures_curve_min_tenor_days=1, futures_curve_tail_anchor_days=anchor_days)
+    spot = float(mp.spot[1, 0])
+    div = dividend_yield_for_day(chain, 1, spot=spot, rate=RATE, engine_config=cfg, active_contract="IM2402",
+                                 curve_tenors=mp.tenor_grid, curve_carry=mp.carry[1, 0])
+    quotes = tuple(IndexFuturesQuote(contract=c, maturity=float(t), price=float(p), multiplier=200.0)
+                   for c, t, p in zip(chain.contracts, chain.tenors, chain.prices[1]) if round(float(t) * 365.0) >= 1)
+    context = CarryCurveContext(quotes=quotes, spot=spot, rate_curve=_R, extrapolation="flat_q_log_linear",
+                                underlying="index", valuation_date=None)
+    if anchor_days is not None:
+        context = context.anchored(anchor_days / 365.0)
+    replayed = context.dividend()
+    assert list(div.times) == list(replayed.times)
+    assert list(div.yields) == list(replayed.yields)
+    assert div.node_roles == replayed.node_roles
+    for t in (0.05, 0.3, 1.0, 2.0):
+        assert div.dividend_yield(t, _R) == replayed.dividend_yield(t, _R)
+
+
+def test_the_anchor_splits_the_price_key_only_when_set():
+    def key(**kw):
+        return engine_fingerprint(AutocallableEngineConfig(
+            dividend_source="futures_curve", futures_curve_extrapolation="flat_q_log_linear", **kw), None, None)
+
+    assert key() == key(futures_curve_tail_anchor_days=None)
+    assert len({key(), key(futures_curve_tail_anchor_days=5000.0), key(futures_curve_tail_anchor_days=4000.0)}) == 3
+    assert key(futures_curve_tail_anchor_days=5000) == key(futures_curve_tail_anchor_days=5000.0)

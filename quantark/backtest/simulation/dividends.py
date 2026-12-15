@@ -8,7 +8,7 @@ import numpy as np
 
 from quantark.asset.equity.market import IndexFuturesQuote
 from quantark.backtest.replay.config import AutocallableEngineConfig
-from quantark.backtest.replay.dividend_source import term_dividend_yield
+from quantark.backtest.replay.dividend_source import tail_anchor_at, term_dividend_yield
 from quantark.backtest.replay.market import derive_implied_dividend_yield
 from quantark.param import FlatDividendYield, FlatRateCurve
 from quantark.util.exceptions import ValidationError
@@ -85,12 +85,16 @@ def dividend_yield_for_day(
                 f"dividend_source='futures_curve' found no contract with at least "
                 f"{min_days} days to expiry on {chain.date.date()}"
             )
+        rate_curve = FlatRateCurve(rate=float(rate))
+        anchor_days = engine_config.futures_curve_tail_anchor_days
         return term_dividend_yield(
             quotes,
             spot=float(spot),
-            rate_curve=FlatRateCurve(rate=float(rate)),
+            rate_curve=rate_curve,
             extrapolation=engine_config.futures_curve_extrapolation,
             underlying="index",
             artifact=CurveTailPillars(tenors=curve_tenors, carry=curve_carry),
+            tail_anchor=None if anchor_days is None else tail_anchor_at(
+                quotes, spot=float(spot), rate_curve=rate_curve, horizon=anchor_days / 365.0),
         )
     raise ValidationError(f"dividend_source {source!r} is not available on a simulated path")

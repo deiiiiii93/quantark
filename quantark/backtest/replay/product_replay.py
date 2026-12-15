@@ -559,6 +559,9 @@ class ProductReplay:
                     underlying=self.underlying or "index",
                     valuation_date=date,
                 )
+                anchor_days = getattr(self.engine_config, "futures_curve_tail_anchor_days", None)
+                if anchor_days is not None:
+                    context = context.anchored(anchor_days / 365.0)
                 self.last_carry_context = context
                 return context.dividend()
             artifact = (
