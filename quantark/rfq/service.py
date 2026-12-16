@@ -47,8 +47,8 @@ class RFQService:
     Every request is valued as an ``EquityPosition`` (a product-only request is one unit without legs): the unknown
     is solved so that its ``get_trade_value`` hits the target, which the request states in cash, per unit or as a
     fraction of notional (``RFQTargetBasis``). ``price_tolerance`` is judged in cash per unit of product, so it
-    does not depend on the quantity; a unit too large to be computed that finely is judged to ``UNIT_PRECISION`` of its
-    notional (``quantark.rfq.models.unit_tolerance``). ``engine_summary["valuation"]`` names the route the search took
+    does not depend on the quantity; a unit too large to be computed that finely is judged relative to its
+    size (``quantark.rfq.valuation.UnitObjective``). ``engine_summary["valuation"]`` names the route the search took
     (``quantark.rfq.valuation``); a shortcut route is confirmed on the event route, and redone there if it misses.
 
     The unknown is solved by a safeguarded secant inside ``[lower_bound, upper_bound]``. When the bounds do not
@@ -160,7 +160,8 @@ class RFQService:
 
     def _solve_trade(self, valuer: TradeValuer, request: RFQRequest) -> Tuple[_Solution, ValuationRoute]:
         """The solution and the valuation route it was accepted on."""
-        exact = valuer.unit_objective(lambda x: valuer.exact(x).trade_value, request.target)
+        exact = valuer.unit_objective(lambda x: valuer.exact(x).trade_value, request.target,
+                                      lambda x: valuer.exact(x).product_value)
         if valuer.is_shortcut:
             try:
                 solution = self._solve(valuer.unit_objective(valuer.search_value, request.target), request.unknown)
@@ -201,8 +202,10 @@ class RFQService:
             x_low, x_high, y_low, y_high = found
             bracket = "scan"
 
+        best = min(((x_low, y_low), (x_high, y_high)), key=lambda point: abs(point[1]))
         guess = unknown.initial_guess
         x_mid = guess if guess is not None and x_low < guess < x_high else None
+        last_moved = None
 
         for _ in range(self.max_iterations):
             if x_mid is None or not (x_low < x_mid < x_high):
@@ -218,18 +221,29 @@ class RFQService:
             y_mid = objective(x_mid)
             if objective.on_target(x_mid, y_mid, self.price_tolerance):
                 return _Solution(x_mid, bracket, False)
+            if abs(y_mid) < abs(best[1]):
+                best = (x_mid, y_mid)
 
-            if y_low * y_mid < 0:
+            moved = "high" if y_low * y_mid < 0 else "low"
+            if moved == "high":
                 x_high = x_mid
                 y_high = y_mid
             else:
                 x_low = x_mid
                 y_low = y_mid
+            if moved == last_moved and objective.unit_size is not None:
+                # Illinois rule: an end that stays put on a curved value makes the secant crawl, so it loses half its
+                # weight. A plain request keeps the search, and so the digits, it always had
+                if moved == "high":
+                    y_low *= 0.5
+                else:
+                    y_high *= 0.5
+            last_moved = moved
 
             if abs(x_high - x_low) <= self.value_tolerance:
-                best = objective.closes((x_low, x_high, y_low, y_high), self.price_tolerance)
-                if best is not None:
-                    return _Solution(best, bracket, False)
+                settled = objective.settle((x_low, x_high), best, self.price_tolerance)
+                if settled is not None:
+                    return _Solution(settled, bracket, False)
                 break
 
             x_mid = None

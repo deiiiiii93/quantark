@@ -28,11 +28,11 @@ from quantark.cashleg import CashLeg, FoldMode, LegDirection, PricingResult, ens
 from quantark.execution.errors import CapabilityError
 from quantark.portfolio.equity.position import EquityPosition
 from quantark.priceenv import PricingEnvironment
-from quantark.rfq.models import RFQLegValue, RFQTarget, RFQTargetBasis, unit_tolerance
+from quantark.rfq.models import RFQLegValue, RFQTarget, RFQTargetBasis
 from quantark.rfq.registry import LegTermAdapter, QuoteableFieldAdapter
 from quantark.util.enum import PostKOScheduleMode
 from quantark.util.exceptions import ValidationError
-from quantark.util.numerical import is_close
+from quantark.util.numerical import Tolerance, is_close
 
 __all__ = ["TradeValuation", "TradeValuer", "UnitObjective", "ValuationRoute"]
 
@@ -77,40 +77,42 @@ def _takes_fold_overlay(position: EquityPosition) -> bool:
     return True
 
 
+#: The miss a search aims for, as a fraction of the size of one unit (a QUAD price carries rounding noise of about 1e-12
+#: of it)
+UNIT_PRECISION = 1e-11
+
+
 @dataclass(frozen=True)
 class UnitObjective:
     """``candidate -> (trade value - target in cash) / |quantity|``: the miss in cash per unit of product.
 
-    ``notional`` is the trade's, at a candidate; None on a plain request, which keeps its own tolerances."""
+    ``unit_size`` is how much money one unit is, at a candidate: no price is computed to a fixed amount of cash on a
+    unit of any size. None on a plain request, which keeps the tolerances it always had."""
 
     value: Callable[[float], float]
     target: Callable[[float], float]
-    size: float
-    notional: Optional[Callable[[float], float]] = None
+    quantity: float
+    unit_size: Optional[Callable[[float], float]] = None
 
     def __call__(self, candidate: float) -> float:
-        return (self.value(candidate) - self.target(candidate)) / self.size
+        return (self.value(candidate) - self.target(candidate)) / self.quantity
 
-    def on_target(self, candidate: float, miss: float, floor: float) -> bool:
-        """Whether ``miss``, the objective at ``candidate``, is zero: to ``floor``, or to ``unit_tolerance``."""
+    def on_target(self, candidate: float, miss: float, floor: float, precision: float = UNIT_PRECISION) -> bool:
+        """Whether ``miss``, the objective at ``candidate``, is zero: to ``floor``, or to ``precision`` of the unit."""
         if is_close(miss, 0.0, abs_tol=floor):
             return True
-        return self.notional is not None and is_close(
-            miss, 0.0, abs_tol=unit_tolerance(self.notional(candidate) / self.size, floor))
+        return self.unit_size is not None and is_close(miss, 0.0, abs_tol=precision * self.unit_size(candidate))
 
-    def closes(self, bracket: Tuple[float, float, float, float], floor: float) -> Optional[float]:
-        """The solution inside ``(x_low, x_high, y_low, y_high)``, a sign change too narrow to search on; None when the
-        value jumps over the target there."""
-        x_low, x_high, y_low, y_high = bracket
-        if self.notional is None:
-            # the middle, judged on a relative tolerance as well
-            best = 0.5 * (x_low + x_high)
-            on_target = is_close(self.value(best) / self.size, self.target(best) / self.size, abs_tol=floor)
-        else:
-            # a straight line at this width: where it crosses
-            best = x_high - y_high * (x_high - x_low) / (y_high - y_low)
-            on_target = self.on_target(best, self(best), floor)
-        return best if on_target else None
+    def settle(self, bracket: Tuple[float, float], best: Tuple[float, float], floor: float) -> Optional[float]:
+        """The solution when the search can narrow ``bracket`` no further: judged on the relative tolerance, since what
+        is left is the rounding noise of the price. None when the value jumps over the target.
+
+        ``best`` is the candidate with the smallest miss, and that miss."""
+        if self.unit_size is not None:
+            return best[0] if self.on_target(*best, floor, precision=Tolerance.RELATIVE) else None
+        middle = 0.5 * (bracket[0] + bracket[1])
+        on_target = is_close(self.value(middle) / self.quantity, self.target(middle) / self.quantity, abs_tol=floor)
+        return middle if on_target else None
 
 
 class TradeValuer:
@@ -126,6 +128,7 @@ class TradeValuer:
         self._result: Optional[PricingResult] = None       # FIXED_PRODUCT: the product's one solve
         self._fixed_legs: Optional[float] = None           # FIXED_EVENTS: the legs' value
         self._exact: Dict[float, TradeValuation] = {}
+        self._notional = abs(float(position.get_actual_notional(pricing_env)))    # as asked, whatever the unknown
 
     @property
     def is_shortcut(self) -> bool:
@@ -263,10 +266,20 @@ class TradeValuer:
         return (not self.position.cash_legs and is_close(self.position.quantity, 1.0, rel_tol=0.0, abs_tol=0.0)
                 and target.basis is RFQTargetBasis.TRADE_VALUE)
 
-    def unit_objective(self, value: Callable[[float], float], target: RFQTarget) -> "UnitObjective":
-        """The solver's objective with the trade value from ``value``."""
-        return UnitObjective(value, lambda x: target.value * self.basis_scale(target.basis, x),
-                             abs(float(self.position.quantity)), None if self.is_plain(target) else self.notional)
+    def unit_objective(self, value: Callable[[float], float], target: RFQTarget,
+                       product_value: Optional[Callable[[float], Optional[float]]] = None) -> "UnitObjective":
+        """The solver's objective with the trade value from ``value``; ``product_value``: the product's part of it,
+        which is the size of a trade whose legs offset it."""
+        quantity = abs(float(self.position.quantity))
+
+        def cash(x: float) -> float:
+            return target.value * self.basis_scale(target.basis, x)
+
+        def unit_size(x: float) -> float:
+            part = product_value(x) if product_value is not None else None
+            return max(self._notional, abs(cash(x)), abs(part or 0.0)) / quantity
+
+        return UnitObjective(value, cash, quantity, None if self.is_plain(target) else unit_size)
 
 
 def _leg_values(legs: Sequence[CashLeg], pvs: Sequence[Any]) -> Tuple[RFQLegValue, ...]:

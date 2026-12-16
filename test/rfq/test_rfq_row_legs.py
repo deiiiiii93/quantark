@@ -273,6 +273,27 @@ def test_a_large_unit_at_a_target_away_from_zero_is_converged():
     assert RFQService().quote(asked.request).converged
 
 
+@pytest.mark.parametrize("product_type,engine", [("double_one_touch_option", None), ("one_touch_option", "pdeengine")])
+@pytest.mark.parametrize("values", [dict(target_basis="unit"), dict(quantity=2), dict(premium=0.1, premium_dir="pay"),
+                                    dict(leg_amounts="abs", premium=4e6, premium_dir="pay", target_value=0.0)])
+def test_a_unit_whose_size_is_its_rebate_solves(product_type, engine, values):
+    """A touch option has no multiplier: a 10 million note is booked as its rebate, on a notional of 6150."""
+    target = 4e6 * values.get("quantity", 1)
+    asked = row(product_type, **{**dict(rebate=1e7, unknown="vol", vol=None, engine=engine, target_value=target,
+                                        lower=0.05, upper=1.0), **values})
+    quote = RFQService().quote(asked.request)
+    assert quote.converged and abs(quote.unit_residual) <= 1e-9 * 1e7
+
+
+@pytest.mark.parametrize("unknown,target", [("vol", 0.97), ("vol", 0.98), ("q", 0.97), ("q", 0.99)])
+@pytest.mark.parametrize("values", [dict(quantity=2), dict(premium="98%", premium_dir="pay", target_value=0.0)])
+def test_a_large_phoenix_unit_solves_on_pde(unknown, target, values):
+    """Its PDE price carries about 1e-10 of rounding noise at this size."""
+    asked = row("phoenix_option", **{**dict(engine="pdeengine", contract_multiplier=1e7 / 6150, unknown=unknown,
+                                            coupon_rate=0.01, target_value=target * 2e7), **values})
+    assert RFQService().quote(asked.request).converged
+
+
 def test_the_other_side_is_the_exact_mirror():
     legs = legs_of("snowball_option")
     mirrored = {k: ({"pay": "receive", "receive": "pay"}[v] if k.endswith("_dir") else v) for k, v in legs.items()}

@@ -14,7 +14,7 @@ from quantark.cashleg import CashLeg
 from quantark.portfolio.equity.position import EquityPosition
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import ValidationError
-from quantark.util.numerical import is_close, is_valid_number, is_zero
+from quantark.util.numerical import Tolerance, is_close, is_valid_number, is_zero
 
 
 class RFQInputMode(Enum):
@@ -228,17 +228,6 @@ class RFQLegValue:
                 "value": self.value}
 
 
-#: The smallest miss per unit that means anything, as a fraction of one unit's notional: a QUAD price carries rounding
-#: noise of about 1e-12 of it.
-UNIT_PRECISION = 1e-11
-
-
-def unit_tolerance(unit_notional: float, floor: float = 1e-8) -> float:
-    """The miss in cash per unit that counts as on target: ``floor``, or ``UNIT_PRECISION`` of the notional of a unit so
-    large (a whole note booked as one unit) that its value is not computed to ``floor``."""
-    return max(floor, UNIT_PRECISION * abs(unit_notional))
-
-
 @dataclass(frozen=True)
 class RFQQuote:
     """Successful RFQ quote response.
@@ -283,8 +272,10 @@ class RFQQuote:
     def converged(self) -> bool:
         """Whether the solved price matches the target within tight tolerance (per unit for a sized trade)."""
         if self.unit_residual is not None:
-            assert self.notional is not None
-            return is_close(self.unit_residual, 0.0, abs_tol=unit_tolerance(self.notional / self.quantity))
+            # in the size of one unit: its notional, its value, or the product's where legs offset it
+            unit = max(abs(v) for v in (self.notional, self.trade_value, self.product_value) if v is not None)
+            return is_close(self.unit_residual, 0.0,
+                            abs_tol=max(1e-8, Tolerance.RELATIVE * unit / abs(self.quantity)))
         return is_close(self.achieved_price, self.target_value, abs_tol=1e-8)
 
     def to_dict(self) -> Dict[str, Any]:
