@@ -271,8 +271,8 @@ class RFQQuote:
     @property
     def converged(self) -> bool:
         """Whether the solved price matches the target within tight tolerance (per unit for a sized trade)."""
-        if self.unit_residual is not None and is_close(self.unit_residual, 0.0, abs_tol=1e-8):
-            return True
+        if self.unit_residual is not None:
+            return is_close(self.unit_residual, 0.0, abs_tol=1e-8)
         return is_close(self.achieved_price, self.target_value, abs_tol=1e-8)
 
     def to_dict(self) -> Dict[str, Any]:

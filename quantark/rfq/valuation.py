@@ -2,17 +2,17 @@
 
 The number an RFQ solves is ``EquityPosition.get_trade_value``: signed quantity times product price, plus the cash
 legs. A leg reads event probabilities, and event statistics cost several product prices on a grid engine, so a
-``TradeValuer`` picks a route for the search (``route``):
+``TradeValuer`` picks a ``ValuationRoute`` for the search:
 
-- ``product``: no legs, one engine price per candidate.
-- ``fixed_product``: the unknown is a leg's term. The product and its events are solved once.
-- ``fixed_events``: the unknown is a cash term of the product (``QuoteableFieldAdapter.events_fixed``). The events, and
+- ``PRODUCT``: no legs, one engine price per candidate.
+- ``FIXED_PRODUCT``: the unknown is a leg's term. The product and its events are solved once.
+- ``FIXED_EVENTS``: the unknown is a cash term of the product (``QuoteableFieldAdapter.events_fixed``). The events, and
   so the legs' value, are solved once; a candidate costs one engine price.
-- ``folded_search``: the unknown moves the events and the legs fold into the engine's solve (``FoldMode.TOTAL``).
-- ``event_route``: the events are solved at every candidate, as ``get_trade_value`` does.
-- ``position_folding``: the position books its own ``cash_leg_folding``; it is valued as it says.
+- ``FOLDED_SEARCH``: the unknown moves the events and the legs fold into the engine's solve (``FoldMode.TOTAL``).
+- ``EVENT_ROUTE``: the events are solved at every candidate, as ``get_trade_value`` does.
+- ``POSITION_FOLDING``: the position books its own ``cash_leg_folding``; it is valued as it says.
 
-``fixed_events`` and ``folded_search`` only propose a solution (``is_shortcut``). ``exact`` values it on the event
+``FIXED_EVENTS`` and ``FOLDED_SEARCH`` only propose a solution (``is_shortcut``). ``exact`` values it on the event
 route, and that value is what a quote reports.
 """
 
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from quantark.cashleg import CashLeg, FoldMode, LegDirection, PricingResult, ensure_foldable, value_leg
@@ -29,12 +30,24 @@ from quantark.priceenv import PricingEnvironment
 from quantark.rfq.models import RFQLegValue, RFQTarget, RFQTargetBasis
 from quantark.rfq.registry import LegTermAdapter, QuoteableFieldAdapter
 from quantark.util.enum import PostKOScheduleMode
+from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import is_close
 
-__all__ = ["TradeValuation", "TradeValuer"]
+__all__ = ["TradeValuation", "TradeValuer", "UnitObjective", "ValuationRoute"]
 
-EVENT_ROUTE = "event_route"
-_SHORTCUTS = frozenset({"fixed_events", "folded_search"})
+
+class ValuationRoute(Enum):
+    """How the search values a candidate (module docstring)."""
+
+    PRODUCT = "product"
+    FIXED_PRODUCT = "fixed_product"
+    FIXED_EVENTS = "fixed_events"
+    FOLDED_SEARCH = "folded_search"
+    EVENT_ROUTE = "event_route"
+    POSITION_FOLDING = "position_folding"
+
+
+_SHORTCUTS = frozenset({ValuationRoute.FIXED_EVENTS, ValuationRoute.FOLDED_SEARCH})
 
 
 @dataclass(frozen=True)
@@ -47,7 +60,7 @@ class TradeValuation:
 
 
 def _takes_fold_overlay(position: EquityPosition) -> bool:
-    """Whether folding this trade is a cheaper solve than its event statistics (spec D5, ``folded_search``)."""
+    """Whether folding this trade is a cheaper solve than its event statistics (``FOLDED_SEARCH``)."""
     from quantark.asset.equity.product.option import KnockInTerminationSnowballOption
 
     product, engine = position.product, position.engine
@@ -87,9 +100,10 @@ class TradeValuer:
         self.position = position
         self.pricing_env = pricing_env
         self.adapter = adapter
+        self._refuse_a_leg_already_paid()
         self.route = self._choose_route()
-        self._result: Optional[PricingResult] = None       # fixed_product: the product's one solve
-        self._fixed_legs: Optional[float] = None           # fixed_events: the legs' value
+        self._result: Optional[PricingResult] = None       # FIXED_PRODUCT: the product's one solve
+        self._fixed_legs: Optional[float] = None           # FIXED_EVENTS: the legs' value
         self._exact: Dict[float, TradeValuation] = {}
 
     @property
@@ -97,19 +111,29 @@ class TradeValuer:
         """Whether ``route`` only proposes a solution that ``exact`` must confirm."""
         return self.route in _SHORTCUTS
 
-    def _choose_route(self) -> str:
+    def _refuse_a_leg_already_paid(self) -> None:
+        """A leg whose last flow is history at the valuation date is worth nothing at any candidate."""
+        if not isinstance(self.adapter, LegTermAdapter):
+            return
+        alone = copy.copy(self.position)
+        alone.cash_legs = [self.position.cash_legs[self.adapter.index]]
+        if not alone.on_valuation_clock(self.pricing_env).cash_legs:
+            raise ValidationError(f"{self.adapter.field_path}: this leg was paid before the valuation date, so the "
+                                  "trade value does not depend on it")
+
+    def _choose_route(self) -> ValuationRoute:
         position = self.position
         if not position.cash_legs:
-            return "product"
+            return ValuationRoute.PRODUCT
         if position.cash_leg_folding is not None:
-            return "position_folding"
+            return ValuationRoute.POSITION_FOLDING
         if isinstance(self.adapter, LegTermAdapter):
-            return "fixed_product"
+            return ValuationRoute.FIXED_PRODUCT
         if not any(leg.requires_event_distribution() for leg in position.cash_legs):
-            return EVENT_ROUTE                              # no leg reads an event: the route costs one price
+            return ValuationRoute.EVENT_ROUTE                              # no leg reads an event: the route costs one price
         if self.adapter.events_fixed:
-            return "fixed_events"
-        return "folded_search" if _takes_fold_overlay(position) else EVENT_ROUTE
+            return ValuationRoute.FIXED_EVENTS
+        return ValuationRoute.FOLDED_SEARCH if _takes_fold_overlay(position) else ValuationRoute.EVENT_ROUTE
 
     # --- candidates ---------------------------------------------------------------------------------------------
 
@@ -127,14 +151,14 @@ class TradeValuer:
 
     def search_value(self, candidate: float) -> float:
         """The trade value on ``route``."""
-        if self.route == "fixed_events":
+        if self.route is ValuationRoute.FIXED_EVENTS:
             position, env = self.at(candidate)
             if self._fixed_legs is None:
                 result = self._event_solve(position, env)
                 self._fixed_legs = sum(self._leg_pvs(position, env, result))
                 return result.npv * position.quantity + self._fixed_legs
             return float(position.engine.price(position.product, env)) * position.quantity + self._fixed_legs
-        if self.route == "folded_search":
+        if self.route is ValuationRoute.FOLDED_SEARCH:
             position, env = self.at(candidate)
             position = copy.copy(position)
             position.cash_leg_folding = FoldMode.TOTAL
@@ -148,9 +172,12 @@ class TradeValuer:
         return self._exact[candidate]
 
     def _value(self, position: EquityPosition, env: PricingEnvironment) -> TradeValuation:
+        """``get_trade_value``, operation for operation (the tests hold the two bitwise equal), split so one event
+        solve can serve many candidates and so every leg keeps its own value: ``get_trade_value_breakdown`` keys them
+        by ``leg_id``, which a replaced copy of a leg shares."""
         if not position.cash_legs or position.cash_leg_folding is not None:
             return self._value_own_way(position, env)
-        if self.route == "fixed_product":
+        if self.route is ValuationRoute.FIXED_PRODUCT:
             if self._result is None:
                 self._result = self._event_solve(position, env)
             result = self._result

@@ -124,6 +124,15 @@ def test_a_large_trade_converges_per_unit():
     assert quote.converged and abs(quote.unit_residual) <= 1e-8
 
 
+def test_a_loose_solve_is_not_called_converged():
+    """A fraction-of-notional residual looks tiny; convergence is judged in cash per unit."""
+    env, pos = make_env(), position(vanilla(), BlackScholesEngine(), 5.0, [premium()])
+    quote = RFQService(price_tolerance=1e-3).quote(ask(pos, env, "vol", (0.05, 0.9), 0.07,
+                                                       RFQTargetBasis.NOTIONAL_FRACTION))
+    assert 1e-8 < abs(quote.unit_residual) <= 1e-3 and abs(quote.residual) < 1e-5
+    assert not quote.converged
+
+
 def test_a_plain_request_never_asks_for_events_and_matches_object_mode():
     calls = []
 

@@ -27,7 +27,7 @@ from quantark.rfq.models import (
     RFQUnknownSpec,
 )
 from quantark.rfq.registry import is_leg_path, resolve_leg_adapter, resolve_unknown_adapter
-from quantark.rfq.valuation import EVENT_ROUTE, TradeValuer, UnitObjective
+from quantark.rfq.valuation import TradeValuer, UnitObjective, ValuationRoute
 from quantark.util.exceptions import PricingError, QuantArkException
 from quantark.util.numerical import Tolerance, is_close, is_zero
 
@@ -114,7 +114,7 @@ class RFQService:
                     str(getattr(position.engine, "engine_type", "unknown")),
                 ),
                 "bracket": solution.bracket,
-                "valuation": route,
+                "valuation": route.value,
             },
             request_summary={
                 "input_mode": request.input_mode.value,
@@ -159,7 +159,7 @@ class RFQService:
             entry_timestamp=getattr(pricing_env, "valuation_date", None), cash_legs=list(legs),
         ), pricing_env
 
-    def _solve_trade(self, valuer: TradeValuer, request: RFQRequest) -> Tuple[_Solution, str]:
+    def _solve_trade(self, valuer: TradeValuer, request: RFQRequest) -> Tuple[_Solution, ValuationRoute]:
         """The solution and the valuation route it was accepted on."""
         exact = valuer.unit_objective(lambda x: valuer.exact(x).trade_value, request.target)
         if valuer.is_shortcut:
@@ -169,7 +169,7 @@ class RFQService:
                     return solution, valuer.route
             except QuantArkException:
                 pass                # the event route below decides, and reports, what is wrong with the request
-            return self._solve(exact, request.unknown), EVENT_ROUTE
+            return self._solve(exact, request.unknown), ValuationRoute.EVENT_ROUTE
         return self._solve(exact, request.unknown), valuer.route
 
     def _solve(self, objective: UnitObjective, unknown: RFQUnknownSpec) -> _Solution:

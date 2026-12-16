@@ -209,6 +209,8 @@ def test_a_seasoned_position_is_seen_from_the_valuation_date():
         assert is_close(quote.solved_value, true, abs_tol=1e-6)
         assert is_close(quote.trade_value, target, abs_tol=1e-7)
         assert [leg.name for leg in quote.leg_values] == ["late", "margin"]
+    with pytest.raises(ValidationError, match="before the valuation date"):
+        solve(pos, env, "cash_legs[old].amount", (0.0, 50.0), target)
 
 
 @pytest.mark.parametrize("product_type", AUTOCALLS)
