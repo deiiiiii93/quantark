@@ -329,11 +329,18 @@ A statistic listed in `unavailable` is recorded as NaN, never as a stand-in.
     termination still leaves at its own record. Legs whose periods all fall on observation dates, with
     none inside a lock-out, do not move; on a 1Y snowball with a two-month lock-out and 3% monthly interest the
     leg is worth 6% more, and 11-12% more with weekly or daily periods. A knock-in termination decided
-    on the valuation date itself also ends the survival there. **Use one clock:** leg times are days / 365
-    from the contract's start. On an environment whose day count is not days / 365 (`BUSINESS_DAYS`,
-    `ACT_360`) the note's dates sit at other times, so a period meant to start or end on a knock-out
-    date can fall on the wrong side of it and count, or miss, a whole period. The interpolation hid
-    most of this older mismatch; value such legs on a calendar-day environment.
+    on the valuation date itself also ends the survival there.
+31. **After 0.20.3: a dated note's legs are read on the environment's clock.** Leg times are booked as days / 365
+    from the contract's start. On an environment with another day count (`BUSINESS_DAYS`, `ACT_360`) the note's
+    observations sit at other times, so a period next to a knock-out date could count, or miss, a whole period, legs
+    were discounted from the wrong time, and an `AutocallableCashLeg` was refused. `EquityPosition.on_valuation_clock`
+    now places each leg time, as the calendar date it stands for, where the environment puts that date, and marks the
+    legs `LegClock.ENVIRONMENT`; accrual fractions stay as booked. Nothing changes on a days / 365 environment or for a
+    numeric note. Legs you booked on the environment's own clock must now say so
+    (`cash_legs_clock=LegClock.ENVIRONMENT`, times from the valuation date).
+32. **After 0.20.3: statistics with no knock-out date left.** A snowball, Phoenix or knock-in termination whose last
+    knock-out date is behind now has full statistics (an empty knock-out table, the knock-ins ahead and both maturity
+    outcomes). QUAD V1 and PDE returned `None`, so legs saw the plain maturity as certain; Monte Carlo raised.
 
 ## 10. Known limitations in 0.11.0
 

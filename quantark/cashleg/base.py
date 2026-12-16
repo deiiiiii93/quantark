@@ -6,7 +6,9 @@ import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Optional, TYPE_CHECKING
+from typing import Callable, Optional, TYPE_CHECKING
+
+import numpy as np
 
 from quantark.util.numerical import is_zero
 
@@ -74,6 +76,12 @@ class CashLeg(ABC):
         """
 
         return frozenset()
+
+    def with_times(self, place: Callable[[np.ndarray], np.ndarray]) -> "CashLeg":
+        """The leg with every time of its own moved by ``place`` (array to array, non-decreasing); amounts and
+        accrual fractions stay as booked. Default: a leg with no times of its own."""
+
+        return self
 
     def sign(self) -> int:
         """Return +1 for buyer receives, -1 for buyer pays."""

@@ -520,7 +520,8 @@ def _note_structure(product, pricing_env) -> Optional[_Structure]:
 
 def note_end_schedule(product, pricing_env) -> NoteEndSchedule:
     """When ``product`` can end, without a solve: the axis the engines' event distributions use, so a leg contingent
-    on the note's end can be booked on it.
+    on the note's end can be booked on it. Its times are on ``pricing_env``'s clock: legs booked on it are
+    ``LegClock.ENVIRONMENT`` unless that clock is days / 365.
 
     A knock-in termination snowball also ends at its knock-in observations; those are not listed here
     (``product.resolve_ki_observations``).

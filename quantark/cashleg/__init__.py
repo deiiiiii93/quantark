@@ -31,6 +31,7 @@ from quantark.cashleg.booking import (
     LegClock,
     OutcomeKind,
     RealizedOutcome,
+    legs_on_environment_clock,
     legs_seen_from,
     run_time,
 )
@@ -44,6 +45,7 @@ from quantark.cashleg.leg_valuator import (
 __all__ = [
     "run_time",
     "LegClock",
+    "legs_on_environment_clock",
     "legs_seen_from",
     "roll_payment_time",
     "RealizedOutcome",

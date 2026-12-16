@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date as _date
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum
 from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
@@ -35,8 +35,9 @@ from quantark.cashleg.deterministic_leg import DeterministicLeg
 from quantark.cashleg.event_distribution import EventType, SurvivalAnchor
 from quantark.cashleg.fixed_payoff_leg import FixedPayoffLeg, PaymentTrigger
 from quantark.cashleg.leg_schedule import LegSchedule
+from quantark.util.calendar import DayCountConvention
 from quantark.util.exceptions import ValidationError
-from quantark.util.numerical import almost_equal, is_zero
+from quantark.util.numerical import Tolerance, almost_equal, is_zero
 
 DAYS_PER_YEAR = 365.0
 
@@ -61,10 +62,15 @@ class LegClock(Enum):
     ``CONTRACT``: the contract's clock origin (``lifecycle_clock_origin``: the product's ``initial_date`` when set,
     else the valuation date); point-in-time valuation rolls the legs to the valuation date. ``VALUATION``: the
     valuation date itself — legs a multi-day run has already rolled to the day it values them.
+
+    Both are calendar days / 365. ``ENVIRONMENT``: from the valuation date on the pricing environment's own clock,
+    where the times of a dated note's observations sit (``legs_on_environment_clock``; the same numbers on a
+    days / 365 environment).
     """
 
     CONTRACT = "contract"
     VALUATION = "valuation"
+    ENVIRONMENT = "environment"
 
 
 def legs_seen_from(legs: Sequence[CashLeg], anchor, date) -> Tuple[CashLeg, ...]:
@@ -77,6 +83,37 @@ def legs_seen_from(legs: Sequence[CashLeg], anchor, date) -> Tuple[CashLeg, ...]
         return tuple(legs)
     rolled = (leg.time_shift(tau, keep_landing=True) for leg in legs)
     return tuple(leg for leg in rolled if leg is not None)
+
+
+#: day counts on which a date's time is whole days / 365, the clock leg times are booked on
+_BOOKING_DAY_COUNTS = (DayCountConvention.CALENDAR_DAYS, DayCountConvention.ACT_365)
+
+
+def legs_on_environment_clock(legs: Sequence[CashLeg], pricing_env) -> Tuple[CashLeg, ...]:
+    """Legs whose times are calendar days / 365 from the valuation date, placed where ``pricing_env`` puts those
+    dates (``env_times``, the rule of a dated note's own observations): on a ``BUSINESS_DAYS`` or ``ACT_360``
+    environment a period start, end or payment then keeps its side of every observation, and is discounted from its
+    date. Amounts and accrual fractions stay as booked. A time between two days is placed linearly between them. On
+    a days / 365 environment the legs themselves are returned."""
+    if pricing_env.day_count_convention in _BOOKING_DAY_COUNTS:
+        return tuple(legs)
+    from quantark.priceenv.date_axis import env_times
+
+    today = _day(pricing_env.valuation_date)
+
+    def place(times: np.ndarray) -> np.ndarray:
+        days = np.asarray(times, dtype=float) * DAYS_PER_YEAR
+        whole = np.round(days)
+        on_a_day = np.abs(days - whole) <= Tolerance.PROBABILITY
+        whole = np.where(on_a_day, whole, np.floor(days))
+        dates = [today + timedelta(days=int(d)) for d in whole]
+        before = env_times(pricing_env, dates)
+        if np.all(on_a_day):
+            return before
+        after = env_times(pricing_env, [d + timedelta(days=1) for d in dates])
+        return np.where(on_a_day, before, before + (days - whole) * (after - before))
+
+    return tuple(leg.with_times(place) for leg in legs)
 
 
 class OutcomeKind(Enum):

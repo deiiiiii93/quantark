@@ -61,6 +61,8 @@ class EquityPosition:
             date when the product has none) — every trade valuation first rolls the legs
             to the valuation date (``on_valuation_clock``). ``LegClock.VALUATION``: the
             legs are already on the valuation date (a multi-day run's rolled legs).
+            Both are days / 365; on an environment with another day count a dated
+            product's legs are placed on its clock (``LegClock.ENVIRONMENT``).
     """
     product: BaseEquityProduct
     quantity: float
@@ -163,10 +165,12 @@ class EquityPosition:
 
         The product is never changed: a dated note resolves its dates against the environment, and a numeric note
         (clock rule 2026-10-26: no ``initial_date``) is booked as seen from today, so its legs count from the
-        valuation date already. Returns ``self`` when nothing moves (no ``initial_date``, a valuation on or before
-        it, legs already on the ``VALUATION`` clock).
+        valuation date already. On an environment whose day count is not days / 365 a dated note's legs are then
+        placed on that environment's clock, where its observations sit (``legs_on_environment_clock``). Returns
+        ``self`` when nothing moves (no ``initial_date``, a valuation on or before it, legs already there).
         """
-        from quantark.cashleg import legs_seen_from, run_time
+        from quantark.asset.clock import ProductClock, product_clock
+        from quantark.cashleg import legs_on_environment_clock, legs_seen_from, run_time
 
         legs, clock = self.cash_legs, self.cash_legs_clock
         origin = getattr(self.product, "initial_date", None)
@@ -174,6 +178,10 @@ class EquityPosition:
         if (legs and clock is LegClock.CONTRACT and origin is not None and valuation_date is not None
                 and run_time(origin, valuation_date) > 0.0):
             legs, clock = list(legs_seen_from(legs, origin, valuation_date)), LegClock.VALUATION
+        if legs and clock is not LegClock.ENVIRONMENT and product_clock(self.product) is ProductClock.DATE:
+            placed = legs_on_environment_clock(legs, pricing_env)
+            if any(a is not b for a, b in zip(placed, legs)):
+                legs, clock = list(placed), LegClock.ENVIRONMENT
         if clock is self.cash_legs_clock:
             return self
         aged = copy.copy(self)

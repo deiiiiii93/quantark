@@ -57,8 +57,12 @@ def product_clock(product: Any) -> ProductClock:
     """The clock ``product`` is on, read off its maturity anchor.
 
     An FX option is dated when it has an ``expiry_date``; an equity option when it has an ``exercise_date`` or a
-    ``maturity_date``. Otherwise it is numeric.
+    ``maturity_date``; a DCN always (its schedule is dates only). Otherwise it is numeric.
     """
+    from quantark.asset.equity.product.option.dcn_option import DCNOption
+
+    if isinstance(product, DCNOption):
+        return ProductClock.DATE
     if _is_fx(product):
         dated = getattr(product, "expiry_date", None) is not None
     else:

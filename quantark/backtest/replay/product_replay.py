@@ -243,10 +243,8 @@ class ProductReplay:
         clock = getattr(engine_config, "trading_clock", None)
         if clock is not None:
             from quantark.asset.clock import ProductClock, product_clock
-            from quantark.asset.equity.product.option.dcn_option import DCNOption
 
-            # a DCN is date-only by its own clock rule (it carries no exercise_date for product_clock to read)
-            if not isinstance(product, DCNOption) and product_clock(product) is ProductClock.NUMERIC:
+            if product_clock(product) is ProductClock.NUMERIC:
                 # TODO(run 7 D7): a numeric (float-time) schedule on the business-day clock -- its times ignore the
                 # env clock, so the day would mix ACT/365 product times with trading-time curves.
                 raise ValidationError(

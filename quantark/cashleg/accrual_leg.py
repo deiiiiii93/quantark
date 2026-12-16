@@ -84,8 +84,8 @@ class AccrualLeg(CashLeg):
     survival_basis: SurvivalBasis = SurvivalBasis.ENTER_PERIOD
     calendar: Optional[Calendar] = None
     bus_days_in_year: Optional[int] = None
-    #: per-period accrual fractions carried by ``time_shift`` on a schedule without dates, so a rolled period
-    #: keeps its exact original amount (``(end - dt) - (start - dt)`` is not ``end - start`` in floating point)
+    #: per-period accrual fractions carried by ``time_shift`` and ``with_times`` on a schedule without dates, so a
+    #: moved period keeps its exact original amount (``(end - dt) - (start - dt)`` is not ``end - start`` in floating point)
     fixed_fractions: Optional[Tuple[float, ...]] = None
     survival_until: SurvivalAnchor = SurvivalAnchor.DETERMINATION
 
@@ -251,6 +251,15 @@ class AccrualLeg(CashLeg):
         )
         carried = None if schedule.has_period_dates() else tuple(float(f) for f in fractions[idx])
         return replace(self, schedule=new_schedule, fixed_fractions=carried)
+
+    def with_times(self, place) -> "AccrualLeg":
+        """See :meth:`CashLeg.with_times`."""
+
+        schedule = self.schedule
+        starts, ends, payments = map(place, (schedule.period_starts, schedule.period_ends, schedule.payment_times))
+        fractions = None if schedule.has_period_dates() else tuple(float(f) for f in self.accrual_fractions())
+        return replace(self, fixed_fractions=fractions,
+                       schedule=replace(schedule, period_starts=starts, period_ends=ends, payment_times=payments))
 
     def _payment_times(self, event_dist: EventDistribution) -> np.ndarray:
         if self.payment_convention is PaymentConvention.AT_MATURITY:

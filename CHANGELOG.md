@@ -43,6 +43,11 @@ During 0.x the public API may still change between minor versions.
   always paid. Values of such legs rise: on a 1Y snowball with a two-month lock-out, 3% interest paid monthly is worth
   6% more, paid weekly 11% more. Product prices do not change, nor do legs with every period on observation dates and
   none inside a lock-out.
+- **Legs of a dated note on a trading-day or ACT/360 market.** Leg times are days / 365, but such a market puts the
+  note's dates elsewhere, so an interest period next to a knock-out date could be counted on the wrong side of it (4.5%
+  on an aged monthly leg), and rebate-style legs were refused. `EquityPosition` now places the legs on the market's
+  clock, date by date. Values on a calendar-day market do not change. Times you booked on the market's own clock need
+  `cash_legs_clock=LegClock.ENVIRONMENT`. `product_clock` now calls a DCN, whose schedule is dates only, dated.
 - **A note whose last knock-out date is behind still knocks in.** With no knock-out date left, snowball, Phoenix and
   knock-in termination engines reported the plain maturity as certain: an amount due on a knock-in was worth 0, and
   interest ran on past a knock-in termination. Monte Carlo raised `IndexError`, on a knock-in termination already in

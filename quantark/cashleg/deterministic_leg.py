@@ -6,6 +6,8 @@ from dataclasses import dataclass, replace
 import math
 from typing import Optional
 
+import numpy as np
+
 from quantark.cashleg.base import CashLeg, roll_payment_time
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import almost_equal
@@ -47,6 +49,11 @@ class DeterministicLeg(CashLeg):
         if almost_equal(payment_time, float(self.payment_time), tol=0.0):
             return self
         return replace(self, payment_time=payment_time)
+
+    def with_times(self, place) -> "DeterministicLeg":
+        """See :meth:`CashLeg.with_times`."""
+
+        return replace(self, payment_time=float(place(np.array([float(self.payment_time)]))[0]))
 
     def requires_event_distribution(self) -> bool:
         """A deterministic leg can be valued without event timing."""

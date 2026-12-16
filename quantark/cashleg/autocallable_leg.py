@@ -318,6 +318,16 @@ class AutocallableCashLeg(CashLeg):
             terminal_settlement_time=new_terminal_settlement,
         )
 
+    def with_times(self, place) -> "AutocallableCashLeg":
+        """See :meth:`CashLeg.with_times`."""
+
+        return replace(
+            self,
+            observation_schedule=tuple(place(np.asarray(self.observation_schedule, dtype=float)).tolist()),
+            settlement_schedule=tuple(place(np.asarray(self.settlement_schedule, dtype=float)).tolist()),
+            terminal_settlement_time=float(place(np.array([float(self.terminal_settlement_time)]))[0]),
+        )
+
     def value_standalone(self, parent_product, engine, env) -> float:
         """Price this leg directly against a parent product + engine."""
 

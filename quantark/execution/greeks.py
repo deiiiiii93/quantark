@@ -45,9 +45,9 @@ class TradeState:
     """Resolved per-trade base the bump transformer mutates (same type in,
     same type out; never in place — the planner's purity check verifies).
 
-    ``cash_legs`` are resolved to ``pricing_env``'s valuation date (the
-    ``LegClock.VALUATION`` frame): for a dated position whose legs count from
-    the trade's initial date, pass ``position.on_valuation_clock(env).cash_legs``."""
+    ``cash_legs`` are resolved to ``pricing_env``'s valuation date and clock:
+    for a dated position, pass ``position.on_valuation_clock(env).cash_legs``
+    (its legs count from the trade's initial date, in days / 365)."""
 
     product: object
     pricing_env: object

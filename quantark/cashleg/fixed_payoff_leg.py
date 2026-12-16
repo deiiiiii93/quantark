@@ -72,6 +72,8 @@ class FixedPayoffLeg(CashLeg):
         """Return signed PV of this event-triggered amount."""
 
         event_dist.ensure_live(f"FixedPayoffLeg ({self.trigger.value})")
+        # TODO: calendar days / 365 on every clock. On a BUSINESS_DAYS or ACT_360 environment the offset's own time
+        # needs the event's date, which the distribution does not always carry (discounting only: at most rate / 365 per day)
         offset_yf = float(self.payment_offset_days) / 365.0
         if self.trigger is PaymentTrigger.AT_MATURITY_ANY:
             expected_df = sum(
