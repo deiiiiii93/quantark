@@ -2623,6 +2623,8 @@ class SnowballPDESolver(BasePDESolver):
         Otherwise the value is the LRU's own object, so every read returns what a
         per-step read returns. Only an entry's recency can differ (it is refreshed at its scope's first read, not
         its last), which decides what a full LRU evicts and resolves again, never a value: the key is the content.
+        A product without a content key has only its id for a token. The LRU outlives the product and Python gives
+        a freed id to the next one, so its value is kept for the market scope alone.
         """
         if not self._is_cache_enabled():
             return resolve()
@@ -2640,8 +2642,11 @@ class SnowballPDESolver(BasePDESolver):
             if hit is not None and hit[0] is product:
                 return hit[1]
         key = self._observation_cache_key(pricing_env, product, kind)
-        value = cache.get(key)
-        if value is None:
+        by_id = self._product_cache_token(product, _CACHE_KEYING)[0] == "id"
+        value = None if by_id else cache.get(key)
+        if by_id:
+            value = resolve()
+        elif value is None:
             value = resolve()
             cache[key] = value
             if len(cache) > GRID_CACHE_MAX_ENTRIES:

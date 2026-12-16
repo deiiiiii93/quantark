@@ -37,6 +37,7 @@ from .contract_clock import canonical_clock_after, canonicalize_contract_clock
 from .observation_schedule import (
     active_record_indices,
     at_valuation_instant,
+    contract_cache_key,
     ObservationAggregation,
     ObservationsAtValuation,
     knock_in_decided_at_valuation,
@@ -173,6 +174,10 @@ class PhoenixOption(BaseEquityOption):
         return fields_and_knock_in_flag_equal(self, other)
 
     __hash__ = None
+
+    def cache_key(self) -> Dict[str, object]:
+        """The contract's content, for value-keyed caches (``contract_cache_key``)."""
+        return contract_cache_key(self)
 
     def __init__(
         self,

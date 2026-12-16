@@ -2,11 +2,11 @@
 Observation schedule structures for barrier-like products.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import datetime
 from math import isclose, isfinite
 from types import SimpleNamespace
-from typing import List, Optional, Tuple, TYPE_CHECKING
+from typing import Dict, List, Optional, Tuple, TYPE_CHECKING
 from copy import deepcopy
 
 from quantark.asset.equity.settlement import (
@@ -402,6 +402,40 @@ def add_knock_in_flag_to_cache_key(product, key: dict) -> dict:
     if product.knocked_in_at_valuation:
         key["knocked_in_at_valuation"] = True
     return key
+
+
+def contract_cache_key(product) -> Dict[str, object]:
+    """An autocallable's ``cache_key()``: its whole content in plain values.
+
+    A cache that outlives the product must key on this and never on ``id(product)``: Python gives the id of a freed
+    product to the next one.
+    """
+    key = {f.name: _plain_contract_value(getattr(product, f.name)) for f in fields(product)}
+    key["contract_multiplier"] = _plain_contract_value(product.contract_multiplier)
+    return add_knock_in_flag_to_cache_key(product, key)
+
+
+def _plain_contract_value(value):
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if hasattr(value, "name"):
+        return value.name
+    if isinstance(value, ObservationSchedule):
+        frequency, aggregation = value.frequency, value.aggregation_mode
+        return {
+            "aggregation_mode": aggregation.name if hasattr(aggregation, "name") else None,
+            "frequency": frequency.name if hasattr(frequency, "name") else frequency,
+            "records": [_plain_contract_value(record) for record in value.records],
+        }
+    if is_dataclass(value):
+        return {f.name: _plain_contract_value(getattr(value, f.name)) for f in fields(value)}
+    if isinstance(value, dict):
+        return {k: _plain_contract_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain_contract_value(v) for v in value]
+    return repr(value)
 
 
 def knock_in_decided_at_valuation(product, spot: float, pricing_env) -> bool:

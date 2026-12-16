@@ -11,9 +11,14 @@ from collections import OrderedDict
 import numpy as np
 import pytest
 
-from quantark.asset.equity.engine.pde import SnowballPDESolver
+from quantark.asset.equity.engine.pde import KOResetSnowballPDESolver, PhoenixPDESolver, SnowballPDESolver
 from quantark.asset.equity.engine.pde.snowball_pde_solver import latest_observation_time, observation_remains
 from quantark.asset.equity.param import PDEParams
+from quantark.asset.equity.product.option.phoenix_config import CouponBarrierConfig
+from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
+from quantark.asset.equity.product.option.snowball_config import BarrierConfig
+from quantark.asset.equity.product.option.snowball_option import SnowballOption
+from quantark.util.enum import ObservationType
 from quantark.util.numerical.time_nodes import same_instant
 
 #: LRU reads one solve may make: a handful per scope, never one per step (a solve marches hundreds of steps).
@@ -47,8 +52,6 @@ def test_snowball_observation_caches_are_read_per_solve_not_per_step(snowball_da
 
 
 def test_ko_reset_observation_caches_are_read_per_solve_not_per_step(ko_reset_product, pricing_env):
-    from quantark.asset.equity.engine.pde import KOResetSnowballPDESolver
-
     reference = KOResetSnowballPDESolver(PDEParams()).price(ko_reset_product, pricing_env)
     solver = KOResetSnowballPDESolver(PDEParams())
     solver._pre_ko_records_cache, solver._post_ko_records_cache = CountingCache(), CountingCache()
@@ -64,6 +67,41 @@ def test_a_disabled_cache_still_resolves_on_every_read(snowball_daily_ki, pricin
     solver.price(snowball_daily_ki, pricing_env)
     assert solver._ko_records_cache.reads == 0 and len(solver._ko_records_cache) == 0
     assert solver._ki_profile_cache.reads == 0 and len(solver._ki_profile_cache) == 0
+
+
+def _note(kind, ko_rate=0.15):
+    config = BarrierConfig(
+        ko_barrier=103.0, ko_rate=ko_rate, ko_observation_type=ObservationType.DISCRETE,
+        ko_observation_dates=[i / 12 for i in range(1, 13)], ki_barrier=75.0,
+        ki_observation_type=ObservationType.DISCRETE, ki_observation_dates=[i / 252 for i in range(1, 253)])
+    terms = dict(initial_price=100.0, strike=100.0, maturity=1.0, barrier_config=config)
+    if kind == "phoenix":
+        return PhoenixOption(coupon_config=CouponBarrierConfig(coupon_barrier=80.0, coupon_rate=0.01), **terms)
+    return SnowballOption(**terms)
+
+
+@pytest.mark.parametrize("kind,solver_class", [("snowball", SnowballPDESolver), ("phoenix", PhoenixPDESolver)])
+def test_an_engine_never_reads_the_records_of_another_contract_with_the_same_id(kind, solver_class, pricing_env):
+    """An RFQ search prices throwaway copies on one engine, and Python gives a freed copy's id to the next one. A
+    25 % Phoenix read the records of a 5 % one that way (a CI solve did not converge, 2026-12-16)."""
+    solver, note = solver_class(PDEParams()), _note(kind, 0.05)
+    low = solver.price(note, pricing_env)
+    high = solver_class(PDEParams()).price(_note(kind, 0.25), pricing_env)
+    assert high - low > 1.0
+    note.__dict__.update(_note(kind, 0.25).__dict__)            # the same id now names another contract
+    assert solver.price(note, pricing_env) == high
+
+
+def test_a_product_known_by_its_id_alone_is_not_kept_after_the_solve(pricing_env):
+    """A product without a content key costs a new resolve per solve; it never leaves records for its id."""
+    class Keyless(PhoenixOption):
+        cache_key = None
+
+    phoenix, keyless = _note("phoenix"), _note("phoenix")
+    keyless.__class__ = Keyless
+    solver = PhoenixPDESolver(PDEParams())
+    assert solver.price(keyless, pricing_env) == PhoenixPDESolver(PDEParams()).price(phoenix, pricing_env)
+    assert len(solver._ko_records_cache) == len(solver._ki_profile_cache) == 0
 
 
 def _scan(times, now):
