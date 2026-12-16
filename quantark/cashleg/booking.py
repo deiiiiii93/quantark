@@ -9,10 +9,9 @@ landing predicate (:func:`quantark.cashleg.base.roll_payment_time`) says is no l
 While the position lives only flows that need no termination outcome pay: a ``DeterministicLeg`` amount and an
 ``AccrualLeg`` period paid on its own schedule (the note being alive, every past survival reference survived).
 On termination every unpaid flow becomes a fixed receivable by an explicit rule per leg (:class:`RealizedOutcome`),
-revalued each day until it pays. The rules are not ``leg.value`` on a degenerate distribution: survival there is
-1 at and before the valuation instant and interpolated between observations, while a realized path is a step at
-the knock-out observation. They agree with ``leg.value`` on a complete probability-1 distribution whose survival
-references sit on the observation grid.
+revalued each day until it pays. The rules are not ``leg.value`` on a degenerate distribution, where survival is 1
+before the valuation instant; ahead of it they agree with ``leg.value`` on a complete probability-1 distribution,
+whose survival also steps at the knock-out observation.
 
 Cases with no specified realized rule raise ``CapabilityError`` rather than guess (spec C6): a ``FixedPayoffLeg``
 on knock-in, a ``NOTIONAL_MINUS_PAYOFF`` or ``COUPON``-basis ``AutocallableCashLeg``, an ``AT_KO`` accrual.

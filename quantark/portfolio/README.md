@@ -148,7 +148,9 @@ stress, VaR and SIMM) first rolls the legs to the valuation date by whole days /
 accrual period keeps its full amount. Example: struck 2026-10-01, valued 2026-10-10, a 5 % leg paying at
 2027-10-01 pays 1.0 × 5 % of its base, discounted over the 356 days to payment. `EquityPosition.on_valuation_clock(env)`
 returns the rolled position; `cash_legs_clock=LegClock.VALUATION` marks legs already on the valuation date (the
-lifecycle manager and the replay engine set it on the legs they roll), so they are not rolled twice.
+lifecycle manager and the replay engine set it on the legs they roll), so they are not rolled twice. Value trades
+with event-dependent legs on a calendar-day environment: on a `BUSINESS_DAYS` or `ACT_360` one the note's dates and the
+leg times sit on different clocks, and a period next to a knock-out date can be counted on the wrong side of it.
 
 **A product is all dates or all floats** (the clock rule, 2026-10-26). A dated note resolves its dates against the
 valuation date; a numeric note carries no `initial_date` (one is refused at construction) and counts from the day it

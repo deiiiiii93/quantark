@@ -1,6 +1,7 @@
 """The leg builders of RFQ rows against sums written out by hand (spec 2026-12-16 AC8 b, c)."""
 import math
 import warnings
+from dataclasses import replace
 from datetime import date, datetime
 
 import numpy as np
@@ -17,6 +18,7 @@ from quantark.cashleg import (
     PaymentTrigger,
     SurvivalBasis,
 )
+from quantark.param import SpotQuote
 from quantark.portfolio import EquityPosition
 from quantark.rfq.builders import (build_engine_from_termsheet, build_pricing_env_from_market_kwargs,
                                    build_product_from_termsheet)
@@ -140,6 +142,27 @@ def test_a_hand_built_accrual_obeys_the_lockout(product_type, engine, basis):
     by_hand = sum(p * 1e6 * 0.03 * (b - a) / 365.0 * df(b)
                   for end_day, p in case.endings() for a, b, ref in zip(edges, edges[1:], refs) if ref < end_day)
     assert case.pv(leg) == pytest.approx(by_hand, rel=1e-7)
+
+
+@pytest.mark.parametrize("engine", ["quad", "pde", "mc"])
+@pytest.mark.parametrize("basis", list(SurvivalBasis))
+def test_a_note_ended_by_a_knock_in_today_accrues_no_more(engine, basis):
+    """Valued on a knock-in date with the spot below the barrier, a knock-in termination is over: no later
+    period pays, although the first knock-out date is weeks away. Today is day 33 of the trade, inside the week of days
+    28 to 35, which was entered alive."""
+    engine = next(e for e in PRODUCT_SPECS["knock_in_termination_snowball_option"].engines if engine in e)
+    case = Case("knock_in_termination_snowball_option", engine=engine,
+                engine_params="num_paths=4000; seed=7" if "mc" in engine else None)
+    case.env = replace(case.env, valuation_date=datetime(2027, 1, 18),
+                       spot_quote=SpotQuote(spot=0.7 * case.env.spot))
+    dist = case.engine.price_with_events(case.product, case.env, streams=STREAMS).event_distribution
+    assert float(np.sum(dist.probabilities[EventType.MATURITY_WITH_KI])) == pytest.approx(1.0, abs=1e-12)
+    assert [dist.survival_at(t) for t in (0.0, 1 / 365, 0.1, 0.9)] == pytest.approx([0.0] * 4, abs=1e-12)
+    times = np.arange(0, 12) * 7 / 365.0
+    leg = AccrualLeg(RECEIVES, name="funding", rate=0.03, base=BaseAmount(1e6, BaseAmountMode.ABSOLUTE),
+                     schedule=LegSchedule(times[:-1], times[1:], times[1:]), survival_basis=basis)
+    entered = 1e6 * 0.03 * 7 / 365.0 * df(35 - 33) if basis is SurvivalBasis.ENTER_PERIOD else 0.0
+    assert case.pv(leg) == pytest.approx(entered, rel=1e-9, abs=1e-6)
 
 
 @pytest.mark.parametrize("product_type", ["snowball_option", "phoenix_option", "knock_out_reset_snowball_option",
