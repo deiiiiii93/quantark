@@ -330,10 +330,13 @@ class EventDistribution:
                          (stats.ki_settlement.time, stats.ki_settlement.probability))
         node_survival = cls._d29_absolute_survival(stats, obs.times, obs.survival, terminals)
         survival_times, survival = cls._survival_axis(obs.times, node_survival, stats.maturity.time)
-        if per_record and not (obs.times.size and at_valuation_instant(float(obs.times[0]))):
-            # the node put in at the valuation: like every other one it excludes the knock-ins up to it
-            today = stream_times[EventType.MATURITY_WITH_KI] <= Tolerance.ZERO
-            survival[0] -= float(np.sum(probabilities[EventType.MATURITY_WITH_KI][today]))
+        if per_record:
+            # the nodes put in (the valuation; with no observation left, the maturity too): like an observation's
+            # they exclude the knock-ins up to them
+            added = survival.size if not obs.times.size else int(not at_valuation_instant(float(obs.times[0])))
+            for i in range(added):
+                ended = stream_times[EventType.MATURITY_WITH_KI] <= survival_times[i] + Tolerance.ZERO
+                survival[i] -= float(np.sum(probabilities[EventType.MATURITY_WITH_KI][ended]))
         return cls(
             probabilities=probabilities,
             survival_times=survival_times,

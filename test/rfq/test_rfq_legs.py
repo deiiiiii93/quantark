@@ -165,6 +165,23 @@ def test_a_note_ended_by_a_knock_in_today_accrues_no_more(engine, basis):
     assert case.pv(leg) == pytest.approx(entered, rel=1e-9, abs=1e-6)
 
 
+@pytest.mark.parametrize("engine", ["quad", "pde"])
+def test_a_knock_in_today_ends_a_note_with_no_knock_out_date_left(engine):
+    """The same when the last knock-out date is behind: 2027-06-16 is day 182, where a week ends and the next starts."""
+    engine = next(e for e in PRODUCT_SPECS["knock_in_termination_snowball_option"].engines if engine in e)
+    case = Case("knock_in_termination_snowball_option", engine=engine)
+    case.product.barrier_config.ko_observation_schedule.records = (
+        case.product.barrier_config.ko_observation_schedule.records[:2])
+    case.env = replace(case.env, valuation_date=datetime(2027, 6, 16),
+                       spot_quote=SpotQuote(spot=0.7 * case.env.spot))
+    times = np.arange(0, 53) * 7 / 365.0
+    for basis in SurvivalBasis:
+        leg = AccrualLeg(RECEIVES, name="funding", rate=0.03, base=BaseAmount(1e6, BaseAmountMode.ABSOLUTE),
+                         schedule=LegSchedule(times[:-1], times[1:], times[1:]), survival_basis=basis)
+        ending_today = 1e6 * 0.03 * 7 / 365.0 if basis is SurvivalBasis.ENTER_PERIOD else 0.0
+        assert case.pv(leg) == pytest.approx(ending_today, rel=1e-9, abs=1e-6)
+
+
 @pytest.mark.parametrize("product_type", ["snowball_option", "phoenix_option", "knock_out_reset_snowball_option",
                                           "knock_in_termination_snowball_option"])
 def test_a_flat_note_end_leg_by_hand(product_type):

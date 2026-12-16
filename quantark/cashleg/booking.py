@@ -11,7 +11,7 @@ While the position lives only flows that need no termination outcome pay: a ``De
 On termination every unpaid flow becomes a fixed receivable by an explicit rule per leg (:class:`RealizedOutcome`),
 revalued each day until it pays. The rules are not ``leg.value`` on a degenerate distribution, where survival is 1
 before the valuation instant; ahead of it they agree with ``leg.value`` on a complete probability-1 distribution,
-whose survival also steps at the knock-out observation.
+whose survival also steps at the knock-out observation, for periods ending by the maturity determination.
 
 Cases with no specified realized rule raise ``CapabilityError`` rather than guess (spec C6): a ``FixedPayoffLeg``
 on knock-in, a ``NOTIONAL_MINUS_PAYOFF`` or ``COUPON``-basis ``AutocallableCashLeg``, an ``AT_KO`` accrual.
