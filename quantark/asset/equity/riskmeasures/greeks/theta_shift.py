@@ -358,11 +358,21 @@ def carried_ended_value(shift: ThetaShift, value_t0: float) -> float:
     return _carried_to_t1(value_t0, payment_time, env_t0, shift.env, time_bump)
 
 
-def shift_cash_legs(legs, time_bump: float) -> list:
+def shift_cash_legs(legs, shift: ThetaShift) -> list:
     """The trade's cash legs moved with the product (a leg observation on ``t1`` kept at 0, as the product keeps
-    it); a leg whose observations are all past drops out."""
+    it); a leg whose observations are all past drops out. A leg placed on the environment's clock is rolled by whole
+    days from its booked times and placed again on the ``t1`` environment, as a valuation on ``t1`` does."""
+    from quantark.cashleg.booking import legs_on_environment_clock, legs_seen_from
+
+    time_bump = shift.time_bump
     moved = []
     for leg in legs:
+        placed_from = getattr(leg, "placed_from", None)
+        if placed_from is not None:
+            booked, day = placed_from
+            seen = legs_seen_from([booked], day, shift.env.valuation_date)
+            moved.extend(legs_on_environment_clock(seen, shift.product, shift.env))
+            continue
         shift = getattr(leg, "time_shift", None)
         shifted = shift(time_bump, keep_landing=True) if callable(shift) else leg
         if shifted is not None:
@@ -407,7 +417,7 @@ def bumped_trade_value(bump_engine, shift: ThetaShift, legs, *, streams, unit_of
                 carried_ended_value(shift, legs_t0))
     result = bump_engine.price_with_events(shift.product, shift.env, streams=streams)
     unit = unit_of(shift.env)
-    moved = shift_cash_legs(legs, shift.time_bump)
+    moved = shift_cash_legs(legs, shift)
     return (float(result.npv) + shift.fixed_pv,
             sum(value_leg(leg, result.event_distribution, shift.env, unit) for leg in moved))
 
@@ -448,7 +458,7 @@ def bumped_trade_value_folded(bump_engine, shift: ThetaShift, legs, *, quantity,
         if mode is FoldMode.DRILLDOWN:
             return FoldedTradeValue(total=total, npv=npv, per_leg=per_leg)
         return FoldedTradeValue(total=total)
-    moved = shift_cash_legs(legs, shift.time_bump)
+    moved = shift_cash_legs(legs, shift)
     value = folded_trade_value(bump_engine, shift.product, shift.env, moved, quantity=q,
                                unit_notional=unit_of(shift.env), mode=mode)
     npv = None if value.npv is None else value.npv + shift.fixed_pv

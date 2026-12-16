@@ -452,7 +452,7 @@ class TestBumpGreeksOnTheBaseLattice:
         base_npv, base_legs = trade(product, pricing_env, [leg])
         shift = shift_for_theta(product, pricing_env, 1.0 / 365.0, VAL + timedelta(days=1))
         from quantark.asset.equity.riskmeasures.greeks.theta_shift import shift_cash_legs
-        npv_t, legs_t = trade(shift.product, shift.env, shift_cash_legs([leg], shift.time_bump))
+        npv_t, legs_t = trade(shift.product, shift.env, shift_cash_legs([leg], shift))
         assert risk.product["theta"] == 2.0 * (npv_t + shift.fixed_pv - base_npv)
         assert risk.total["theta"] == 2.0 * (npv_t + shift.fixed_pv - base_npv) + (legs_t - base_legs)
         npv_v, legs_v = trade(product, env(surface=FlatVolSurface(0.2 + 0.01)), [leg])

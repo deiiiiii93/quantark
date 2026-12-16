@@ -19,6 +19,7 @@ on knock-in, a ``NOTIONAL_MINUS_PAYOFF`` or ``COUPON``-basis ``AutocallableCashL
 
 from __future__ import annotations
 
+from copy import copy
 from dataclasses import dataclass, replace
 from datetime import date as _date
 from datetime import datetime, timedelta
@@ -93,7 +94,8 @@ def legs_on_environment_clock(legs: Sequence[CashLeg], product, pricing_env) -> 
     """Legs whose times are calendar days / 365 from the valuation date, placed where ``pricing_env`` puts those dates
     for the dated ``product`` (``note_times``, its observations' own rule), so a period start, end or payment keeps its
     side of every observation. Amounts and accrual fractions stay as booked. A time between two days is placed
-    linearly between them.
+    linearly between them. Each placed leg keeps the one it came from (``CashLeg.placed_from``), so a later day can
+    place it again: inside the day today and tomorrow are both at 0, and a placed time no longer tells them apart.
 
     On a ``BUSINESS_DAYS`` clock a holiday has the time of a business day, which may be an observation's. The survival
     of a period that starts or ends on a holiday is therefore read halfway between the business days around it.
@@ -131,8 +133,12 @@ def legs_on_environment_clock(legs: Sequence[CashLeg], product, pricing_env) -> 
         after = sit([d + timedelta(days=1) for d in dates])
         return np.where(on_a_day, before, before + (days - whole) * (after - before))
 
-    return tuple(leg.with_times(lambda times: placed(times, times_of), lambda times: placed(times, references_of))
-                 for leg in legs)
+    moved = []
+    for leg in legs:
+        there = copy(leg.with_times(lambda times: placed(times, times_of), lambda times: placed(times, references_of)))
+        object.__setattr__(there, "placed_from", (leg, today))
+        moved.append(there)
+    return tuple(moved)
 
 
 def contract_legs(legs: Sequence[CashLeg], clock: "LegClock", origin, date) -> Tuple[CashLeg, ...]:

@@ -29,6 +29,7 @@ from quantark.cashleg import (
     SurvivalBasis,
 )
 from quantark.execution.errors import CapabilityError
+from quantark.execution.greeks import TradeState, apply_greek_bump, run_greek_bump
 from quantark.param import SpotQuote
 from quantark.portfolio import EquityPosition, Portfolio
 from quantark.priceenv.clock_validation import CurveQuotingBasis
@@ -216,6 +217,44 @@ def test_leg_theta_is_the_next_business_day_with_periods_ending_on_saturdays():
         theta = position.get_trade_risk(env, GreeksCalculator(), greeks=["theta"])
         pv = [position.get_trade_value_breakdown(e).leg_pvs[leg.leg_id].pv for e in (env, tomorrow)]
         assert theta.total["theta"] - theta.product["theta"] == pytest.approx(pv[1] - pv[0], rel=2e-3)
+
+
+@pytest.mark.parametrize("route", ["events", "folded", "kernel"])
+@pytest.mark.parametrize("hour", [0, 15])
+@pytest.mark.parametrize("clock", ["calendar", "trading", "act_360"])
+def test_leg_theta_is_tomorrow_less_today_also_with_a_payment_due_tomorrow(clock, hour, route):
+    """Inside the day the note has today and tomorrow both at time 0: a payment due tomorrow is not paid yet."""
+    product, env, engine = _note(**CLOCKS.get(clock, {}))
+    ko = _ko_days(product)
+    obs = tuple(d / 365.0 for d in ko)
+    paying = [
+        DeterministicLeg(RECEIVES, name="fee", amount=1e4, payment_time=ko[1] / 365.0),
+        _interest([0, *ko], SurvivalBasis.ENTER_PERIOD),
+        _interest([0, *range(3, 366, 7)], SurvivalBasis.COMPLETE_PERIOD),
+    ]
+    rebate = AutocallableCashLeg(RECEIVES, leg_type=AutocallableLegType.REBATE, notional=1e6, rate=0.05,
+                                 observation_schedule=obs, accrual_factors=obs, settlement_schedule=obs,
+                                 terminal_accrual_factor=obs[-1], terminal_settlement_time=obs[-1])
+    # the day before a payment, and a plain day (where the rebate's observations are the note's on both days)
+    for day, legs in ((ko[1] - 1, paying), (ko[2] - 12, [*paying, rebate])):
+        position = _position(product, engine, legs, cash_leg_folding=FoldMode.TOTAL if route == "folded" else None)
+        today = _aged(env, day + hour / 24.0)
+        tomorrow = replace(today, valuation_date=today.valuation_date + timedelta(days=1))
+        assert today.valuation_date.weekday() < 4
+        gc = GreeksCalculator()
+        if route == "kernel":
+            placed = position.on_valuation_clock(today)
+            base = TradeState(product=product, pricing_env=today, cash_legs=tuple(placed.cash_legs), engine=engine,
+                              quantity=1.0, streams=STREAMS, greeks_params=None)
+            cells = [run_greek_bump(b, base, apply_greek_bump(b, base, gc), gc) for b in ("base", "theta")]
+            theta = cells[1]["leg_sum"] - cells[0]["leg_sum"]
+        else:
+            risk = position.get_trade_risk(today, gc, greeks=["theta"])
+            alone = _position(product, engine, legs).get_trade_risk(today, gc, greeks=["theta"]).product["theta"]
+            theta = risk.total["theta"] - alone
+        legs_pv = [sum(leg.pv for leg in _position(product, engine, legs).get_trade_value_breakdown(e).leg_pvs.values())
+                   for e in (today, tomorrow)]
+        assert theta == pytest.approx(legs_pv[1] - legs_pv[0], abs=2e-2)
 
 
 @pytest.mark.parametrize("clock", [LegClock.VALUATION, LegClock.ENVIRONMENT])

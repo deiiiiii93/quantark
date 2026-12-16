@@ -105,7 +105,7 @@ def test_trade_theta_keeps_the_ko_observation_landing_on_t1():
     adv = engine.price_with_events(shift.product, shift.env, streams=streams)
     unit = pos._get_unit_notional(env)
     legs_0 = value_leg(_leg(first_ko), base.event_distribution, env, unit)
-    (moved,) = shift_cash_legs([_leg(first_ko)], tb)
+    (moved,) = shift_cash_legs([_leg(first_ko)], shift)
     legs_1 = value_leg(moved, adv.event_distribution, shift.env, pos._get_unit_notional(shift.env))
     assert risk.product["theta"] == pytest.approx(float(adv.npv) + shift.fixed_pv - float(base.npv), abs=1e-9)
     assert risk.total["theta"] == pytest.approx(risk.product["theta"] + legs_1 - legs_0, abs=1e-9)

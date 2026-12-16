@@ -77,6 +77,10 @@ class CashLeg(ABC):
 
         return frozenset()
 
+    #: ``(leg, day)`` on a leg ``legs_on_environment_clock`` placed: the days / 365 leg it was placed from and the
+    #: valuation date that leg counts from. Not a field: a copy made by ``replace`` is no longer that placed leg.
+    placed_from = None
+
     def with_times(self, place: Callable[[np.ndarray], np.ndarray],
                    reference: Optional[Callable[[np.ndarray], np.ndarray]] = None) -> "CashLeg":
         """The leg with every time of its own moved by ``place`` (array to array, non-decreasing); amounts and

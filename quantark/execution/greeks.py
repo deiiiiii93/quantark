@@ -205,7 +205,7 @@ def _apply_theta_bump(state: TradeState, gc) -> TradeState:
     shift = shift_for_theta(product, env, time_bump, bumped_date)
     return dataclasses.replace(
         state, product=shift.product, pricing_env=shift.env,
-        cash_legs=tuple(shift_cash_legs(state.cash_legs, time_bump)),
+        cash_legs=tuple(shift_cash_legs(state.cash_legs, shift)),
         theta_shift=shift,
     )
 

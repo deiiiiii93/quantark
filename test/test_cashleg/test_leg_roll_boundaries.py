@@ -66,7 +66,7 @@ def test_theta_roll_of_an_accrual_starting_on_a_landing_ko_observation():
     bumped_date, dt, _ = gc._advance_theta_bump(env, bc.time_bump_days, getattr(bc, "time_bump_mode", "auto"))
     shift = shift_for_theta(product, env, dt, bumped_date)
     t1 = engine.price_with_events(shift.product, shift.env, emit_distribution=True).event_distribution
-    (moved,) = shift_cash_legs([leg], dt)
+    (moved,) = shift_cash_legs([leg], shift)
     assert moved.schedule.period_starts[0] == 0.0          # the reference landed on t1
     v1 = moved.value(t1, shift.env, 1.0)
     assert abs(v0) < 1e-6 * coupon
