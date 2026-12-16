@@ -14,6 +14,7 @@ import re
 import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime, time
+from decimal import Decimal
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from quantark.rfq.catalog import OUTPUT_COLUMNS, PRODUCT_SPECS, ProductSpec
@@ -48,10 +49,24 @@ _README = (
     "Stock Exchange; its holidays are known 2019-2030; for a later maturity set calendar to none, weekends only). "
     "Explicit dates are used as given.",
     "Blank engine: the desk default engine. Any registered engine name may be typed.",
-    "target_value is the engine's raw price for one product (it includes the contract multiplier).",
     "",
-    "Output columns: status (queued, solving, solved, failed), solved_value, solved_abs, achieved_price, "
-    "residual, quote_id, quoted_at, error.",
+    "Size: side says whether the holder buys (default) or sells the product. Give a quantity, or a notional in cash; "
+    "blank: 1 unit. The notional of a unit is initial_price (else spot) x multiplier.",
+    "Target: target_value is read in target_basis. trade (default): the holder's value of the whole trade in cash, "
+    "legs included. unit: the same per unit of product. notional: as a fraction of the notional (0.5%). For 1 unit "
+    "without legs, trade is the engine's raw price (it includes the contract multiplier).",
+    "",
+    "Cash legs (premium, margin interest, backend premium and interest, rebate, minimum return, an amount on an event) "
+    "are booked by filling their column; leave a leg blank to leave it out. Every leg needs its _dir cell: pay or "
+    "receive, as the holder sees it. The number itself is never negative, and side does not change it.",
+    "leg_amounts is notional (default: premium and the other amounts are fractions of the whole trade's notional, "
+    "0.02 or 2%) or abs (cash for the whole trade). margin_rate, margin_base and backend_interest are always "
+    "fractions. Interest counts calendar days over 365 from the trade date and stops when the note ends.",
+    "A leg can be what you solve for: set unknown to its column, fill its _dir cell and leave the number blank.",
+    "",
+    "Output columns: status (queued, solving, solved, failed), solved_value (as typed), solved_abs (as booked), "
+    "achieved_price and residual (in target_basis), quote_id, quoted_at, trade_value (product_value + legs_value, in "
+    "cash, for the holder), leg_values (one by one), error.",
 )
 
 
@@ -261,7 +276,7 @@ def read_workbook(data: bytes, *, max_rows: int = 500) -> List[WorkbookRow]:
 
     Sheets are matched to products by title (case-insensitive); others are ignored. Output columns and unknown
     headers are ignored; fully blank rows are skipped. A %-formatted number in a ``level`` column is read in
-    percent points (x100).
+    percent points (x100); in a leg ``amount`` column it is read as percent text, which a row of cash amounts refuses.
 
     Raises:
         ValidationError: not an xlsx, too large, more than ``max_rows`` RFQ rows, a sheet used far past its rows,
@@ -282,6 +297,7 @@ def read_workbook(data: bytes, *, max_rows: int = 500) -> List[WorkbookRow]:
                                   f"(limit {MAX_SHEET_ROWS} rows, {MAX_SHEET_COLUMNS} columns): clear stray cells")
         key, spec = match
         kinds = {c.name: c.kind for c in spec.columns}
+        amounts = {c.name for c in spec.columns if c.amount}
         headers: Dict[int, str] = {}
         letters: Dict[str, str] = {}
         for cell in ws[1]:
@@ -312,9 +328,10 @@ def read_workbook(data: bytes, *, max_rows: int = 500) -> List[WorkbookRow]:
                     continue
                 if isinstance(value, str) and not value.strip():
                     continue
-                if (kinds[name] == "level" and isinstance(value, (int, float)) and not isinstance(value, bool)
-                        and _is_percent_format(cell.number_format)):
-                    value = value * 100.0
+                if ((kinds[name] == "level" or name in amounts) and isinstance(value, (int, float))
+                        and not isinstance(value, bool) and _is_percent_format(cell.number_format)):
+                    # decimal, so that the text reads back as exactly the number in the cell
+                    value = f"{Decimal(repr(value)) * 100:f}%" if name in amounts else value * 100.0
                 values[name] = value
             if not values:
                 continue

@@ -7,7 +7,8 @@ from datetime import date, datetime
 
 import pytest
 
-from quantark.rfq.catalog import OUTPUT_COLUMNS, PRODUCT_SPECS, row_to_request
+from quantark.rfq import RFQService
+from quantark.rfq.catalog import OUTPUT_COLUMNS, PRODUCT_SPECS, RowError, quote_outputs, row_to_request
 from quantark.rfq.schedule import as_date
 from quantark.rfq.workbook import (
     WorkbookRow,
@@ -109,9 +110,9 @@ def test_percent_formatted_level_and_rate():
 def test_datetime_survives_blank_rows_and_extra_column():
     def mutate(ws, wb):
         ws.cell(2, _snowball_col("trade_date")).value = datetime(2026, 12, 15)
-        ws.cell(1, 60).value = "notes"
-        ws.cell(2, 60).value = "hello"
-        ws.cell(3, 60).value = "only a note"
+        ws.cell(1, 200).value = "notes"
+        ws.cell(2, 200).value = "hello"
+        ws.cell(3, 200).value = "only a note"
 
     row = read_workbook(_snowball_workbook(mutate))[2 - 2 + [s for s in PRODUCT_SPECS].index("snowball_option")]
     assert row.values["trade_date"] == datetime(2026, 12, 15)
@@ -157,8 +158,8 @@ def test_refuses_non_xlsx_and_too_many_rows_and_zip_bomb():
 
 def test_fill_results():
     def mutate(ws, wb):
-        ws.cell(1, 60).value = "notes"
-        ws.cell(2, 60).value = "keep me"
+        ws.cell(1, 200).value = "notes"
+        ws.cell(2, 200).value = "keep me"
         # drop an output header to prove it is re-appended
         n = len(PRODUCT_SPECS["snowball_option"].columns)
         ws.cell(1, n + len(OUTPUT_COLUMNS)).value = None
@@ -237,3 +238,64 @@ def test_template_example_rows_can_be_pinned_to_a_valuation_date():
     assert len(rows) == len(PRODUCT_SPECS)
     assert all(as_date(r.values["valuation_date"]) == date(2026, 12, 14) for r in rows)
     assert all("valuation_date" not in r.values for r in read_workbook(build_template()))
+
+
+# --- positions with cash legs (spec 2026-12-16 AC11) ----------------------------------------------------------------
+
+LEG_CELLS = dict(side="sell", quantity=50, target_basis="notional", target_value=-0.98, premium=0.02,
+                 premium_dir="receive", margin_rate=0.03, margin_dir="pay", margin_frequency="quarterly",
+                 rebate_leg=0.01, rebate_leg_dir="pay", event_amount=0.002, event_dir="receive", event_trigger="maturity")
+
+
+def _fill(ws, values, formats=None):
+    for name, value in values.items():
+        cell = ws.cell(2, _snowball_col(name))
+        cell.value = value
+        if name in (formats or {}):
+            cell.number_format = formats[name]
+
+
+def test_a_row_with_legs_round_trips_to_its_results():
+    import warnings
+
+    wb = _load(build_template())
+    _fill(wb["Snowball"], LEG_CELLS, {"premium": "0.00%", "margin_rate": "0.0%", "target_value": "0.00%"})
+    data = _save(wb)
+    read = next(r for r in read_workbook(data) if r.product_type == "snowball_option")
+    asked = row_to_request("snowball_option", read.values, today=TODAY)
+    direct = row_to_request("snowball_option", {**PRODUCT_SPECS["snowball_option"].example, **LEG_CELLS}, today=TODAY)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        quote, same = RFQService().quote(asked.request), RFQService().quote(direct.request)
+    assert quote.converged and quote.solved_value == same.solved_value
+    outputs = quote_outputs(asked, quote)
+    assert set(outputs) == set(OUTPUT_COLUMNS)
+    ws = _load(fill_results(data, {(read.sheet, read.row): outputs}))["Snowball"]
+    headers = {c.value: c.column for c in ws[1] if c.value}
+    written = {name: ws.cell(2, headers[name]).value for name in OUTPUT_COLUMNS}
+    assert written["status"] == "solved"
+    assert written["trade_value"] == pytest.approx(-0.98 * 50 * 6150.0, abs=1e-5)
+    assert written["trade_value"] == pytest.approx(written["product_value"] + written["legs_value"])
+    parts = dict(part.split("=") for part in written["leg_values"].split("; "))
+    assert list(parts) == ["premium", "margin", "rebate_leg", "event"]
+    assert float(parts["premium"]) == pytest.approx(0.02 * 50 * 6150.0)
+    assert sum(map(float, parts.values())) == pytest.approx(written["legs_value"], rel=1e-8)
+
+
+@pytest.mark.parametrize("value", [0.07, 0.02, 0.0015])
+def test_a_percent_formatted_amount(value):
+    """It is a fraction of the notional, exactly the number typed, and never cash."""
+    wb = _load(build_template())
+    _fill(wb["Snowball"], {"premium": value, "premium_dir": "pay"}, {"premium": "0.00%"})
+    read = next(r for r in read_workbook(_save(wb)) if r.product_type == "snowball_option")
+    leg = row_to_request("snowball_option", read.values, today=TODAY).request.termsheet_input.cash_legs[0]
+    assert leg.amount == value * 6150.0
+    with pytest.raises(RowError, match="percentage") as err:
+        row_to_request("snowball_option", {**read.values, "leg_amounts": "abs"}, today=TODAY)
+    assert err.value.column == "premium"
+
+
+def test_readme_sheet_explains_every_shared_trade_column():
+    text = "\n".join(str(c.value or "") for c in _load(build_template())["README"]["A"])
+    for word in ("side", "quantity", "notional", "target_basis", "leg_amounts", "_dir", "trade_value", "leg_values"):
+        assert word in text, word
