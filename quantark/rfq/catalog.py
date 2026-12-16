@@ -34,6 +34,7 @@ from quantark.asset.equity.product.option import (
     ObservationSchedule,
     RangeAccrualObservationRecord,
 )
+from quantark.asset.equity.product.option import KnockInTerminationSnowballOption
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord
 from quantark.cashleg import AutocallableLegType, CashLeg, LegDirection, PaymentTrigger
 from quantark.portfolio.equity.position import EquityPosition
@@ -482,13 +483,20 @@ _OPTION_TYPE = _choice("option_type", OptionType, "call")
 
 DIRECTIONS = ("pay", "receive")
 _AT_END = "at_end"
-#: event_trigger -> what it fires on; the last column: whether the note needs a knock-in
+#: event_trigger -> what it fires on, and whether the note needs a knock-in for it
 _TRIGGERS: Dict[str, Tuple[PaymentTrigger, bool]] = {
     "ko": (PaymentTrigger.AT_KO, False),
     "ki": (PaymentTrigger.AT_KI, True),
     "maturity": (PaymentTrigger.AT_MATURITY_ANY, False),
     "maturity_no_ki": (PaymentTrigger.AT_MATURITY_NO_KO, False),
     "maturity_ki": (PaymentTrigger.AT_MATURITY_WITH_KI, True),
+}
+#: a knock-in termination snowball: a knock-in ends the note, so whatever reaches maturity never knocked in (the engines
+#: book its knock-in ends as MATURITY_WITH_KI, which AT_MATURITY_ANY would pay too)
+_KI_TERMINATION_TRIGGERS: Dict[str, Tuple[PaymentTrigger, bool]] = {
+    "ko": (PaymentTrigger.AT_KO, False),
+    "ki": (PaymentTrigger.AT_KI, True),
+    "maturity": (PaymentTrigger.AT_MATURITY_NO_KO, False),
 }
 
 
@@ -545,13 +553,15 @@ def _basic_leg_columns(margin_help: str, frequencies: Tuple[str, ...]) -> Tuple[
 
 _OPTION_LEGS = _basic_leg_columns("it accrues to maturity, whatever happens to the option", (_AT_END,) + FREQUENCIES)
 _AMOUNT_HELP = "cash leg paid when the note ends, at a knock-out or at maturity: "
-_EVENT_COLUMNS = (
-    Column("event_amount", "number", amount=True, help="cash leg: a fixed amount paid if event_trigger happens"),
-    _dir("event_dir"),
-    Column("event_trigger", "choice", default="ko", choices=tuple(_TRIGGERS),
-           help="ko, ki, maturity (not knocked out), maturity_no_ki or maturity_ki"),
-    Column("event_offset_days", "int", default=0, help="calendar days from the event's settlement to the payment"),
-)
+
+
+def _event_columns(triggers: Tuple[str, ...], trigger_help: str) -> Tuple[Column, ...]:
+    return (
+        Column("event_amount", "number", amount=True, help="cash leg: a fixed amount paid if event_trigger happens"),
+        _dir("event_dir"),
+        Column("event_trigger", "choice", default="ko", choices=triggers, help=trigger_help),
+        Column("event_offset_days", "int", default=0, help="calendar days from the event's settlement to the payment"),
+    )
 
 
 def _note_leg_columns(accrues: bool) -> Tuple[Column, ...]:
@@ -570,7 +580,11 @@ def _note_leg_columns(accrues: bool) -> Tuple[Column, ...]:
             out.append(Column(f"{leg.column}_accrual", "choice", default=leg.default_accrual,
                               choices=("flat", "annual"),
                               help="flat: the amount itself; annual: per year from the trade date (ACT/365)"))
-    return tuple(out) + _EVENT_COLUMNS
+    if accrues:
+        return tuple(out) + _event_columns(tuple(_TRIGGERS), "ko, ki, maturity (not knocked out), maturity_no_ki or "
+                                                             "maturity_ki")
+    return tuple(out) + _event_columns(tuple(_KI_TERMINATION_TRIGGERS), "ko, ki (the knock-in that ends the note) or "
+                                                                        "maturity (neither before it)")
 
 
 _LEG_UNKNOWNS: Tuple[Tuple[str, str, str], ...] = (
@@ -669,16 +683,19 @@ class _RowLegs:
         row = self.row
         leg = next(item for item in _NOTE_END_LEGS if item.column == column)
         accrual = leg.accrual or row.get(f"{column}_accrual") or "flat"
-        in_cash = row.spec.column(column).amount and not row.legs_on_notional
-        # in cash, the leg's rate is the amount itself on a notional of 1
+        # an amount is booked as cash: the rate of a leg on a notional of 1
+        notional, rate = (1.0, self._cash(column)) if row.spec.column(column).amount else (row.trade_notional,
+                                                                                         row.get(column))
         return self._on_note_end(lambda: note_end_leg(
-            self._direction(f"{column}_dir"), leg.leg_type, 1.0 if in_cash else row.trade_notional, row.get(column),
-            self.product, self.env, row.trade, row.exercise, annual=accrual == "annual", name=column))
+            self._direction(f"{column}_dir"), leg.leg_type, notional, rate, self.product, self.env, row.trade,
+            row.exercise, annual=accrual == "annual", name=column))
 
     def _event_amount(self, column: str) -> CashLeg:
         row = self.row
         direction = self._direction("event_dir")
-        trigger, needs_knock_in = _TRIGGERS[row.need("event_trigger")]
+        ends_at_knock_in = isinstance(self.product, KnockInTerminationSnowballOption)
+        triggers = _KI_TERMINATION_TRIGGERS if ends_at_knock_in else _TRIGGERS
+        trigger, needs_knock_in = triggers[row.need("event_trigger")]
         if needs_knock_in and row.get("ki_monitoring") == "none":
             raise RowError("event_trigger", f"{row.get('event_trigger')} never happens: the row has no knock-in")
         offset = row.need("event_offset_days")
@@ -1206,11 +1223,8 @@ def _unknown_unit(row: _Row) -> Tuple[float, str]:
     if unknown.scale == "level":
         return row.level_factor, f"% of {row.spec.reference}" if row.pct else "abs"
     if unknown.scale == "amount":
-        if not row.legs_on_notional:
-            return 1.0, "abs"
-        # a fixed amount is booked in cash, a leg paid at the note's end as a rate on the trade's notional
-        in_cash = unknown.field_path.endswith(".amount")
-        return (row.trade_notional if in_cash else 1.0), "fraction of notional"
+        # legs book an amount in cash
+        return (row.trade_notional, "fraction of notional") if row.legs_on_notional else (1.0, "abs")
     return 1.0, "fraction" if unknown.scale == "rate" else "abs"
 
 
@@ -1281,6 +1295,9 @@ def row_to_request(product_type: str, values: Mapping[str, Any], *,
             raise RowError(column.name, "is required")
     assert unknown is not None
     row.unknown = unknown
+    if "target_value" in row.percent_text and parsed["target_basis"] != RFQTargetBasis.NOTIONAL_FRACTION.value:
+        raise RowError("target_value", f"is cash when target_basis is {parsed['target_basis']}, got a percentage: set "
+                                       "target_basis to notional for a share of the notional")
     if unknown.needs is not None:
         reason = unknown.needs(row)
         if reason:

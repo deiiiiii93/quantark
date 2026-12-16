@@ -295,6 +295,21 @@ def test_a_percent_formatted_amount(value):
     assert err.value.column == "premium"
 
 
+def test_percent_formatted_targets_and_bounds():
+    """0.5% typed as a target means something only as a share of the notional; a bound in % of the initial price is
+    read like the level it bounds."""
+    wb = _load(build_template())
+    _fill(wb["Snowball"], {"target_value": 0.995, "unknown": "ko_barrier", "ko_barrier": None, "ko_rate": 0.15,
+                           "lower": 1.01, "upper": 1.2}, dict.fromkeys(("target_value", "lower", "upper"), "0.0%"))
+    read = next(r for r in read_workbook(_save(wb)) if r.product_type == "snowball_option")
+    with pytest.raises(RowError) as err:
+        row_to_request("snowball_option", read.values, today=TODAY)
+    assert err.value.column == "target_value"
+    asked = row_to_request("snowball_option", {**read.values, "target_basis": "notional"}, today=TODAY).request
+    assert asked.target.value == 0.995
+    assert asked.unknown.lower_bound == pytest.approx(1.01 * 6150.0)
+
+
 def test_readme_sheet_explains_every_shared_trade_column():
     text = "\n".join(str(c.value or "") for c in _load(build_template())["README"]["A"])
     for word in ("side", "quantity", "notional", "target_basis", "leg_amounts", "_dir", "trade_value", "leg_values"):

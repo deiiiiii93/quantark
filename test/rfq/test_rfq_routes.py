@@ -145,7 +145,7 @@ def test_a_product_unknown_still_needs_a_product_field():
 
 
 @pytest.mark.parametrize("path,bounds,ki_leg,route,events", [
-    ("ko_rate", (0.0, 1.0), False, "fixed_events", 2), ("ko_rate", (0.0, 1.0), True, "fixed_events", 2),
+    ("ko_rate", (0.0, 1.0), False, "folded_search", 1), ("ko_rate", (0.0, 1.0), True, "fixed_events", 2),
     ("vol", (0.1, 0.4), False, "folded_search", 1), ("barrier_config.ko_barrier", (101.0, 120.0), False,
                                                      "folded_search", 1),
     ("vol", (0.1, 0.4), True, "event_route", None)])

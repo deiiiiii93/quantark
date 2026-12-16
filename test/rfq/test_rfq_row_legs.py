@@ -194,6 +194,33 @@ def test_abs_amounts_are_cash_for_the_whole_trade():
     assert asked.unknown_unit == "abs" and is_close(quote.solved_value, 5000.0, rel_tol=1e-9)
 
 
+@pytest.mark.parametrize("engine", ["snowball_quad_engine", "pdeengine", "snowball_mcengine"])
+def test_a_knock_in_termination_ends_in_one_of_three_ways(engine):
+    """ko, ki and maturity are exclusive on this sheet: together they are the flat leg paid however the note ends."""
+    product_type = "knock_in_termination_snowball_option"
+    assert PRODUCT_SPECS[product_type].column("event_trigger").choices == ("ko", "ki", "maturity")
+    engine = next(e for e in PRODUCT_SPECS[product_type].engines if engine.split("_")[-1] in e)
+    size = dict(quantity=100, engine=engine, engine_params="num_paths=4000; seed=7" if "mc" in engine else None)
+
+    def worth(**legs):
+        pos, env = rebuild(row(product_type, **size, **legs).request)
+        return next(iter(pos.get_trade_value_breakdown(env).leg_pvs.values())).pv
+
+    ko, ki, maturity = (worth(event_amount=0.01, event_dir="receive", event_trigger=t) for t in ("ko", "ki", "maturity"))
+    assert min(ko, ki, maturity) > 0.0
+    assert is_close(ko + ki + maturity, worth(backend_premium=0.01, backend_premium_dir="receive"), rel_tol=1e-6)
+
+
+def test_solved_abs_is_cash_for_every_amount():
+    """A solved amount reads the same way whichever column it was typed in."""
+    for unknown in ("premium", "backend_premium", "rebate_leg", "min_return", "event_amount"):
+        prefix = "event" if unknown == "event_amount" else unknown
+        asked = row("snowball_option", quantity=10, unknown=unknown, target_value=61000.0, **{f"{prefix}_dir": "receive"},
+                    ko_rate=0.10)
+        out = quote_outputs(asked, RFQService().quote(asked.request))
+        assert is_close(out["solved_abs"], out["solved_value"] * 61500.0, rel_tol=1e-12), unknown
+
+
 def test_margin_base_and_premium_date():
     legs = {leg.name: leg for leg in row("european_vanilla_option", premium="2%", premium_dir="pay",
                                          premium_date="2027-03-16", margin_rate=0.03, margin_dir="receive",
@@ -288,6 +315,10 @@ def test_defaults_are_one_unit_long_without_legs():
                              event_trigger="maturity_ki"), "event_trigger"),
     ("snowball_option", dict(event_amount=0.01, event_dir="pay", event_offset_days=-1), "event_offset_days"),
     ("snowball_option", dict(unknown="premium", premium_dir="pay", lower=-0.1), "lower"),
+    ("snowball_option", dict(target_value="0.5%"), "target_value"),
+    ("snowball_option", dict(target_value="0.5%", target_basis="unit"), "target_value"),
+    ("knock_in_termination_snowball_option", dict(event_amount=0.01, event_dir="pay", event_trigger="maturity_ki"),
+     "event_trigger"),
     ("knock_out_reset_snowball_option", dict(ko_dates="2027-03-16; 2027-06-16", backend_premium=0.01,
                                              backend_premium_dir="pay"), "ko_dates"),
 ])

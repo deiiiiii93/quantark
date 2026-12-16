@@ -31,6 +31,8 @@ MAX_SHEET_COLUMNS = 512
 _FORMAT_LITERAL = re.compile(r'"[^"]*"|\\.')
 _BOOL_CHOICES = ("yes", "no", "true", "false")
 _LISTS_SHEET = "_lists"
+#: besides leg amounts: columns whose unit another cell decides, so the parser must see that a cell shows a percentage
+_UNIT_BY_ROW = frozenset({"target_value", "lower", "upper", "guess"})
 
 _README = (
     "QuantArk RFQ workbook",
@@ -64,7 +66,8 @@ _README = (
     "fractions. Interest counts calendar days over 365 from the trade date and stops when the note ends.",
     "A leg can be what you solve for: set unknown to its column, fill its _dir cell and leave the number blank.",
     "",
-    "Output columns: status (queued, solving, solved, failed), solved_value (as typed), solved_abs (as booked), "
+    "Output columns: status (queued, solving, solved, failed), solved_value (as typed), solved_abs (a price level or a "
+    "leg amount in cash), "
     "achieved_price and residual (in target_basis), quote_id, quoted_at, trade_value (product_value + legs_value, in "
     "cash, for the holder), leg_values (one by one), error.",
 )
@@ -276,7 +279,8 @@ def read_workbook(data: bytes, *, max_rows: int = 500) -> List[WorkbookRow]:
 
     Sheets are matched to products by title (case-insensitive); others are ignored. Output columns and unknown
     headers are ignored; fully blank rows are skipped. A %-formatted number in a ``level`` column is read in
-    percent points (x100); in a leg ``amount`` column it is read as percent text, which a row of cash amounts refuses.
+    percent points (x100). Where the row decides the unit (leg amounts, the target, the bounds) it is read as
+    percent text, so that the parser can refuse it as cash.
 
     Raises:
         ValidationError: not an xlsx, too large, more than ``max_rows`` RFQ rows, a sheet used far past its rows,
@@ -297,7 +301,7 @@ def read_workbook(data: bytes, *, max_rows: int = 500) -> List[WorkbookRow]:
                                   f"(limit {MAX_SHEET_ROWS} rows, {MAX_SHEET_COLUMNS} columns): clear stray cells")
         key, spec = match
         kinds = {c.name: c.kind for c in spec.columns}
-        amounts = {c.name for c in spec.columns if c.amount}
+        as_text = {c.name for c in spec.columns if c.amount} | _UNIT_BY_ROW
         headers: Dict[int, str] = {}
         letters: Dict[str, str] = {}
         for cell in ws[1]:
@@ -328,10 +332,10 @@ def read_workbook(data: bytes, *, max_rows: int = 500) -> List[WorkbookRow]:
                     continue
                 if isinstance(value, str) and not value.strip():
                     continue
-                if ((kinds[name] == "level" or name in amounts) and isinstance(value, (int, float))
+                if ((kinds[name] == "level" or name in as_text) and isinstance(value, (int, float))
                         and not isinstance(value, bool) and _is_percent_format(cell.number_format)):
                     # decimal, so that the text reads back as exactly the number in the cell
-                    value = f"{Decimal(repr(value)) * 100:f}%" if name in amounts else value * 100.0
+                    value = f"{Decimal(repr(value)) * 100:f}%" if name in as_text else value * 100.0
                 values[name] = value
             if not values:
                 continue

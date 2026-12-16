@@ -23,6 +23,24 @@ During 0.x the public API may still change between minor versions.
   `FuturesBucketHedgeStrategy`, and `NextQuarterRollPolicy`, which always holds the longest listed contract.
 - `AutocallableEngineConfig(flat_carry_convention="continuous")` reads the flat `q` from a future with continuous
   compounding and no floor, so the pricer reprices that contract. The default, `"simple"`, is unchanged.
+- `quantark.rfq` quotes a whole trade: a signed quantity and cash legs, valued exactly as
+  `EquityPosition.get_trade_value`. Pass an `EquityPosition` (`RFQPositionInput`), or `quantity` and `cash_legs` on a
+  term sheet. `RFQTarget.basis` reads the target as the trade value in cash, per unit, or as a fraction of the
+  notional. A leg's amount or rate can be the unknown (`cash_legs[premium].amount`), and `RFQQuote` carries the trade
+  value, the product value and each leg's value. Quotes without legs are bitwise unchanged.
+- RFQ rows and the xlsx template take `side`, `quantity` or `notional`, `target_basis`, and cash legs: a premium and
+  margin interest on every option sheet; backend premium and interest, a rebate, a minimum return and an amount on an
+  event on the autocallable sheets. Results gain `trade_value`, `product_value`, `legs_value` and `leg_values`, which
+  `quote_outputs(row, quote)` fills. Guide: `quantark/rfq/README.md`.
+- `quantark.cashleg.note_end_schedule(product, pricing_env)`: when an autocallable can end, without a solve, on the
+  axis the engines' event distributions use.
+
+### Changed
+
+- An RFQ row refuses a percentage as `target_value` unless `target_basis` is `notional`. It used to be read as a
+  hundredth of it in cash.
+- A %-formatted `lower`, `upper` or `guess` cell of an RFQ workbook reads like the level it bounds: 103% is 103% of the
+  initial price, not 1.03%.
 
 ### Removed
 

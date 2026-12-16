@@ -135,10 +135,13 @@ ALLOWLIST = {
     "quantark/asset/equity/lifecycle/manager.py::PortfolioLifecycleManager.register_positions":
         "N1 matched (subclass): tracker_for gives it AutocallableLifecycleTracker, whose knock-in loop terminates an "
         "N1 on a KI fixing (KO wins the tie) and books get_knock_in_settlement at the record's settlement",
-    "quantark/cashleg/folding.py::_event_structure":
-        "N1 routed first: _overlay_refusal raises CapabilityError (no overlay slot for a per-record knock-in "
-        "termination); folded_trade_value values N1 TOTAL on the engine's event route and refuses DRILLDOWN; a "
-        "KO-reset with a reset trigger refuses both modes",
+    "quantark/cashleg/folding.py::_note_structure":
+        "N1 matched (subclass): its knock-out axis and maturity are the plain snowball's. The fold never gets here: "
+        "_event_structure asks _overlay_refusal first, which raises CapabilityError for N1. note_end_schedule does, and "
+        "its docstring leaves N1's knock-in ends to the caller (rfq.legs cuts margin interest at them)",
+    "quantark/rfq/legs.py::is_autocallable":
+        "N1 matched (subclass): it ends early too; margin_interest_leg adds its knock-in dates to the cuts and "
+        "note_end_leg refuses an annual accrual on it",
     "quantark/intraday/capability.py::_rows#1":
         "exact-type: N1 has its own entry (KITerminationSnowballPDESolver, discrete); this row is the plain snowball's",
     "quantark/intraday/capability.py::_rows#2":

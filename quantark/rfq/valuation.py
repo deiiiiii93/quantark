@@ -6,9 +6,10 @@ legs. A leg reads event probabilities, and event statistics cost several product
 
 - ``PRODUCT``: no legs, one engine price per candidate.
 - ``FIXED_PRODUCT``: the unknown is a leg's term. The product and its events are solved once.
-- ``FIXED_EVENTS``: the unknown is a cash term of the product (``QuoteableFieldAdapter.events_fixed``). The events, and
-  so the legs' value, are solved once; a candidate costs one engine price.
-- ``FOLDED_SEARCH``: the unknown moves the events and the legs fold into the engine's solve (``FoldMode.TOTAL``).
+- ``FOLDED_SEARCH``: the legs fold into the engine's solve (``FoldMode.TOTAL``); a candidate costs one folded price.
+- ``FIXED_EVENTS``: the legs do not fold, but the unknown is a cash term of the product
+  (``QuoteableFieldAdapter.events_fixed``). The events, and so the legs' value, are solved once; a candidate costs one
+  engine price.
 - ``EVENT_ROUTE``: the events are solved at every candidate, as ``get_trade_value`` does.
 - ``POSITION_FOLDING``: the position books its own ``cash_leg_folding``; it is valued as it says.
 
@@ -130,10 +131,10 @@ class TradeValuer:
         if isinstance(self.adapter, LegTermAdapter):
             return ValuationRoute.FIXED_PRODUCT
         if not any(leg.requires_event_distribution() for leg in position.cash_legs):
-            return ValuationRoute.EVENT_ROUTE                              # no leg reads an event: the route costs one price
-        if self.adapter.events_fixed:
-            return ValuationRoute.FIXED_EVENTS
-        return ValuationRoute.FOLDED_SEARCH if _takes_fold_overlay(position) else ValuationRoute.EVENT_ROUTE
+            return ValuationRoute.EVENT_ROUTE            # no leg reads an event: the route costs one price
+        if _takes_fold_overlay(position):
+            return ValuationRoute.FOLDED_SEARCH          # one event solve in all; FIXED_EVENTS needs two
+        return ValuationRoute.FIXED_EVENTS if self.adapter.events_fixed else ValuationRoute.EVENT_ROUTE
 
     # --- candidates ---------------------------------------------------------------------------------------------
 
