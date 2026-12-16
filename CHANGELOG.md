@@ -43,11 +43,12 @@ curves with log-linear carry, rolling books and whole-hand hedging in the replay
 
 ### Fixed
 
-- **Phoenix on the PDE engine could return another contract's price.** The engine kept a Phoenix's knock-out, coupon
-  and knock-in records under `id(product)`, and Python gives the id of a deleted object to a later one. Pricing
-  several Phoenix contracts on one engine, where earlier ones had been deleted or changed in place, could then read the
-  records of the wrong one: 5951.6 instead of 6268.1 for a 25% knock-out rate after a 5% one. An RFQ search does exactly
-  that, and could also fail to converge. Every release since 0.1.0 has this. `PhoenixOption` now has a content-based
+- **Phoenix on the PDE engine could return another contract's price.** The engine kept a Phoenix's knock-out and
+  knock-in records (dates, barriers, knock-out rate) under `id(product)`, and Python gives the id of a deleted object to
+  a later one. Pricing several Phoenix contracts on one engine, where earlier ones had been deleted or changed in place,
+  could then read the records of the wrong one: 5951.6 instead of 6268.1 for a 25% knock-out rate after a 5% one. An RFQ
+  search on this engine does exactly that, and could also fail to converge. Coupon terms, the QUAD engines and the other
+  autocallables were not affected. Every release since 0.1.0 has this. `PhoenixOption` now has a content-based
   `cache_key()` like the other autocallables, and the engine never keeps records for a product it knows only by its id.
   The correct prices do not change.
 - **Interest legs obey the lock-out.** An `AccrualLeg` that stops at a knock-out (the default) read a survival
