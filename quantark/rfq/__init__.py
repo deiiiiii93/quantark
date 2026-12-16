@@ -19,7 +19,7 @@ from quantark.rfq.models import (
     RFQUnknownSpec,
 )
 from quantark.rfq.service import RFQService, quote_rfq
-from quantark.rfq.catalog import PRODUCT_SPECS, RowError, RowRequest, catalog_json, row_to_request
+from quantark.rfq.catalog import PRODUCT_SPECS, RowError, RowRequest, catalog_json, quote_outputs, row_to_request
 
 __all__ = [
     "RFQEngineSpec",
@@ -41,5 +41,6 @@ __all__ = [
     "RowError",
     "RowRequest",
     "catalog_json",
+    "quote_outputs",
     "row_to_request",
 ]

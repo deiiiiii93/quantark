@@ -1,5 +1,7 @@
 """The RFQ row catalog: one flat row per RFQ, for a trader's workbook or an on-screen form.
 
+A row is a trade seen by its holder: a product, a side and size (blank: long one unit), and optionally cash legs.
+
 Each product the RFQ registry builds has a ``ProductSpec``: its columns, the unknowns a trader may solve for, the desk
 default engine and the engines that price it. ``row_to_request`` turns one row (column name -> cell value) into a
 term-sheet ``RFQRequest`` that ``RFQService`` solves.
@@ -11,16 +13,21 @@ Conventions (spec 2026-12-14 D3-D9):
 - Levels are in percent of a reference when ``levels`` is ``pct`` (the default): ``initial_price`` where the product
   has one (blank: spot), else spot. ``103``, ``"103%"`` and a percent-formatted spreadsheet cell all mean 103 %.
 - Rates are fractions; ``"15%"`` reads as 0.15.
-- The target is the engine's raw price for one product (it already includes the contract multiplier).
+- The target is the trade's value (``target_basis`` trade: quantity times price, plus the legs; unit: per unit of
+  product; notional: a fraction of the notional). For one unit without legs, trade and unit are the engine's raw price
+  (which already includes the contract multiplier).
+- Cash legs are the holder's: each typed leg says ``pay`` or ``receive``, and its number is never negative. Amounts are
+  fractions of the TRADE's notional (initial price, else spot, times multiplier times quantity) or, with
+  ``leg_amounts`` abs, cash for the whole trade.
 - Every error names the column it comes from (``RowError.column``).
 """
 from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 from quantark.asset.equity.product.option import (
     AsianObservationRecord,
@@ -28,16 +35,27 @@ from quantark.asset.equity.product.option import (
     RangeAccrualObservationRecord,
 )
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord
-from quantark.rfq.builders import build_engine_from_termsheet, build_product_from_termsheet
+from quantark.cashleg import AutocallableLegType, CashLeg, LegDirection, PaymentTrigger
+from quantark.portfolio.equity.position import EquityPosition
+from quantark.priceenv import PricingEnvironment
+from quantark.rfq.builders import (
+    build_engine_from_termsheet,
+    build_pricing_env_from_market_kwargs,
+    build_product_from_termsheet,
+)
+from quantark.rfq.legs import event_leg, margin_interest_leg, note_end_leg, premium_leg
 from quantark.rfq.models import (
     RFQEngineSpec,
     RFQInputMode,
+    RFQQuote,
     RFQRequest,
     RFQTarget,
+    RFQTargetBasis,
     RFQTargetLabel,
     RFQTermsheetInput,
     RFQUnknownSpec,
 )
+from quantark.rfq.registry import is_leg_path
 from quantark.rfq.schedule import (
     CALENDARS,
     DEFAULT_CALENDAR,
@@ -61,7 +79,7 @@ from quantark.util.enum import (
     TouchType,
 )
 from quantark.util.exceptions import ValidationError
-from quantark.util.numerical import is_valid_number
+from quantark.util.numerical import is_negative, is_positive, is_valid_number
 
 __all__ = [
     "COMMON_COLUMNS",
@@ -75,6 +93,7 @@ __all__ = [
     "Unknown",
     "catalog_json",
     "product_spec",
+    "quote_outputs",
     "row_to_request",
 ]
 
@@ -82,7 +101,7 @@ LEVEL_MODES = ("pct", "abs")
 KI_MODES = ("daily", "continuous", "maturity", "none")
 #: what a solve writes back to a row
 OUTPUT_COLUMNS = ("status", "solved_value", "solved_abs", "achieved_price", "residual", "quote_id", "quoted_at",
-                  "error")
+                  "trade_value", "product_value", "legs_value", "leg_values", "error")
 
 
 class RowError(ValidationError):
@@ -104,6 +123,8 @@ class Column:
     ``kind`` is one of ``number`` (a float; ``"15%"`` reads as 0.15), ``level`` (a price level: percent of the
     reference in ``pct`` mode), ``int``, ``text``, ``bool``, ``choice`` (one of ``choices``, case-insensitive),
     ``date``, ``dates`` (a list), ``tenor`` (``6M``, ``1Y``) or ``kv`` (``key=value; key=value``).
+    ``amount`` marks a leg number that ``leg_amounts`` reads as a fraction or as cash: percent text means something
+    only in the first case, so a reader must keep a %-formatted cell recognisable.
     """
 
     name: str
@@ -113,6 +134,7 @@ class Column:
     choices: Tuple[str, ...] = ()
     help: str = ""
     group: str = "contract"
+    amount: bool = False
 
     def to_json(self) -> Dict[str, Any]:
         """Plain data for a page or a workbook header."""
@@ -126,7 +148,8 @@ class Unknown:
     """A field a trader may solve for.
 
     ``scale`` says how its numbers read: ``level`` (a price level, in the row's ``levels`` unit), ``rate`` (a
-    fraction), ``abs`` (absolute), ``spot`` (absolute, with default bounds as multiples of spot). ``bounds`` are the
+    fraction), ``abs`` (absolute), ``spot`` (absolute, with default bounds as multiples of spot), ``amount`` (a leg's
+    amount, in the row's ``leg_amounts`` unit; ``bounds`` are fractions of the trade's notional). ``bounds`` are the
     default ``(lower, upper)``: a constant pair (for ``level``: percent points), or a function of the parsed row
     returning the row's own units.
     ``column`` is the row column that holds the field's value (None for market fields).
@@ -149,6 +172,8 @@ class Unknown:
             return row.from_pct(float(lower)), row.from_pct(float(upper))
         if self.scale == "spot":
             return float(lower) * row.spot, float(upper) * row.spot
+        if self.scale == "amount" and not row.legs_on_notional:
+            return float(lower) * row.trade_notional, float(upper) * row.trade_notional
         return float(lower), float(upper)
 
 
@@ -319,6 +344,14 @@ class _Row:
         self.exercise: date = date.min
         self.calendar: TradingCalendar = trading_calendar(DEFAULT_CALENDAR)
         self.unknown: Optional[Unknown] = None
+        self.given: FrozenSet[str] = frozenset()     # the columns the row fills in (defaults left out)
+        self.percent_text: FrozenSet[str] = frozenset()
+        self.trade_notional: float = 0.0      # unsigned, of the whole trade; set once the product is built
+
+    @property
+    def legs_on_notional(self) -> bool:
+        """Whether leg amounts are fractions of the trade's notional (else cash)."""
+        return self.values.get("leg_amounts") != "abs"
 
     def get(self, name: str) -> Any:
         return self.values.get(name)
@@ -401,12 +434,24 @@ COMMON_COLUMNS: Tuple[Column, ...] = (
     Column("target_label", "choice", default="price", choices=_TARGET_LABELS, group="solve",
            help="what the target is: price, premium or reoffer"),
     Column("target_value", "number", required=True, group="solve",
-           help="the engine price to hit, for one product (it includes the contract multiplier)"),
+           help="the value to hit, in target_basis; for one unit without legs, the engine price of the product (it "
+                "includes the contract multiplier)"),
+    Column("target_basis", "choice", default="trade", choices=tuple(b.value for b in RFQTargetBasis), group="solve",
+           help="trade: the holder's value of the whole trade in cash, legs included; unit: that per unit of product; "
+                "notional: as a fraction of the notional (0.005 or 0.5%)"),
     Column("engine", "choice", help="blank: the desk default engine", group="engine"),
     Column("engine_params", "kv", help="engine parameters, e.g. grid_points=1001; num_paths=50000",
            group="engine"),
 )
 
+SIDES = ("buy", "sell")
+_SIZE = (
+    Column("side", "choice", default="buy", choices=SIDES, group="quote",
+           help="the holder buys (is long) or sells the product"),
+    Column("quantity", "number", help="units of product, positive (blank: 1, or from notional)", group="quote"),
+    Column("notional", "number", group="quote",
+           help="size in cash instead of quantity: units = notional / (initial price, else spot, x multiplier)"),
+)
 _LEVELS = Column("levels", "choice", default="pct", choices=LEVEL_MODES, group="quote",
                  help="pct: levels are % of the reference (initial price, or spot); abs: prices")
 _CALENDAR = Column("calendar", "choice", default=DEFAULT_CALENDAR, choices=CALENDARS, group="dates",
@@ -432,6 +477,225 @@ def _choice(name: str, enum_type: Any, default: str, help: str = "", group: str 
 
 _MULT = Column("contract_multiplier", "number", default=1.0, help="units of underlying per contract")
 _OPTION_TYPE = _choice("option_type", OptionType, "call")
+
+# --------------------------------------------------------------------------- cash legs
+
+DIRECTIONS = ("pay", "receive")
+_AT_END = "at_end"
+#: event_trigger -> what it fires on; the last column: whether the note needs a knock-in
+_TRIGGERS: Dict[str, Tuple[PaymentTrigger, bool]] = {
+    "ko": (PaymentTrigger.AT_KO, False),
+    "ki": (PaymentTrigger.AT_KI, True),
+    "maturity": (PaymentTrigger.AT_MATURITY_ANY, False),
+    "maturity_no_ki": (PaymentTrigger.AT_MATURITY_NO_KO, False),
+    "maturity_ki": (PaymentTrigger.AT_MATURITY_WITH_KI, True),
+}
+
+
+@dataclass(frozen=True)
+class _NoteEndLeg:
+    """A leg paid when the note ends: its column (also the leg's name), its type, and how it accrues. ``accrual``
+    None: the row chooses in ``<column>_accrual``."""
+
+    column: str
+    leg_type: AutocallableLegType
+    accrual: Optional[str]
+    default_accrual: str = "flat"
+
+
+_NOTE_END_LEGS = (
+    _NoteEndLeg("backend_premium", AutocallableLegType.BACKEND_PREMIUM, "flat"),
+    _NoteEndLeg("backend_interest", AutocallableLegType.BACKEND_INTEREST, "annual"),
+    _NoteEndLeg("rebate_leg", AutocallableLegType.REBATE, None, "annual"),
+    _NoteEndLeg("min_return", AutocallableLegType.MINIMUM_RETURN, None, "flat"),
+)
+#: leg column -> the cells that only mean something with it
+_COMPANIONS: Dict[str, Tuple[str, ...]] = {
+    "premium": ("premium_dir", "premium_date"),
+    "margin_rate": ("margin_dir", "margin_base", "margin_frequency"),
+    "backend_premium": ("backend_premium_dir",),
+    "backend_interest": ("backend_interest_dir",),
+    "rebate_leg": ("rebate_leg_dir", "rebate_leg_accrual"),
+    "min_return": ("min_return_dir", "min_return_accrual"),
+    "event_amount": ("event_dir", "event_trigger", "event_offset_days"),
+}
+
+
+def _dir(name: str) -> Column:
+    return Column(name, "choice", choices=DIRECTIONS, help="the holder pays or receives this leg (always required "
+                                                           "with it)")
+
+
+def _basic_leg_columns(margin_help: str, frequencies: Tuple[str, ...]) -> Tuple[Column, ...]:
+    return (
+        Column("leg_amounts", "choice", default="notional", choices=("notional", "abs"),
+               help="how premium and the other leg amounts read: notional: a fraction of the trade's notional (0.02 or "
+                    "2%); abs: cash for the whole trade. Rates and margin_base are always fractions"),
+        Column("premium", "number", amount=True, help="cash leg: a fixed premium or fee"),
+        _dir("premium_dir"),
+        Column("premium_date", "date", help="when the premium is paid (blank: the trade date)"),
+        Column("margin_rate", "number", help="cash leg: annual interest (ACT/365) on the margin or prepayment, from "
+                                             f"the trade date; {margin_help}. The margin itself is not exchanged"),
+        _dir("margin_dir"),
+        Column("margin_base", "number", default=1.0, help="the margin as a fraction of the notional (1 or 100%)"),
+        Column("margin_frequency", "choice", default=frequencies[0], choices=frequencies,
+               help="when margin interest is paid: periodically, or at_end, once"),
+    )
+
+
+_OPTION_LEGS = _basic_leg_columns("it accrues to maturity, whatever happens to the option", (_AT_END,) + FREQUENCIES)
+_AMOUNT_HELP = "cash leg paid when the note ends, at a knock-out or at maturity: "
+_EVENT_COLUMNS = (
+    Column("event_amount", "number", amount=True, help="cash leg: a fixed amount paid if event_trigger happens"),
+    _dir("event_dir"),
+    Column("event_trigger", "choice", default="ko", choices=tuple(_TRIGGERS),
+           help="ko, ki, maturity (not knocked out), maturity_no_ki or maturity_ki"),
+    Column("event_offset_days", "int", default=0, help="calendar days from the event's settlement to the payment"),
+)
+
+
+def _note_leg_columns(accrues: bool) -> Tuple[Column, ...]:
+    """The leg columns of an autocallable. ``accrues`` False (a knock-in termination snowball): no leg whose interest
+    would have to accrue to an early knock-in end and be paid there."""
+    stops = "it stops at the observation that ends the note"
+    out = list(_basic_leg_columns(stops, (_AT_END,) + FREQUENCIES if accrues else FREQUENCIES))
+    what = {"backend_premium": "a flat premium", "backend_interest": "annual interest on the notional",
+            "rebate_leg": "a rebate", "min_return": "a minimum return"}
+    for leg in _NOTE_END_LEGS:
+        if leg.accrual == "annual" and not accrues:
+            continue
+        out.append(Column(leg.column, "number", amount=leg.accrual != "annual", help=_AMOUNT_HELP + what[leg.column]))
+        out.append(_dir(f"{leg.column}_dir"))
+        if leg.accrual is None and accrues:
+            out.append(Column(f"{leg.column}_accrual", "choice", default=leg.default_accrual,
+                              choices=("flat", "annual"),
+                              help="flat: the amount itself; annual: per year from the trade date (ACT/365)"))
+    return tuple(out) + _EVENT_COLUMNS
+
+
+_LEG_UNKNOWNS: Tuple[Tuple[str, str, str], ...] = (
+    ("premium", "cash_legs[premium].amount", "amount"),
+    ("margin_rate", "cash_legs[margin].rate", "rate"),
+    ("backend_premium", "cash_legs[backend_premium].rate", "amount"),
+    ("backend_interest", "cash_legs[backend_interest].rate", "rate"),
+    ("rebate_leg", "cash_legs[rebate_leg].rate", "amount"),
+    ("min_return", "cash_legs[min_return].rate", "amount"),
+    ("event_amount", "cash_legs[event].amount", "amount"),
+)
+
+
+def _with_legs(spec: "ProductSpec", columns: Tuple[Column, ...]) -> "ProductSpec":
+    """``spec`` with leg columns and the leg terms a trader may solve for."""
+    names = {c.name for c in columns}
+    unknowns = tuple(Unknown(name, path, scale, (0.0, 1.0), column=name) for name, path, scale in _LEG_UNKNOWNS
+                     if name in names)
+    return replace(spec, columns=spec.columns + columns, unknowns=spec.unknowns + unknowns)
+
+
+class _RowLegs:
+    """The cash legs of a parsed row (spec 2026-12-16 D7-D9)."""
+
+    def __init__(self, row: _Row, product: Any, env: PricingEnvironment) -> None:
+        self.row = row
+        self.product = product
+        self.env = env
+
+    def build(self) -> List[CashLeg]:
+        """Every leg the row books, in column order."""
+        row, names = self.row, {c.name for c in self.row.spec.columns}
+        legs: List[CashLeg] = []
+        for column, companions in _COMPANIONS.items():
+            if column not in names:
+                continue
+            if row.get(column) is None:
+                orphan = next((c for c in companions if c in row.given), None)
+                if orphan is not None:
+                    raise RowError(column, f"is required when {orphan} is given")
+                continue
+            self._check_number(column)
+            legs.append(getattr(self, f"_{column}", self._note_end)(column))
+        return legs
+
+    # --- cells --------------------------------------------------------------------------------------------------
+
+    def _check_number(self, name: str) -> None:
+        row, value = self.row, self.row.get(name)
+        if is_negative(value, tol=0.0):
+            raise RowError(name, f"must not be negative, got {value:g}: the direction cell carries the sign")
+        column = row.spec.column(name)
+        if column.amount and not row.legs_on_notional:
+            if name in row.percent_text:
+                raise RowError(name, "is cash in leg_amounts=abs mode, got a percentage")
+        elif value > 1.0 and name in row.given:
+            raise RowError(name, f"is a fraction: {value:g} reads as {100.0 * value:g}%. Type 2% or 0.02 for two "
+                                 "percent" + (", or set leg_amounts to abs for cash" if column.amount else ""))
+
+    def _direction(self, name: str) -> LegDirection:
+        value = self.row.get(name)
+        if value is None:
+            raise RowError(name, "is required: say whether the holder pays or receives this leg")
+        return LegDirection.BUYER_PAYS if value == "pay" else LegDirection.BUYER_RECEIVES
+
+    def _cash(self, name: str) -> float:
+        """An amount column in cash for the whole trade."""
+        value = self.row.get(name)
+        return value * self.row.trade_notional if self.row.legs_on_notional else value
+
+    # --- legs ---------------------------------------------------------------------------------------------------
+
+    def _premium(self, column: str) -> CashLeg:
+        row = self.row
+        day = row.get("premium_date") or row.trade
+        if day < row.trade:
+            raise RowError("premium_date", f"{day} is before the trade date {row.trade}")
+        return premium_leg(self._direction("premium_dir"), self._cash(column), day, self.env)
+
+    def _margin_rate(self, column: str) -> CashLeg:
+        row = self.row
+        direction, base, frequency = self._direction("margin_dir"), row.need("margin_base"), row.need("margin_frequency")
+        if not 0.0 < base <= 1.0:
+            raise RowError("margin_base", f"must be a fraction of the notional in (0, 1], got {base:g}")
+        payments = None
+        if frequency != _AT_END:
+            try:
+                payments = periodic_dates(row.trade, row.exercise, frequency, 0, row.calendar)
+            except ValidationError as exc:
+                raise RowError("calendar", str(exc)) from None
+        return self._on_note_end(lambda: margin_interest_leg(
+            direction, row.get(column), base * row.trade_notional, self.product, self.env, row.trade, row.exercise,
+            payments))
+
+    def _note_end(self, column: str) -> CashLeg:
+        row = self.row
+        leg = next(item for item in _NOTE_END_LEGS if item.column == column)
+        accrual = leg.accrual or row.get(f"{column}_accrual") or "flat"
+        in_cash = row.spec.column(column).amount and not row.legs_on_notional
+        # in cash, the leg's rate is the amount itself on a notional of 1
+        return self._on_note_end(lambda: note_end_leg(
+            self._direction(f"{column}_dir"), leg.leg_type, 1.0 if in_cash else row.trade_notional, row.get(column),
+            self.product, self.env, row.trade, row.exercise, annual=accrual == "annual", name=column))
+
+    def _event_amount(self, column: str) -> CashLeg:
+        row = self.row
+        direction = self._direction("event_dir")
+        trigger, needs_knock_in = _TRIGGERS[row.need("event_trigger")]
+        if needs_knock_in and row.get("ki_monitoring") == "none":
+            raise RowError("event_trigger", f"{row.get('event_trigger')} never happens: the row has no knock-in")
+        offset = row.need("event_offset_days")
+        if offset < 0:
+            raise RowError("event_offset_days", f"must not be negative, got {offset}")
+        return event_leg(direction, self._cash(column), trigger, offset)
+
+    @staticmethod
+    def _on_note_end(build: Callable[[], CashLeg]) -> CashLeg:
+        try:
+            return build()
+        except RowError:
+            raise
+        except ValidationError as exc:
+            # every other term is checked by now: what is left is a note that ends at maturity on two dates
+            raise RowError("ko_dates", str(exc)) from None
+
 
 # --------------------------------------------------------------------------- unknowns
 
@@ -818,9 +1082,18 @@ _SPECS: Tuple[ProductSpec, ...] = (
 )
 
 
+_AUTOCALLABLES = ("snowball_option", "knock_in_termination_snowball_option", "knock_out_reset_snowball_option",
+                  "phoenix_option")
+
+
 def _with_common(spec: ProductSpec) -> ProductSpec:
+    """``spec`` with the columns every sheet shares, and its cash legs (a future takes none)."""
+    if spec.product_type in _AUTOCALLABLES:
+        spec = _with_legs(spec, _note_leg_columns(spec.product_type != "knock_in_termination_snowball_option"))
+    elif spec.product_type != "futures":
+        spec = _with_legs(spec, _OPTION_LEGS)
     names = tuple(u.name for u in spec.unknowns)
-    common = []
+    common: List[Column] = []
     for column in COMMON_COLUMNS:
         if column.name == "unknown":
             column = Column("unknown", "choice", required=True, choices=names, group="solve",
@@ -834,7 +1107,7 @@ def _with_common(spec: ProductSpec) -> ProductSpec:
         common.append(column)
     head = (_LEVELS,) if spec.product_type != "futures" else ()
     dates = _DATES if spec.dated else _MATURITY_ONLY
-    columns = tuple(common) + head + dates + spec.columns
+    columns = tuple(common) + _SIZE + head + dates + spec.columns
     seen = set()
     for column in columns:
         if column.name in seen:
@@ -872,7 +1145,8 @@ def catalog_json() -> Dict[str, Any]:
 @dataclass(frozen=True)
 class RowRequest:
     """A row ready to solve: the request, where its spot came from, the typed inputs, and how to read the solved
-    value back in the row's units (``solved_value = solved_abs / unknown_scale``)."""
+    value back in the row's units (``solved_value = solved_abs / unknown_scale``). ``quantity`` is signed; ``notional``
+    is the trade's, unsigned (None when the initial price is the unknown)."""
 
     request: RFQRequest
     spot_source: str
@@ -882,6 +1156,9 @@ class RowRequest:
     spot: float = 0.0
     valuation_date: Optional[date] = None
     extras: Dict[str, Any] = field(default_factory=dict)
+    quantity: float = 1.0
+    notional: Optional[float] = None
+    target_basis: RFQTargetBasis = RFQTargetBasis.TRADE_VALUE
 
 
 def _jsonable(value: Any) -> Any:
@@ -892,6 +1169,77 @@ def _jsonable(value: Any) -> Any:
     if isinstance(value, dict):
         return {k: _jsonable(v) for k, v in value.items()}
     return value
+
+
+def _read_bounds(row: _Row, raw: Mapping[str, Any]) -> Tuple[float, float, Optional[float]]:
+    """``(lower, upper, guess)`` of the row's unknown, in its units; fills the unknown's own blank cell with a
+    placeholder (the guess, else the middle of the bounds) so that the trade can be built."""
+    unknown, parsed = row.unknown, row.values
+    assert unknown is not None
+    # percent text is percent points for a pct-mode level
+    points = unknown.scale == "level" and row.pct
+    typed: Dict[str, Optional[float]] = {}
+    for name in ("lower", "upper", "guess"):
+        value = raw.get(name)
+        if unknown.scale == "amount" and not row.legs_on_notional and name in row.percent_text:
+            raise RowError(name, f"{unknown.name} is cash in leg_amounts=abs mode, got a percentage")
+        typed[name] = None if _blank(value) else _number(name, value, percent_points=points)
+    lower_u, upper_u = unknown.default_bounds(row)
+    lower = typed["lower"] if typed["lower"] is not None else lower_u
+    upper = typed["upper"] if typed["upper"] is not None else upper_u
+    guess = typed["guess"]
+    if not lower < upper:
+        raise RowError("lower", f"must be below upper ({lower!r} >= {upper!r})")
+    if guess is not None and not lower <= guess <= upper:
+        raise RowError("guess", f"must lie in [{lower}, {upper}], got {guess!r}")
+    if unknown.column is not None and parsed.get(unknown.column) is None:
+        parsed[unknown.column] = guess if guess is not None else 0.5 * (lower + upper)
+        if unknown.name == "initial_price":
+            row.reference = parsed["initial_price"]
+    return lower, upper, guess
+
+
+def _unknown_unit(row: _Row) -> Tuple[float, str]:
+    """``(scale, unit)``: the solved field over ``scale`` reads in ``unit``, as the trader types it."""
+    unknown = row.unknown
+    assert unknown is not None
+    if unknown.scale == "level":
+        return row.level_factor, f"% of {row.spec.reference}" if row.pct else "abs"
+    if unknown.scale == "amount":
+        if not row.legs_on_notional:
+            return 1.0, "abs"
+        # a fixed amount is booked in cash, a leg paid at the note's end as a rate on the trade's notional
+        in_cash = unknown.field_path.endswith(".amount")
+        return (row.trade_notional if in_cash else 1.0), "fraction of notional"
+    return 1.0, "fraction" if unknown.scale == "rate" else "abs"
+
+
+def _row_quantity(row: _Row, unit_notional: float) -> float:
+    """The signed units of product: ``quantity``, or ``notional`` over one unit's notional; negative on a sale."""
+    quantity, notional = row.get("quantity"), row.get("notional")
+    if quantity is not None and notional is not None:
+        raise RowError("notional", "give a quantity or a notional, not both")
+    for name, value in (("quantity", quantity), ("notional", notional)):
+        if value is not None and not is_positive(value, tol=0.0):
+            raise RowError(name, f"must be positive, got {value:g}: side says who is long")
+    if notional is not None:
+        if not is_positive(unit_notional):
+            raise RowError("notional", f"one unit has no notional ({unit_notional:g}); give a quantity")
+        quantity = notional / unit_notional
+    size = 1.0 if quantity is None else float(quantity)
+    return -size if row.get("side") == "sell" else size
+
+
+def _refuse_a_moving_notional(row: _Row) -> None:
+    """The notional is a multiple of the initial price: while that is solved for, nothing may be sized on it."""
+    if row.get("notional") is not None:
+        raise RowError("notional", "moves with the initial_price being solved: give a quantity")
+    for name in ("margin_rate", "backend_interest"):
+        if row.get(name) is not None:
+            raise RowError(name, "is interest on the notional, which moves with the initial_price being solved")
+    if row.legs_on_notional and any(c.amount and row.get(c.name) is not None for c in row.spec.columns):
+        raise RowError("leg_amounts", "fractions of the notional move with the initial_price being solved: type "
+                                      "cash amounts with leg_amounts=abs")
 
 
 def row_to_request(product_type: str, values: Mapping[str, Any], *,
@@ -925,6 +1273,8 @@ def row_to_request(product_type: str, values: Mapping[str, Any], *,
         value = raw.get(column.name)
         parsed[column.name] = column.default if _blank(value) else _parse(column, value)
     row = _Row(spec, parsed)
+    row.given = frozenset(name for name, value in raw.items() if not _blank(value))
+    row.percent_text = frozenset(name for name, value in raw.items() if isinstance(value, str) and "%" in value)
     unknown = spec.unknown(parsed["unknown"]) if parsed.get("unknown") else None
     for column in spec.columns:
         if column.required and parsed[column.name] is None and not (unknown and unknown.column == column.name):
@@ -962,34 +1312,15 @@ def row_to_request(product_type: str, values: Mapping[str, Any], *,
                                       "percents of it)")
         if "strike" in names and parsed.get("strike") is None:
             raise RowError("strike", "type the strike when solving initial_price (blank means the initial price)")
+        _refuse_a_moving_notional(row)
     if spec.reference == "initial_price" and parsed.get("initial_price") is None and unknown.name != "initial_price":
         parsed["initial_price"] = spot
     row.reference = parsed["initial_price"] if spec.reference == "initial_price" and parsed["initial_price"] \
         else spot
 
-    # lower / upper / guess read in the unknown's units: percent text is percent points for a pct-mode level
-    points = unknown.scale == "level" and row.pct
-    typed = {}
-    for name in ("lower", "upper", "guess"):
-        value = raw.get(name)
-        typed[name] = None if _blank(value) else _number(name, value, percent_points=points)
-    lower_u, upper_u = unknown.default_bounds(row)
-    lower = typed["lower"] if typed["lower"] is not None else lower_u
-    upper = typed["upper"] if typed["upper"] is not None else upper_u
-    guess = typed["guess"]
-    if not lower < upper:
-        raise RowError("lower", f"must be below upper ({lower!r} >= {upper!r})")
-    if guess is not None and not lower <= guess <= upper:
-        raise RowError("guess", f"must lie in [{lower}, {upper}], got {guess!r}")
-    # the unknown's own cell may be blank: a placeholder (guess, else mid-bounds) builds the product
-    if unknown.column is not None and parsed.get(unknown.column) is None:
-        parsed[unknown.column] = guess if guess is not None else 0.5 * (lower + upper)
-        if unknown.name == "initial_price":
-            row.reference = parsed["initial_price"]
-
-    scale = row.level_factor if unknown.scale == "level" else 1.0
-    unit = (f"% of {spec.reference}" if row.pct else "abs") if unknown.scale == "level" else \
-        ("fraction" if unknown.scale == "rate" else "abs")
+    leg_unknown = is_leg_path(unknown.field_path)
+    if not leg_unknown:                     # a leg's bounds and placeholder may need the trade's notional: below
+        lower, upper, guess = _read_bounds(row, raw)
 
     if spec.dated:
         trade = parsed["trade_date"] or valuation
@@ -1030,14 +1361,27 @@ def row_to_request(product_type: str, values: Mapping[str, Any], *,
     termsheet = RFQTermsheetInput(product_type=spec.product_type, product_kwargs=product_kwargs,
                                   market_kwargs=market, engine_spec=engine_spec)
     try:
-        build_engine_from_termsheet(termsheet)
+        engine = build_engine_from_termsheet(termsheet)
     except (ValidationError, TypeError, ValueError) as exc:
         column = "engine_params" if parsed["engine_params"] else "engine"
         raise RowError(column, str(exc)) from None
     try:
-        build_product_from_termsheet(termsheet)
+        product = build_product_from_termsheet(termsheet)
     except (ValidationError, TypeError, ValueError) as exc:
         raise RowError(None, f"invalid {spec.title}: {exc}") from None
+
+    env = build_pricing_env_from_market_kwargs(market)
+    unit_notional = EquityPosition(product=product, quantity=1.0, entry_price=0.0, underlying=underlying, engine=engine,
+                                   entry_timestamp=env.valuation_date).get_actual_notional(env)
+    quantity = _row_quantity(row, unit_notional)
+    row.trade_notional = abs(quantity) * unit_notional
+    if leg_unknown:
+        lower, upper, guess = _read_bounds(row, raw)
+        if is_negative(lower, tol=0.0):
+            raise RowError("lower", f"must not be negative, got {lower:g}: the direction cell carries the sign")
+    legs = _RowLegs(row, product, env).build()
+    termsheet = replace(termsheet, quantity=quantity, cash_legs=legs)
+    scale, unit = _unknown_unit(row)
 
     try:
         unknown_spec = RFQUnknownSpec(field_path=unknown.field_path, lower_bound=lower * scale,
@@ -1048,8 +1392,29 @@ def row_to_request(product_type: str, values: Mapping[str, Any], *,
         raise RowError("lower", str(exc)) from None
     request = RFQRequest(input_mode=RFQInputMode.TERMSHEET, unknown=unknown_spec,
                          target=RFQTarget(label=RFQTargetLabel(parsed["target_label"]),
-                                          value=parsed["target_value"]),
+                                          value=parsed["target_value"], basis=RFQTargetBasis(parsed["target_basis"])),
                          termsheet_input=termsheet, metadata={"rfq_ref": parsed.get("rfq_ref") or ""})
     inputs = {k: _jsonable(v) for k, v in raw.items() if not _blank(v)}
     return RowRequest(request=request, spot_source=spot_source, inputs=inputs, unknown_scale=scale,
-                      unknown_unit=unit, spot=spot, valuation_date=valuation)
+                      unknown_unit=unit, spot=spot, valuation_date=valuation, quantity=quantity,
+                      notional=None if unknown.name == "initial_price" else row.trade_notional,
+                      target_basis=request.target.basis)
+
+
+def quote_outputs(row: RowRequest, quote: RFQQuote) -> Dict[str, Any]:
+    """A solved row's output cells (``OUTPUT_COLUMNS``). ``leg_values`` is text: ``premium=-123; margin=45.6``."""
+    legs = quote.leg_values
+    return {
+        "status": "solved",
+        "solved_value": quote.solved_value / (row.unknown_scale or 1.0),
+        "solved_abs": quote.solved_value,
+        "achieved_price": quote.achieved_price,
+        "residual": quote.residual,
+        "quote_id": quote.quote_id,
+        "quoted_at": quote.quoted_at.isoformat(),
+        "trade_value": quote.trade_value,
+        "product_value": quote.product_value,
+        "legs_value": None if legs is None else float(sum(leg.value for leg in legs)),
+        "leg_values": None if legs is None else "; ".join(f"{leg.name}={leg.value:.10g}" for leg in legs),
+        "error": None,
+    }

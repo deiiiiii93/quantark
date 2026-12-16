@@ -12,7 +12,7 @@ from quantark.rfq.builders import (
     build_product_from_termsheet,
 )
 from quantark.rfq.catalog import PRODUCT_SPECS, RowError, catalog_json, row_to_request
-from quantark.rfq.registry import ENGINE_BUILDERS, UNKNOWN_ADAPTERS
+from quantark.rfq.registry import ENGINE_BUILDERS, UNKNOWN_ADAPTERS, is_leg_path
 from quantark.util.calendar.day_counter import DayCountConvention
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import is_close
@@ -57,7 +57,8 @@ def test_every_engine_named_is_registered():
 def test_every_unknown_is_registered_for_its_product():
     for spec in PRODUCT_SPECS.values():
         for unknown in spec.unknowns:
-            assert unknown.field_path.lower() in UNKNOWN_ADAPTERS, (spec.product_type, unknown.name)
+            assert is_leg_path(unknown.field_path) or unknown.field_path.lower() in UNKNOWN_ADAPTERS, (
+                spec.product_type, unknown.name)
 
 
 def test_catalog_json_is_plain_data():
@@ -80,6 +81,8 @@ def test_example_row_solves_and_reprices(product_type):
 def _unknown_cases():
     for spec in PRODUCT_SPECS.values():
         for unknown in spec.unknowns:
+            if is_leg_path(unknown.field_path):             # test_rfq_row_legs.py
+                continue
             yield pytest.param(spec.product_type, unknown.name, id=f"{spec.product_type}-{unknown.name}")
 
 
