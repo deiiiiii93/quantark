@@ -318,7 +318,7 @@ class AutocallableCashLeg(CashLeg):
             terminal_settlement_time=new_terminal_settlement,
         )
 
-    def with_times(self, place) -> "AutocallableCashLeg":
+    def with_times(self, place, reference=None) -> "AutocallableCashLeg":
         """See :meth:`CashLeg.with_times`."""
 
         return replace(

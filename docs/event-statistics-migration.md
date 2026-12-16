@@ -335,9 +335,12 @@ A statistic listed in `unavailable` is recorded as NaN, never as a stand-in.
     observations sit at other times, so a period next to a knock-out date could count, or miss, a whole period, legs
     were discounted from the wrong time, and an `AutocallableCashLeg` was refused. `EquityPosition.on_valuation_clock`
     now places each leg time, as the calendar date it stands for, where the environment puts that date, and marks the
-    legs `LegClock.ENVIRONMENT`; accrual fractions stay as booked. Nothing changes on a days / 365 environment or for a
-    numeric note. Legs you booked on the environment's own clock must now say so
-    (`cash_legs_clock=LegClock.ENVIRONMENT`, times from the valuation date).
+    legs `LegClock.ENVIRONMENT`; accrual fractions stay as booked. The same holds for a valuation inside the day
+    (a valuation date with a time), where the note's dates are one day nearer than its legs', **also on a days / 365
+    environment**. Nothing changes on a days / 365 environment valued at midnight, or for a numeric note. Legs you
+    booked on the environment's own clock must now say so (`cash_legs_clock=LegClock.ENVIRONMENT`, times from the
+    valuation date); a multi-day run refuses them, because it books flows on their dates, and it now honours
+    `LegClock.VALUATION` instead of reading such legs from the contract's start.
 32. **After 0.20.3: statistics with no knock-out date left.** A snowball, Phoenix or knock-in termination whose last
     knock-out date is behind now has full statistics (an empty knock-out table, the knock-ins ahead and both maturity
     outcomes). QUAD V1 and PDE returned `None`, so legs saw the plain maturity as certain; Monte Carlo raised.

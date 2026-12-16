@@ -46,8 +46,12 @@ During 0.x the public API may still change between minor versions.
 - **Legs of a dated note on a trading-day or ACT/360 market.** Leg times are days / 365, but such a market puts the
   note's dates elsewhere, so an interest period next to a knock-out date could be counted on the wrong side of it (4.5%
   on an aged monthly leg), and rebate-style legs were refused. `EquityPosition` now places the legs on the market's
-  clock, date by date. Values on a calendar-day market do not change. Times you booked on the market's own clock need
+  clock, date by date. A valuation inside the day had the same error on every market, calendar-day ones included (5 to
+  21%), and is fixed too; a calendar-day market valued at midnight does not change. Times you booked on the market's own clock need
   `cash_legs_clock=LegClock.ENVIRONMENT`. `product_clock` now calls a DCN, whose schedule is dates only, dated.
+- **Legs marked `LegClock.VALUATION` in a multi-day run.** The run read them from the contract's start, so a fee still
+  ahead could be filed as already paid. It now reads them from the run's start, and refuses `LegClock.ENVIRONMENT`.
+- **Dates deep in a long holiday.** Adjusting a date on the far side of a 10-day SSE holiday raised an error.
 - **A note whose last knock-out date is behind still knocks in.** With no knock-out date left, snowball, Phoenix and
   knock-in termination engines reported the plain maturity as certain: an amount due on a knock-in was worth 0, and
   interest ran on past a knock-in termination. Monte Carlo raised `IndexError`, on a knock-in termination already in

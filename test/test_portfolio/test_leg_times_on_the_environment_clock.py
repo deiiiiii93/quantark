@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from quantark.asset.equity.engine.mc import DCNMCEngine
+from quantark.asset.equity.lifecycle import PortfolioLifecycleManager
 from quantark.asset.equity.riskmeasures import GreeksCalculator
 from quantark.cashleg import (
     AccrualLeg,
@@ -24,16 +25,19 @@ from quantark.cashleg import (
     LegClock,
     LegDirection,
     LegSchedule,
+    SurvivalAnchor,
     SurvivalBasis,
 )
+from quantark.execution.errors import CapabilityError
 from quantark.param import SpotQuote
-from quantark.portfolio import EquityPosition
+from quantark.portfolio import EquityPosition, Portfolio
 from quantark.priceenv.clock_validation import CurveQuotingBasis
 from quantark.priceenv.date_axis import env_time
 from quantark.rfq.builders import (build_engine_from_termsheet, build_pricing_env_from_market_kwargs,
                                    build_product_from_termsheet)
 from quantark.rfq.catalog import PRODUCT_SPECS, row_to_request
 from quantark.util.calendar import BusinessDayConvention, CalendarType, DayCountConvention, create_calendar
+from quantark.util.calendar.day_counter import calculate_year_fraction
 
 from dcn_fixtures import DCN_A, calendar_env, make_dcn
 
@@ -77,8 +81,17 @@ def _interest(edges, basis, **kwargs):
                       schedule=LegSchedule(t[:-1], t[1:], t[1:]), survival_basis=basis, **kwargs)
 
 
+def _time(env, day):
+    """Where the note puts ``day``: its records' own rule, time of day included."""
+    when = START + timedelta(days=int(day))
+    if when.date() <= env.valuation_date.date():
+        return 0.0
+    return calculate_year_fraction(env.valuation_date, when, env.day_count_convention, env.bus_days_in_year,
+                                   calendar=env.calendar)
+
+
 def _df(env, day):
-    return env.get_discount_factor(env_time(env, START + timedelta(days=int(day))))
+    return env.get_discount_factor(_time(env, day))
 
 
 def _interest_by_hand(product, env, engine, edges, basis, age):
@@ -96,22 +109,25 @@ def _interest_by_hand(product, env, engine, edges, basis, age):
     return value
 
 
-#: FOLLOWING gives a holiday the next business day's time, where it IS that day's observation: only business days there
-GRIDS = [(c, g) for c in CLOCKS for g in ("on_knock_out_dates", "day_before", "weekly")
-         if c != "trading_following" or g == "on_knock_out_dates"]
+GRIDS = {
+    "on_knock_out_dates": lambda ko: ko,
+    "day_before": lambda ko: [d - 1 for d in ko],
+    "day_after": lambda ko: [d + 1 for d in ko[:-1]],
+    "weekly": lambda ko: range(5, ko[-1] + 1, 7),
+    "saturdays": lambda ko: range(3, ko[-1] + 1, 7),
+    "daily": lambda ko: range(1, ko[-1] + 1),                               # crosses every holiday of the calendar
+}
 
 
-@pytest.mark.parametrize("clock,grid", GRIDS)
+@pytest.mark.parametrize("hour", [0, 15])
+@pytest.mark.parametrize("clock", [*CLOCKS, "calendar"])
+@pytest.mark.parametrize("grid", GRIDS)
 @pytest.mark.parametrize("age", AGES)
 @pytest.mark.parametrize("basis", list(SurvivalBasis))
-def test_interest_counts_each_period_by_its_dates(clock, grid, age, basis):
-    product, env, engine = _note(**CLOCKS[clock])
-    env = _aged(env, age)
-    ko = _ko_days(product)
-    if grid == "weekly":
-        edges = [0] + list(range(5, ko[-1] + 1, 7))
-    else:
-        edges = [0] + [d - (grid == "day_before") for d in ko]
+def test_interest_counts_each_period_by_its_dates(clock, grid, age, basis, hour):
+    product, env, engine = _note(**CLOCKS.get(clock, {}))
+    env = _aged(env, age + hour / 24.0)
+    edges = [0, *GRIDS[grid](_ko_days(product))]
     leg = _interest(edges, basis)
     pv = _position(product, engine, [leg]).get_trade_value_breakdown(env).leg_pvs[leg.leg_id].pv
     assert pv == pytest.approx(_interest_by_hand(product, env, engine, edges, basis, age), rel=1e-9)
@@ -165,6 +181,65 @@ def test_folding_theta_and_a_run_rolled_position_read_the_same_clock(clock):
     legs_theta = theta.total["theta"] - theta.product["theta"]
     pv = [plain.get_trade_value_breakdown(e).leg_pvs[leg.leg_id].pv for e in (env, tomorrow)]
     assert legs_theta == pytest.approx(pv[1] - pv[0], rel=1e-3)
+
+
+@pytest.mark.parametrize("clock", ["trading", "trading_following"])
+def test_a_note_alive_until_paid_is_counted_by_dates_too(clock):
+    """A period ending on the Saturday after a Friday knock-out, paid that Friday, ends after the payment."""
+    product, env, engine = _note(**CLOCKS[clock])
+    ko = _ko_days(product)
+    edges = [0] + [d + 1 for d in ko[:-1]]
+    leg = _interest(edges, SurvivalBasis.COMPLETE_PERIOD, survival_until=SurvivalAnchor.PAYMENT)
+    pv = _position(product, engine, [leg]).get_trade_value_breakdown(env).leg_pvs[leg.leg_id].pv
+    by_hand = _interest_by_hand(product, env, engine, edges, SurvivalBasis.COMPLETE_PERIOD, 0)
+    assert pv == pytest.approx(by_hand, rel=1e-9)                           # each knock-out is paid the day it happens
+
+
+def test_a_rebate_leg_lines_up_with_the_note_inside_the_day():
+    for market in ({}, *CLOCKS.values()):
+        product, env, engine = _note(**market)
+        env = _aged(env, 47 + 15 / 24.0)
+        obs = tuple(d / 365.0 for d in _ko_days(product))
+        leg = AutocallableCashLeg(RECEIVES, leg_type=AutocallableLegType.REBATE, notional=1e6, rate=0.05,
+                                  observation_schedule=obs, accrual_factors=obs, settlement_schedule=obs,
+                                  terminal_accrual_factor=obs[-1], terminal_settlement_time=obs[-1])
+        assert _position(product, engine, [leg]).get_trade_value_breakdown(env).leg_pvs[leg.leg_id].pv > 0.0
+
+
+def test_leg_theta_is_the_next_business_day_with_periods_ending_on_saturdays():
+    product, env0, engine = _note(**TRADING)
+    leg = _interest([0, *range(3, 366, 7)], SurvivalBasis.ENTER_PERIOD)
+    position = _position(product, engine, [leg])
+    for age in (9, 16, 100, 121):
+        env = _aged(env0, age)
+        tomorrow = replace(env, valuation_date=env.calendar.add_business_days(env.valuation_date, 1))
+        theta = position.get_trade_risk(env, GreeksCalculator(), greeks=["theta"])
+        pv = [position.get_trade_value_breakdown(e).leg_pvs[leg.leg_id].pv for e in (env, tomorrow)]
+        assert theta.total["theta"] - theta.product["theta"] == pytest.approx(pv[1] - pv[0], rel=2e-3)
+
+
+@pytest.mark.parametrize("clock", [LegClock.VALUATION, LegClock.ENVIRONMENT])
+def test_a_run_starts_from_the_clock_the_legs_are_marked_with(clock):
+    product, env0, engine = _note(**TRADING)
+    env = _aged(env0, 47)
+    due = START + timedelta(days=67)
+    at = 20 / 365.0 if clock is LegClock.VALUATION else env_time(env, due)
+    fee = DeterministicLeg(RECEIVES, name="fee", amount=250.0, payment_time=at)
+    position = _position(product, engine, [fee], cash_legs_clock=clock)
+    position.underlying = "U"
+    portfolio = Portfolio(portfolio_name="p", pricing_environments={"U": env}, creation_date=env.valuation_date,
+                          trade_value=True)
+    portfolio.positions["note"] = position
+    expected = position.get_trade_value_breakdown(env).leg_pvs[fee.leg_id].pv
+    assert expected == pytest.approx(250.0 * _df(env, 67), rel=1e-12)
+    manager = PortfolioLifecycleManager(base_date=env.valuation_date, trade_value=True)
+    manager.register_positions(portfolio)
+    if clock is LegClock.ENVIRONMENT:                                       # no calendar dates to book the flows on
+        with pytest.raises(CapabilityError, match="days / 365"):
+            manager.register_leg_books(portfolio)
+        return
+    manager.register_leg_books(portfolio)
+    assert position.get_trade_value_breakdown(env).leg_pvs[fee.leg_id].pv == pytest.approx(expected, rel=1e-9)
 
 
 def test_the_position_is_placed_on_the_clock_once():

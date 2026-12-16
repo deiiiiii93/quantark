@@ -77,9 +77,11 @@ class CashLeg(ABC):
 
         return frozenset()
 
-    def with_times(self, place: Callable[[np.ndarray], np.ndarray]) -> "CashLeg":
+    def with_times(self, place: Callable[[np.ndarray], np.ndarray],
+                   reference: Optional[Callable[[np.ndarray], np.ndarray]] = None) -> "CashLeg":
         """The leg with every time of its own moved by ``place`` (array to array, non-decreasing); amounts and
-        accrual fractions stay as booked. Default: a leg with no times of its own."""
+        accrual fractions stay as booked. ``reference`` (default ``place``) moves the times a period's survival is
+        read at. Default: a leg with no times of its own."""
 
         return self
 

@@ -18,8 +18,11 @@ The FX target-redemption products and the DCN keep their own clock rules (both a
 """
 from __future__ import annotations
 
+from datetime import datetime
 from enum import Enum
-from typing import Any, Iterator, List, Tuple
+from typing import Any, Iterable, Iterator, List, Tuple
+
+import numpy as np
 
 #: Fields of a schedule record that are dates.
 _RECORD_DATE_FIELDS = (
@@ -68,6 +71,36 @@ def product_clock(product: Any) -> ProductClock:
     else:
         dated = getattr(product, "exercise_date", None) is not None or getattr(product, "maturity_date", None) is not None
     return ProductClock.DATE if dated else ProductClock.NUMERIC
+
+
+def note_times(product: Any, pricing_env: Any, dates: Iterable[datetime]) -> np.ndarray:
+    """Where ``pricing_env`` puts calendar ``dates`` for a dated ``product``: the times its own observations on those
+    dates have. The valuation date is 0 and an earlier date is negative.
+
+    An observation record counts from the valuation timestamp, so a valuation inside the day puts every later date one
+    day nearer, and on a ``BUSINESS_DAYS`` clock a holiday takes the time of the business day before it, whatever
+    ``holiday_time_adjustment`` says. A DCN counts whole dates on ``env_times``.
+    """
+    from quantark.asset.equity.product.option.dcn_option import DCNOption
+    from quantark.priceenv.date_axis import env_times
+    from quantark.util.calendar.day_counter import calculate_year_fraction
+
+    dates = list(dates)
+    if isinstance(product, DCNOption):
+        return env_times(pricing_env, dates)
+    now = pricing_env.valuation_date
+
+    def between(start: datetime, end: datetime) -> float:
+        return calculate_year_fraction(start, end, pricing_env.day_count_convention, pricing_env.bus_days_in_year,
+                                       calendar=getattr(pricing_env, "calendar", None))
+
+    def time(day: datetime) -> float:
+        if day.date() == now.date():
+            return 0.0
+        return between(now, day) if day > now else -between(day, now)
+
+    known = {day: time(day) for day in set(dates)}
+    return np.array([known[day] for day in dates], dtype=float)
 
 
 def _is_rebased_schedule_two(product: Any, config_name: str) -> bool:

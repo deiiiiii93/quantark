@@ -50,7 +50,7 @@ class DeterministicLeg(CashLeg):
             return self
         return replace(self, payment_time=payment_time)
 
-    def with_times(self, place) -> "DeterministicLeg":
+    def with_times(self, place, reference=None) -> "DeterministicLeg":
         """See :meth:`CashLeg.with_times`."""
 
         return replace(self, payment_time=float(place(np.array([float(self.payment_time)]))[0]))

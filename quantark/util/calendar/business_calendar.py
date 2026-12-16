@@ -11,6 +11,10 @@ import csv
 from quantark.util.exceptions import ValidationError
 
 
+#: the longest run of holidays a date is adjusted across (the Chinese New Year break is 10 days)
+_MAX_HOLIDAY_RUN = 31
+
+
 class BusinessDayConvention(Enum):
     """
     Business day conventions for date adjustments.
@@ -176,36 +180,20 @@ class Calendar:
     def _adjust_following(self, date: datetime) -> datetime:
         """Roll forward to next business day."""
         current = date
-        max_iterations = 10  # Prevent infinite loops
-        iterations = 0
-
-        while not self.is_business_day(current) and iterations < max_iterations:
+        for _ in range(_MAX_HOLIDAY_RUN + 1):
+            if self.is_business_day(current):
+                return current
             current = current + timedelta(days=1)
-            iterations += 1
-
-        if iterations >= max_iterations:
-            raise ValidationError(
-                f"Could not find business day within {max_iterations} days"
-            )
-
-        return current
+        raise ValidationError(f"Could not find business day within {_MAX_HOLIDAY_RUN} days")
 
     def _adjust_preceding(self, date: datetime) -> datetime:
         """Roll backward to previous business day."""
         current = date
-        max_iterations = 10  # Prevent infinite loops
-        iterations = 0
-
-        while not self.is_business_day(current) and iterations < max_iterations:
+        for _ in range(_MAX_HOLIDAY_RUN + 1):
+            if self.is_business_day(current):
+                return current
             current = current - timedelta(days=1)
-            iterations += 1
-
-        if iterations >= max_iterations:
-            raise ValidationError(
-                f"Could not find business day within {max_iterations} days"
-            )
-
-        return current
+        raise ValidationError(f"Could not find business day within {_MAX_HOLIDAY_RUN} days")
 
     def add_business_days(self, date: datetime, num_days: int) -> datetime:
         """

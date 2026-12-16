@@ -149,9 +149,9 @@ accrual period keeps its full amount. Example: struck 2026-10-01, valued 2026-10
 2027-10-01 pays 1.0 × 5 % of its base, discounted over the 356 days to payment. `EquityPosition.on_valuation_clock(env)`
 returns the rolled position; `cash_legs_clock=LegClock.VALUATION` marks legs already on the valuation date (the
 lifecycle manager and the replay engine set it on the legs they roll), so they are not rolled twice. On an
-environment with another day count (`BUSINESS_DAYS`, `ACT_360`) the legs of a dated note are then placed on its clock,
-date by date, as the note's own observations are (`LegClock.ENVIRONMENT`); amounts stay as booked. Keep booking leg times
-in days / 365.
+environment with another day count (`BUSINESS_DAYS`, `ACT_360`), or valued inside the day, the legs of a dated note are
+then placed on its clock, date by date, as the note's own observations are (`LegClock.ENVIRONMENT`); amounts stay as
+booked. Keep booking leg times in days / 365: a multi-day run refuses legs marked `ENVIRONMENT`.
 
 **A product is all dates or all floats** (the clock rule, 2026-10-26). A dated note resolves its dates against the
 valuation date; a numeric note carries no `initial_date` (one is refused at construction) and counts from the day it

@@ -265,12 +265,12 @@ class PortfolioLifecycleManager:
 
         Raises:
             CapabilityError: Legs on a position whose termination has no booking rule (barrier-family or DCN
-                trackers), or legs the book cannot book.
+                trackers), legs marked ``LegClock.ENVIRONMENT``, or legs the book cannot book.
         """
         if not self.trade_value:
             return
         from quantark.asset.equity.lifecycle.snapping import snap_time
-        from quantark.cashleg.booking import LegCashBook, LegClock, refuse_floating_notional
+        from quantark.cashleg.booking import LegCashBook, LegClock, contract_legs, refuse_floating_notional
         from quantark.execution.errors import CapabilityError
 
         for position_id, position in portfolio.positions.items():
@@ -288,7 +288,7 @@ class PortfolioLifecycleManager:
             origin = (self._autocallable[position_id].clock_origin if tracked
                       else lifecycle_clock_origin(position.product, self.base_date))
             book = LegCashBook(
-                legs,
+                contract_legs(legs, position.cash_legs_clock, origin, self.base_date),
                 position._get_unit_notional(env),
                 pd.Timestamp(origin).normalize(),
                 snap=snap_time if tracked else None,
