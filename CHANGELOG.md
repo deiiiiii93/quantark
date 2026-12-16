@@ -7,6 +7,12 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.20.4] - 2026-12-16
+
+RFQ quotes whole trades with cash legs; interest legs obey the lock-out and sit on the note's own dates; futures
+curves with log-linear carry, rolling books and whole-hand hedging in the replay. The workstation moved out to
+`quantark-workstation`, which breaks `import quantark.workstation`.
+
 ### Added
 
 - A third futures-curve convention, `futures_curve_extrapolation="flat_q_log_linear"`: the forward dividend yield
