@@ -16,10 +16,13 @@ from quantark.cashleg.folding import (
     FoldedEventCash,
     FoldMode,
     FoldOverlay,
+    NoteEnd,
+    NoteEndSchedule,
     ensure_foldable,
     fold_cash_legs,
     is_event_independent,
     is_foldable,
+    note_end_schedule,
 )
 from quantark.cashleg.leg_schedule import LegSchedule
 from quantark.cashleg.booking import (
@@ -66,6 +69,8 @@ __all__ = [
     "LegDirection",
     "LegPV",
     "LegSchedule",
+    "NoteEnd",
+    "NoteEndSchedule",
     "PaymentConvention",
     "PaymentTrigger",
     "PricingResult",
@@ -77,5 +82,6 @@ __all__ = [
     "fold_cash_legs",
     "is_event_independent",
     "is_foldable",
+    "note_end_schedule",
     "value_leg",
 ]

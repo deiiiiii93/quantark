@@ -189,19 +189,32 @@ def ensure_foldable(legs: Sequence[CashLeg]) -> None:
 # --- the solve-free event structure ---------------------------------------------------------
 
 @dataclass(frozen=True)
-class _Slot:
+class NoteEnd:
+    """One way a note ends: determined at ``determination_time``, settled at ``payment_time`` (years from the
+    valuation date). ``schedule`` is ``"main"``, or ``"pre"`` / ``"post"`` on a KO-reset."""
+
     schedule: str
     determination_time: float
     payment_time: float
 
 
 @dataclass(frozen=True)
+class NoteEndSchedule:
+    """When a note can end (``note_end_schedule``): its live knock-out observations in the event route's order, and its
+    maturity without and with a knock-in (None where the note has no knock-in branch)."""
+
+    knock_outs: Tuple[NoteEnd, ...]
+    maturity_no_ki: NoteEnd
+    maturity_ki: Optional[NoteEnd]
+
+
+@dataclass(frozen=True)
 class _Structure:
     """Event slots in the event route's order, and the distribution of given event weights."""
 
-    ko: Tuple[_Slot, ...]
-    no_ki: _Slot
-    ki: Optional[_Slot]
+    ko: Tuple[NoteEnd, ...]
+    no_ki: NoteEnd
+    ki: Optional[NoteEnd]
     distribution: Callable[[np.ndarray, float, float], EventDistribution]
 
     def weights(self) -> List[Tuple[np.ndarray, float, float]]:
@@ -222,7 +235,7 @@ def _trivial_structure(product, pricing_env) -> _Structure:
     tau = max(float(product.get_maturity(pricing_env)), 0.0)
     return _Structure(
         ko=(),
-        no_ki=_Slot("main", tau, tau),
+        no_ki=NoteEnd("main", tau, tau),
         ki=None,
         distribution=lambda p, no_ki, ki: EventDistribution.trivial(tau),
     )
@@ -356,9 +369,9 @@ def _autocallable_structure(product, pricing_env) -> _Structure:
         )
         return EventDistribution.from_statistics(stats)
 
-    terminal_slot = _Slot("main", float(terminal.determination_time), float(terminal.payment_time))
+    terminal_slot = NoteEnd("main", float(terminal.determination_time), float(terminal.payment_time))
     return _Structure(
-        ko=tuple(_Slot("main", float(rec.observation_time), _settlement(rec)) for rec in records),
+        ko=tuple(NoteEnd("main", float(rec.observation_time), _settlement(rec)) for rec in records),
         no_ki=terminal_slot,
         ki=terminal_slot,
         distribution=distribution,
@@ -430,10 +443,10 @@ def _ko_reset_structure(product, pricing_env) -> _Structure:
 
     return _Structure(
         ko=tuple(
-            _Slot("pre" if tag[i] == 0 else "post", float(times[i]), float(pays[i])) for i in order
+            NoteEnd("pre" if tag[i] == 0 else "post", float(times[i]), float(pays[i])) for i in order
         ),
-        no_ki=_Slot("pre", pre_maturity, pre_payment),
-        ki=_Slot("post", post_maturity, post_maturity + delay),
+        no_ki=NoteEnd("pre", pre_maturity, pre_payment),
+        ki=NoteEnd("post", post_maturity, post_maturity + delay),
         distribution=distribution,
     )
 
@@ -467,9 +480,9 @@ def _dcn_structure(product, pricing_env) -> _Structure:
         )
         return EventDistribution.from_statistics(stats)
 
-    maturity = _Slot("main", slots.determination, slots.payment)
+    maturity = NoteEnd("main", slots.determination, slots.payment)
     return _Structure(
-        ko=tuple(_Slot(schedule, t, p) for schedule, t, p in slots.ko),
+        ko=tuple(NoteEnd(schedule, t, p) for schedule, t, p in slots.ko),
         no_ki=maturity,
         ki=maturity,
         distribution=distribution,
@@ -477,25 +490,53 @@ def _dcn_structure(product, pricing_env) -> _Structure:
 
 
 def _event_structure(product, pricing_env) -> _Structure:
+    """The fold's event structure: ``_note_structure`` of a product whose events can carry an overlay."""
+    from quantark.execution.errors import CapabilityError
+
+    refusal = _overlay_refusal(product)
+    if refusal is not None:
+        raise CapabilityError(refusal)
+    structure = _note_structure(product, pricing_env)
+    if structure is None:
+        raise CapabilityError(f"cash legs cannot be folded into a {type(product).__name__}")
+    return structure
+
+
+def _note_structure(product, pricing_env) -> Optional[_Structure]:
+    """The events that end ``product``, or None for a product without knock-out observations."""
+    from quantark.asset.equity.product.option.dcn_option import DCNOption
     from quantark.asset.equity.product.option.ko_reset_snowball_option import (
         KnockOutResetSnowballOption,
     )
     from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
     from quantark.asset.equity.product.option.snowball_option import SnowballOption
-    from quantark.execution.errors import CapabilityError
-
-    from quantark.asset.equity.product.option.dcn_option import DCNOption
 
     if isinstance(product, DCNOption):
         return _dcn_structure(product, pricing_env)
-    refusal = _overlay_refusal(product)
-    if refusal is not None:
-        raise CapabilityError(refusal)
     if isinstance(product, KnockOutResetSnowballOption):
         return _ko_reset_structure(product, pricing_env)
     if isinstance(product, (SnowballOption, PhoenixOption)):
         return _autocallable_structure(product, pricing_env)
-    raise CapabilityError(f"cash legs cannot be folded into a {type(product).__name__}")
+    return None
+
+
+def note_end_schedule(product, pricing_env) -> NoteEndSchedule:
+    """When ``product`` can end, without a solve: the axis the engines' event distributions use, so a leg contingent
+    on the note's end can be booked on it.
+
+    A knock-in termination snowball also ends at its knock-in observations; those are not listed here
+    (``product.resolve_ki_observations``).
+
+    Raises:
+        CapabilityError: a product without knock-out observations, or a REBASED KO-reset, whose second schedule
+            depends on when the knock-in happens.
+    """
+    from quantark.execution.errors import CapabilityError
+
+    structure = _note_structure(product, pricing_env)
+    if structure is None:
+        raise CapabilityError(f"a {type(product).__name__} has no knock-out schedule that ends it")
+    return NoteEndSchedule(structure.ko, structure.no_ki, structure.ki)
 
 
 def _terminates_at_knock_in(product) -> bool:
