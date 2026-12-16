@@ -214,7 +214,7 @@ def test_ko_stream_and_scalar_outcomes():
     assert dist.payment_times_for(EventType.MATURITY_NO_KO) == pytest.approx(1.02)
     assert dist.provenance == PROV
     # survival on the observation axis, 1 before the first observation
-    assert dist.survival_at(0.1) == pytest.approx(1.0 - 0.30 * 0.1 / 0.25)
+    assert dist.survival_at(0.1) == 1.0
     assert dist.survival_at(0.5) == pytest.approx(0.60)
 
 
@@ -392,7 +392,7 @@ def test_rebased_maps_the_termination_distribution_to_array_streams():
     # survival is the termination distribution's absolute curve (D29: the 1.25 settlement alive at 1.25, gone after)
     assert dist.survival_at(1.25) == pytest.approx(0.20)
     assert dist.survival_after(1.25) == pytest.approx(0.08)
-    assert dist.survival_at(0.125) == pytest.approx(0.85)
+    assert dist.survival_at(0.125) == 1.0               # before the first observation
 
 
 def _rebased_leg(schedule=(0.25, 0.5, 0.75, 1.0)) -> AutocallableCashLeg:

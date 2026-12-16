@@ -19,7 +19,8 @@ def test_trivial_distribution_for_vanilla_product():
     assert dist.survival_probability.tolist() == [1.0, 1.0]
 
 
-def test_survival_interpolation():
+def test_survival_is_held_between_observations():
+    """A note can only end at an observation: none before the first one (a lock-out), none between two."""
     dist = on_grid(
         times=np.array([0.25, 0.5, 0.75, 1.0]),
         probabilities={
@@ -28,8 +29,10 @@ def test_survival_interpolation():
         },
         survival_probability=np.array([1.0, 0.9, 0.7, 0.6, 0.6]),
     )
-    assert dist.survival_at(0.125) == pytest.approx(0.95, abs=1e-9)
-    assert dist.survival_at(0.25) == pytest.approx(0.9, abs=1e-9)
+    assert dist.survival_at(0.125) == dist.survival_at(0.25 - 1e-6) == 1.0
+    assert dist.survival_at(0.25) == dist.survival_at(0.3) == dist.survival_at(0.5 - 1e-6) == 0.9
+    assert dist.survival_at(0.25 - 1e-12) == 0.9              # the same instant, up to rounding
+    assert dist.survival_at(1.5) == 0.6
     assert dist.survival_at(0.0) == pytest.approx(1.0, abs=1e-9)
 
 

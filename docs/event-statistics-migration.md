@@ -195,7 +195,7 @@ A statistic listed in `unavailable` is recorded as NaN, never as a stand-in.
 18. **Settled notes leave the survival at their determination time (D29).** A knock-out leaves at
     its observation row. A maturity-type termination (never-knocked-in maturity, knocked-in
     settlement, each REBASED path's own settlement) is alive at its determination time and gone right
-    after it, even while its redemption is still unpaid. Interpolation never revives it, and it stays
+    after it, even while its redemption is still unpaid. It is never revived, and it stays
     gone past the last node. Accrual legs running past a settled note's end now pay nothing on it
     (aged DCN quarterly ENTER leg to 2.0: MC 6598.93 → 3453.33). A KO-reset ABSOLUTE COMPLETE_PERIOD
     leg pays its period ending at the first schedule's maturity on the notes that mature there. A
@@ -307,7 +307,7 @@ A statistic listed in `unavailable` is recorded as NaN, never as a stand-in.
     `termination.payment_times`) and gone after it: a COMPLETE_PERIOD period ending on a settlement
     date pays on the matured mass, a period ending on a T+k knock-out's payment pays on it, and under
     EXPIRY coupon pay a knock-out accrues until the maturity payment. Survival is then a step
-    (`1 − mass paid strictly before t`), not interpolated between observations. The leg also reads
+    (`1 − mass paid strictly before t`). The leg also reads
     the maturity streams (`required_event_types`), folds as before, and `LegCashBook` truncates a
     knock-out at its settlement time. Missing termination payment times raise `ValidationError`;
     `PAYMENT` on a `PAY_FULL_SCHEDULE` leg is refused.
@@ -320,6 +320,15 @@ A statistic listed in `unavailable` is recorded as NaN, never as a stand-in.
     parameter keys") from `QuadParams.from_config` / a config file; drop it. KO-reset used to ignore the flag
     silently; it now fails the same way at `QuadParams` construction. Prices and the default
     statistics are unchanged, bit for bit.
+
+30. **After 0.20.3: survival is held between observations.** `survival_at` and `survival_after` under the
+    default anchor interpolated the knock-out part between observation dates, so a truncating
+    `AccrualLeg` lost interest while the note could not end: before the first knock-out date (a
+    lock-out), and between two dates when its periods do not start or end on them. Survival is now
+    held at the last observation, which is how `LegCashBook` always booked the cash. A knock-in
+    termination still leaves at its own record. Legs whose periods all fall on observation dates, with
+    none inside a lock-out, do not move; on a 1Y snowball with a two-month lock-out and 3% monthly interest the
+    leg is worth 6% more, and 11-12% more with weekly or daily periods.
 
 ## 10. Known limitations in 0.11.0
 

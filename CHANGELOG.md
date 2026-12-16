@@ -35,6 +35,15 @@ During 0.x the public API may still change between minor versions.
 - `quantark.cashleg.note_end_schedule(product, pricing_env)`: when an autocallable can end, without a solve, on the
   axis the engines' event distributions use.
 
+### Fixed
+
+- **Interest legs obey the lock-out.** An `AccrualLeg` that stops at a knock-out (the default) read a survival
+  interpolated between knock-out dates, so it lost interest before the first date, when the note cannot end, and between
+  dates when its periods do not fall on them. Survival is now held from one observation to the next, as the leg book
+  always paid. Values of such legs rise: on a 1Y snowball with a two-month lock-out, 3% interest paid monthly is worth
+  6% more, paid weekly 11% more. Product prices do not change, nor do legs with every period on observation dates and
+  none inside a lock-out.
+
 ### Changed
 
 - An RFQ row refuses a percentage as `target_value` unless `target_basis` is `notional`. It used to be read as a

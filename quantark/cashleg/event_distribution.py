@@ -121,7 +121,7 @@ class EventDistribution:
         terminal_times, terminal_probability: the maturity-type terminations (the never-knocked-in maturity, the
             knocked-in settlement; on a REBASED KO-reset every knocked-in settlement date) by determination time and
             mass. Spec D29: such a termination is alive at its determination and gone immediately after, so
-            ``survival_at`` steps it out right after its time (never interpolated back) and ``survival_after`` reads
+            ``survival_at`` steps it out right after its time and ``survival_after`` reads
             past it; a knock-out leaves at its own row (``survival_probability`` at a node already excludes it).
         knock_in_carried: the note was already knocked in at the valuation. The knock-in is a past event (DESIGN
             §4.9c): the KI stream is empty -- nothing of the remaining life triggers a knock-in leg; cash a past
@@ -576,8 +576,10 @@ class EventDistribution:
         ``DETERMINATION`` (default) rule.
 
         At a node it is the node's value: knock-outs at that time excluded, maturity-type terminations at that time
-        still alive. Between nodes the knock-out part is interpolated linearly, while a maturity-type termination
-        leaves as a step right after its own time (a settled note is never interpolated back to life). A strictly
+        still alive. Between nodes it is held: a note can end only at an observation, so nothing is lost before the
+        first one (a lock-out reads 1) or between two. A maturity-type termination leaves right after its own time,
+        and a knock-in termination at its own record, which need not be a node. This is the rule the leg book pays by
+        (``booking._survives_ko``). A strictly
         past time reads 1. A time at the valuation instant (``is_zero``) reads the post-observation survival of an
         event the grid keeps at 0 — a theta-shifted contract keeps the observation landing on its new origin — else 1.
 
@@ -600,10 +602,12 @@ class EventDistribution:
             return 1.0
         if t < 0.0:
             return 1.0
-        if self.terminal_times.size:
-            # the knock-out part: every node with the maturity-type mass determined before it put back
-            return float(self._interpolate(t, time_grid, self._knock_out_part)) - self._settled_before(t)
-        return float(self._interpolate(t, time_grid, survival_grid))
+        node = self._last_observation(t)
+        if not self.terminal_times.size:
+            return float(survival_grid[node])
+        # the knock-out part: every node with the maturity-type mass determined before it put back
+        alive = float(self._knock_out_part[node]) - self._settled_before(t)
+        return alive - self._ended_at_knock_in(float(time_grid[node]), t) if self.per_record_ki_settlement else alive
 
     def survival_after(self, t: float, *, anchor: SurvivalAnchor = SurvivalAnchor.DETERMINATION) -> float:
         """Survival just after ``t``: ``survival_at(t)`` less the maturity-type terminations determined at ``t``
@@ -624,7 +628,7 @@ class EventDistribution:
     @cached_property
     def _knock_out_part(self) -> np.ndarray:
         """The D29 survival nodes with the maturity-type mass determined before each node put back (the part
-        ``survival_at`` interpolates). Computed once per distribution; the arithmetic is the per-read one it
+        ``survival_at`` holds between nodes). Computed once per distribution; the arithmetic is the per-read one it
         replaces, so every read is bit-identical (CP8 minor: it was rebuilt on every read, quadratic on REBASED)."""
         settled_before = np.array([self._settled_before(float(u)) for u in self.survival_times])
         return self.survival_probability + settled_before
@@ -680,13 +684,16 @@ class EventDistribution:
             gone = gone | (np.abs(pay - t) <= Tolerance.ZERO)
         return 1.0 - float(np.sum(mass[gone]))
 
-    @staticmethod
-    def _interpolate(t: float, time_grid: np.ndarray, values: np.ndarray) -> float:
-        if t <= time_grid[0]:
-            return float(values[0])
-        if t >= time_grid[-1]:
-            return float(values[-1])
-        return float(np.interp(t, time_grid, values))
+    def _last_observation(self, t: float) -> int:
+        """The survival node in force at ``t``: the last one not after it (beyond ``Tolerance.ZERO``)."""
+        return max(int(np.searchsorted(self.survival_times, t + Tolerance.ZERO, side="right")) - 1, 0)
+
+    def _ended_at_knock_in(self, node: float, t: float) -> float:
+        """Knock-in terminations after ``node`` and up to ``t``, each gone at its own record (a node's survival
+        already excludes those up to it)."""
+        times = self.stream_times[EventType.MATURITY_WITH_KI]
+        ended = (times > node + Tolerance.ZERO) & (times <= t + Tolerance.ZERO)
+        return float(np.sum(self.probabilities[EventType.MATURITY_WITH_KI][ended]))
 
     def normalized(self) -> "EventDistribution":
         """Return a copy with tiny termination-probability drift normalized."""

@@ -134,15 +134,11 @@ cash. A percentage is refused as a target unless the basis is `notional`. `conve
 
 `quantark.rfq.legs` builds the same legs from Python.
 
-## Two traps when you build legs yourself
+## A trap when you build legs yourself
 
-- **A fractional base is one unit's.** An `AccrualLeg` whose base is a fraction of the notional uses the notional of
+**A fractional base is one unit's.** An `AccrualLeg` whose base is a fraction of the notional uses the notional of
   one unit, whatever the quantity. On a sized trade give the base as `BaseAmountMode.ABSOLUTE` cash. The quote warns, and
   keeps the value `get_trade_value` gives.
-- **Interest inside a lock-out.** An `AccrualLeg` that truncates at a knock-out reads survival through its
-  `survival_until` anchor. The default interpolates between knock-out dates, so it loses interest before the first
-  one. `SurvivalAnchor.PAYMENT` reads the exact step; the rows use it.
-
 ## How a trade with legs is solved
 
 Legs that depend on the note's events need event probabilities, which cost several times a price. So the search takes a

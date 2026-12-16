@@ -541,17 +541,6 @@ def test_every_leg_has_one_value_on_the_two_layouts(kind, name):
 # --- D29: a settled note is alive at its settlement and gone right after (both layouts) ----------------------------
 
 
-def _expected_survival(ref, nodes, t: float) -> float:
-    """The D29 reading on the paths: at a node, ``_alive``; between nodes, the knock-out part linear (the existing
-    interpolation) from just after the node before -- a note settled there already gone -- to the next node."""
-    nodes = np.asarray(nodes, dtype=float)
-    if np.any(np.abs(nodes - t) <= 1e-12) or t >= nodes[-1]:
-        return _alive(ref, t)
-    i = int(np.searchsorted(nodes, t)) - 1
-    left, right = _alive(ref, float(nodes[i]), entering=True), _alive(ref, float(nodes[i + 1]))
-    return float(np.interp(t, [nodes[i], nodes[i + 1]], [left, right]))
-
-
 def test_the_unknocked_rebased_knocked_in_note_lives_past_schedule_two_to_the_exercise():
     """D29 on the AC16 note under the owner's ruling of 2026-11-27 (run 9): paths whose schedule 2 ends at 1.25
     without a knock-out are a live put to the exercise date (2.0), settled there -- alive at 1.25, 1.3, 1.5 and in
@@ -561,7 +550,7 @@ def test_the_unknocked_rebased_knocked_in_note_lives_past_schedule_two_to_the_ex
     at = (ref["event"] == "ki_settlement") & (ref["post_end"] == 1.25)
     assert np.count_nonzero(at) > 0 and np.all(ref["det"][at] == 2.0)
     for t in (1.25, 1.3, 1.5, 1.25 + 1e-9, 2.0):
-        assert abs(dist.survival_at(t) - _expected_survival(ref, dist.survival_times, t)) <= 1e-15, t
+        assert abs(dist.survival_at(t) - _alive(ref, t)) <= 1e-15, t
     assert abs(dist.survival_after(1.25) - _alive(ref, 1.25, entering=True)) <= 1e-15
     assert dist.survival_after(1.5) >= np.count_nonzero(at) / ref["n"] - 1e-15      # still alive past 1.25
 

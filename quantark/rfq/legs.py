@@ -32,7 +32,6 @@ from quantark.cashleg import (
     LegSchedule,
     NoteEndSchedule,
     PaymentTrigger,
-    SurvivalAnchor,
     note_end_schedule,
     run_time,
 )
@@ -140,12 +139,9 @@ def margin_interest_leg(direction: LegDirection, rate: float, margin: float, pro
         starts += edges[:-1]
         stops += edges[1:]
         pays += [pay] * (len(edges) - 1)
-    # SurvivalAnchor.PAYMENT reads the exact step at each end of the note; the default anchor interpolates between
-    # knock-out dates and would lose interest inside a lock-out
-    ending = dict(ko_behavior=KOBehavior.TRUNCATE_AT_KO, survival_until=SurvivalAnchor.PAYMENT) if cuts else dict(
-        ko_behavior=KOBehavior.PAY_FULL_SCHEDULE)
+    ending = KOBehavior.TRUNCATE_AT_KO if cuts else KOBehavior.PAY_FULL_SCHEDULE
     return AccrualLeg(direction, name=name, rate=float(rate), base=BaseAmount(float(margin), BaseAmountMode.ABSOLUTE),
-                      schedule=LegSchedule(starts, stops, pays), **ending)
+                      schedule=LegSchedule(starts, stops, pays), ko_behavior=ending)
 
 
 def event_leg(direction: LegDirection, amount: float, trigger: PaymentTrigger, offset_days: int = 0,

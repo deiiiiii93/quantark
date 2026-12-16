@@ -6,7 +6,17 @@ from datetime import date, datetime
 import numpy as np
 import pytest
 
-from quantark.cashleg import AutocallableLegType, EventType, LegDirection, PaymentTrigger
+from quantark.cashleg import (
+    AccrualLeg,
+    AutocallableLegType,
+    BaseAmount,
+    BaseAmountMode,
+    EventType,
+    LegDirection,
+    LegSchedule,
+    PaymentTrigger,
+    SurvivalBasis,
+)
 from quantark.portfolio import EquityPosition
 from quantark.rfq.builders import (build_engine_from_termsheet, build_pricing_env_from_market_kwargs,
                                    build_product_from_termsheet)
@@ -112,6 +122,24 @@ def test_margin_interest_inside_a_lockout_is_certain():
     dist = case.engine.price_with_events(case.product, case.env, streams=STREAMS).event_distribution
     alive = [dist.survival_after(t, anchor=leg.survival_until) for t in leg.schedule.period_starts[:3]]
     assert alive == [1.0, 1.0, 1.0]
+
+
+@pytest.mark.parametrize("product_type", ["snowball_option", "phoenix_option", "knock_in_termination_snowball_option"])
+@pytest.mark.parametrize("engine", ["quad", "pde", "mc"])
+@pytest.mark.parametrize("basis", list(SurvivalBasis))
+def test_a_hand_built_accrual_obeys_the_lockout(product_type, engine, basis):
+    """The library's default leg, with periods that are not observation dates, is the sum over the ways the note ends:
+    all of the interest before the first observation, and from then on what each ending leaves."""
+    engine = next(e for e in PRODUCT_SPECS[product_type].engines if engine in e)
+    case = Case(product_type, engine=engine, engine_params="num_paths=4000; seed=7" if "mc" in engine else None)
+    edges = [0, 20, 45, 80, 100, 130, 200, 300, 360]                    # days; the first knock-out is on day 90
+    times = np.array(edges) / 365.0
+    leg = AccrualLeg(RECEIVES, name="funding", rate=0.03, base=BaseAmount(1e6, BaseAmountMode.ABSOLUTE),
+                     schedule=LegSchedule(times[:-1], times[1:], times[1:]), survival_basis=basis)
+    refs = edges[:-1] if basis is SurvivalBasis.ENTER_PERIOD else edges[1:]
+    by_hand = sum(p * 1e6 * 0.03 * (b - a) / 365.0 * df(b)
+                  for end_day, p in case.endings() for a, b, ref in zip(edges, edges[1:], refs) if ref < end_day)
+    assert case.pv(leg) == pytest.approx(by_hand, rel=1e-7)
 
 
 @pytest.mark.parametrize("product_type", ["snowball_option", "phoenix_option", "knock_out_reset_snowball_option",

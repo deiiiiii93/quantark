@@ -137,6 +137,13 @@ D9_CAUSES: Dict[str, str] = {
          "(``V1MarchMixin._march_backward`` binds the stencil only when it does not); the cubic row is exposed only "
          "under cause (s)'s seam (first step off), which is why (x) rides along inside ``_without_exact_first_step``. "
          "``test_the_cubic_readout_moves_no_banked_record`` pins that class",
+    "y": "survival held between observations (rfq-positions run, CHANGELOG [Unreleased]): ``survival_at`` under the "
+         "default anchor holds a node's knock-out part until the next observation (1 before the first: a lock-out) "
+         "instead of interpolating it, as the leg book always paid. Only truncating accruals read survival, and only "
+         "where a period does not start or end on an observation: the DCN cases. Checked by recomputing every record "
+         "with the interpolation (``_interpolated_survival``), which must reproduce the bank under every other cause; "
+         "``test_held_survival_is_the_leg_from_probabilities`` pins the new values themselves and "
+         "``test_held_survival_moves_only_the_dcn_accruals`` their class",
 }
 
 
@@ -1260,15 +1267,19 @@ def _d29_sources(case_id: str):
     return nodes, ko_mass, tuple(terminals), maturity_pay, float(stats.maturity.time) if f5 else None, source, env
 
 
-def _survival_by_rule(nodes, ko_mass, terminals, f5_time, t: float, *, d29: bool, entering: bool) -> float:
+def _survival_by_rule(nodes, ko_mass, terminals, f5_time, t: float, *, d29: bool, entering: bool,
+                      held: bool = False) -> float:
     """Survival at ``t`` from probabilities alone: the knock-out part linear between nodes (the distribution's
-    interpolation), flat past the last node; base drops the F5 maturity mass AT its time and holds the rest past the
+    interpolation before cause (y)) or ``held`` at the node before (cause (y), with ``d29``), flat past the last node; base drops the F5 maturity mass AT its time and holds the rest past the
     end; D29 drops every maturity-type mass right after its time (``entering``: at it), past the end too."""
     if t <= 0.0:
         return 1.0
     grid = np.r_[0.0, nodes] if nodes.size == 0 or nodes[0] > 1e-10 else nodes
     mass = np.r_[0.0, ko_mass] if grid.size != nodes.size else ko_mass
     ko_part = np.interp(t, grid, 1.0 - np.cumsum(mass))
+    if held:
+        assert d29
+        ko_part = 1.0 - float(np.sum(mass[grid <= t + 1e-10]))
     if not d29:
         if f5_time is None:
             return float(ko_part)
@@ -1281,7 +1292,7 @@ def _survival_by_rule(nodes, ko_mass, terminals, f5_time, t: float, *, d29: bool
     return float(ko_part - gone)
 
 
-def _leg_by_rule(case_id: str, leg_name: str, *, d29: bool) -> float:
+def _leg_by_rule(case_id: str, leg_name: str, *, d29: bool, held: bool = False) -> float:
     nodes, ko_mass, terminals, maturity_pay, f5_time, _, env = _d29_sources(case_id)
     leg = next(spec.leg for spec in _case(case_id).legs() if spec.name == leg_name)
     starts, ends = np.asarray(leg.schedule.period_starts), np.asarray(leg.schedule.period_ends)
@@ -1290,7 +1301,7 @@ def _leg_by_rule(case_id: str, leg_name: str, *, d29: bool) -> float:
     entering = leg.survival_basis is SurvivalBasis.ENTER_PERIOD
     reads = starts if entering else ends
     alive = np.array([_survival_by_rule(nodes, ko_mass, terminals, f5_time, float(t), d29=d29,
-                                        entering=entering and d29) for t in reads])
+                                        entering=entering and d29, held=held) for t in reads])
     pays = (np.full(starts.size, maturity_pay) if leg.payment_convention is PaymentConvention.AT_MATURITY
             else np.asarray(leg.schedule.payment_times, dtype=float))
     dfs = np.array([env.get_discount_factor(float(t)) for t in pays])
@@ -1730,6 +1741,36 @@ def _without_exact_first_step(case_id: str):
         SnowballQuadEngine._FIRST_STEP_S_F = saved
 
 
+@contextmanager
+def _interpolated_survival():
+    """Cause (y): the default-anchor survival with the knock-out part linear between observations, as before."""
+    from quantark.cashleg import EventDistribution, SurvivalAnchor
+    from quantark.util.numerical import is_zero
+
+    held = EventDistribution.survival_at
+
+    def interpolated(self, t, *, anchor=SurvivalAnchor.DETERMINATION):
+        nodes, t = self.survival_times, float(t)
+        if self.terminated or anchor is not SurvivalAnchor.DETERMINATION or is_zero(t) or t < 0.0:
+            return held(self, t, anchor=anchor)
+        if self.terminal_times.size:
+            return float(np.interp(t, nodes, self._knock_out_part)) - self._settled_before(t)
+        return float(np.interp(t, nodes, self.survival_probability))
+
+    EventDistribution.survival_at = interpolated
+    try:
+        yield
+    finally:
+        EventDistribution.survival_at = held
+
+
+@contextmanager
+def _as_banked(case_id: str):
+    """The rules the bank predates and whose moves are pinned by tests of their own: causes (s), (t), (w), (x), (y)."""
+    with _without_exact_first_step(case_id), _interpolated_survival():
+        yield
+
+
 @lru_cache(maxsize=None)
 def _case(case_id: str):
     meta = BANKED["cases"][case_id]
@@ -1738,13 +1779,13 @@ def _case(case_id: str):
 
 @lru_cache(maxsize=None)
 def _event(case_id: str):
-    with _without_exact_first_step(case_id):
+    with _as_banked(case_id):
         return cases.event_route(_case(case_id))
 
 
 @lru_cache(maxsize=None)
 def _drilldown(case_id: str):
-    with _without_exact_first_step(case_id):
+    with _as_banked(case_id):
         return cases.fold_drilldown(_case(case_id), list(BANKED["cases"][case_id]["drilldown_set"]))
 
 
@@ -1758,7 +1799,7 @@ def live_outcome(record: dict) -> dict:
     if route == "event":
         return _event(case_id)["legs"][leg]
     if route == "fold_total":
-        with _without_exact_first_step(case_id):
+        with _as_banked(case_id):
             return cases.fold_total(_case(case_id), leg)
     if route == "fold_drilldown_total":
         return _drilldown(case_id)["total"]
@@ -1767,7 +1808,7 @@ def live_outcome(record: dict) -> dict:
     if route == "fold_drilldown":
         if leg in BANKED["cases"][case_id]["drilldown_set"]:
             return _drilldown(case_id)["per_leg"][leg]
-        with _without_exact_first_step(case_id):
+        with _as_banked(case_id):
             return cases.fold_drilldown(_case(case_id), [leg])["per_leg"][leg]
     raise AssertionError(f"unknown route {route!r}")
 
@@ -2055,7 +2096,7 @@ def test_expected_moves_name_banked_records_and_d9_causes():
 @pytest.mark.parametrize("record_id", list(RECORDS) or ["<bank missing>"])
 def test_record_reproduces_or_moves_by_its_cause(record_id):
     assert BANKED is not None, f"{BANK} is not banked"
-    with _without_exact_first_step(RECORDS[record_id]["case"]):     # causes (s), (t), (w): like with like
+    with _as_banked(RECORDS[record_id]["case"]):     # like with like
         _record_reproduces_or_moves_by_its_cause(record_id)
 
 
@@ -2254,6 +2295,50 @@ def test_the_cubic_readout_moves_no_banked_record():
                 assert new[rid].get("raises") == outcome["raises"], (rid, new[rid])
             else:
                 assert float(new[rid]["value"]) == float(outcome["value"]), (rid, outcome, new[rid])
+
+
+_TRUNCATING = ("accrual_truncate_enter", "accrual_truncate_complete", "accrual_truncate_at_maturity")
+
+
+def _with_truncating_legs():
+    """Cases whose truncating accruals valued at base, or value now (a raise stays the raise the gate pins)."""
+    return sorted(cid for cid in (BANKED or {}).get("cases", {}) if f"{cid}__{_TRUNCATING[0]}__event" in RECORDS)
+
+
+@pytest.mark.parametrize("case_id", _with_truncating_legs() or ["<none>"])
+def test_held_survival_moves_only_the_dcn_accruals(case_id):
+    """Cause (y)'s class: the truncating accruals of the live DCN cases, whose periods are not on the observation
+    dates; every other case's periods are, and nothing else on the event route moves anywhere."""
+    with _interpolated_survival():
+        old = cases.event_route(_case(case_id))
+    new = cases.event_route(_case(case_id))
+    assert {k: new[k] for k in ("price", "event_npv")} == {k: old[k] for k in ("price", "event_npv")}
+    moved = set()
+    for leg, outcome in old["legs"].items():
+        if "raises" in outcome:
+            assert new["legs"][leg].get("raises") == outcome["raises"], leg
+        elif abs(new["legs"][leg]["value"] - outcome["value"]) > 1e-9 * abs(outcome["value"]):
+            moved.add(leg)
+    live_dcn = "_dcn__" in case_id and "value" in old["legs"][_TRUNCATING[0]]
+    assert moved == (set(_TRUNCATING) if live_dcn else set())
+
+
+@pytest.mark.parametrize("route", ["event", "fold_total"])
+@pytest.mark.parametrize("case_id", ["mc_dcn__dcn", "mc_dcn__dcn_receivable_alive", "pde_dcn__dcn",
+                                     "pde_dcn__dcn_receivable_alive"])
+def test_held_survival_is_the_leg_from_probabilities(case_id, route):
+    """Cause (y), the new value: each period weighs the notes not ended by it, counted from the price's own paths (MC)
+    or the statistics' rows (grid), never from a survival column."""
+    for leg in _TRUNCATING:
+        record = RECORDS[f"{case_id}__{leg}__{route}"]
+        if route == "event":
+            value = cases.event_route(_case(case_id))["legs"][leg]["value"]
+        else:
+            value = cases.fold_total(_case(case_id), leg)["value"] - _event(case_id)["event_npv"]["value"]
+        expected = _leg_by_rule(case_id, leg, d29=True, held=True)
+        tol = 1e-12 * float(record["scale"]) if "mc" in record["engine_kind"] else _d29_tol(record, expected)
+        assert abs(value - expected) <= tol, (leg, value, expected)
+        assert abs(expected - _leg_by_rule(case_id, leg, d29=True)) > 1e-4 * abs(expected), leg      # it does move
 
 
 def test_rebanks_absorbed_no_move_without_a_cause_check():

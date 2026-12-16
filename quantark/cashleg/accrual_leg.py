@@ -67,7 +67,8 @@ class AccrualLeg(CashLeg):
     other leg, which would never read them.
 
     ``survival_until`` (spec D32) says when a terminated note stops accruing for a ``TRUNCATE_AT_KO`` leg:
-    ``SurvivalAnchor.DETERMINATION`` (the default, spec D29) at the termination's determination;
+    ``SurvivalAnchor.DETERMINATION`` (the default, spec D29) at the termination's determination, so no interest is
+    lost while the note cannot end (a lock-out, or between two observations);
     ``SurvivalAnchor.PAYMENT`` (opt-in) at its payment -- every knock-out, never-knocked-in maturity, knocked-in
     settlement and REBASED path settlement counts as alive until its own payment time and gone after it. A
     distribution without the termination payment times refuses a PAYMENT leg (``ValidationError``). A
