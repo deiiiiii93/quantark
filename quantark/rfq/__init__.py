@@ -1,15 +1,19 @@
 """
-RFQ module for equity OTC quote solving.
+RFQ module for equity OTC quote solving: one unknown of a position (product, size and cash legs) so that its trade
+value hits a target. See ``quantark/rfq/README.md``.
 """
 
 from quantark.rfq.models import (
     RFQEngineSpec,
     RFQInputMode,
+    RFQLegValue,
     RFQObjectInput,
+    RFQPositionInput,
     RFQQuote,
     RFQQuoteStatus,
     RFQRequest,
     RFQTarget,
+    RFQTargetBasis,
     RFQTargetLabel,
     RFQTermsheetInput,
     RFQUnknownSpec,
@@ -20,11 +24,14 @@ from quantark.rfq.catalog import PRODUCT_SPECS, RowError, RowRequest, catalog_js
 __all__ = [
     "RFQEngineSpec",
     "RFQInputMode",
+    "RFQLegValue",
     "RFQObjectInput",
+    "RFQPositionInput",
     "RFQQuote",
     "RFQQuoteStatus",
     "RFQRequest",
     "RFQTarget",
+    "RFQTargetBasis",
     "RFQTargetLabel",
     "RFQTermsheetInput",
     "RFQUnknownSpec",

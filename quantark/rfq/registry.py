@@ -4,9 +4,10 @@ Registries and adapters for RFQ normalization.
 
 from __future__ import annotations
 
+import re
 from dataclasses import is_dataclass, replace
 from inspect import signature
-from typing import Any, Callable, Dict, Iterable, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from quantark.asset.equity.engine import PDEEngine
 from quantark.asset.equity.engine.analytical import (
@@ -65,12 +66,14 @@ from quantark.asset.equity.product.option import (
     SnowballOption,
 )
 from quantark.asset.equity.product.option.snowball_config import AirbagConfig
+from quantark.cashleg import AccrualLeg, AutocallableCashLeg, CashLeg, DeterministicLeg, FixedPayoffLeg
 from quantark.param import FlatDividendYield, FlatVolSurface
 from quantark.param.carry.dividend import is_flat_dividend_yield
 from quantark.param.vol.vol_surface import is_flat_vol_surface
 from quantark.priceenv import PricingEnvironment
 from quantark.rfq.models import RFQEngineSpec, RFQUnknownSpec
 from quantark.util.exceptions import ValidationError
+from quantark.util.numerical import is_negative
 
 
 def _camel_to_snake(name: str) -> str:
@@ -263,7 +266,12 @@ class EngineBuilderRegistry:
 
 
 class QuoteableFieldAdapter:
-    """Resolve and mutate supported quoteable fields."""
+    """Resolve and mutate supported quoteable fields.
+
+    ``events_fixed`` declares that the field only changes how much cash the product pays, never when a knock-out,
+    knock-in, coupon or maturity event happens (a coupon rate, a rebate): the event probabilities the cash legs read
+    are then the same at every candidate.
+    """
 
     def __init__(
         self,
@@ -272,8 +280,10 @@ class QuoteableFieldAdapter:
         supported_types: Optional[tuple[type, ...]] = None,
         getter: Optional[Callable[[Any, PricingEnvironment], float]] = None,
         setter: Optional[Callable[[Any, PricingEnvironment, float], None]] = None,
+        events_fixed: bool = False,
     ) -> None:
         self.field_path = field_path
+        self.events_fixed = bool(events_fixed)
         self.supported_types = supported_types
         self._getter = getter
         self._setter = setter
@@ -307,6 +317,66 @@ def register_unknown_adapter(adapter: QuoteableFieldAdapter, *aliases: str) -> N
     UNKNOWN_ADAPTERS[adapter.field_path.lower()] = adapter
     for alias in aliases:
         UNKNOWN_ADAPTERS[alias.lower()] = adapter
+
+
+_LEG_PATH = re.compile(r"^cash_legs\[(?P<key>[^\[\]]+)\]\.(?P<term>\w+)$")
+#: the term of each leg type an RFQ may solve for
+_LEG_TERMS = ((DeterministicLeg, "amount"), (FixedPayoffLeg, "amount"), (AccrualLeg, "rate"),
+              (AutocallableCashLeg, "rate"))
+
+
+class LegTermAdapter:
+    """The solvable term of one cash leg, ``cash_legs[<key>].<term>``."""
+
+    def __init__(self, field_path: str, index: int, term: str) -> None:
+        self.field_path = field_path
+        self.index = index
+        self.term = term
+
+    def with_value(self, legs: Sequence[CashLeg], candidate: float) -> List[CashLeg]:
+        """``legs`` with the term set (the leg is replaced, never changed)."""
+        out = list(legs)
+        out[self.index] = replace(out[self.index], **{self.term: float(candidate)})
+        return out
+
+
+def is_leg_path(field_path: str) -> bool:
+    """Whether a field path addresses a cash leg."""
+    return field_path.strip().lower().startswith("cash_legs")
+
+
+def resolve_leg_adapter(unknown: RFQUnknownSpec, legs: Sequence[CashLeg]) -> LegTermAdapter:
+    """The leg term ``cash_legs[<key>].<term>`` names: ``<key>`` is a leg's ``name`` or ``leg_id``, else its index.
+
+    Raises:
+        ValidationError: a malformed path, no such leg, a name several legs share, a term that is not the leg's
+            (``amount`` of a deterministic or fixed-payoff leg, ``rate`` of an accrual or autocallable leg), or a
+            negative lower bound on an amount (the leg's direction carries the sign).
+    """
+    path = unknown.field_path.strip()
+    match = _LEG_PATH.match(path)
+    if match is None:
+        raise ValidationError(f"a cash-leg field_path reads cash_legs[<index, name or leg_id>].<amount or rate>, "
+                              f"got {path!r}")
+    key, term = match.group("key").strip(), match.group("term")
+    hits = [i for i, leg in enumerate(legs) if key in (leg.name, leg.leg_id)]
+    if not hits and key.isdigit() and int(key) < len(legs):
+        hits = [int(key)]
+    if not hits:
+        known = ", ".join(str(leg.name or i) for i, leg in enumerate(legs)) or "none"
+        raise ValidationError(f"no cash leg {key!r} on this position (legs: {known})")
+    if len(hits) > 1:
+        raise ValidationError(f"{len(hits)} cash legs are called {key!r}; address one by its index or leg_id")
+    leg = legs[hits[0]]
+    expected = next((name for kind, name in _LEG_TERMS if isinstance(leg, kind)), None)
+    if expected is None:
+        raise ValidationError(f"a {type(leg).__name__} has no term an RFQ can solve for")
+    if term != expected:
+        raise ValidationError(f"{path}: the solvable term of a {type(leg).__name__} is {expected!r}")
+    if term == "amount" and is_negative(unknown.lower_bound, tol=0.0):
+        raise ValidationError(f"{path}: an amount cannot be negative (lower_bound {unknown.lower_bound:g}); the "
+                              "leg's direction carries the sign")
+    return LegTermAdapter(path, hits[0], term)
 
 
 def resolve_unknown_adapter(
@@ -522,7 +592,7 @@ def _register_default_unknowns() -> None:
     )
     register_unknown_adapter(
         QuoteableFieldAdapter(
-            "payout", supported_types=(CashOrNothingDigitalOption,)
+            "payout", supported_types=(CashOrNothingDigitalOption,), events_fixed=True
         )
     )
     register_unknown_adapter(
@@ -549,6 +619,7 @@ def _register_default_unknowns() -> None:
                 OneTouchOption,
                 DoubleOneTouchOption,
             ),
+            events_fixed=True,
         )
     )
     register_unknown_adapter(
@@ -572,6 +643,7 @@ def _register_default_unknowns() -> None:
             setter=lambda product, pricing_env, candidate: _set_barrier_config_field(
                 product, "barrier_config", "ko_rate", candidate
             ),
+            events_fixed=True,
         ),
         "ko_rate",
     )
@@ -598,7 +670,7 @@ def _register_default_unknowns() -> None:
     register_unknown_adapter(
         QuoteableFieldAdapter(
             "coupon_config.coupon_rate",
-            supported_types=(PhoenixOption,),
+            supported_types=(PhoenixOption,), events_fixed=True,
         ),
         "coupon_rate",
     )
@@ -615,6 +687,7 @@ def _register_default_unknowns() -> None:
             setter=lambda product, pricing_env, candidate: _set_barrier_config_field(
                 product, "post_barrier_config", "ko_rate", candidate
             ),
+            events_fixed=True,
         )
     )
     register_unknown_adapter(
@@ -628,7 +701,7 @@ def _register_default_unknowns() -> None:
     register_unknown_adapter(
         QuoteableFieldAdapter(
             "range_config.accrual_rate",
-            supported_types=(RangeAccrualOption,),
+            supported_types=(RangeAccrualOption,), events_fixed=True,
         )
     )
     register_unknown_adapter(

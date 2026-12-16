@@ -4,12 +4,15 @@ RFQ quote solving service.
 
 from __future__ import annotations
 
-from copy import deepcopy
+import warnings
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Tuple
 from uuid import uuid4
 
+from quantark.cashleg import AccrualLeg, BaseAmountMode
+from quantark.portfolio.equity.position import EquityPosition
+from quantark.priceenv import PricingEnvironment
 from quantark.rfq.builders import (
     build_engine_from_termsheet,
     build_pricing_env_from_market_kwargs,
@@ -20,23 +23,32 @@ from quantark.rfq.models import (
     RFQQuote,
     RFQQuoteStatus,
     RFQRequest,
+    RFQTargetBasis,
+    RFQUnknownSpec,
 )
-from quantark.rfq.registry import resolve_unknown_adapter
-from quantark.util.exceptions import PricingError
+from quantark.rfq.registry import is_leg_path, resolve_leg_adapter, resolve_unknown_adapter
+from quantark.rfq.valuation import EVENT_ROUTE, TradeValuer, UnitObjective
+from quantark.util.exceptions import PricingError, QuantArkException
 from quantark.util.numerical import Tolerance, is_close, is_zero
 
 
 @dataclass(frozen=True)
-class _NormalizedRFQContext:
-    product: Any
-    pricing_env: Any
-    engine: Any
-    field_label: str
-    request_summary: dict[str, Any]
+class _Solution:
+    """A root of the objective; ``on_sight`` when a bound, the guess or a scan point was already on target."""
+
+    value: float
+    bracket: str
+    on_sight: bool
 
 
 class RFQService:
     """In-memory RFQ solver.
+
+    Every request is valued as an ``EquityPosition`` (a product-only request is one unit without legs): the unknown
+    is solved so that its ``get_trade_value`` hits the target, which the request states in cash, per unit or as a
+    fraction of notional (``RFQTargetBasis``). ``price_tolerance`` is judged in cash per unit of product, so it
+    does not depend on the size of the trade. ``engine_summary["valuation"]`` names the route the search took
+    (``quantark.rfq.valuation``); a shortcut route is confirmed on the event route, and redone there if it misses.
 
     The unknown is solved by a safeguarded secant inside ``[lower_bound, upper_bound]``. When the bounds do not
     bracket the target (a price that is not monotone in the unknown, such as a knock-out option in vol), a bracket
@@ -61,147 +73,136 @@ class RFQService:
 
     def quote(self, request: RFQRequest) -> RFQQuote:
         """Solve a single-unknown RFQ request."""
-        context = self._normalize_request(request)
-        adapter = resolve_unknown_adapter(
-            request.unknown, context.product, context.pricing_env
-        )
-        solved_value, achieved_price, bracket = self._solve(
-            context.product,
-            context.pricing_env,
-            context.engine,
-            adapter,
-            request,
-        )
-        residual = achieved_price - request.target.value
+        position, pricing_env = self._position_of(request)
+        unknown, target = request.unknown, request.target
+        if is_leg_path(unknown.field_path):
+            adapter = resolve_leg_adapter(unknown, position.cash_legs)
+        else:
+            adapter = resolve_unknown_adapter(unknown, position.product, pricing_env)
+        _warn_fractional_bases(position)
+
+        valuer = TradeValuer(position, pricing_env, adapter)
+        solution, route = self._solve_trade(valuer, request)
+        valuation = valuer.breakdown(solution.value)
+        plain = (not position.cash_legs and is_close(position.quantity, 1.0, rel_tol=0.0, abs_tol=0.0)
+                 and target.basis is RFQTargetBasis.TRADE_VALUE)
+        if plain:
+            # one unit, no legs: a point already on target reports the target itself
+            achieved = target.value if solution.on_sight else valuation.trade_value
+            notional = unit_residual = None
+        else:
+            achieved = valuation.trade_value / valuer.basis_scale(target.basis, solution.value)
+            notional = valuer.notional(solution.value)
+            unit_residual = valuer.unit_objective(lambda _: valuation.trade_value, target)(solution.value)
 
         return RFQQuote(
             quote_id=f"rfq-{uuid4().hex[:12]}",
             quoted_at=datetime.utcnow(),
             status=RFQQuoteStatus.SUCCESS,
             field_path=adapter.field_path,
-            field_label=context.field_label,
-            solved_value=solved_value,
-            target_label=request.target.label,
-            target_value=request.target.value,
-            achieved_price=achieved_price,
-            residual=residual,
+            field_label=unknown.display_label or unknown.field_path,
+            solved_value=solution.value,
+            target_label=target.label,
+            target_value=target.value,
+            achieved_price=achieved,
+            residual=achieved - target.value,
             engine_summary={
-                "engine_class": type(context.engine).__name__,
+                "engine_class": type(position.engine).__name__,
                 "engine_type": getattr(
-                    getattr(context.engine, "engine_type", None),
+                    getattr(position.engine, "engine_type", None),
                     "name",
-                    str(getattr(context.engine, "engine_type", "unknown")),
+                    str(getattr(position.engine, "engine_type", "unknown")),
                 ),
-                "bracket": bracket,
+                "bracket": solution.bracket,
+                "valuation": route,
             },
-            request_summary=context.request_summary,
-            valid_until=request.valid_until,
-        )
-
-    def _normalize_request(self, request: RFQRequest) -> _NormalizedRFQContext:
-        if request.input_mode == RFQInputMode.OBJECT:
-            object_input = request.object_input
-            assert object_input is not None
-            return _NormalizedRFQContext(
-                product=object_input.product,
-                pricing_env=object_input.pricing_env,
-                engine=object_input.engine,
-                field_label=request.unknown.display_label or request.unknown.field_path,
-                request_summary={
-                    "input_mode": request.input_mode.value,
-                    "product_type": type(object_input.product).__name__,
-                    "engine_class": type(object_input.engine).__name__,
-                    "field_path": request.unknown.field_path,
-                    "target_label": request.target.label.value,
-                },
-            )
-
-        termsheet_input = request.termsheet_input
-        assert termsheet_input is not None
-        product = build_product_from_termsheet(termsheet_input)
-        pricing_env = build_pricing_env_from_market_kwargs(
-            termsheet_input.market_kwargs
-        )
-        engine = build_engine_from_termsheet(termsheet_input)
-        return _NormalizedRFQContext(
-            product=product,
-            pricing_env=pricing_env,
-            engine=engine,
-            field_label=request.unknown.display_label or request.unknown.field_path,
             request_summary={
                 "input_mode": request.input_mode.value,
-                "product_type": type(product).__name__,
-                "engine_class": type(engine).__name__,
-                "field_path": request.unknown.field_path,
-                "target_label": request.target.label.value,
+                "product_type": type(position.product).__name__,
+                "engine_class": type(position.engine).__name__,
+                "field_path": unknown.field_path,
+                "target_label": target.label.value,
+                "target_basis": target.basis.value,
+                "quantity": position.quantity,
+                "cash_legs": len(position.cash_legs),
             },
+            valid_until=request.valid_until,
+            target_basis=target.basis,
+            quantity=float(position.quantity),
+            notional=notional,
+            trade_value=valuation.trade_value,
+            product_value=valuation.product_value,
+            leg_values=valuation.leg_values,
+            unit_residual=unit_residual,
         )
 
-    def _evaluate_candidate(
-        self,
-        base_product: Any,
-        base_pricing_env: Any,
-        engine: Any,
-        adapter: Any,
-        candidate: float,
-    ) -> float:
-        product = deepcopy(base_product)
-        pricing_env = deepcopy(base_pricing_env)
-        adapter.set_value(product, pricing_env, candidate)
-        return float(engine.price(product, pricing_env))
+    @staticmethod
+    def _position_of(request: RFQRequest) -> Tuple[EquityPosition, PricingEnvironment]:
+        """The position a request quotes, and its market."""
+        if request.input_mode is RFQInputMode.POSITION:
+            assert request.position_input is not None
+            return request.position_input.position, request.position_input.pricing_env
+        if request.input_mode is RFQInputMode.OBJECT:
+            assert request.object_input is not None
+            product, engine = request.object_input.product, request.object_input.engine
+            pricing_env, quantity, legs = request.object_input.pricing_env, 1.0, ()
+        else:
+            sheet = request.termsheet_input
+            assert sheet is not None
+            product = build_product_from_termsheet(sheet)
+            pricing_env = build_pricing_env_from_market_kwargs(sheet.market_kwargs)
+            engine = build_engine_from_termsheet(sheet)
+            quantity, legs = sheet.quantity, sheet.cash_legs
+        underlying = getattr(getattr(pricing_env, "spot_quote", None), "asset_name", None) or "RFQ"
+        return EquityPosition(
+            product=product, quantity=quantity, entry_price=0.0, underlying=underlying, engine=engine,
+            entry_timestamp=getattr(pricing_env, "valuation_date", None), cash_legs=list(legs),
+        ), pricing_env
 
-    def _objective(
-        self,
-        base_product: Any,
-        base_pricing_env: Any,
-        engine: Any,
-        adapter: Any,
-        request: RFQRequest,
-        candidate: float,
-    ) -> float:
-        return (
-            self._evaluate_candidate(
-                base_product, base_pricing_env, engine, adapter, candidate
-            )
-            - request.target.value
-        )
+    def _solve_trade(self, valuer: TradeValuer, request: RFQRequest) -> Tuple[_Solution, str]:
+        """The solution and the valuation route it was accepted on."""
+        exact = valuer.unit_objective(lambda x: valuer.exact(x).trade_value, request.target)
+        if valuer.is_shortcut:
+            try:
+                solution = self._solve(valuer.unit_objective(valuer.search_value, request.target), request.unknown)
+                if is_close(exact(solution.value), 0.0, abs_tol=self.price_tolerance):
+                    return solution, valuer.route
+            except QuantArkException:
+                pass                # the event route below decides, and reports, what is wrong with the request
+            return self._solve(exact, request.unknown), EVENT_ROUTE
+        return self._solve(exact, request.unknown), valuer.route
 
-    def _solve(
-        self,
-        base_product: Any,
-        base_pricing_env: Any,
-        engine: Any,
-        adapter: Any,
-        request: RFQRequest,
-    ) -> Tuple[float, float, str]:
-        lower = request.unknown.lower_bound
-        upper = request.unknown.upper_bound
+    def _solve(self, objective: UnitObjective, unknown: RFQUnknownSpec) -> _Solution:
+        """A root of ``objective`` within the bounds of ``unknown``.
 
-        def objective(x: float) -> float:
-            return self._objective(base_product, base_pricing_env, engine, adapter, request, x)
+        Raises:
+            PricingError: no sign change found, or no convergence within ``max_iterations``.
+        """
+        lower = unknown.lower_bound
+        upper = unknown.upper_bound
 
         f_lower = objective(lower)
         if is_close(f_lower, 0.0, abs_tol=self.price_tolerance):
-            return lower, request.target.value, "bounds"
+            return _Solution(lower, "bounds", True)
 
         f_upper = objective(upper)
         if is_close(f_upper, 0.0, abs_tol=self.price_tolerance):
-            return upper, request.target.value, "bounds"
+            return _Solution(upper, "bounds", True)
 
         bracket = "bounds"
         x_low, x_high, y_low, y_high = lower, upper, f_lower, f_upper
         if f_lower * f_upper > 0:
-            found = self._scan(objective, lower, upper, f_lower, f_upper, request.unknown.initial_guess)
+            found = self._scan(objective, lower, upper, f_lower, f_upper, unknown.initial_guess)
             if found is None:
                 raise PricingError(
                     "RFQ target is not bracketed by the supplied unknown bounds"
                 )
             if len(found) == 1:
-                return found[0], request.target.value, "scan"
+                return _Solution(found[0], "scan", True)
             x_low, x_high, y_low, y_high = found
             bracket = "scan"
 
-        guess = request.unknown.initial_guess
+        guess = unknown.initial_guess
         x_mid = guess if guess is not None and x_low < guess < x_high else None
 
         for _ in range(self.max_iterations):
@@ -215,14 +216,9 @@ class RFQService:
                     else:
                         x_mid = 0.5 * (x_low + x_high)
 
-            y_mid = self._objective(
-                base_product, base_pricing_env, engine, adapter, request, x_mid
-            )
+            y_mid = objective(x_mid)
             if is_close(y_mid, 0.0, abs_tol=self.price_tolerance):
-                achieved = self._evaluate_candidate(
-                    base_product, base_pricing_env, engine, adapter, x_mid
-                )
-                return x_mid, achieved, bracket
+                return _Solution(x_mid, bracket, False)
 
             if y_low * y_mid < 0:
                 x_high = x_mid
@@ -233,13 +229,8 @@ class RFQService:
 
             if abs(x_high - x_low) <= self.value_tolerance:
                 best = 0.5 * (x_low + x_high)
-                achieved = self._evaluate_candidate(
-                    base_product, base_pricing_env, engine, adapter, best
-                )
-                if is_close(
-                    achieved, request.target.value, abs_tol=self.price_tolerance
-                ):
-                    return best, achieved, bracket
+                if objective.reached(best, self.price_tolerance):
+                    return _Solution(best, bracket, False)
                 break
 
             x_mid = None
@@ -308,6 +299,19 @@ class RFQService:
                 left, y_left = new_left, y_new
             width *= 2.0
         return None
+
+
+def _warn_fractional_bases(position: EquityPosition) -> None:
+    """Warn about accrual legs on a fraction of notional in a sized trade: ``EquityPosition`` resolves the fraction on
+    ONE unit's notional, while a leg is cash for the whole trade."""
+    if is_close(abs(position.quantity), 1.0):
+        return
+    for i, leg in enumerate(position.cash_legs):
+        if isinstance(leg, AccrualLeg) and leg.base.mode is not BaseAmountMode.ABSOLUTE:
+            warnings.warn(
+                f"cash leg {leg.name or i!r} accrues on a fraction of ONE unit's notional, but the trade has "
+                f"{position.quantity:g} units; give its base as ABSOLUTE cash for the whole trade",
+                UserWarning, stacklevel=3)
 
 
 def quote_rfq(request: RFQRequest, **service_kwargs: Any) -> RFQQuote:
