@@ -28,7 +28,7 @@ from quantark.cashleg import CashLeg, FoldMode, LegDirection, PricingResult, ens
 from quantark.execution.errors import CapabilityError
 from quantark.portfolio.equity.position import EquityPosition
 from quantark.priceenv import PricingEnvironment
-from quantark.rfq.models import RFQLegValue, RFQTarget, RFQTargetBasis
+from quantark.rfq.models import RFQLegValue, RFQTarget, RFQTargetBasis, unit_tolerance
 from quantark.rfq.registry import LegTermAdapter, QuoteableFieldAdapter
 from quantark.util.enum import PostKOScheduleMode
 from quantark.util.exceptions import ValidationError
@@ -79,18 +79,38 @@ def _takes_fold_overlay(position: EquityPosition) -> bool:
 
 @dataclass(frozen=True)
 class UnitObjective:
-    """``candidate -> (trade value - target in cash) / |quantity|``: the miss in cash per unit of product."""
+    """``candidate -> (trade value - target in cash) / |quantity|``: the miss in cash per unit of product.
+
+    ``notional`` is the trade's, at a candidate; None on a plain request, which keeps its own tolerances."""
 
     value: Callable[[float], float]
     target: Callable[[float], float]
     size: float
+    notional: Optional[Callable[[float], float]] = None
 
     def __call__(self, candidate: float) -> float:
         return (self.value(candidate) - self.target(candidate)) / self.size
 
-    def reached(self, candidate: float, abs_tol: float) -> bool:
-        """Whether the per-unit value equals the per-unit target, to ``abs_tol`` or the default relative tolerance."""
-        return is_close(self.value(candidate) / self.size, self.target(candidate) / self.size, abs_tol=abs_tol)
+    def on_target(self, candidate: float, miss: float, floor: float) -> bool:
+        """Whether ``miss``, the objective at ``candidate``, is zero: to ``floor``, or to ``unit_tolerance``."""
+        if is_close(miss, 0.0, abs_tol=floor):
+            return True
+        return self.notional is not None and is_close(
+            miss, 0.0, abs_tol=unit_tolerance(self.notional(candidate) / self.size, floor))
+
+    def closes(self, bracket: Tuple[float, float, float, float], floor: float) -> Optional[float]:
+        """The solution inside ``(x_low, x_high, y_low, y_high)``, a sign change too narrow to search on; None when the
+        value jumps over the target there."""
+        x_low, x_high, y_low, y_high = bracket
+        if self.notional is None:
+            # the middle, judged on a relative tolerance as well
+            best = 0.5 * (x_low + x_high)
+            on_target = is_close(self.value(best) / self.size, self.target(best) / self.size, abs_tol=floor)
+        else:
+            # a straight line at this width: where it crosses
+            best = x_high - y_high * (x_high - x_low) / (y_high - y_low)
+            on_target = self.on_target(best, self(best), floor)
+        return best if on_target else None
 
 
 class TradeValuer:
@@ -238,10 +258,15 @@ class TradeValuer:
             return self.notional(candidate)
         return 1.0
 
+    def is_plain(self, target: RFQTarget) -> bool:
+        """One unit, no legs, a trade-value target: the product's own price, solved as it always was."""
+        return (not self.position.cash_legs and is_close(self.position.quantity, 1.0, rel_tol=0.0, abs_tol=0.0)
+                and target.basis is RFQTargetBasis.TRADE_VALUE)
+
     def unit_objective(self, value: Callable[[float], float], target: RFQTarget) -> "UnitObjective":
         """The solver's objective with the trade value from ``value``."""
         return UnitObjective(value, lambda x: target.value * self.basis_scale(target.basis, x),
-                             abs(float(self.position.quantity)))
+                             abs(float(self.position.quantity)), None if self.is_plain(target) else self.notional)
 
 
 def _leg_values(legs: Sequence[CashLeg], pvs: Sequence[Any]) -> Tuple[RFQLegValue, ...]:

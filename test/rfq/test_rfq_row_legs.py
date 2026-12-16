@@ -250,6 +250,29 @@ def test_size_scales_cash_not_the_solved_fraction(product_type):
     assert is_close(big_out["product_value"], 1000.0 * small_out["product_value"], rel_tol=1e-9)
 
 
+@pytest.mark.parametrize("unknown", ["vol", "ko_rate", "q"])
+@pytest.mark.parametrize("legs", [{}, dict(margin_rate=0.01, margin_dir="receive")])
+def test_a_whole_note_booked_as_one_unit_solves_like_many_small_ones(unknown, legs):
+    """1 unit of 10 million is the same trade as 1626 units of 6150: same answer, same route, converged."""
+    def solve(**size):
+        asked = row("snowball_option", unknown=unknown, target_value=0.0, premium="98%", premium_dir="pay",
+                    **{"ko_rate": 0.15, "vol": 0.22, **{unknown: None}} if unknown != "q" else
+                    {"ko_rate": 0.15, "vol": 0.22}, **size, **legs)
+        return RFQService().quote(asked.request)
+
+    many, one = solve(notional=1e7), solve(contract_multiplier=1e7 / 6150)
+    assert many.converged and one.converged
+    assert is_close(one.solved_value, many.solved_value, rel_tol=1e-8)
+    assert one.engine_summary["valuation"] == many.engine_summary["valuation"]
+    assert abs(one.trade_value) <= 1e-11 * 1e7
+
+
+def test_a_large_unit_at_a_target_away_from_zero_is_converged():
+    asked = row("snowball_option", quantity=2, contract_multiplier=1e7 / 6150, unknown="vol", vol=None, ko_rate=0.15,
+                target_value=0.97 * 2e7)
+    assert RFQService().quote(asked.request).converged
+
+
 def test_the_other_side_is_the_exact_mirror():
     legs = legs_of("snowball_option")
     mirrored = {k: ({"pay": "receive", "receive": "pay"}[v] if k.endswith("_dir") else v) for k, v in legs.items()}
@@ -298,6 +321,8 @@ def test_defaults_are_one_unit_long_without_legs():
     ("snowball_option", dict(premium="2%", premium_dir="pay", leg_amounts="abs"), "premium"),
     ("snowball_option", dict(quantity=2, notional=1e6), "notional"),
     ("snowball_option", dict(quantity=-2), "quantity"),
+    ("snowball_option", dict(quantity="50%"), "quantity"),
+    ("snowball_option", dict(notional="50%"), "notional"),
     ("snowball_option", dict(notional=0), "notional"),
     ("snowball_option", dict(side="long"), "side"),
     ("snowball_option", dict(margin_rate=0.03, margin_dir="pay", margin_frequency="yearly"), "margin_frequency"),

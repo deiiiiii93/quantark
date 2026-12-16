@@ -282,7 +282,7 @@ def test_a_row_with_legs_round_trips_to_its_results():
     assert sum(map(float, parts.values())) == pytest.approx(written["legs_value"], rel=1e-8)
 
 
-@pytest.mark.parametrize("value", [0.07, 0.02, 0.0015])
+@pytest.mark.parametrize("value", [0.07, 0.02, 0.0015, 0.0057, 0.0113, 0.1427])
 def test_a_percent_formatted_amount(value):
     """It is a fraction of the notional, exactly the number typed, and never cash."""
     wb = _load(build_template())
@@ -308,6 +308,15 @@ def test_percent_formatted_targets_and_bounds():
     asked = row_to_request("snowball_option", {**read.values, "target_basis": "notional"}, today=TODAY).request
     assert asked.target.value == 0.995
     assert asked.unknown.lower_bound == pytest.approx(1.01 * 6150.0)
+
+
+def test_a_percent_formatted_size_is_refused():
+    wb = _load(build_template())
+    _fill(wb["Snowball"], {"notional": 0.5}, {"notional": "0%"})
+    read = next(r for r in read_workbook(_save(wb)) if r.product_type == "snowball_option")
+    with pytest.raises(RowError, match="percentage") as err:
+        row_to_request("snowball_option", read.values, today=TODAY)
+    assert err.value.column == "notional"
 
 
 def test_readme_sheet_explains_every_shared_trade_column():

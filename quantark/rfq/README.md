@@ -104,7 +104,8 @@ The workbook (`quantark.rfq.workbook`) has one sheet per product with the same c
 | `NOTIONAL_FRACTION` | `notional` | trade value / notional; positive is the holder's gain on either side |
 
 `achieved_price` and `residual` come back in the same basis. `trade_value`, `product_value` and `leg_values` are always
-cash. A percentage is refused as a target unless the basis is `notional`. `converged` is judged in cash per unit (`unit_residual`), so it means the same at any size.
+cash. A percentage is refused as a target unless the basis is `notional`. `converged` is judged in cash per unit
+(`unit_residual`): to 1e-8, or to 1e-11 of a unit's notional when one unit is worth more than 1,000.
 
 ## Legs of a row
 

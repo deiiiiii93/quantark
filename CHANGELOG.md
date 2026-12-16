@@ -39,6 +39,7 @@ During 0.x the public API may still change between minor versions.
 
 - An RFQ row refuses a percentage as `target_value` unless `target_basis` is `notional`. It used to be read as a
   hundredth of it in cash.
+- Percent text in an RFQ row is divided by 100 in decimal, so `0.57%` is exactly 0.0057 (it was one rounding error off).
 - A percentage in `lower`, `upper` or `guess` of an RFQ row: with levels in percent, a %-formatted workbook cell now
   reads like the level it bounds (103% is 103% of the initial price, not 1.03%). It is refused when the unknown is a
   price or cash amount, where it used to read as 1.03.

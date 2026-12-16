@@ -228,6 +228,17 @@ class RFQLegValue:
                 "value": self.value}
 
 
+#: The smallest miss per unit that means anything, as a fraction of one unit's notional: a QUAD price carries rounding
+#: noise of about 1e-12 of it.
+UNIT_PRECISION = 1e-11
+
+
+def unit_tolerance(unit_notional: float, floor: float = 1e-8) -> float:
+    """The miss in cash per unit that counts as on target: ``floor``, or ``UNIT_PRECISION`` of the notional of a unit so
+    large (a whole note booked as one unit) that its value is not computed to ``floor``."""
+    return max(floor, UNIT_PRECISION * abs(unit_notional))
+
+
 @dataclass(frozen=True)
 class RFQQuote:
     """Successful RFQ quote response.
@@ -272,7 +283,8 @@ class RFQQuote:
     def converged(self) -> bool:
         """Whether the solved price matches the target within tight tolerance (per unit for a sized trade)."""
         if self.unit_residual is not None:
-            return is_close(self.unit_residual, 0.0, abs_tol=1e-8)
+            assert self.notional is not None
+            return is_close(self.unit_residual, 0.0, abs_tol=unit_tolerance(self.notional / self.quantity))
         return is_close(self.achieved_price, self.target_value, abs_tol=1e-8)
 
     def to_dict(self) -> Dict[str, Any]:

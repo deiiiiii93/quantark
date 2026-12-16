@@ -27,14 +27,15 @@ import math
 import re
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 from quantark.asset.equity.product.option import (
     AsianObservationRecord,
+    KnockInTerminationSnowballOption,
     ObservationSchedule,
     RangeAccrualObservationRecord,
 )
-from quantark.asset.equity.product.option import KnockInTerminationSnowballOption
 from quantark.asset.equity.product.option.observation_schedule import ObservationRecord
 from quantark.cashleg import AutocallableLegType, CashLeg, LegDirection, PaymentTrigger
 from quantark.portfolio.equity.position import EquityPosition
@@ -244,11 +245,12 @@ def _number(column: str, value: Any, *, percent_points: bool) -> float:
         text = value.strip().replace(",", "")
         match = _PERCENT.match(text)
         try:
-            number = float(match.group(1)) if match else float(text)
+            if match and not percent_points:
+                number = float(Decimal(match.group(1)) / 100)        # decimal: "0.57%" is exactly 0.0057
+            else:
+                number = float(match.group(1) if match else text)
         except ValueError:
             raise RowError(column, f"must be a number, got {value!r}") from None
-        if match and not percent_points:
-            number /= 100.0
     elif isinstance(value, (int, float)):
         number = float(value)
     else:
@@ -1236,6 +1238,9 @@ def _row_quantity(row: _Row, unit_notional: float) -> float:
     if quantity is not None and notional is not None:
         raise RowError("notional", "give a quantity or a notional, not both")
     for name, value in (("quantity", quantity), ("notional", notional)):
+        if name in row.percent_text:
+            raise RowError(name, "is a number of units, got a percentage" if name == "quantity" else
+                           "is cash, got a percentage")
         if value is not None and not is_positive(value, tol=0.0):
             raise RowError(name, f"must be positive, got {value:g}: side says who is long")
     if notional is not None:

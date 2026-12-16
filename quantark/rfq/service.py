@@ -47,7 +47,8 @@ class RFQService:
     Every request is valued as an ``EquityPosition`` (a product-only request is one unit without legs): the unknown
     is solved so that its ``get_trade_value`` hits the target, which the request states in cash, per unit or as a
     fraction of notional (``RFQTargetBasis``). ``price_tolerance`` is judged in cash per unit of product, so it
-    does not depend on the size of the trade. ``engine_summary["valuation"]`` names the route the search took
+    does not depend on the quantity; a unit too large to be computed that finely is judged to ``UNIT_PRECISION`` of its
+    notional (``quantark.rfq.models.unit_tolerance``). ``engine_summary["valuation"]`` names the route the search took
     (``quantark.rfq.valuation``); a shortcut route is confirmed on the event route, and redone there if it misses.
 
     The unknown is solved by a safeguarded secant inside ``[lower_bound, upper_bound]``. When the bounds do not
@@ -84,9 +85,7 @@ class RFQService:
         valuer = TradeValuer(position, pricing_env, adapter)
         solution, route = self._solve_trade(valuer, request)
         valuation = valuer.breakdown(solution.value)
-        plain = (not position.cash_legs and is_close(position.quantity, 1.0, rel_tol=0.0, abs_tol=0.0)
-                 and target.basis is RFQTargetBasis.TRADE_VALUE)
-        if plain:
+        if valuer.is_plain(target):
             # one unit, no legs: a point already on target reports the target itself
             achieved = target.value if solution.on_sight else valuation.trade_value
             notional = unit_residual = None
@@ -165,7 +164,7 @@ class RFQService:
         if valuer.is_shortcut:
             try:
                 solution = self._solve(valuer.unit_objective(valuer.search_value, request.target), request.unknown)
-                if is_close(exact(solution.value), 0.0, abs_tol=self.price_tolerance):
+                if exact.on_target(solution.value, exact(solution.value), self.price_tolerance):
                     return solution, valuer.route
             except QuantArkException:
                 pass                # the event route below decides, and reports, what is wrong with the request
@@ -182,11 +181,11 @@ class RFQService:
         upper = unknown.upper_bound
 
         f_lower = objective(lower)
-        if is_close(f_lower, 0.0, abs_tol=self.price_tolerance):
+        if objective.on_target(lower, f_lower, self.price_tolerance):
             return _Solution(lower, "bounds", True)
 
         f_upper = objective(upper)
-        if is_close(f_upper, 0.0, abs_tol=self.price_tolerance):
+        if objective.on_target(upper, f_upper, self.price_tolerance):
             return _Solution(upper, "bounds", True)
 
         bracket = "bounds"
@@ -217,7 +216,7 @@ class RFQService:
                         x_mid = 0.5 * (x_low + x_high)
 
             y_mid = objective(x_mid)
-            if is_close(y_mid, 0.0, abs_tol=self.price_tolerance):
+            if objective.on_target(x_mid, y_mid, self.price_tolerance):
                 return _Solution(x_mid, bracket, False)
 
             if y_low * y_mid < 0:
@@ -228,8 +227,8 @@ class RFQService:
                 y_low = y_mid
 
             if abs(x_high - x_low) <= self.value_tolerance:
-                best = 0.5 * (x_low + x_high)
-                if objective.reached(best, self.price_tolerance):
+                best = objective.closes((x_low, x_high, y_low, y_high), self.price_tolerance)
+                if best is not None:
                     return _Solution(best, bracket, False)
                 break
 
@@ -260,7 +259,7 @@ class RFQService:
         ys = [f_lower] + [objective(x) for x in xs[1:-1]] + [f_upper]
         brackets = []
         for i in range(len(xs) - 1):
-            if is_close(ys[i], 0.0, abs_tol=self.price_tolerance):
+            if objective.on_target(xs[i], ys[i], self.price_tolerance):
                 brackets.append((xs[i],))
             elif ys[i] * ys[i + 1] < 0:
                 brackets.append((xs[i], xs[i + 1], ys[i], ys[i + 1]))
@@ -280,7 +279,7 @@ class RFQService:
         """A bracket grown outward from ``guess`` (half-width doubling from 1/1000 of the bounds), so two roots
         close together around a guess are told apart; None when the growth reaches both bounds first."""
         y_guess = objective(guess)
-        if is_close(y_guess, 0.0, abs_tol=self.price_tolerance):
+        if objective.on_target(guess, y_guess, self.price_tolerance):
             return (guess,)
         width = (upper - lower) / 1000.0
         left, right = guess, guess

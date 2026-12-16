@@ -31,8 +31,8 @@ MAX_SHEET_COLUMNS = 512
 _FORMAT_LITERAL = re.compile(r'"[^"]*"|\\.')
 _BOOL_CHOICES = ("yes", "no", "true", "false")
 _LISTS_SHEET = "_lists"
-#: besides leg amounts: columns whose unit another cell decides, so the parser must see that a cell shows a percentage
-_UNIT_BY_ROW = frozenset({"target_value", "lower", "upper", "guess"})
+#: besides leg amounts: columns that are not always fractions, so the parser must see that a cell shows a percentage
+_UNIT_BY_ROW = frozenset({"quantity", "notional", "target_value", "lower", "upper", "guess"})
 
 _README = (
     "QuantArk RFQ workbook",
@@ -64,6 +64,7 @@ _README = (
     "leg_amounts is notional (default: premium and the other amounts are fractions of the whole trade's notional, "
     "0.02 or 2%) or abs (cash for the whole trade). margin_rate, margin_base and backend_interest are always "
     "fractions. Interest counts calendar days over 365 from the trade date and stops when the note ends.",
+    "An amount on event_trigger ki of a KO-reset with a reset_trigger_barrier needs a Monte Carlo engine.",
     "A leg can be what you solve for: set unknown to its column, fill its _dir cell and leave the number blank.",
     "",
     "Output columns: status (queued, solving, solved, failed), solved_value (as typed), solved_abs (a price level or a "
@@ -279,7 +280,7 @@ def read_workbook(data: bytes, *, max_rows: int = 500) -> List[WorkbookRow]:
 
     Sheets are matched to products by title (case-insensitive); others are ignored. Output columns and unknown
     headers are ignored; fully blank rows are skipped. A %-formatted number in a ``level`` column is read in
-    percent points (x100). Where the row decides the unit (leg amounts, the target, the bounds) it is read as
+    percent points (x100). Where the row decides the unit (leg amounts, the size, the target, the bounds) it is read as
     percent text, so that the parser can refuse it as cash.
 
     Raises:
