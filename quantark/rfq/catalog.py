@@ -1195,11 +1195,13 @@ def _read_bounds(row: _Row, raw: Mapping[str, Any]) -> Tuple[float, float, Optio
     assert unknown is not None
     # percent text is percent points for a pct-mode level
     points = unknown.scale == "level" and row.pct
+    absolute = (unknown.scale in ("abs", "spot") or (unknown.scale == "level" and not row.pct)
+                or (unknown.scale == "amount" and not row.legs_on_notional))
     typed: Dict[str, Optional[float]] = {}
     for name in ("lower", "upper", "guess"):
         value = raw.get(name)
-        if unknown.scale == "amount" and not row.legs_on_notional and name in row.percent_text:
-            raise RowError(name, f"{unknown.name} is cash in leg_amounts=abs mode, got a percentage")
+        if absolute and name in row.percent_text:
+            raise RowError(name, f"{unknown.name} is a price or cash in this row, got a percentage")
         typed[name] = None if _blank(value) else _number(name, value, percent_points=points)
     lower_u, upper_u = unknown.default_bounds(row)
     lower = typed["lower"] if typed["lower"] is not None else lower_u

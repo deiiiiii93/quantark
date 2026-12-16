@@ -328,6 +328,19 @@ def test_bad_leg_cells_name_their_column(product_type, values, column):
     assert err.value.column == column, str(err.value)
 
 
+@pytest.mark.parametrize("product_type,values", [
+    ("snowball_option", dict(levels="abs", unknown="ko_barrier", ko_rate=0.15, strike=6150.0, ki_barrier=4612.5)),
+    ("snowball_option", dict(levels="abs", unknown="initial_price", strike=6150.0, ko_barrier=6334.5, ki_barrier=4612.5)),
+    ("cash_or_nothing_digital_option", dict(unknown="payout")),
+    ("snowball_option", dict(unknown="premium", premium_dir="pay", leg_amounts="abs"))])
+@pytest.mark.parametrize("bound", ["lower", "upper", "guess"])
+def test_a_percentage_bound_on_an_absolute_unknown_is_refused(product_type, values, bound):
+    """103% of what? It used to read as 1.03 in price units."""
+    with pytest.raises(RowError, match="percentage") as err:
+        row(product_type, **values, **{bound: "103%"})
+    assert err.value.column == bound
+
+
 INITIAL = dict(levels="abs", unknown="initial_price", strike=6150.0, ko_barrier=6334.5, ki_barrier=4612.5)
 
 
