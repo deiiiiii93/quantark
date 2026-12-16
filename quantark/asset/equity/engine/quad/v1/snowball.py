@@ -1147,8 +1147,6 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
         rate, div, vol = self._market_inputs(pricing_env, product, maturity)
 
         ko_records = product.resolve_ko_observations(pricing_env)
-        if not ko_records:
-            return None
 
         ki_continuous = self._ki_continuous(product)
         ki_records = []

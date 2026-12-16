@@ -71,8 +71,7 @@ class SnowballStatistics(RollingStatistics):
 
     @classmethod
     def create(cls, prepared, streams):
-        stats = cls(prepared, streams)
-        return None if stats.layout.n_ko == 0 else stats
+        return cls(prepared, streams)
 
     def __init__(self, prepared, streams):
         self.prepared = prepared

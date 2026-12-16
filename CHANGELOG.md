@@ -43,6 +43,11 @@ During 0.x the public API may still change between minor versions.
   always paid. Values of such legs rise: on a 1Y snowball with a two-month lock-out, 3% interest paid monthly is worth
   6% more, paid weekly 11% more. Product prices do not change, nor do legs with every period on observation dates and
   none inside a lock-out.
+- **A note whose last knock-out date is behind still knocks in.** With no knock-out date left, snowball, Phoenix and
+  knock-in termination engines reported the plain maturity as certain: an amount due on a knock-in was worth 0, and
+  interest ran on past a knock-in termination. Monte Carlo raised `IndexError`, on a knock-in termination already in
+  `price()`. Every engine, and folded legs, now use the knock-in chances ahead. Prices do not change. Such a note's
+  `calculate_event_stats` now returns statistics where QUAD V1 and PDE returned `None`.
 
 ### Changed
 

@@ -26,5 +26,5 @@ class RollingStatistics:
 
 
 def create_statistics(prepared, streams):
-    """The family's statistics group for ``prepared``, or ``None`` without a knock-out observation."""
+    """The family's statistics group for ``prepared``, or ``None`` when it has none to report."""
     return prepared.adapter.statistics_family(prepared, streams)

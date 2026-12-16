@@ -346,8 +346,6 @@ def _autocallable_structure(product, pricing_env) -> _Structure:
     if is_non_positive(tau, tol=0.0):                   # the engines' expired outcome: trivial
         return _trivial_structure(product, pricing_env)
     records = _in_life(product.resolve_ko_observations(pricing_env), tau)
-    if not records:
-        return _trivial_structure(product, pricing_env)
     terminal = resolve_terminal_timing(product, pricing_env)
     ko_times = np.array([float(rec.observation_time) for rec in records], dtype=float)
     payments = np.array([_settlement(rec) for rec in records], dtype=float)

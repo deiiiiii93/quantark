@@ -246,6 +246,14 @@ def _knock_out_first(ko_times: np.ndarray, ki_times: np.ndarray, ki_continuous: 
     return ko_times <= ki_times + 1e-12
 
 
+def _at_first(values: np.ndarray, hit: np.ndarray, first_idx: np.ndarray, miss: float) -> np.ndarray:
+    """Per path: ``values`` at its first observation ``first_idx`` where ``hit``, else ``miss``. ``values`` may be
+    empty (no such observation is left), and then nothing hits."""
+    out = np.full(hit.shape, miss, dtype=float)
+    out[hit] = np.asarray(values, dtype=float)[first_idx[hit]]
+    return out
+
+
 def _ki_level_breached(spots: np.ndarray, ki_barrier: float, is_reverse: bool) -> np.ndarray:
     """Per spot: whether it is at or beyond a knock-in level (above it for a reverse product)."""
     return spots >= ki_barrier if is_reverse else spots <= ki_barrier
@@ -889,7 +897,7 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
             ki_before_ko = np.zeros_like(ki_triggered)
             ki_time = np.zeros(len(payoffs), dtype=float)
         else:
-            ko_path_times = np.where(is_ko, ko_times[np.maximum(first_ko_idx, 0)], np.inf)
+            ko_path_times = _at_first(ko_times, is_ko, first_ko_idx, np.inf)
             ki_before_ko = ki_triggered & ~(
                 is_ko & _knock_out_first(ko_path_times, ki_path_times, ki_continuous)
             )
@@ -1872,11 +1880,7 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
                 ko_valid = np.zeros_like(ko_triggered)
             else:
                 # Get times for comparison
-                ko_trigger_times = np.where(
-                    first_ko_idx >= 0,
-                    ko_times[first_ko_idx],
-                    np.inf,
-                )
+                ko_trigger_times = _at_first(ko_times, first_ko_idx >= 0, first_ko_idx, np.inf)
                 # index -1 is an observation at valuation (time 0.0)
                 node_times = np.concatenate([[0.0], all_times])
                 ki_trigger_times = np.where(
@@ -2083,11 +2087,8 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
             ki_triggered = np.zeros(num_paths, dtype=bool)
             first_ki_idx = np.full(num_paths, -1, dtype=int)
 
-        ko_path_times = np.where(ko_triggered, ko_times[np.maximum(first_ko_idx, 0)], np.inf)
-        ki_path_times = (
-            np.where(ki_triggered, ki_row_times[np.maximum(first_ki_idx, 0)], np.inf)
-            if len(ki_records) else np.full(num_paths, np.inf, dtype=float)
-        )
+        ko_path_times = _at_first(ko_times, ko_triggered, first_ko_idx, np.inf)
+        ki_path_times = _at_first(ki_row_times, ki_triggered, first_ki_idx, np.inf)
         # the knock-out wins a tie with the discrete knock-in observed at the same instant
         is_ko = ko_triggered & _knock_out_first(ko_path_times, ki_path_times, False)
         is_term = ki_triggered & ~is_ko

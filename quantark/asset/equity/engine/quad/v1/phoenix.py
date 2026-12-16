@@ -1225,8 +1225,6 @@ class PhoenixQuadEngine(SnowballQuadEngine):
         if maturity <= 0.0:
             return None
         ko_records = product.resolve_ko_observations(pricing_env)
-        if not ko_records:
-            return None
         n_ko = len(ko_records)
         fractions = product.get_coupon_period_year_fractions(pricing_env)[:n_ko]
         amounts = np.array(

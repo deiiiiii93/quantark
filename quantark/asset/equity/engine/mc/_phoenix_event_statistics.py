@@ -186,7 +186,7 @@ class _PhoenixAssembly(_Assembly):
                                    cash_to_pay=fields["ki_settlement.cash_to_pay"], **timing)
         ledger = build_cash_ledger(observations=observations, coupons=coupons, maturity=maturity,
                                    ki_settlement=ki_settlement, receivables=ReceivablesTable.empty(),
-                                   path_dependent_cash=self._expiry_coupon_ledger(totals))
+                                   path_dependent_cash=self._expiry_coupon_ledger(totals) if n else None)
         return self.finish(pv=pv, totals=totals, records=records, fields=fields, tables=dict(
             observations=observations, coupons=coupons, maturity=maturity, ki_settlement=ki_settlement,
             ledger=ledger))

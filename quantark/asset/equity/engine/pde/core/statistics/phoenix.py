@@ -113,7 +113,8 @@ class PhoenixStatistics(SnowballStatistics):
     def _layout(self):
         product = self.product
         self.n_states = 2 if product.has_memory_coupon else 1     # the value's memory fan (spec 2026-10-15 C4)
-        expiry = product.coupon_config.coupon_pay_type == CouponPayType.EXPIRY
+        # with no observation left no coupon is left to defer
+        expiry = product.coupon_config.coupon_pay_type == CouponPayType.EXPIRY and bool(self.ko_records)
         return ColumnLayout(len(self.ko_records), trigger=True, ki=True, leg=True, coupon_cash=True,
                             n_states=self.n_states, expiry=expiry,
                             undiscounted=expiry and product.has_memory_coupon)

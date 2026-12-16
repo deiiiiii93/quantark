@@ -49,6 +49,7 @@ from quantark.asset.equity.engine.mc.ki_bridge import (
 from quantark.asset.equity.engine.mc.snowball_mc_engine import (
     _FoldedPayoffMixin,
     _ki_level_breached,
+    _at_first,
     _knock_out_first,
 )
 from quantark.asset.equity.engine.mc.term_inputs import build_mc_term_inputs, make_df_fn
@@ -411,7 +412,7 @@ class PhoenixMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine):
             ki_before_ko = np.zeros_like(ki_triggered)
             ki_time = np.zeros(n_paths, dtype=float)
         else:
-            ko_path_times = np.where(is_ko, np.asarray(ko_times, dtype=float)[ko_rows], np.inf)
+            ko_path_times = _at_first(ko_times, is_ko, first_ko_idx, np.inf)
             ki_before_ko = ki_triggered & ~(
                 is_ko & _knock_out_first(ko_path_times, ki_path_times, ki_continuous)
             )
@@ -905,9 +906,7 @@ class PhoenixMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine):
             if already_knocked_in:
                 ko_valid = np.zeros_like(ko_triggered)
             else:
-                ko_trigger_times = np.where(
-                    first_ko_idx >= 0, ko_times[first_ko_idx], np.inf
-                )
+                ko_trigger_times = _at_first(ko_times, first_ko_idx >= 0, first_ko_idx, np.inf)
                 if product.has_ki_barrier:
                     if ki_continuous:
                         ki_obs_times = all_times
@@ -991,11 +990,7 @@ class PhoenixMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine):
             if not coupon_instant:
                 path_end_dfs = np.asarray(
                     self._df(
-                        np.where(
-                            is_ko,
-                            ko_settlement_times[np.maximum(first_ko_idx, 0)],
-                            float(timings.terminal.payment_time),
-                        )
+                        _at_first(ko_settlement_times, is_ko, first_ko_idx, float(timings.terminal.payment_time))
                     ),
                     dtype=float,
                 )

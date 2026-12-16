@@ -170,7 +170,7 @@ def coupon_table(env, terminal, observations: ObservationTable, *, probability, 
     coupon_probability = probability if es.want_coupon_probability(streams) else None
     if coupon_probability is None:
         unavailable["coupons.probability"] = es.NOT_REQUESTED
-    if not expiry:
+    if not expiry or not n:
         payment = observations.payment_times
         return CouponTable(probability=coupon_probability, survival=survival, payment_times=payment,
                            payment_dates=observations.payment_dates, discounted_cash=cash,
