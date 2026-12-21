@@ -15,7 +15,7 @@ from quantark.asset.equity.param import PDEParams
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import DoubleBarrierType, ObservationType, ObservationAggregation
 from quantark.util.exceptions import PricingError
-from quantark.util.numerical import same_instant
+from quantark.util.numerical.time_nodes import first_at_or_after
 
 from .base_pde_solver import BasePDESolver
 from .core.adapters.barrier import DoubleBarrierAdapter
@@ -177,9 +177,13 @@ class DoubleBarrierPDESolver(BasePDESolver):
         if not getattr(product, "pay_at_hit", False):
             return self._terminal_payment_time(product, pricing_env)
         if product.observation_type == ObservationType.DISCRETE:
-            for t, settle in getattr(self, "_rebate_timeline", ()):
-                if t > current_time or same_instant(t, current_time):
-                    return settle
+            timeline = getattr(self, "_rebate_timeline", ())
+            kept = getattr(self, "_rebate_times", None)       # (the timeline, its times), made once a timeline
+            if kept is None or kept[0] is not timeline:
+                kept = self._rebate_times = (timeline, tuple(t for t, _ in timeline))
+            i = first_at_or_after(kept[1], current_time)
+            if i < len(timeline):
+                return timeline[i][1]
             return self._terminal_payment_time(product, pricing_env)
         return self._event_payment_time(product, pricing_env, current_time)
 

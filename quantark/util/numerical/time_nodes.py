@@ -14,7 +14,8 @@ No simulation import: the module is shared by any time-grid builder.
 """
 from __future__ import annotations
 
-from typing import Iterable, Optional, Union
+from bisect import bisect_right
+from typing import Iterable, Optional, Sequence, Union
 
 import numpy as np
 
@@ -24,6 +25,19 @@ from .constants import Tolerance
 def same_instant(a: float, b: float, tol: float = Tolerance.ZERO) -> bool:
     """Whether two event times are one instant: ``|a - b| < tol`` (the contract clock's rule, D1 2026-11-23)."""
     return abs(float(a) - float(b)) < tol
+
+
+def first_at_or_after(times: Sequence[float], t: float, tol: float = Tolerance.ZERO) -> int:
+    """The index of the first of the sorted ``times`` that is after ``t`` or ``same_instant`` with it, else
+    ``len(times)``: a scan's answer, found by bisection (a PDE asks it at every step).
+
+    Every time at or below ``t - 2·tol`` is before ``t`` by more than ``tol``; from the first one above it the scan's
+    own test decides (at most the few times within ``2·tol`` of ``t``).
+    """
+    i = bisect_right(times, float(t) - 2.0 * tol)
+    while i < len(times) and not (times[i] > t or same_instant(times[i], t, tol)):
+        i += 1
+    return i
 
 
 def snap_to_anchors(

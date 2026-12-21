@@ -71,6 +71,15 @@ def _validated_local_vol_row(sigma_vec, num_x):
     return sigma_vec
 
 
+def _rows_at_once(surface) -> bool:
+    """A ``LocalVolSurface`` whose ``local_vol`` is its own gives every step's row in one call."""
+    from quantark.volmodels.localvol import LocalVolSurface
+
+    kind = type(surface)
+    return (isinstance(surface, LocalVolSurface) and kind.local_vol is LocalVolSurface.local_vol
+            and kind.local_vol_rows is LocalVolSurface.local_vol_rows)
+
+
 def sample_local_vol(env, t_vec, s_vec, surface, *, ref_strike, r_tau=None, q_tau=None,
                      sigma_tau=None) -> MarketSamples:
     """One local-vol row per step at the interval midpoint (the LV ``_build_step_coefficients``)."""
@@ -86,11 +95,17 @@ def sample_local_vol(env, t_vec, s_vec, surface, *, ref_strike, r_tau=None, q_ta
     s_vec = np.asarray(s_vec, dtype=float)
     num_x = len(s_vec)
     dt = np.diff(t)
-    rows = []
-    for j, dt_j in enumerate(dt):
-        t_mid = float(t_vec[j] + 0.5 * dt_j)
-        rows.append(_validated_local_vol_row(surface.local_vol(s_vec, t_mid), num_x))
-    vol_rows = np.array(rows) if rows else np.empty((0, num_x))
+    if _rows_at_once(surface) and len(dt):
+        # every row in one call: the strike brackets of the S grid found once (bit for bit the rows below)
+        vol_rows = surface.local_vol_rows(s_vec, t[:-1] + 0.5 * dt)
+        if not np.all(np.isfinite(vol_rows)) or np.any(vol_rows <= 0.0):
+            raise ValidationError("local-vol surface returned non-positive or non-finite vols")
+    else:
+        rows = []
+        for j, dt_j in enumerate(dt):
+            t_mid = float(t_vec[j] + 0.5 * dt_j)
+            rows.append(_validated_local_vol_row(surface.local_vol(s_vec, t_mid), num_x))
+        vol_rows = np.array(rows) if rows else np.empty((0, num_x))
     return MarketSamples(
         kind=SampleKind.NODAL, t=t, fwd_rates=tc.fwd_rates, fwd_carry=tc.fwd_carry,
         ref_strike=float(ref_strike), vol_rows=vol_rows, lv_surface=surface,

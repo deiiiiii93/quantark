@@ -16,6 +16,7 @@ from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import ObservationType, ObservationAggregation
 from quantark.util.exceptions import PricingError
 from quantark.util.numerical import is_close, is_greater_than_or_close, same_instant
+from quantark.util.numerical.time_nodes import first_at_or_after
 
 from .base_pde_solver import BasePDESolver
 from .core.adapters.barrier import BarrierAdapter
@@ -144,9 +145,13 @@ class BarrierPDESolver(BasePDESolver):
 
     def _next_observation(self, current_time):
         """(level, cash, settlement time) of the first observation at or after ``current_time``, else None."""
-        for t, level, cash, settle in getattr(self, "_far_field_timeline", ()):
-            if t > current_time or same_instant(t, current_time):
-                return level, cash, settle
+        timeline = getattr(self, "_far_field_timeline", ())
+        kept = getattr(self, "_far_field_times", None)        # (the timeline, its times), made once a timeline
+        if kept is None or kept[0] is not timeline:
+            kept = self._far_field_times = (timeline, tuple(entry[0] for entry in timeline))
+        i = first_at_or_after(kept[1], current_time)
+        if i < len(timeline):
+            return timeline[i][1:]
         return None
 
     def _certain_knock_out_row(self, grid, s_vec, t_idx, current_time, product, pricing_env) -> None:

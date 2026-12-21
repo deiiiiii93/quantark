@@ -31,7 +31,7 @@ from .samples import MarketSamples, SampleKind
 __all__ = [
     "OperatorFactory", "TimeStepper", "Readout",
     "CentralDifference", "CrankNicolson", "StandardReadout",
-    "resolve_stepper", "scalar_stencil", "nodal_stencil", "flat_exact",
+    "resolve_stepper", "scalar_stencil", "nodal_stencil", "nodal_stencil_rows", "flat_exact",
     "interpolate_price", "delta_gamma",
     "validate_schedule", "validate_coefficients", "validate_advanced", "validate_readout",
 ]
@@ -139,6 +139,40 @@ def nodal_stencil(r, q, sigma_vec, dx_vec, num_x):
     return l, c, u
 
 
+def nodal_stencil_rows(r_vec, q_vec, vol_rows, dx_vec, num_x):
+    """``nodal_stencil`` of every row of ``vol_rows`` (its own ``r`` and ``q``) at once, bit for bit: three
+    ``(n_rows, num_x)`` arrays ``l, c, u`` whose row ``j`` is ``nodal_stencil(r_vec[j], q_vec[j], vol_rows[j], ...)``
+    (a uniform grid's rows too, which ``nodal_stencil`` returns as they are)."""
+    vol_rows = np.asarray(vol_rows, dtype=float)
+    r = np.asarray(r_vec, dtype=float).reshape(-1, 1)
+    q = np.asarray(q_vec, dtype=float).reshape(-1, 1)
+    diff = 0.5 * vol_rows * vol_rows
+    drift = (r - q) - diff
+    dx_vec = np.asarray(dx_vec, dtype=float)
+
+    if is_close(float(np.max(dx_vec)), float(np.min(dx_vec))):
+        dx = float(dx_vec[0])
+        l = diff / (dx * dx) - drift / (2.0 * dx)
+        c = -2.0 * diff / (dx * dx) - r
+        u = diff / (dx * dx) + drift / (2.0 * dx)
+        return l, c, u
+
+    h_m, h_p = dx_vec[:-1], dx_vec[1:]
+    h_sum, h_prod = h_m + h_p, h_m * h_p
+    d_i = diff[:, 1:-1]
+    mu_i = drift[:, 1:-1]
+    n_rows = vol_rows.shape[0]
+    l = np.zeros((n_rows, num_x))
+    c = np.zeros((n_rows, num_x))
+    u = np.zeros((n_rows, num_x))
+    l[:, 1:-1] = 2.0 * d_i / (h_m * h_sum) - mu_i * h_p / (h_m * h_sum)
+    c[:, 1:-1] = -2.0 * d_i / h_prod + mu_i * (h_p - h_m) / h_prod - r
+    u[:, 1:-1] = 2.0 * d_i / (h_p * h_sum) + mu_i * h_m / (h_p * h_sum)
+    l[:, 0], c[:, 0], u[:, 0] = l[:, 1], c[:, 1], u[:, 1]
+    l[:, -1], c[:, -1], u[:, -1] = l[:, -2], c[:, -2], u[:, -2]
+    return l, c, u
+
+
 def flat_exact(sc: StepCoefficients, flat) -> StepCoefficients:
     """Replace a single unique set by the stencil of the exact cumulative scalars.
 
@@ -227,17 +261,14 @@ def _scalar_step_sets(samples: MarketSamples, dx_vec, num_x) -> StepCoefficients
 
 
 def _nodal_step_sets(samples: MarketSamples, dx_vec, num_x) -> StepCoefficients:
-    # snowball_vol_pde_solvers.py (LV _build_step_coefficients), verbatim
-    lcu_sets = [
-        nodal_stencil(
-            float(samples.fwd_rates[j]),
-            float(samples.fwd_carry[j]),
-            samples.vol_rows[j],
-            dx_vec,
-            num_x,
-        )
-        for j in range(len(samples.vol_rows))
-    ]
+    # snowball_vol_pde_solvers.py (LV _build_step_coefficients): nodal_stencil of each step's row, all rows at once
+    n_rows = len(samples.vol_rows)
+    if n_rows:
+        l, c, u = nodal_stencil_rows(samples.fwd_rates[:n_rows], samples.fwd_carry[:n_rows], samples.vol_rows,
+                                     dx_vec, num_x)
+        lcu_sets = [(l[j], c[j], u[j]) for j in range(n_rows)]
+    else:
+        lcu_sets = []
     return StepCoefficients(
         lcu_sets=lcu_sets,
         set_index=np.arange(len(lcu_sets), dtype=int),

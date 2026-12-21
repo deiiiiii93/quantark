@@ -95,6 +95,41 @@ class LocalVolSurface:
         result = np.asarray(vals, dtype=float).reshape(shape)
         return result if result.shape else float(result)
 
+    def local_vol_rows(self, spot: ArrayLike, times: ArrayLike, chunk: int = 512) -> np.ndarray:
+        """``[local_vol(spot, t) for t in times]`` as one ``(len(times), len(spot))`` array, bit for bit.
+
+        A PDE samples one row per time step on a fixed spot grid: the strike brackets are found once for all rows,
+        and the rows are blended in time ``chunk`` at a time (the memory stays ``chunk × len(spot)``). The arithmetic
+        is the scalar-t path's, in its order.
+        """
+        s = np.asarray(spot, dtype=float).ravel()
+        tt = np.asarray(times, dtype=float).ravel()
+        if not (np.all(np.isfinite(s)) and np.all(np.isfinite(tt))):
+            raise ValidationError("spot and t must be finite")
+        K = self.strike_grid
+        j0, j1, wK = self._strike_weights(np.clip(s, K[0], K[-1]))
+        one_minus_wK = 1.0 - wK
+        g = self.lv_grid
+        out = np.empty((tt.size, s.size))
+        if self.time_grid.size == 1:
+            out[:] = g[0][j0] * one_minus_wK + g[0][j1] * wK
+            return out
+        Tg = self.time_grid
+        t_val = np.clip(tt, Tg[0], Tg[-1])
+        iT = np.clip(np.searchsorted(Tg, t_val, side="right"), 1, Tg.size - 1)
+        i0, i1 = iT - 1, iT
+        wT = (t_val - Tg[i0]) / (Tg[i1] - Tg[i0])
+        # each row's bottom and top are the scalar path's per-time-node rows, so compute those once per node
+        nodes = np.unique(np.concatenate((i0, i1)))
+        at = np.full(Tg.size, -1)
+        at[nodes] = np.arange(nodes.size)
+        rows = g[nodes][:, j0] * one_minus_wK + g[nodes][:, j1] * wK
+        for start in range(0, tt.size, max(int(chunk), 1)):
+            stop = min(start + max(int(chunk), 1), tt.size)
+            w = wT[start:stop, None]
+            out[start:stop] = rows[at[i0[start:stop]]] * (1.0 - w) + rows[at[i1[start:stop]]] * w
+        return out
+
     def time_avg_var(self, spot: ArrayLike, t0: float, t1: float) -> "float | np.ndarray":
         """Exact time-averaged variance (1/(t1-t0)) * int_{t0}^{t1} sigma^2(spot, u) du.
 
