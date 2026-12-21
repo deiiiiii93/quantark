@@ -18,6 +18,15 @@ During 0.x the public API may still change between minor versions.
   `result.numerical["event_statistics"]`. On a KO-reset snowball the schedule in force is the post-KI one once knocked
   in or triggered. QUAD V2 discrete routes only (snowball, Phoenix, KO-reset, KI-termination); other routes raise
   `CapabilityError` for the output. Prices and Greeks are unchanged with or without the flag.
+- `LocalVolAmericanPDESolver(params=None, local_vol_surface=None)` (`quantark.asset.equity.engine.pde`, also
+  `quantark.asset.equity.engine`): American calls and puts under a Dupire local vol on the shared 1D core. The
+  surface is the prebuilt `LocalVolSurface` when given, else Dupire built from the environment's `GridVolSurface`.
+  It keeps `AmericanPDESolver`'s exercise dates, payment timing, put far-field rows and per-step exercise LCP; with
+  one local-vol coefficient set per step, each exercise step solves its LCP on that step's own implicit matrix.
+  `calculate_greeks` gives price, delta and gamma from the grid and rho and theta with the surface held fixed, as
+  `LocalVolPDESolver`. On a flat local vol it equals `AmericanPDESolver` to round-off (measured 4e-12). A 6-month put
+  on an 800-point grid with daily steps prices in about 25 ms. Registered for prepared sessions with the
+  local-vol PDE adapter (inventory row `lv` / `american`, `docs/execution/capability-matrix.md`).
 
 ## [0.20.4] - 2026-12-16
 

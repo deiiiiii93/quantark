@@ -131,6 +131,8 @@ def test_default_registry_covers_engine_family_roots():
         "KOResetSnowballPDESolver",
         "quantark.asset.equity.engine.pde.phoenix_pde_solver.PhoenixPDESolver",
         "quantark.asset.equity.engine.pde.local_vol_pde_solver.LocalVolPDESolver",
+        "quantark.asset.equity.engine.pde.local_vol_american_pde_solver."
+        "LocalVolAmericanPDESolver",
         "quantark.asset.equity.engine.pde.barrier_vol_pde_solvers."
         "LocalVolBarrierPDESolver",
         "quantark.asset.equity.engine.pde.snowball_vol_pde_solvers."

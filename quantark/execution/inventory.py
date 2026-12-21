@@ -403,6 +403,7 @@ ENGINE_INVENTORY = (
             prepared_rationale=_PREPARED_KI_TERMINATION),
     _eq_pde_prepared("PhoenixPDESolver", "bsm", "phoenix"),
     _eq_pde_prepared("LocalVolPDESolver", "lv", "vanilla"),
+    _eq_pde_prepared("LocalVolAmericanPDESolver", "lv", "american"),
     _eq_pde("HestonPDESolver", "heston", "vanilla",
             prepared_rationale=_PREPARED_ADI),
     _eq_pde("HestonSLVPDESolver", "slv", "vanilla",

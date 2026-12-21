@@ -644,6 +644,19 @@ def _build_equity_pde():
 
     out["AmericanPDESolver"] = american_pde
 
+    def lv_american_pde():
+        from quantark.asset.equity.engine.pde import LocalVolAmericanPDESolver
+        from quantark.asset.equity.product.option import AmericanOption
+        from quantark.util.enum import OptionType
+
+        return (
+            LocalVolAmericanPDESolver(_pdep()),
+            AmericanOption(strike=100.0, option_type=OptionType.PUT, maturity=1.0),
+            _eq_grid_env(), "product_env",
+        )
+
+    out["LocalVolAmericanPDESolver"] = lv_american_pde
+
     def double_barrier():
         from quantark.asset.equity.engine.pde import DoubleBarrierPDESolver
         from quantark.asset.equity.product.option import DoubleBarrierOption
