@@ -57,6 +57,8 @@ def _rows() -> Tuple[IntradayCapability, ...]:
     from quantark.asset.equity.product.option.snowball_option import SnowballOption
     # Every priced route delivers desk-bump greeks: re-evaluations of the same route on bumped environments.
     price_only = frozenset({"price", "delta", "gamma", "vega", "rho", "dividend_rho", "theta"})
+    # QUAD V2 discrete autocallables also return the engine's EventStatistics of the twin (next-KO probability)
+    with_stats = price_only | {"event_statistics"}
     anywhere = frozenset({"any"})
     barrier_rows = []
     for product, engine in ((BarrierOption, "barrier_analytical_engine.BarrierAnalyticalEngine"),
@@ -104,21 +106,21 @@ def _rows() -> Tuple[IntradayCapability, ...]:
         IntradayCapability(CashOrNothingDigitalOption, _ANALYTICAL + "digital_option_engine.DigitalOptionAnalyticalEngine",
                            "terminal", anywhere, price_only, "supported",
                            "integrated carry/variance via TradingClockVolSurface; zero variance priced as the exact forward limit"),
-        IntradayCapability(SnowballOption, _QUAD_V2 + "SnowballQuadEngineV2", "discrete", anywhere, price_only, "supported",
+        IntradayCapability(SnowballOption, _QUAD_V2 + "SnowballQuadEngineV2", "discrete", anywhere, with_stats, "supported",
                            "exact Gaussian interval moments; a t=0 event under 'before' is decided at spot"),
         IntradayCapability(SnowballOption, _QUAD_V2 + "SnowballQuadEngineV2", "continuous", anywhere, price_only,
                            "unsupported", _CONTINUOUS_QUAD_NOTE),
         IntradayCapability(KnockInTerminationSnowballOption, _QUAD_V2 + "KITerminationSnowballQuadEngineV2", "discrete",
-                           anywhere, price_only, "supported",
+                           anywhere, with_stats, "supported",
                            "a knock-in ends the note and pays its settlement at the record's own settlement; several "
                            "knock-in records at one instant are refused by the engine"),
-        IntradayCapability(PhoenixOption, _QUAD_V2 + "PhoenixQuadEngineV2", "discrete", anywhere, price_only, "supported",
+        IntradayCapability(PhoenixOption, _QUAD_V2 + "PhoenixQuadEngineV2", "discrete", anywhere, with_stats, "supported",
                            "realized coupons replay at their contractual amount; memory outstanding at the instant "
                            "needs equal periods (it reaches the twin as a count)"),
         IntradayCapability(PhoenixOption, _QUAD_V2 + "PhoenixQuadEngineV2", "continuous", anywhere, price_only,
                            "unsupported", _CONTINUOUS_QUAD_NOTE),
         IntradayCapability(KnockOutResetSnowballOption, _QUAD_V2 + "KOResetSnowballQuadEngineV2", "discrete", anywhere,
-                           price_only, "supported",
+                           with_stats, "supported",
                            "absolute post-KI schedules; due fixings must be covered by the checkpoint (no tracker replay); "
                            "a separate reset trigger is carried as the checkpoint's trigger state"),
         IntradayCapability(KnockOutResetSnowballOption, _QUAD_V2 + "KOResetSnowballQuadEngineV2", "continuous", anywhere,

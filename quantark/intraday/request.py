@@ -39,6 +39,9 @@ class IntradayValuationRequest:
     fixing_time_of_day: Optional[time] = None
     schedule_origin: Optional[datetime] = None
     request_id: Optional[str] = None
+    #: Opt-in: return the engine's ``EventStatistics`` of the twin and the next KO event's probability
+    #: (``IntradayValuationResult.event_statistics`` / ``next_ko_probability``). Routes without them refuse.
+    event_statistics: bool = False
 
     def __post_init__(self):
         object.__setattr__(self, "event_phase", EventPhase.parse(self.event_phase))
@@ -47,6 +50,8 @@ class IntradayValuationRequest:
             if not isinstance(f, Fixing):
                 raise ValidationError(f"fixings must be Fixing objects, got {type(f).__name__}")
         object.__setattr__(self, "greeks", tuple(str(g) for g in self.greeks))
+        if not isinstance(self.event_statistics, bool):
+            raise ValidationError("event_statistics must be a bool")
         if self.greeks:
             if self.greek_convention not in GREEK_CONVENTIONS:
                 raise ValidationError(f"greek_convention must be one of {GREEK_CONVENTIONS} when greeks are requested")

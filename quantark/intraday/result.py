@@ -10,6 +10,8 @@ from math import isfinite
 from types import MappingProxyType
 from typing import Optional, Tuple
 
+import numpy as np
+
 from quantark.intraday.events import EventPhase
 from quantark.intraday.fixings import AssumedFixing, ContinuousHistoryAssumption
 from quantark.util.exceptions import ValidationError
@@ -81,6 +83,10 @@ class CashflowComponent:
 
 
 def _jsonable(value):
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
     if isinstance(value, datetime):
         return value.isoformat()
     if isinstance(value, Enum):
@@ -119,6 +125,13 @@ class IntradayValuationResult:
     method: str
     numerical: Mapping[str, object] = field(default_factory=dict)
     records: Tuple[str, ...] = ()
+    #: The engine's ``EventStatistics`` of the twin (times from the valuation instant), when requested and the claim
+    #: is still priced by the engine; ``numerical["event_statistics"]`` says why it is absent otherwise.
+    event_statistics: Optional[object] = None
+    #: P(knock-out at the next open KO event | the state now), and that event's timeline id. Both ``None`` without
+    #: a request, once terminated, or with no KO event left; exactly 0 or 1 for an event decided at the instant.
+    next_ko_probability: Optional[float] = None
+    next_ko_event_id: Optional[str] = None
 
     def __post_init__(self):
         for name in ("price", "contingent_pv", "pending_receivable_pv", "paid_cash"):
@@ -133,6 +146,13 @@ class IntradayValuationResult:
         object.__setattr__(self, "cashflows", tuple(self.cashflows))
         object.__setattr__(self, "assumptions", tuple(self.assumptions))
         object.__setattr__(self, "records", tuple(self.records))
+        if (self.next_ko_probability is None) != (self.next_ko_event_id is None):
+            raise ValidationError("next_ko_event_id is set exactly when next_ko_probability is")
+        if self.next_ko_probability is not None:
+            p = float(self.next_ko_probability)
+            if not isfinite(p) or p < 0.0 or p > 1.0:
+                raise ValidationError(f"next_ko_probability must be a probability, got {p!r}")
+            object.__setattr__(self, "next_ko_probability", p)
 
     def greek(self, name: str) -> GreekValue:
         for g in self.greeks:
