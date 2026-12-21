@@ -69,7 +69,8 @@ def _step_matrix(coeffs, k: int, dt, theta: float, reverse: bool) -> _StepMatrix
     """Step set ``k``'s ``_StepMatrix``: kept on ``coeffs`` when other steps use the set too, else built alone."""
     store = _STEP_MATRICES.get(coeffs)
     if store is None:
-        uses = None if coeffs.sets is None else np.bincount(np.asarray(coeffs.sets.set_index, dtype=np.intp))
+        sets = getattr(coeffs, "sets", None)  # coefficients that say nothing of their sets are kept, as before
+        uses = None if sets is None else np.bincount(np.asarray(sets.set_index, dtype=np.intp))
         store = _STEP_MATRICES[coeffs] = {"uses": uses}
     uses = store["uses"]
     if uses is not None and (k >= uses.size or uses[k] < 2):
