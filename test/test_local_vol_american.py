@@ -192,3 +192,68 @@ def test_explicit_grid_and_session_parity():
         outcome = session.execute(solver, PricingRequest(product=product, pricing_env=env))
     assert outcome.value == direct
     assert outcome.manifest.adapter_id != "legacy-price"
+
+
+# --- memory -------------------------------------------------------------------------------------------------------
+
+#: What a 1-year smile put may still hold after its solve with the cyclic collector off (measured 2026-12-22 at the
+#: default grid: 0.3 MB, the solver and its adapter, which refer to each other; it was 60 MB: the prepared problem,
+#: every step's coefficients and ~1,000 exercise LCP matrices, kept by a cycle through the problem's identity).
+HELD_AFTER_SOLVE_MB = 5.0
+
+
+def _held_after(solve):
+    """The memory ``solve()`` leaves allocated, in MB, with the cyclic collector off (reference counting alone)."""
+    import gc
+    import tracemalloc
+
+    solve()                                       # imports and module caches first
+    gc.collect()
+    gc.disable()
+    tracemalloc.start()
+    try:
+        before = tracemalloc.get_traced_memory()[0]
+        value = solve()
+        held = tracemalloc.get_traced_memory()[0] - before
+    finally:
+        tracemalloc.stop()
+        gc.enable()
+    return value, held / 1e6
+
+
+def test_a_smile_solve_is_freed_by_reference_counting():
+    """A local vol's coefficients change every step, so each step's exercise LCP has its own matrix: none is kept
+    past its step, and the prepared problem (its coefficients, its factorizations) goes when the solve returns, the
+    cyclic collector off. The price is the one the kept matrices gave, bit for bit."""
+    from quantark.asset.equity.engine.pde import LocalVolAmericanPDESolver
+    from quantark.asset.equity.engine.pde.core.adapters import american
+
+    env = _env(0.01, _steep_surface())
+    surface = build_dupire_local_vol(env.vol_surface, spot=env.spot, rate_curve=env.rate_curve,
+                                     div_yield=env.get_div_yield)
+    price, held = _held_after(lambda: LocalVolAmericanPDESolver(local_vol_surface=surface).price(
+        _american(OptionType.PUT), env))
+    assert price == 7.844681792550808                       # before the change (2026-12-22, d772ce19)
+    assert held < HELD_AFTER_SOLVE_MB, held
+    assert len(american._STEP_MATRICES) == 0                 # the coefficients went, and their entry with them
+
+
+def test_a_step_matrix_is_kept_only_for_a_set_other_steps_use():
+    """``_step_matrix`` keeps a set's matrix when more than one step uses the set (a flat stencil: one set for the
+    whole march), and builds a set one step uses alone (a local vol's) for that step only."""
+    from types import SimpleNamespace
+
+    from quantark.asset.equity.engine.pde.core.adapters.american import _STEP_MATRICES, _step_matrix
+    from quantark.asset.equity.engine.pde.core.coefficients import CoefficientsInForce
+
+    n = 6
+    lcu = (np.full(n, 0.5), np.full(n, -1.0), np.full(n, 0.5))
+    flat = CoefficientsInForce(flat=lcu, sets=None, num_x=n)
+    assert _step_matrix(flat, 0, 0.01, 0.5, True) is _step_matrix(flat, 0, 0.01, 0.5, True)
+    sets = SimpleNamespace(lcu_sets=[lcu, lcu, lcu], set_index=np.array([0, 1, 2, 2]), n_unique=3)
+    stepwise = CoefficientsInForce(flat=lcu, sets=sets, num_x=n)
+    once = _step_matrix(stepwise, 1, 0.01, 0.5, True)
+    assert _step_matrix(stepwise, 1, 0.01, 0.5, True) is not once          # set 1: step 1 alone
+    assert _step_matrix(stepwise, 2, 0.01, 0.5, True) is _step_matrix(stepwise, 2, 0.01, 0.5, True)
+    assert np.array_equal(once.banded, _step_matrix(stepwise, 1, 0.01, 0.5, True).banded)
+    assert [key for key in _STEP_MATRICES[stepwise] if key != "uses"] == [(2, 0.01, 0.5, True)]

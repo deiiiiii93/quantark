@@ -35,7 +35,8 @@ class LocalVolAmericanAdapter(_LocalVolCoreAdapter, AmericanAdapter):
     """``LocalVolAmericanPDESolver``: the American family's exercise dates, put far-field rows and per-step exercise
     LCP on one local-vol coefficient set per step. The LCP's implicit matrix is the step's own (``AmericanAdapter``'s
     ``_step_matrix`` is keyed by the step's coefficient-set index on the coefficients in force), so a matrix that
-    changes every step is factorised per step, never reused across sets. No segment plan (the Python march)."""
+    changes every step is factorised per step, never reused across sets, and dropped after its step: a set no other
+    step uses is not kept. No segment plan (the Python march)."""
 
 
 class LocalVolBarrierAdapter(_LocalVolCoreAdapter, BarrierAdapter):

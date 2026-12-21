@@ -338,7 +338,11 @@ def prepare(solver, product, env, request, *, lifecycle_state=None, frozen=None,
                 problem = replace(problem, statistics=statistics, groups=groups + (statistics.group,))
         # step 12: what the march's factorizations and the march itself depend on. Read
         # by explain, sessions and tests, never by the march: computed on first access.
-        final = problem
+        # The thunks read a copy of the problem whose identity holds the values above alone,
+        # never the problem itself: a problem -> identity -> thunk -> problem cycle would
+        # keep every step's coefficients (and the exercise LCP's matrices, keyed weakly on
+        # them) until a full collection; without it the march's memory goes with the problem.
+        final = replace(problem, identity=LazyIdentity(identity._values))
         identity.update(factorization=lambda: factorization_key(final),
                         problem=lambda: problem_identity(final))
     return problem

@@ -433,3 +433,41 @@ def test_six_month_barrier_on_an_800_point_daily_grid_is_fast(which):
     env = _env()
     assert np.isfinite(solver.price(product, env))
     assert _best_time(lambda: solver.price(product, env)) < SPEED_BUDGET_S
+
+
+def test_a_barrier_solve_on_a_smile_is_freed_by_reference_counting():
+    """The prepared problem of a local-vol barrier (every step's coefficients, its factorizations) goes when the solve
+    returns, with the cyclic collector off (it was kept, ~23 MB at the default grid, by a cycle through the problem's
+    identity); the price is unchanged."""
+    import gc
+    import tracemalloc
+
+    from quantark.param import GridVolSurface
+    from quantark.volmodels.localvol import build_dupire_local_vol
+
+    k = np.linspace(-0.6, 0.6, 13)
+    times = np.array([0.1, 0.25, 0.5, 1.0, 1.5, 2.0])
+    iv = 0.22 - 0.18 / np.maximum(times, 0.25)[:, None] ** 0.25 * k[None, :] + 0.10 * k[None, :] ** 2
+    env = PricingEnvironment(spot_quote=SpotQuote(spot=100.0, asset_name="X"),
+                             vol_surface=GridVolSurface(list(100.0 * np.exp(k)), list(times), iv),
+                             rate_curve=FlatRateCurve(rate=0.03), div_yield=FlatDividendYield(0.01),
+                             valuation_date=datetime(2026, 1, 5))
+    surface = build_dupire_local_vol(env.vol_surface, spot=env.spot, rate_curve=env.rate_curve,
+                                     div_yield=env.get_div_yield)
+    option = BarrierOption(strike=100.0, option_type=OptionType.CALL, barrier=120.0, barrier_type=BarrierType.UP_OUT,
+                           maturity=1.0, rebate=3.0, pay_at_hit=True, observation_type=ObservationType.DISCRETE,
+                           observation_dates=list(np.arange(1, 246) / 245.0))
+    solve = lambda: LocalVolBarrierPDESolver(local_vol_surface=surface).price(option, env)  # noqa: E731
+    solve()
+    gc.collect()
+    gc.disable()
+    tracemalloc.start()
+    try:
+        before = tracemalloc.get_traced_memory()[0]
+        price = solve()
+        held = (tracemalloc.get_traced_memory()[0] - before) / 1e6
+    finally:
+        tracemalloc.stop()
+        gc.enable()
+    assert price == 2.6996917889004863                      # before the change (2026-12-22, d772ce19)
+    assert held < 5.0, held

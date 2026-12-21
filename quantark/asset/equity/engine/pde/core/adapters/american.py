@@ -29,8 +29,10 @@ _LCP_TIE_REL = 1e-12
 
 _GTTRF, _TBTRS = get_lapack_funcs(("gttrf", "tbtrs"), (np.empty(1),))
 
-#: Per coefficients-in-force object (one per prepared problem): (set, dt, theta, reversed) -> ``_StepMatrix``.
-#: Weak: it goes with the prepared problem.
+#: Per coefficients-in-force object (one per prepared problem): (set, dt, theta, reversed) -> ``_StepMatrix``, for
+#: the sets more than one step uses (a flat stencil, a piecewise-flat term structure). A set one step uses alone (a
+#: local vol's, new every step) is built for that step and dropped: kept, its matrices would add up to ~80 kB a step
+#: (800 nodes), ~0.1 GB a 1-year solve at 4 steps a day, for no reuse. Weak: it goes with the prepared problem.
 _STEP_MATRICES: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 
 
@@ -64,9 +66,14 @@ class _StepMatrix:
 
 
 def _step_matrix(coeffs, k: int, dt, theta: float, reverse: bool) -> _StepMatrix:
+    """Step set ``k``'s ``_StepMatrix``: kept on ``coeffs`` when other steps use the set too, else built alone."""
     store = _STEP_MATRICES.get(coeffs)
     if store is None:
-        store = _STEP_MATRICES[coeffs] = {}
+        uses = None if coeffs.sets is None else np.bincount(np.asarray(coeffs.sets.set_index, dtype=np.intp))
+        store = _STEP_MATRICES[coeffs] = {"uses": uses}
+    uses = store["uses"]
+    if uses is not None and (k >= uses.size or uses[k] < 2):
+        return _StepMatrix(*coeffs.lcu(k), dt, theta, reverse)
     key = (k, float(dt), theta, reverse)
     hit = store.get(key)
     if hit is None:
