@@ -933,6 +933,11 @@ class DoubleBarrierQuadInputAdapter(BaseDiscreteQuadAdapter):
         pricing_env: PricingEnvironment,
         engine: "DiscreteQuadEngine",
     ) -> QuadPricingContext:
+        if product.pay_at_hit and product.is_knock_out:
+            # the records' rebates are discounted from the terminal payment time (``build_inputs``)
+            raise PricingError(
+                "DiscreteQuadEngine pays a double knock-out's rebate at expiry; pay_at_hit=True is priced by "
+                "DoubleBarrierPDESolver or LocalVolDoubleBarrierPDESolver")
         spot = pricing_env.spot
         maturity = product.get_maturity(pricing_env)
         rate = pricing_env.get_rate(maturity)

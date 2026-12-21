@@ -409,6 +409,7 @@ ENGINE_INVENTORY = (
     _eq_pde("HestonSLVPDESolver", "slv", "vanilla",
             prepared_rationale=_PREPARED_ADI),
     _eq_pde_prepared("LocalVolBarrierPDESolver", "lv", "barrier"),
+    _eq_pde_prepared("LocalVolDoubleBarrierPDESolver", "lv", "double_barrier"),
     _eq_pde("HestonBarrierPDESolver", "heston", "barrier",
             prepared_rationale=_PREPARED_ADI),
     _eq_pde("HestonSLVBarrierPDESolver", "slv", "barrier",

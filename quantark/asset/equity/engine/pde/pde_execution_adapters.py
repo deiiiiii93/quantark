@@ -332,9 +332,9 @@ class EquityPDEAutocallableSessionAdapter(_EquityPDESessionBase):
 
 
 class EquityLVPDESessionAdapter(_EquityPDESessionBase):
-    """LocalVolPDESolver / LocalVolAmericanPDESolver / LocalVolBarrierPDESolver on the core: the cached Dupire
-    surface, a prebuilt-surface clone, and the full 1D artefact chain (grids, per-step local-vol coefficient sets,
-    factorization packs)."""
+    """LocalVolPDESolver / LocalVolAmericanPDESolver / LocalVolBarrierPDESolver / LocalVolDoubleBarrierPDESolver on
+    the core: the cached Dupire surface, a prebuilt-surface clone, and the full 1D artefact chain (grids, per-step
+    local-vol coefficient sets, factorization packs)."""
 
     def _clone_engine(self, engine):
         raise NotImplementedError("LV adapters clone inside prepare()")

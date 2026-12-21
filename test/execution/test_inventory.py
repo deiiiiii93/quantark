@@ -41,8 +41,8 @@ def test_inventory_counts_match_spec_snapshot():
         by_family.setdefault((r.asset_family, r.engine_type, r.role), []).append(r)
     assert len(by_family[("equity", "mc", "engine")]) == 33
     # + KITerminationSnowballPDESolver (2026-12-10 N1), + LocalVolKITerminationSnowballPDESolver (2026-12-11),
-    # + LocalVolAmericanPDESolver (2026-12-21)
-    assert len(by_family[("equity", "pde", "engine")]) == 30
+    # + LocalVolAmericanPDESolver (2026-12-21), + LocalVolDoubleBarrierPDESolver (2026-12-21)
+    assert len(by_family[("equity", "pde", "engine")]) == 31
     assert len(by_family[("equity", "pde", "abstract")]) == 1  # BasePDESolver
     assert len(by_family[("equity", "pde", "facade")]) == 1  # PDEEngine
     assert len(by_family[("fx", "mc", "engine")]) == 8
@@ -235,7 +235,7 @@ _PHASE4_PREPARED_NAMES = {
     # the DCN on the core (spec 3C §5.4)
     "DCNPDEEngine",
     # LV family
-    "LocalVolPDESolver", "LocalVolAmericanPDESolver", "LocalVolBarrierPDESolver",
+    "LocalVolPDESolver", "LocalVolAmericanPDESolver", "LocalVolBarrierPDESolver", "LocalVolDoubleBarrierPDESolver",
     "LocalVolSnowballPDESolver", "LocalVolPhoenixPDESolver",
     # Heston/SLV autocallables (rich outputs, no artifacts)
     "HestonSnowballPDESolver", "HestonSLVSnowballPDESolver",

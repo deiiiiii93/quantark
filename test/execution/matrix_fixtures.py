@@ -674,6 +674,23 @@ def _build_equity_pde():
 
     out["DoubleBarrierPDESolver"] = double_barrier
 
+    def lv_double_barrier():
+        from quantark.asset.equity.engine.pde import LocalVolDoubleBarrierPDESolver
+        from quantark.asset.equity.product.option import DoubleBarrierOption
+        from quantark.util.enum import DoubleBarrierType, OptionType
+
+        return (
+            LocalVolDoubleBarrierPDESolver(_pdep()),
+            DoubleBarrierOption(
+                strike=100.0, option_type=OptionType.CALL, upper_barrier=120.0,
+                lower_barrier=80.0, barrier_type=DoubleBarrierType.KNOCK_OUT,
+                maturity=0.5,
+            ),
+            _eq_grid_env(), "product_env",
+        )
+
+    out["LocalVolDoubleBarrierPDESolver"] = lv_double_barrier
+
     def one_touch():
         from quantark.asset.equity.engine.pde import OneTouchPDESolver
         from quantark.asset.equity.product.option import OneTouchOption

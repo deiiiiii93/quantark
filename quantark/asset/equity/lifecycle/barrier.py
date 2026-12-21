@@ -510,8 +510,8 @@ class BarrierLifecycleTracker:
 
         if product.is_knock_out:
             if barrier_hit and self._monitored_intra_path():
-                # DoubleBarrierOption has no pay_at_hit; its fixed rebate
-                # remains pending until the terminal payment date.
+                # the fixed rebate is paid at the terminal payment date, or at
+                # the hit with pay_at_hit (``_realized_cashflow``).
                 payoff = product.rebate * product.contract_multiplier
                 barrier = product.upper_barrier if spot >= product.upper_barrier else product.lower_barrier
                 return [

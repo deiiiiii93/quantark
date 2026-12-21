@@ -27,6 +27,20 @@ During 0.x the public API may still change between minor versions.
   `LocalVolPDESolver`. On a flat local vol it equals `AmericanPDESolver` to round-off (measured 4e-12). A 6-month put
   on an 800-point grid with daily steps prices in about 25 ms. Registered for prepared sessions with the
   local-vol PDE adapter (inventory row `lv` / `american`, `docs/execution/capability-matrix.md`).
+- `LocalVolDoubleBarrierPDESolver(params=None, local_vol_surface=None)` (`quantark.asset.equity.engine.pde`, also
+  `quantark.asset.equity.engine`): `DoubleBarrierOption` (knock-out and knock-in) under a Dupire local vol on the
+  shared 1D core, `DoubleBarrierPDESolver`'s contract with one local-vol row per step. Continuous monitoring by
+  default; DISCRETE on the product's `observation_dates` / `observation_schedule`. Greeks: price, delta and gamma
+  from the grid (as `LocalVolBarrierPDESolver`). On a flat local vol it equals `DoubleBarrierPDESolver` to round-off
+  (2e-13) and `DoubleBarrierOptionAnalyticalEngine` within the grid's error (5e-5 on spot 100); monitored on China
+  business days it matches an exact discrete-monitoring reference within 2e-4. A 6-month case on an 800-point grid
+  with daily steps prices in about 35 ms. Registered for prepared sessions with the local-vol PDE adapter (inventory
+  row `lv` / `double_barrier`).
+- `DoubleBarrierOption(pay_at_hit=False)`: with `pay_at_hit=True` a knock-out's rebate is paid when the corridor is
+  left (continuous: at the hit; DISCRETE: at the settlement of the observation that sees it) instead of at expiry,
+  as `BarrierOption.pay_at_hit`. `DoubleBarrierPDESolver` and `LocalVolDoubleBarrierPDESolver` price it;
+  `DoubleBarrierOptionAnalyticalEngine` and the V1 `DiscreteQuadEngine` pay the rebate at expiry and raise
+  `PricingError` for a knock-out with `pay_at_hit=True`. The default prices exactly as before.
 
 ## [0.20.4] - 2026-12-16
 

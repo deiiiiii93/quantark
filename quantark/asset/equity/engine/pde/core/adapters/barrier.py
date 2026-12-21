@@ -667,7 +667,7 @@ class DoubleBarrierAdapter(_KnockInAdapter):
 
     def _hit_price(self, product, env):
         """A knock-out hit now: the rebate, paid at the terminal payment time as the forward leg and the discrete
-        records pay it (the product has no hit-paid option; T17 R30). It was paid at the hit."""
+        records pay it (T17 R30), or now with ``pay_at_hit``."""
         if not product.is_knock_out:
             return None
         solver = self.solver
@@ -701,6 +701,7 @@ class DoubleBarrierAdapter(_KnockInAdapter):
             exercise_date=product.exercise_date,
             settlement_date=product.settlement_date,
             rebate=product.rebate,          # the leg carries R, paid at maturity (spec 3C §5.2 (a))
+            pay_at_hit=False,               # a knock-in's rebate is known at maturity only
             observation_type=product.observation_type,
             observation_dates=product.observation_dates,
             observation_schedule=product.observation_schedule,

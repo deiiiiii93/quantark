@@ -44,6 +44,9 @@ class DoubleBarrierOption(BaseEquityOption):
         lower_barrier: Lower barrier price (below current spot)
         barrier_type: KNOCK_IN or KNOCK_OUT
         rebate: Amount paid if knocked out (or not knocked in)
+        pay_at_hit: A knock-out's rebate is paid when the corridor is left (continuous: at the hit; DISCRETE: on the
+            observation that sees it, at that record's settlement) instead of at expiry (the default). A knock-in's
+            rebate is paid at expiry when it never knocks in, whatever this flag says.
         observation_type: CONTINUOUS or DISCRETE monitoring
         observation_dates: For discrete, list of observation times (year fractions)
     """
@@ -55,6 +58,7 @@ class DoubleBarrierOption(BaseEquityOption):
     observation_type: ObservationType = ObservationType.CONTINUOUS
     observation_dates: Optional[List[float]] = None
     observation_schedule: Optional[ObservationSchedule] = None
+    pay_at_hit: bool = False
 
     def __init__(
         self,
@@ -77,6 +81,7 @@ class DoubleBarrierOption(BaseEquityOption):
         tenor_end: TenorEnd = TenorEnd.EXERCISE,
         annualization_day_count: DayCountConvention = DayCountConvention.ACT_365,
         settlement_convention: Optional[SettlementConvention] = None,
+        pay_at_hit: bool = False,
     ):
         """
         Initialize double barrier option.
@@ -93,6 +98,7 @@ class DoubleBarrierOption(BaseEquityOption):
             rebate: Rebate amount (default: 0)
             observation_type: CONTINUOUS or DISCRETE (default: CONTINUOUS)
             observation_dates: For discrete, list of observation times
+            pay_at_hit: Pay a knock-out's rebate when the corridor is left (default False: at expiry)
 
         Raises:
             ValidationError: If parameters are invalid
@@ -102,6 +108,7 @@ class DoubleBarrierOption(BaseEquityOption):
         self.lower_barrier = lower_barrier
         self.barrier_type = barrier_type
         self.rebate = rebate
+        self.pay_at_hit = pay_at_hit
         self.observation_type = observation_type
         self.observation_dates = observation_dates
         self.observation_schedule = observation_schedule
@@ -149,6 +156,8 @@ class DoubleBarrierOption(BaseEquityOption):
 
         if self.rebate < 0:
             raise ValidationError(f"Rebate must be non-negative, got {self.rebate}")
+        if not isinstance(self.pay_at_hit, bool):
+            raise ValidationError(f"pay_at_hit must be boolean, got {self.pay_at_hit}")
 
         if not isinstance(self.barrier_type, DoubleBarrierType):
             raise ValidationError(f"Invalid barrier type: {self.barrier_type}")

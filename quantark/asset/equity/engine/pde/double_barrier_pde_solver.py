@@ -15,6 +15,7 @@ from quantark.asset.equity.param import PDEParams
 from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import DoubleBarrierType, ObservationType, ObservationAggregation
 from quantark.util.exceptions import PricingError
+from quantark.util.numerical import same_instant
 
 from .base_pde_solver import BasePDESolver
 from .core.adapters.barrier import DoubleBarrierAdapter
@@ -31,6 +32,9 @@ class DoubleBarrierPDESolver(BasePDESolver):
     For knock-out corridor options:
         - Terminal condition: payoff inside corridor, zero outside
         - Boundary conditions: rebate at both barriers
+
+    The knock-out rebate is paid at the terminal payment time, or with ``pay_at_hit`` when the corridor is left:
+    under continuous monitoring at the hit, under a DISCRETE schedule at the settlement of the record that sees it.
 
     For knock-in corridor options, we use:
         Knock-in = Vanilla - Knock-out
@@ -151,7 +155,7 @@ class DoubleBarrierPDESolver(BasePDESolver):
         discounted_rebate = rebate * self._df_between_times(
             pricing_env,
             current_time,
-            self._terminal_payment_time(product, pricing_env),
+            self._rebate_settlement_time(product, pricing_env, current_time),
         ) * self._multiplier(product)
 
         # Continuous monitoring: edges sit AT the barriers (absorbing).
@@ -162,8 +166,29 @@ class DoubleBarrierPDESolver(BasePDESolver):
         # far-field would relax to the vanilla continuation; the resulting
         # boundary mismatch reaches the interior only with probability
         # ~P(|5 sigma| move), which the wide domain makes negligible.
+        # A hit-paid rebate there is the next observation's (paid at its settlement).
         grid[0, t_idx] = discounted_rebate
         grid[-1, t_idx] = discounted_rebate
+
+    def _rebate_settlement_time(self, product, pricing_env, current_time: float) -> float:
+        """When the knock-out rebate of a breach decided at or after ``current_time`` is paid: the terminal payment
+        time; with ``pay_at_hit``, under continuous monitoring the hit's own payment time, under a schedule the
+        settlement of the next observation (none left: the terminal payment time)."""
+        if not getattr(product, "pay_at_hit", False):
+            return self._terminal_payment_time(product, pricing_env)
+        if product.observation_type == ObservationType.DISCRETE:
+            for t, settle in getattr(self, "_rebate_timeline", ()):
+                if t > current_time or same_instant(t, current_time):
+                    return settle
+            return self._terminal_payment_time(product, pricing_env)
+        return self._event_payment_time(product, pricing_env, current_time)
+
+    def _record_settlement_time(self, product, pricing_env, rec) -> float:
+        """A resolved record's cash is paid at its own settlement under ``pay_at_hit``, else at the terminal payment
+        time."""
+        if getattr(product, "pay_at_hit", False):
+            return rec.settlement_time
+        return self._terminal_payment_time(product, pricing_env)
 
     def _apply_step_modifications(
         self,
@@ -208,9 +233,15 @@ class DoubleBarrierPDESolver(BasePDESolver):
         """The maturity observation's records and operations (spec 3A §5.4 table)."""
         accumulate = self._schedule_aggregation == ObservationAggregation.ACCUMULATE
         out = []
+        pay_at_hit = bool(getattr(product, "pay_at_hit", False))
         for rec, cashflow_value in self._resolved_terminal_payoffs(
-            product, pricing_env, default_payoff=product.rebate, event_payment=False,
+            product, pricing_env, default_payoff=product.rebate, event_payment=pay_at_hit,
         ):
+            if rec is None and pay_at_hit:
+                # the default record (continuous, or no schedule record at maturity): a hit at maturity
+                cashflow_value = self._cashflow_value_at_time(
+                    pricing_env=pricing_env, cashflow=product.rebate, current_time=self._total_tau,
+                    settlement_time=self._rebate_settlement_time(product, pricing_env, self._total_tau))
             upper = rec.upper_barrier if rec is not None and rec.upper_barrier is not None else product.upper_barrier
             lower = rec.lower_barrier if rec is not None and rec.lower_barrier is not None else product.lower_barrier
             cashflow_value = cashflow_value * self._multiplier(product)
@@ -239,13 +270,16 @@ class DoubleBarrierPDESolver(BasePDESolver):
                 lower = rec.lower_barrier if rec.lower_barrier is not None else product.lower_barrier
                 value = self._cashflow_value_at_time(
                     pricing_env=pricing_env, cashflow=rec.payoff, current_time=current_time,
-                    settlement_time=self._terminal_payment_time(product, pricing_env)) * self._multiplier(product)
+                    settlement_time=self._record_settlement_time(product, pricing_env, rec)) * self._multiplier(product)
                 out.append(EventRecord(lower, upper, value, EventOp.ADD if accumulate else EventOp.SET))
                 if not accumulate:
                     break
             return DiscreteEvent(tuple(out))
+        settlement_time = (self._event_payment_time(product, pricing_env, current_time)
+                           if getattr(product, "pay_at_hit", False)
+                           else self._terminal_payment_time(product, pricing_env))
         discounted_rebate = product.rebate * self._df_between_times(
-            pricing_env, current_time, self._terminal_payment_time(product, pricing_env)) * self._multiplier(product)
+            pricing_env, current_time, settlement_time) * self._multiplier(product)
         return DiscreteEvent((EventRecord(product.lower_barrier, product.upper_barrier, discounted_rebate,
                                           EventOp.SET),))
 
@@ -272,6 +306,13 @@ class DoubleBarrierPDESolver(BasePDESolver):
             layout.time.t,
             resolve_kwargs=self._observation_resolve_kwargs(product),
         )
+        # (observation time, settlement time) of each observation after the valuation instant, in time order: the
+        # far-field rows' hit-paid rebate (``_rebate_settlement_time``)
+        nodes = [recs[0] for idx, recs in sorted(self._schedule_records.items()) if idx != 0 and recs]
+        if self._terminal_schedule_records:
+            nodes.append(self._terminal_schedule_records[0])
+        self._rebate_timeline = tuple(sorted((float(rec.observation_time), float(rec.settlement_time))
+                                             for rec in nodes))
 
     def get_critical_points(
         self, product: BaseEquityProduct, pricing_env: PricingEnvironment

@@ -24,7 +24,8 @@ _PREPARED_1D = (
     "KOResetSnowballPDESolver",
     "PhoenixPDESolver",
 )
-_PREPARED_LV = ("LocalVolPDESolver", "LocalVolAmericanPDESolver", "LocalVolBarrierPDESolver")
+_PREPARED_LV = ("LocalVolPDESolver", "LocalVolAmericanPDESolver", "LocalVolBarrierPDESolver",
+                "LocalVolDoubleBarrierPDESolver")
 _PREPARED_LV_AUTOCALL = ("LocalVolSnowballPDESolver", "LocalVolPhoenixPDESolver")
 _PREPARED_2D = (
     "HestonSnowballPDESolver",

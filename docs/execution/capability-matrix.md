@@ -12,12 +12,12 @@ RQMC, and prepared-artifact execution.
 
 ## Summary
 
-Exported engines inventoried: **80**
+Exported engines inventoried: **81**
 
-- **Adoption** — `not_applicable`: 1, `supported`: 38, `temporary_legacy`: 41
-- **Batch** — `batch_capable`: 5, `not_applicable`: 39, `temporary_legacy`: 36
-- **Adaptive RQMC** — `adaptive_capable`: 12, `not_applicable`: 60, `temporary_legacy`: 8
-- **Prepared artifacts** — `not_applicable`: 42, `prepared_capable`: 22, `temporary_legacy`: 16
+- **Adoption** — `not_applicable`: 1, `supported`: 39, `temporary_legacy`: 41
+- **Batch** — `batch_capable`: 5, `not_applicable`: 40, `temporary_legacy`: 36
+- **Adaptive RQMC** — `adaptive_capable`: 12, `not_applicable`: 61, `temporary_legacy`: 8
+- **Prepared artifacts** — `not_applicable`: 42, `prepared_capable`: 23, `temporary_legacy`: 16
 
 ## Equity Monte Carlo (33 engines)
 
@@ -57,7 +57,7 @@ Exported engines inventoried: **80**
 | `QEDCNMCEngine` | heston | dcn | both | engine | `supported` | `batch_capable` | `not_applicable` (4) | `not_applicable` (3) | `bitwise-vs-direct/v1` |
 | `CoupledCoarseHestonDCNMCEngine` | heston | dcn | both | engine | `supported` | `batch_capable` | `not_applicable` (4) | `not_applicable` (3) | `bitwise-vs-direct/v1` |
 
-## Equity PDE (32 engines)
+## Equity PDE (33 engines)
 
 | Engine | Model | Products | Planning | Role | Adoption | Batch | Adaptive | Prepared | Validation profile |
 |---|---|---|---|---|---|---|---|---|---|
@@ -77,6 +77,7 @@ Exported engines inventoried: **80**
 | `HestonPDESolver` | heston | vanilla | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (12) | — |
 | `HestonSLVPDESolver` | slv | vanilla | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (12) | — |
 | `LocalVolBarrierPDESolver` | lv | barrier | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (10) | `bitwise-vs-direct/v1` |
+| `LocalVolDoubleBarrierPDESolver` | lv | double_barrier | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (10) | `bitwise-vs-direct/v1` |
 | `HestonBarrierPDESolver` | heston | barrier | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (12) | — |
 | `HestonSLVBarrierPDESolver` | slv | barrier | fixed | engine | `temporary_legacy` | `not_applicable` (9) | `not_applicable` (4) | `temporary_legacy` (12) | — |
 | `LocalVolSnowballPDESolver` | lv | snowball | fixed | engine | `supported` | `not_applicable` (9) | `not_applicable` (4) | `prepared_capable` (10) | `bitwise-vs-direct/v1` |

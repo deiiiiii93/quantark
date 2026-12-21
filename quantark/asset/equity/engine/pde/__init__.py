@@ -30,7 +30,7 @@ from .local_vol_american_pde_solver import LocalVolAmericanPDESolver
 from .heston_pde_solver import HestonPDESolver
 from .heston_slv_pde_solver import HestonSLVPDESolver
 from .barrier_vol_pde_solvers import (
-    LocalVolBarrierPDESolver, HestonBarrierPDESolver, HestonSLVBarrierPDESolver,
+    LocalVolBarrierPDESolver, LocalVolDoubleBarrierPDESolver, HestonBarrierPDESolver, HestonSLVBarrierPDESolver,
 )
 from .snowball_vol_pde_solvers import (
     LocalVolSnowballPDESolver,
@@ -64,6 +64,7 @@ __all__ = [
     "HestonPDESolver",
     "HestonSLVPDESolver",
     "LocalVolBarrierPDESolver",
+    "LocalVolDoubleBarrierPDESolver",
     "HestonBarrierPDESolver",
     "HestonSLVBarrierPDESolver",
     "LocalVolSnowballPDESolver",

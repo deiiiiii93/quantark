@@ -1,15 +1,17 @@
-"""The local-vol vanilla, American, barrier and DCN families on the core (spec 3C §5.1, §5.3): the parent family's events,
-rows and readout; one local-vol row per step (LocalVolAdapterMixin); the banded backend (decision 12)."""
+"""The local-vol vanilla, American, barrier, double barrier and DCN families on the core (spec 3C §5.1, §5.3): the
+parent family's events, rows and readout; one local-vol row per step (LocalVolAdapterMixin); the banded backend
+(decision 12)."""
 from __future__ import annotations
 
 from ..groups import VALUE, Backend, ColumnGroup
 from .american import AmericanAdapter
-from .barrier import BarrierAdapter
+from .barrier import BarrierAdapter, DoubleBarrierAdapter
 from .dcn import DCNAdapter
 from .european import EuropeanAdapter
 from .snowball import LocalVolAdapterMixin
 
-__all__ = ["LocalVolEuropeanAdapter", "LocalVolAmericanAdapter", "LocalVolBarrierAdapter", "LocalVolDCNAdapter"]
+__all__ = ["LocalVolEuropeanAdapter", "LocalVolAmericanAdapter", "LocalVolBarrierAdapter",
+           "LocalVolDoubleBarrierAdapter", "LocalVolDCNAdapter"]
 
 
 class _LocalVolCoreAdapter(LocalVolAdapterMixin):
@@ -44,6 +46,17 @@ class LocalVolBarrierAdapter(_LocalVolCoreAdapter, BarrierAdapter):
         # methods must be BarrierPDESolver's own, the stage the plan mirrors
         from quantark.asset.equity.engine.pde.barrier_pde_solver import BarrierPDESolver
         return self._barrier_segment_plan(prepared, LocalVolBarrierAdapter, BarrierPDESolver)
+
+
+class LocalVolDoubleBarrierAdapter(_LocalVolCoreAdapter, DoubleBarrierAdapter):
+    """``LocalVolDoubleBarrierPDESolver``: the double barrier family's rows, events and knock-in composition on one
+    local-vol coefficient set per step."""
+
+    def segment_plan(self, prepared):
+        # the double barrier's plan, opted into explicitly (inherited plans never apply, adopt-numba spec A2); its
+        # stage methods must be DoubleBarrierPDESolver's own, the stage the plan mirrors
+        from quantark.asset.equity.engine.pde.double_barrier_pde_solver import DoubleBarrierPDESolver
+        return self._barrier_segment_plan(prepared, LocalVolDoubleBarrierAdapter, DoubleBarrierPDESolver)
 
 
 class LocalVolDCNAdapter(LocalVolAdapterMixin, DCNAdapter):

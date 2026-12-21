@@ -124,6 +124,11 @@ class DoubleBarrierOptionAnalyticalEngine(BaseEngine):
     ) -> float:
         validate_settlement_capability(self, product, lifecycle_state)
         refuse_knock_in_record_payoff(product)      # one rebate per knock-in, as on every route (W18 Q3, R19)
+        if getattr(product, "pay_at_hit", False) and getattr(product, "is_knock_out", False):
+            # every leg of the closed form pays a knock-out's rebate at the terminal payment time
+            raise PricingError(
+                "DoubleBarrierOptionAnalyticalEngine pays a knock-out rebate at expiry; pay_at_hit=True is priced by "
+                "DoubleBarrierPDESolver or LocalVolDoubleBarrierPDESolver")
         fixed_pv = terminal_lifecycle_pv(lifecycle_state, pricing_env)
         if fixed_pv is not None:
             return fixed_pv

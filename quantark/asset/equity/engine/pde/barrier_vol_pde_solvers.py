@@ -1,7 +1,7 @@
 """PDE barrier solvers under the vol-model processes (Local Vol / Heston / SLV).
 
-``LocalVolBarrierPDESolver`` marches on the shared 1D core (spec 3C §5.3). The Heston and SLV
-solvers are thin wrappers over the ``quantark.volmodels`` 2D ADI barrier kernels, pricing the
+``LocalVolBarrierPDESolver`` and ``LocalVolDoubleBarrierPDESolver`` march on the shared 1D core (spec 3C §5.3).
+The Heston and SLV solvers are thin wrappers over the ``quantark.volmodels`` 2D ADI barrier kernels, pricing the
 existing ``BarrierOption``: continuous monitoring by per-step injection, discrete monitoring at the
 observation nodes (a dated schedule resolved against the environment, W12; priced at its records' common level and
 knock-out payoff, first-hit only, W18); ``participation_rate`` is applied once; a per-observation varying
@@ -19,7 +19,11 @@ from quantark.asset.equity.engine.barrier_schedule_rules import refuse_knock_in_
 from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.engine.capabilities import SettlementSupport
 from quantark.asset.equity.engine.pde.barrier_pde_solver import BarrierPDESolver, barrier_expiry_outcome
-from quantark.asset.equity.engine.pde.core.adapters.local_vol import LocalVolBarrierAdapter
+from quantark.asset.equity.engine.pde.core.adapters.local_vol import (
+    LocalVolBarrierAdapter,
+    LocalVolDoubleBarrierAdapter,
+)
+from quantark.asset.equity.engine.pde.double_barrier_pde_solver import DoubleBarrierPDESolver
 from quantark.asset.equity.engine.pde.local_vol_surface import LocalVolSurfaceMixin
 from quantark.asset.equity.engine.vol_barrier_schedule import (
     discrete_observation_times,
@@ -170,6 +174,61 @@ class LocalVolBarrierPDESolver(LocalVolSurfaceMixin, BarrierPDESolver):
     def create_bump_context(self, product, pricing_env):
         # the parts' layouts are bound with this solve's surface in scope (bump_parts reads _vanilla_solver)
         return self._with_surface(pricing_env, lambda: BarrierPDESolver.create_bump_context(self, product, pricing_env))
+
+
+class LocalVolDoubleBarrierPDESolver(LocalVolSurfaceMixin, DoubleBarrierPDESolver):
+    """Double barriers (corridor knock-out and knock-in) under a Dupire local-volatility surface, on the core.
+
+    ``DoubleBarrierPDESolver``'s contract with one local-vol row per step (``LocalVolSurfaceMixin``): continuous
+    monitoring by default (the barriers are the domain edges); DISCRETE monitoring on the product's
+    ``observation_dates`` (year fractions) or ``observation_schedule`` (dates), where the barriers are applied at
+    those dates only. The knock-out rebate is paid at the terminal payment time
+    (``DoubleBarrierOptionAnalyticalEngine``'s convention), or with ``pay_at_hit=True`` when the corridor is left: at
+    the hit (continuous) or at the settlement of the observation that sees it (DISCRETE: that day, with no settlement
+    lag). A knock-in is vanilla + R DF(T_pay) -
+    knock-out(R paid at maturity), its vanilla on ``LocalVolPDESolver`` with the same surface.
+
+    The surface is ``local_vol_surface`` when given, else Dupire built from the environment's ``GridVolSurface`` once
+    per call. Greeks: price, delta and gamma from the grid (as ``LocalVolBarrierPDESolver``, decision 21). On a flat
+    local vol the solver agrees with ``DoubleBarrierPDESolver``. Deterministic: never invokes MC.
+    """
+
+    _adapter_class = LocalVolDoubleBarrierAdapter
+
+    def __init__(self, params: Optional[PDEParams] = None, local_vol_surface: Optional[LocalVolSurface] = None,
+                 **removed):
+        reject_removed_kwargs(type(self).__name__, removed)
+        super().__init__(params)
+        self._init_local_vol(local_vol_surface)
+
+    def price(self, product, pricing_env):
+        return self._with_surface(pricing_env, lambda: DoubleBarrierPDESolver.price(self, product, pricing_env))
+
+    def calculate_greeks(self, product, pricing_env):
+        return self._with_surface(pricing_env, lambda: DoubleBarrierPDESolver.calculate_greeks(
+            self, product, pricing_env))
+
+    def _session_outputs(self, product, pricing_env, **kwargs):
+        return self._with_surface(pricing_env, lambda: DoubleBarrierPDESolver._session_outputs(
+            self, product, pricing_env, **kwargs))
+
+    def calculate_spot_greeks_curve(self, product, pricing_env, spot_levels):
+        return self._with_surface(pricing_env, lambda: DoubleBarrierPDESolver.calculate_spot_greeks_curve(
+            self, product, pricing_env, spot_levels))
+
+    def _vanilla_solver(self):
+        """The knock-in's vanilla part on the same surface object (spec 3C §5.3)."""
+        from .local_vol_pde_solver import LocalVolPDESolver
+        surface = self._active_lv_surface if self._active_lv_surface is not None else self._prebuilt
+        return LocalVolPDESolver(self.params, local_vol_surface=surface)
+
+    def create_bump_context(self, product, pricing_env):
+        # the parts' layouts are bound with this solve's surface in scope (bump_parts reads _vanilla_solver)
+        return self._with_surface(pricing_env, lambda: DoubleBarrierPDESolver.create_bump_context(
+            self, product, pricing_env))
+
+    def __repr__(self):
+        return "LocalVolDoubleBarrierPDESolver()"
 
 
 class _Heston2DBarrierBase(BaseEngine):

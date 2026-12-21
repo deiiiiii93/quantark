@@ -213,6 +213,8 @@ def build_default_registry() -> AdapterRegistry:
         "LocalVolAmericanPDESolver",
         "quantark.asset.equity.engine.pde.barrier_vol_pde_solvers."
         "LocalVolBarrierPDESolver",
+        "quantark.asset.equity.engine.pde.barrier_vol_pde_solvers."
+        "LocalVolDoubleBarrierPDESolver",
     ):
         registry.register(pde_lv, _equity_pde_lv_adapter, exact=True)
     registry.register(
