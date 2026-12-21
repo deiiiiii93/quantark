@@ -13,9 +13,11 @@ During 0.x the public API may still change between minor versions.
   fair strike of a variance swap as a vol (0.20, not 20) from the smile at that expiry, by full replication of the log
   contract, K^2 = (2/T) * integral of the undiscounted OTM Black price over K^2 (puts below the forward, calls above),
   by adaptive quadrature in ln(K/F). `surface` is a callable of spot moneyness K/S or a vol surface with
-  `get_vol(strike, T, spot)`; r and q are floats or curves. The integration range grows from 4 ATM total-vol widths until
-  the integrand is below 1e-15 at both ends (limit ln(K/F) = +-12, else `NumericalError`). A flat smile gives its vol to
-  1e-8; a skewed SVI smile agrees with Gatheral's z-space formula to 1e-6. A call on an SVI smile takes under a millisecond.
+  `get_vol(strike, T, spot)`; r and q are floats or curves. The integration range starts at +-4 ATM total-vol widths
+  (at least +-1) and grows by 1.25x a step, adding only the new shells, until the fair vol changes by less than 1e-10
+  between two ranges; by ln(K/F) = +-48 without that (a wing slope at or above Lee's bound of 2) it raises
+  `NumericalError`. A flat smile gives its vol to 1e-8; a skewed SVI smile agrees with Gatheral's z-space formula to
+  1e-6. A call on an SVI smile takes under a millisecond.
 - Intraday event statistics: `IntradayValuationRequest(event_statistics=True)` returns the engine's own
   `EventStatistics` of the intraday twin (times from the valuation instant) in `result.event_statistics`, and
   `result.next_ko_probability` with `result.next_ko_event_id`: the probability of knocking out at the next open KO
@@ -48,6 +50,39 @@ During 0.x the public API may still change between minor versions.
   as `BarrierOption.pay_at_hit`. `DoubleBarrierPDESolver` and `LocalVolDoubleBarrierPDESolver` price it;
   `DoubleBarrierOptionAnalyticalEngine` and the V1 `DiscreteQuadEngine` pay the rebate at expiry and raise
   `PricingError` for a knock-out with `pay_at_hit=True`. The default prices exactly as before.
+- `LocalVolSurface.local_vol_rows(spot, times, chunk=512)` (`quantark.volmodels.localvol`): every time's row of local
+  vols at once, as a `(len(times), len(spot))` array, bit for bit `[local_vol(spot, t) for t in times]`. The PDE's
+  local-vol sampling uses it for a `LocalVolSurface` (other surfaces are still asked one step at a time).
+- `nodal_stencil_rows(r_vec, q_vec, vol_rows, dx_vec, num_x)` (`quantark.asset.equity.engine.pde.core.components`):
+  `nodal_stencil` of every step's row at once, bit for bit.
+- `first_at_or_after(times, t, tol=Tolerance.ZERO)` (`quantark.util.numerical.time_nodes`): the index of the first of
+  the sorted `times` after `t` or at the same instant, by bisection; the single and double barrier PDE solvers find
+  their next observation with it instead of scanning the timeline at every step. Same answers as the scan.
+
+### Changed
+
+- **`fit_svi_slice` fits short expiries.** Its objective is divided by mean(w)^2, the slice's own variance squared
+  (the same minimiser: L-BFGS-B's stopping tests are absolute below 1, and a short slice's objective was ~1e-8, so the
+  fit stopped far from it), and when the usual four starts leave butterfly arbitrage or a relative RMSE above about
+  0.1%, eight starts shaped like a short slice are tried before the penalised refit. This changes the fits of every
+  caller, `SVISurface` included: on 156 random exact arbitrage-free slices from 10 days to a year, 20 came back up to
+  1 vol point and more off (taken for arbitrage and refitted); now the worst misses by 0.04 vol points. A poor slice
+  that takes the extra starts fits in about 0.3 s instead of 0.04 s.
+- A local-vol PDE solve is faster with the same numbers, bit for bit: the surface's rows and the stencils of every
+  step are built once a solve, and a discretely monitored barrier finds its next observation by bisection. A cold
+  6-month double shark of 16 solves went from 1.58 s to 1.08 s, an American put from 0.60 s to 0.46 s.
+
+### Fixed
+
+- **A local-vol American, barrier or double barrier solve held its memory until a full garbage collection.** The
+  prepared problem's identity thunks referred back to the problem, a cycle that kept every step's coefficients, the
+  factorizations and, for an American, the exercise LCP's matrix of each step (`_STEP_MATRICES`, keyed weakly on the
+  coefficients): about 60 MB after a 1-year put at the default grid, 119 MB at 800 points and 4 steps a day, 315 MB at
+  3 years; a run of quotes reached GBs before Python's collector ran. The thunks now read a copy of the problem
+  without its identity, so reference counting frees a solve's memory when it returns (0.3 MB left, the solver and its
+  adapter), and a coefficient set one step uses alone (a local vol's) has its LCP matrix built for that step and
+  dropped, not kept: the 1-year put at 800 points peaks at 47 MB instead of 126 MB. Prices are unchanged, bit for
+  bit.
 
 ## [0.20.4] - 2026-12-16
 
