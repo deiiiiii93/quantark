@@ -115,3 +115,45 @@ def test_real_rate_and_dividend_objects_match_float_inputs():
         assert almost_equal(_fair(_svi_smile, maturity, r=curve, q=div), by_float, 1e-12)
         assert almost_equal(_fair(_svi_smile, maturity, r=R, q=div), by_float, 1e-12)
         assert almost_equal(_fair(_svi_smile, maturity, r=curve, q=Q), by_float, 1e-12)
+
+
+# Linear-wing SVI quoted at one year (total variance in log spot moneyness for t = 1); the smile used at
+# maturity T is the same vol curve, so total variance scales with T and the wing slope is T * b * (1 + |rho|).
+SVI12 = dict(a=0.048, b=0.12, rho=-0.35, m=0.03, sigma=0.18)
+LONG_TOL = 1e-6
+
+
+def _svi12_w(y, p=SVI12):
+    return p["a"] + p["b"] * (p["rho"] * (y - p["m"]) + math.sqrt((y - p["m"]) ** 2 + p["sigma"] ** 2))
+
+
+def _long_reference(maturity, p=SVI12):
+    """Gatheral z-space reference for total variance T * w1(y)."""
+    shift = (R - Q) * maturity
+
+    def w_of_k(k):
+        return maturity * _svi12_w(k + shift, p)
+
+    def z_of_k(k):
+        w = w_of_k(k)
+        return k / math.sqrt(w) + math.sqrt(w) / 2.0
+
+    zs = np.linspace(-9.0, 9.0, 3601)
+    ws = np.array([w_of_k(brentq(lambda k, z=z: z_of_k(k) - z, -1000.0, 1000.0, xtol=1e-14)) for z in zs])
+    density = np.exp(-0.5 * zs**2) / math.sqrt(2.0 * math.pi)
+    return math.sqrt(simpson(density * ws, x=zs) / maturity)
+
+
+@pytest.mark.parametrize("maturity", [1.02, 1.5, 2.0, 3.0])
+def test_linear_wing_svi_converges_at_long_maturities(maturity):
+    smile = lambda m: math.sqrt(_svi12_w(math.log(m)))  # noqa: E731
+    assert almost_equal(_fair(smile, maturity), _long_reference(maturity), LONG_TOL)
+
+
+def test_wing_slope_above_two_raises_numerical_error():
+    from quantark.util.exceptions import NumericalError
+
+    p = dict(a=0.05, b=1.0, rho=-0.35, m=0.0, sigma=0.2)  # T * b * (1 + |rho|) = 2.16 > 2 at T = 1.6
+    smile = lambda m: math.sqrt(_svi12_w(math.log(m), p))  # noqa: E731
+    with pytest.raises(NumericalError):
+        _fair(smile, 1.6)

@@ -21,10 +21,11 @@ from quantark.util.numerical import Tolerance, is_zero
 
 __all__ = ["variance_swap_fair_strike"]
 
-# The log-moneyness range is grown until the integrand at both ends is below this (it is the
-# undiscounted OTM price over K, so the dropped tail adds less than about this times the tail width).
-_TAIL_TOL = 1e-15
-_MAX_HALF_RANGE = 12.0  # |ln(K/F)|: strikes from F*6e-6 to F*1.6e5; beyond it the smile is not a smile
+# The log-moneyness range is grown by 1.25x until the fair vol moves by less than this between two ranges
+# (convergence is judged on the result, not on the integrand: a linear-wing smile decays slowly).
+_CONVERGENCE_TOL = 1e-10  # in vol (0.20 = 20 points)
+_MAX_HALF_RANGE = 48.0  # |ln(K/F)|: strikes from F*1e-21 to F*7e20
+_GROWTH = 1.25  # range growth per step; the last step into the cap is then a thin shell
 _QUAD_EPS = 1e-13
 
 
@@ -57,9 +58,10 @@ def variance_swap_fair_strike(
 
     The fair variance is (2/T) * integral of the undiscounted out-of-the-money Black price over
     K^2 at every strike (puts below F, calls above F), integrated by adaptive quadrature in
-    ln(K/F). The range starts at +-4 ATM total-vol widths and doubles until the integrand at both
-    ends is below 1e-15, up to +-12 (else NumericalError); the dropped tails are then of the order
-    1e-15 times their width in variance, far inside 1e-6 in vol.
+    ln(K/F). The range starts at +-4 ATM total-vol widths (at least 1) and grows by 1.25x per step, adding only the
+    new shells, until the fair vol changes by less than 1e-10 between two ranges, up to +-48. By
+    Lee's moment formula the integral converges for total-variance wing slopes below 2; at or above
+    that the range limit is reached and NumericalError is raised.
 
     Raises:
         ValidationError: spot or maturity not positive, or the smile returns a non-positive or
@@ -98,16 +100,26 @@ def variance_swap_fair_strike(
             return forward / strike * ndtr(d1) - ndtr(d2)
         return ndtr(-d2) - forward / strike * ndtr(-d1)
 
-    half = 4.0 * vol_at(forward) * math.sqrt(maturity)
-    half = max(half, 1.0)
-    while integrand(-half) > _TAIL_TOL or integrand(half) > _TAIL_TOL:
+    def shell(lo: float, hi: float) -> float:
+        """Integral over [lo, hi] and the mirrored [-hi, -lo] (lo may be 0: the centre, split at 0)."""
+        right = quad(integrand, lo, hi, epsabs=_QUAD_EPS, epsrel=_QUAD_EPS, limit=500)[0]
+        left = quad(integrand, -hi, -lo, epsabs=_QUAD_EPS, epsrel=_QUAD_EPS, limit=500)[0]
+        return left + right
+
+    half = max(4.0 * vol_at(forward) * math.sqrt(maturity), 1.0)
+    total = shell(0.0, half)
+    while True:
         if half >= _MAX_HALF_RANGE:
             raise NumericalError(
-                f"variance swap integrand does not decay by ln(K/F) = +-{_MAX_HALF_RANGE}; the smile is too heavy-tailed"
+                f"variance swap integral has not converged by ln(K/F) = +-{_MAX_HALF_RANGE}; "
+                "the smile's wing slope is probably at or above Lee's bound of 2"
             )
-        half = min(2.0 * half, _MAX_HALF_RANGE)
-
-    total, _err = quad(integrand, -half, half, points=[0.0], epsabs=_QUAD_EPS, epsrel=_QUAD_EPS, limit=500)
+        new_half = min(_GROWTH * half, _MAX_HALF_RANGE)
+        extended = total + shell(half, new_half)
+        change = math.sqrt(max(2.0 * extended / maturity, 0.0)) - math.sqrt(max(2.0 * total / maturity, 0.0))
+        half, total = new_half, extended
+        if abs(change) < _CONVERGENCE_TOL:
+            break
     variance = 2.0 * total / maturity
     if not (variance > Tolerance.ZERO and math.isfinite(variance)):
         raise NumericalError(f"fair variance is not positive: {variance}")
