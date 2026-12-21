@@ -71,3 +71,37 @@ def test_to_dict_json_safe():
     import json
     fit = fit_svi_slice(Y, TRUE.total_variance(Y), None, expiry_t=0.5)
     json.dumps(fit.to_dict())
+
+
+def _vol_miss(p, y, T):
+    fit = fit_svi_slice(y, p.total_variance(y), None, T)
+    got = np.sqrt(fit.params.total_variance(y) / T)
+    return float(np.max(np.abs(got - np.sqrt(p.total_variance(y) / T)))), fit
+
+
+def test_short_expiry_slice_is_recovered_without_refit():
+    """An 18-day, butterfly-free slice (total variance ~5e-4): the optimiser must not stop in a far local minimum
+    because the objective is tiny in absolute terms."""
+    p = SVIParams(a=0.0005, b=0.04, rho=-0.7, m=0.0, sigma=0.05)
+    miss, fit = _vol_miss(p, np.linspace(-0.12, 0.08, 9), 18 / 365)
+    assert miss < 1e-4 and not fit.refit_applied
+
+
+def test_arbitrage_free_slices_across_expiries_are_recovered():
+    """Exact arbitrage-free slices from 10 days to a year, ATM vol 12-35%: each fits its quotes within 0.1 vol point
+    (deterministic draws)."""
+    rng = np.random.default_rng(7)
+    from quantark.param.vol.svi.svi_fit import DENSE_Y
+    worst, tried = 0.0, 0
+    for _ in range(100):
+        T = rng.choice([10, 18, 30, 60, 90, 180, 365]) / 365
+        atm, sig = rng.uniform(0.12, 0.35), rng.uniform(0.02, 0.3)
+        rho, m = rng.uniform(-0.9, 0.2), rng.uniform(-0.05, 0.05)
+        b = rng.uniform(0.02, 0.4) * np.sqrt(T)
+        p = SVIParams(atm * atm * T - b * (-rho * m + np.sqrt(m * m + sig * sig)), b, rho, m, sig)
+        if p.total_variance(DENSE_Y).min() <= 0 or p.g(DENSE_Y).min() < -1e-8:
+            continue
+        width = 0.5 * np.sqrt(T) + 0.05
+        miss, _ = _vol_miss(p, np.linspace(-width, 0.7 * width, 9), T)
+        worst, tried = max(worst, miss), tried + 1
+    assert tried > 60 and worst < 1e-3

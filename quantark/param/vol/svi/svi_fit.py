@@ -25,6 +25,8 @@ DENSE_Y = np.arange(-1.5, 1.5 + 1e-12, 0.01)
 _POSITIVITY_PENALTY = 1e6
 _LEE_PENALTY = 1e6
 _BUTTERFLY_PENALTY = 1e5
+# a scaled objective above this (a relative RMSE of ~0.1%) tries the extra starts
+_RETRY_FIT = 1e-6
 
 
 @dataclass(frozen=True)
@@ -80,7 +82,11 @@ class SVISliceFit:
         }
 
 
-def _objective(x, y, w_target, weights, butterfly_penalty: bool):
+def _objective(x, y, w_target, weights, butterfly_penalty: bool, scale: float = 1.0):
+    return _raw_objective(x, y, w_target, weights, butterfly_penalty) / scale
+
+
+def _raw_objective(x, y, w_target, weights, butterfly_penalty: bool):
     a, b, rho, m, sig = x
     p = SVIParams(a=a, b=b, rho=rho, m=m, sigma=sig)
     resid = p.total_variance(y) - w_target
@@ -118,31 +124,49 @@ def fit_svi_slice(y, w, weights, expiry_t: float) -> SVISliceFit:
         (float(y.min()) - 1.0, float(y.max()) + 1.0),  # m
         (1e-4, 5.0),                  # sigma
     ]
+    y_low = float(y[np.argmin(w)])
     starts = [
-        (0.8 * w_min, b0, rho0, float(y[np.argmin(w)]), 0.2)
+        (0.8 * w_min, b0, rho0, y_low, 0.2)
         for b0 in (0.1, 0.4)
         for rho0 in (-0.5, 0.0)
     ]
+    # short expiries: small total variance, a narrow smile, a steep skew
+    span = max(float(y.max() - y.min()), 1e-3)
+    extra = [
+        (0.8 * w_min, b0, rho0, y_low, sig0)
+        for b0 in (0.1 * (w_max - w_min) / span + 1e-4, (w_max - w_min) / span + 1e-4)
+        for rho0 in (-0.7, 0.0)
+        for sig0 in (0.25 * span, 0.05)
+    ]
+    # the objective in units of the slice's own variance: L-BFGS-B's stopping
+    # tests are absolute below 1, and short slices have w ~ 1e-3
+    scale = float(np.mean(w)) ** 2
 
-    def _solve(butterfly_penalty: bool) -> SVIParams:
+    def _solve(butterfly_penalty: bool, tries) -> SVIParams:
         best = None
-        for x0 in starts:
+        for x0 in tries:
             res = minimize(
                 _objective,
                 x0=np.asarray(x0, dtype=float),
-                args=(y, w, weights, butterfly_penalty),
+                args=(y, w, weights, butterfly_penalty, scale),
                 method="L-BFGS-B",
                 bounds=bounds,
                 options={"maxiter": 1000, "ftol": 1e-16, "gtol": 1e-12},
             )
             if best is None or res.fun < best.fun:
                 best = res
-        return SVIParams(*[float(v) for v in best.x])
+        return SVIParams(*[float(v) for v in best.x]), float(best.fun)
 
-    params = _solve(butterfly_penalty=False)
+    params, fun = _solve(False, starts)
+    if float(np.min(params.g(DENSE_Y))) < BUTTERFLY_TOL or fun > _RETRY_FIT:
+        # the usual starts stopped far away (seen on short expiries): try
+        # starts shaped like a short slice before calling it arbitrage
+        other, other_fun = _solve(False, extra)
+        if other_fun < fun:
+            params, fun = other, other_fun
     refit_applied = False
     if float(np.min(params.g(DENSE_Y))) < BUTTERFLY_TOL:
-        params = _solve(butterfly_penalty=True)  # one constrained refit
+        params, _ = _solve(True, starts + extra)  # one constrained refit
         refit_applied = True
         min_g = float(np.min(params.g(DENSE_Y)))
         if min_g < BUTTERFLY_TOL:
