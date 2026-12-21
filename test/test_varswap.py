@@ -103,3 +103,15 @@ def test_non_positive_spot_raises():
 
     with pytest.raises(ValidationError):
         variance_swap_fair_strike(lambda m: 0.2, 0.0, R, Q, 0.5)
+
+
+def test_real_rate_and_dividend_objects_match_float_inputs():
+    from quantark.param.carry.dividend import FlatDividendYield
+    from quantark.param.rrf.rate_curve import FlatRateCurve
+
+    curve, div = FlatRateCurve(rate=R), FlatDividendYield(div_yield=Q)
+    for maturity in (0.1, 0.25, SVI_T):
+        by_float = _fair(_svi_smile, maturity)
+        assert almost_equal(_fair(_svi_smile, maturity, r=curve, q=div), by_float, 1e-12)
+        assert almost_equal(_fair(_svi_smile, maturity, r=R, q=div), by_float, 1e-12)
+        assert almost_equal(_fair(_svi_smile, maturity, r=curve, q=Q), by_float, 1e-12)
