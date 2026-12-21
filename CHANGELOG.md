@@ -9,6 +9,13 @@ During 0.x the public API may still change between minor versions.
 
 ### Added
 
+- `variance_swap_fair_strike(surface, spot, rate_curve_or_r, q_curve_or_q, maturity)` (`quantark.volmodels.varswap`): the
+  fair strike of a variance swap as a vol (0.20, not 20) from the smile at that expiry, by full replication of the log
+  contract, K^2 = (2/T) * integral of the undiscounted OTM Black price over K^2 (puts below the forward, calls above),
+  by adaptive quadrature in ln(K/F). `surface` is a callable of spot moneyness K/S or a vol surface with
+  `get_vol(strike, T, spot)`; r and q are floats or curves. The integration range grows from 4 ATM total-vol widths until
+  the integrand is below 1e-15 at both ends (limit ln(K/F) = +-12, else `NumericalError`). A flat smile gives its vol to
+  1e-8; a skewed SVI smile agrees with Gatheral's z-space formula to 1e-6. A call on an SVI smile takes under a millisecond.
 - Intraday event statistics: `IntradayValuationRequest(event_statistics=True)` returns the engine's own
   `EventStatistics` of the intraday twin (times from the valuation instant) in `result.event_statistics`, and
   `result.next_ko_probability` with `result.next_ko_event_id`: the probability of knocking out at the next open KO
