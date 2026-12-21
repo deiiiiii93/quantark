@@ -202,7 +202,7 @@ reset trigger has fired, or once a knock-in or a trigger is decided at the valua
 | terminated | `None` | `None` |
 
 `numerical["event_statistics"]` states why a value is `None`. Only the QUAD V2 discrete routes deliver the output;
-any other route raises `CapabilityError` naming it (capability matrix, outputs column).
+any other route raises `CapabilityError` naming it (capability matrix, outputs column); so does `spot_curve`, which carries no statistics per spot.
 
 ## Batches, curves and books
 

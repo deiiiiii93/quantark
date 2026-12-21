@@ -318,3 +318,15 @@ def test_ac7_mc_and_analytical_routes_refuse_the_output(sse_calendar, sse_sessio
         engine = DigitalOptionAnalyticalEngine()
     with pytest.raises(CapabilityError, match="event_statistics"):
         value_intraday(engine, req)
+
+
+def test_spot_curve_refuses_the_event_statistics_flag(sse_calendar, sse_sessions):
+    """A curve carries no statistics per spot; asking for them is refused, never silently dropped."""
+    from quantark.intraday.batch import spot_curve
+    product = dated_snowball(sse_calendar, T0)
+    ko = _closes(product, sse_sessions)[5]
+    req = _request(product, sse_sessions, ko.timestamp - timedelta(minutes=5), 102.97)
+    with pytest.raises(CapabilityError, match="event_statistics"):
+        spot_curve(SnowballQuadEngineV2(), req, [102.5, 103.0])
+    assert len(spot_curve(SnowballQuadEngineV2(), _request(product, sse_sessions, ko.timestamp - timedelta(minutes=5),
+                                                           102.97, flag=False), [102.5, 103.0])) == 2

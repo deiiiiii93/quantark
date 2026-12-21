@@ -173,6 +173,10 @@ def spot_curve(engine, request: IntradayValuationRequest, spots: Sequence[float]
     from quantark.intraday.greeks import discontinuity_at_spot
     from quantark.intraday.service import _monitoring
 
+    if request.event_statistics:
+        from quantark.execution.errors import CapabilityError
+        raise CapabilityError("spot_curve does not deliver ['event_statistics']: a curve carries no statistics per "
+                              "spot; value each spot with value_intraday(event_statistics=True)")
     ctx = resolve_context(request)
     require_capability(request.product, engine, monitoring=_monitoring(ctx))
     spots = [float(s) for s in spots]
