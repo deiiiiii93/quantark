@@ -353,3 +353,9 @@ def decided_knock_out(ctx) -> bool:
 
 class IntradayEngineRoute(Protocol):
     def price(self, ctx, engine) -> EnginePriceOutcome: ...
+
+
+class IntradayEventStatisticsRoute(IntradayEngineRoute, Protocol):
+    """A route whose capability rows list ``"event_statistics"``; the capability check refuses the output elsewhere."""
+
+    def event_statistics(self, ctx, engine) -> IntradayEventStatistics: ...

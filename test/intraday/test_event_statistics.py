@@ -211,3 +211,109 @@ def test_ac7_other_routes_refuse_the_output(sse_calendar, sse_sessions):
     ko = _closes(product, sse_sessions)[5]
     with pytest.raises(CapabilityError, match="event_statistics"):
         value_intraday(SnowballPDESolver(), _request(product, sse_sessions, ko.timestamp - timedelta(minutes=5), 102.0))
+
+
+# --- T3: Phoenix, KO-reset, KI-termination -----------------------------------------------------------------------------
+
+from quantark.asset.equity.engine.quad.v2 import (KITerminationSnowballQuadEngineV2, KOResetSnowballQuadEngineV2,  # noqa: E402
+                                                   PhoenixQuadEngineV2)
+from quantark.asset.equity.lifecycle import AutocallableLifecycleState, ValuationPoint  # noqa: E402
+from intraday.conftest import dated_ko_reset, dated_phoenix  # noqa: E402
+
+KO_DAY = datetime(2026, 9, 16)          # the sixth monthly date: the last pre-KI KO and a post-KI KO share it
+
+
+def _at(day, hh, mm):
+    return datetime(day.year, day.month, day.day, hh, mm, tzinfo=SHANGHAI)
+
+
+def test_phoenix_reads_its_ko_row_not_the_coupon_row_at_the_same_instant(sse_calendar, sse_sessions):
+    """Every intraday Phoenix coupon shares its KO event's instant; the coupon row must never be read as the KO."""
+    product = dated_phoenix(sse_calendar, T0, coupon_barrier=80.0)
+    ko = _closes(product, sse_sessions)[5]
+    res = value_intraday(PhoenixQuadEngineV2(), _request(product, sse_sessions, ko.timestamp - timedelta(minutes=5), 102.97))
+    assert res.next_ko_event_id == ko.event_id
+    assert res.next_ko_probability == pytest.approx(_closed_form(102.97, 103.0), abs=1e-10)
+    assert res.event_statistics.pv == pytest.approx(res.price, rel=1e-12, abs=1e-12)
+
+
+def _ko_reset(cal, trigger=None):
+    """Without a trigger: six pre-KI and twelve post-KI monthly KO dates. With one: schedule 2 on schedule 1's six
+    dates (a triggered note that never knocks in matures with schedule 1)."""
+    if trigger is None:
+        return dated_ko_reset(cal, T0)
+    from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
+    product = dated_ko_reset(cal, T0, post_months=6)
+    return KnockOutResetSnowballOption(
+        initial_price=100.0, strike=100.0, contract_multiplier=1.0, initial_date=T0, exercise_date=product.exercise_date,
+        barrier_config=product.barrier_config, post_barrier_config=product.post_barrier_config,
+        payoff_config=product.payoff_config, reset_trigger_barrier=trigger)
+
+
+def _checkpoint(knocked_in=False, triggered=False):
+    state = AutocallableLifecycleState(knocked_in=knocked_in, valuation_point=ValuationPoint(date=datetime(2026, 9, 15)))
+    if triggered:
+        assert state.mark_triggered()
+    return state
+
+
+@pytest.mark.parametrize("case,regime,barrier", [("alive", "pre", 103.0), ("knocked_in", "post", 95.0),
+                                                 ("triggered", "post", 95.0)])
+def test_ko_reset_reads_the_schedule_in_force(sse_calendar, sse_sessions, case, regime, barrier):
+    product = _ko_reset(sse_calendar, trigger=90.0 if case == "triggered" else None)
+    state = _checkpoint(knocked_in=case == "knocked_in", triggered=case == "triggered")
+    spot = barrier - 0.03
+    req = IntradayValuationRequest(product=product, pricing_env=flat_env(_at(KO_DAY, 14, 55), spot=spot, vol=VOL, r=R, q=Q),
+                                   session_calendar=sse_sessions, variance_profile=DESK, lifecycle_state=state,
+                                   event_statistics=True)
+    res = value_intraday(KOResetSnowballQuadEngineV2(), req)
+    ctx = resolve_context(req)
+    event = next(e for e in ctx.numerical.remaining_events if e.event_id == res.next_ko_event_id)
+    assert event.kind is EventKind.KO and event.regime == regime and event.timestamp == _at(KO_DAY, 15, 0)
+    assert res.next_ko_probability == pytest.approx(_closed_form(spot, barrier), abs=1e-10)
+    assert res.event_statistics.pv == pytest.approx(res.price, rel=1e-12, abs=1e-12)
+
+
+def test_ko_reset_knocking_in_at_the_instant_reads_the_post_schedule_there(sse_calendar, sse_sessions):
+    """Pinned (CP1): a knock-in decided at the instant puts schedule 2 in force there (D6), so the probability is the
+    post-KI KO at that instant, decided on the spot: 0.0 at 70 (below 95), not the pre-KI KO's 0.0."""
+    req = IntradayValuationRequest(product=_ko_reset(sse_calendar),
+                                   pricing_env=flat_env(_at(KO_DAY, 15, 0), spot=70.0, vol=VOL, r=R, q=Q),
+                                   session_calendar=sse_sessions, variance_profile=DESK, lifecycle_state=_checkpoint(),
+                                   event_statistics=True)
+    res = value_intraday(KOResetSnowballQuadEngineV2(), req)
+    event = next(e for e in resolve_context(req).numerical.remaining_events if e.event_id == res.next_ko_event_id)
+    assert event.regime == "post" and event.timestamp == _at(KO_DAY, 15, 0)
+    assert res.next_ko_probability == 0.0
+
+
+def test_ki_termination_reads_its_ko_row(sse_calendar, sse_sessions):
+    from quantark.asset.equity.product.option.ki_termination_snowball_option import KnockInTerminationSnowballOption
+    base = dated_snowball(sse_calendar, T0)
+    product = KnockInTerminationSnowballOption(
+        initial_price=100.0, strike=100.0, contract_multiplier=1.0, initial_date=T0, exercise_date=base.exercise_date,
+        barrier_config=base.barrier_config, payoff_config=base.payoff_config)
+    ko = _closes(product, sse_sessions)[5]
+    res = value_intraday(KITerminationSnowballQuadEngineV2(),
+                         _request(product, sse_sessions, ko.timestamp - timedelta(minutes=5), 102.97))
+    assert res.next_ko_event_id == ko.event_id
+    assert res.next_ko_probability == pytest.approx(_closed_form(102.97, 103.0), abs=1e-10)
+    assert res.event_statistics.pv == pytest.approx(res.price, rel=1e-12, abs=1e-12)
+
+
+@pytest.mark.parametrize("which", ["mc", "analytical"])
+def test_ac7_mc_and_analytical_routes_refuse_the_output(sse_calendar, sse_sessions, which):
+    if which == "mc":
+        from quantark.asset.equity.engine.mc.snowball_mc_engine import SnowballMCEngine
+        product, engine = dated_snowball(sse_calendar, T0), SnowballMCEngine()
+        ts = _closes(product, sse_sessions)[5].timestamp - timedelta(minutes=5)
+        req = _request(product, sse_sessions, ts, 102.0)
+    else:
+        from quantark.asset.equity.engine.analytical.digital_option_engine import DigitalOptionAnalyticalEngine
+        from intraday.conftest import digital
+        ts = _at(datetime(2026, 9, 15), 14, 55)
+        req = IntradayValuationRequest(product=digital(datetime(2026, 12, 15)), pricing_env=flat_env(ts),
+                                       session_calendar=sse_sessions, variance_profile=DESK, event_statistics=True)
+        engine = DigitalOptionAnalyticalEngine()
+    with pytest.raises(CapabilityError, match="event_statistics"):
+        value_intraday(engine, req)
