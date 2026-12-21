@@ -297,5 +297,59 @@ def decided_point_greeks(ctx) -> PointGreeks:
                                        "decided_at_valuation")
 
 
+@dataclass(frozen=True)
+class IntradayEventStatistics:
+    """The engine's ``EventStatistics`` of the twin and the next open KO event's probability.
+
+    ``statistics`` is ``None`` when the route calls no engine (a terminated or decided claim); ``reason`` says why,
+    or why ``next_ko_probability`` is ``None`` beside a table (no KO event left).
+    """
+
+    statistics: Optional[object]
+    next_ko_probability: Optional[float]
+    next_ko_event_id: Optional[str]
+    reason: str = ""
+
+
+def ko_regime_in_force(ctx, *, at_instant: bool = False) -> str:
+    """The KO schedule in force: ``"post"`` on a knock-out-reset snowball once knocked in OR triggered (a separate
+    reset trigger puts schedule 2 in force without a knock-in), else ``"pre"``; ``""`` on every other product.
+
+    ``at_instant``: the regime the product's own decision leaves in force at the valuation instant (a knock-in or a
+    trigger decided there switches the schedule), for a KO event at the instant under ``before``.
+    """
+    if not _ko_reset(ctx.numerical.product):
+        return ""
+    if at_instant:
+        decision = _ko_reset_decision(ctx)
+        switched = bool(decision.knocked_in) or bool(getattr(decision, "triggered", False))
+    else:
+        state = ctx.numerical.lifecycle_state
+        switched = bool(getattr(state, "knocked_in", False)) or bool(getattr(state, "triggered", False))
+    return "post" if switched else "pre"
+
+
+def next_ko_events(ctx, regime: str) -> Tuple[object, ...]:
+    """The remaining KO events of ``regime`` at the earliest remaining KO instant (several when a dated schedule
+    repeats an instant), in schedule order; empty when no KO event of that regime is left."""
+    from quantark.intraday.events import EventKind
+
+    num = ctx.numerical
+    kos = [e for e in num.remaining_events if e.kind is EventKind.KO and e.regime == regime]
+    if not kos:
+        return ()
+    first = min(num.event_taus[e.event_id] for e in kos)
+    return tuple(sorted((e for e in kos if num.event_taus[e.event_id] == first), key=lambda e: e.index))
+
+
+def decided_knock_out(ctx) -> bool:
+    """Whether the observations at the valuation instant knock out on the known spot (the product's own decision)."""
+    if _ko_reset(ctx.numerical.product):
+        return bool(_ko_reset_decision(ctx).knocked_out)
+    decision = ctx.numerical.product.decide_observations_at_valuation(
+        float(ctx.spot), ctx.pricing_env, knocked_in=bool(ctx.numerical.knocked_in))
+    return bool(decision.knocked_out)
+
+
 class IntradayEngineRoute(Protocol):
     def price(self, ctx, engine) -> EnginePriceOutcome: ...

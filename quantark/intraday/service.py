@@ -92,7 +92,8 @@ def value_intraday(engine, request: IntradayValuationRequest, *, session=None) -
     ctx = resolve_context(request)
     if request.greeks and request.greek_convention not in ("desk_bump", "point"):
         raise CapabilityError(f"{request.greek_convention} greeks have no intraday route")
-    require_capability(request.product, engine, monitoring=_monitoring(ctx), outputs=("price",) + request.greeks)
+    outputs = ("price",) + request.greeks + (("event_statistics",) if request.event_statistics else ())
+    require_capability(request.product, engine, monitoring=_monitoring(ctx), outputs=outputs)
     outcome = route_for(ctx, engine).price(ctx, engine)
     state = ctx.numerical.lifecycle_state
     pending_pv = float(pending_receivable_pv(state, ctx.pricing_env)) if state is not None else 0.0
@@ -143,6 +144,7 @@ def value_intraday(engine, request: IntradayValuationRequest, *, session=None) -
             # the desk step above only locates the segment; the derivative's own stencil step is this one
             numerical["theta_point_step_s"] = theta.bump
     greeks = tuple(by_name[g] for g in request.greeks)
+    events = _event_statistics(ctx, engine, price, numerical, records) if request.event_statistics else None
     return IntradayValuationResult(
         price=price, contingent_pv=outcome.contingent_pv, pending_receivable_pv=pending_pv,
         paid_cash=ctx.numerical.paid_cash, units="price_per_contract", valuation_timestamp=ctx.valuation_timestamp,
@@ -151,7 +153,27 @@ def value_intraday(engine, request: IntradayValuationRequest, *, session=None) -
         cashflows=tuple(cashflows), greeks=greeks, profile_identity=request.variance_profile.identity(),
         session_identity=request.session_calendar.identity(), market_snapshot_id=ctx.market_snapshot_id,
         context_identity=ctx.identity, engine=engine_class_path(engine), method=outcome.method,
-        numerical=numerical, records=tuple(records))
+        numerical=numerical, records=tuple(records),
+        event_statistics=None if events is None else events.statistics,
+        next_ko_probability=None if events is None else events.next_ko_probability,
+        next_ko_event_id=None if events is None else events.next_ko_event_id)
+
+
+def _event_statistics(ctx, engine, price, numerical, records):
+    """The route's event statistics, last, after the price and every Greek (spec D4); their pv must be the price.
+
+    Not re-dispatched through a ``PricingSession``: it is not a price. ``numerical["event_statistics"]`` states why
+    the table or the probability is absent.
+    """
+    events = route_for(ctx, engine).event_statistics(ctx, engine)
+    if events.statistics is not None:
+        pv = float(events.statistics.pv)
+        if not is_close(pv, price, rel_tol=_PARITY_TOL, abs_tol=_PARITY_TOL):
+            raise DeterminismViolation(f"event statistics pv {pv!r} != intraday price {price!r}")
+        records.append("event_statistics:direct")
+    if events.reason:
+        numerical["event_statistics"] = events.reason
+    return events
 
 
 def _dispatch_and_compare(session, engine, request, ctx, outcome, price) -> str:
