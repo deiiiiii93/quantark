@@ -179,6 +179,31 @@ side by side one hour and one second before a fixing, the undefined point Greeks
 fixing, the zero delta and non-zero rho of an assumed knock-out paid later, and a
 roll-through-events row.
 
+## Event statistics and the next-KO probability
+
+`event_statistics=True` on the request asks the route for the engine's `EventStatistics` of the twin: the KO table
+(one row per observation, times in years from the valuation instant), the maturity and knock-in rows, expected life.
+Its `pv` is the intraday price (checked to 1e-12; a mismatch raises `DeterminismViolation`). It is computed last, on
+a fresh engine of the same class and parameters, so the price and every Greek are bitwise those of a request without
+the flag.
+
+`next_ko_probability` is P(knock-out at the next open KO event | the state now), the table's row at that event
+(`next_ko_event_id`); rows a dated schedule repeats at one instant are summed. At 14:55 before a daily-KO close this
+is P(S_close ≥ B) on the five minutes of variance the profile leaves, which the tests check against the closed form to
+1e-10. The schedule is the one in force: a KO-reset snowball's post-KI schedule once it is knocked in or its separate
+reset trigger has fired, or once a knock-in is decided at the valuation instant.
+
+| State | `event_statistics` | `next_ko_probability` |
+|---|---|---|
+| alive, next KO later | engine table | the table's row |
+| a KO fixing at the instant, `before`, not the last | engine table | exactly 0 or 1, and equal to the product's own decision on the spot |
+| the maturity close, `before` | `None` (no engine is called) | 0 or 1 from the decision if a KO event sits there, else `None` |
+| no KO event of the schedule in force left | engine table | `None` |
+| terminated | `None` | `None` |
+
+`numerical["event_statistics"]` states why a value is `None`. Only the QUAD V2 discrete routes deliver the output;
+any other route raises `CapabilityError` naming it (capability matrix, outputs column).
+
 ## Batches, curves and books
 
 - `value_intraday_many(items, collect_errors=...)` (or `PricingSession.value_intraday_many`)

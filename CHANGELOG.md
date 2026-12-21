@@ -7,6 +7,18 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- Intraday event statistics: `IntradayValuationRequest(event_statistics=True)` returns the engine's own
+  `EventStatistics` of the intraday twin (times from the valuation instant) in `result.event_statistics`, and
+  `result.next_ko_probability` with `result.next_ko_event_id`: the probability of knocking out at the next open KO
+  event, read off the same table that produced the price (its `pv` equals the intraday price to 1e-12). At 14:55
+  before a daily-KO close it is P(close ≥ B) on the profile's remaining variance. An event at the valuation instant
+  under `before` gives exactly 0 or 1; a terminated note, or one with no KO event left, gives `None`, with the reason in
+  `result.numerical["event_statistics"]`. On a KO-reset snowball the schedule in force is the post-KI one once knocked
+  in or triggered. QUAD V2 discrete routes only (snowball, Phoenix, KO-reset, KI-termination); other routes raise
+  `CapabilityError` for the output. Prices and Greeks are unchanged with or without the flag.
+
 ## [0.20.4] - 2026-12-16
 
 RFQ quotes whole trades with cash legs; interest legs obey the lock-out and sit on the note's own dates; futures
