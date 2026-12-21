@@ -191,7 +191,7 @@ the flag.
 (`next_ko_event_id`); rows a dated schedule repeats at one instant are summed. At 14:55 before a daily-KO close this
 is P(S_close ≥ B) on the five minutes of variance the profile leaves, which the tests check against the closed form to
 1e-10. The schedule is the one in force: a KO-reset snowball's post-KI schedule once it is knocked in or its separate
-reset trigger has fired, or once a knock-in is decided at the valuation instant.
+reset trigger has fired, or once a knock-in or a trigger is decided at the valuation instant.
 
 | State | `event_statistics` | `next_ko_probability` |
 |---|---|---|

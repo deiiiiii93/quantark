@@ -275,8 +275,9 @@ def test_ko_reset_reads_the_schedule_in_force(sse_calendar, sse_sessions, case, 
 
 
 def test_ko_reset_knocking_in_at_the_instant_reads_the_post_schedule_there(sse_calendar, sse_sessions):
-    """Pinned (CP1): a knock-in decided at the instant puts schedule 2 in force there (D6), so the probability is the
-    post-KI KO at that instant, decided on the spot: 0.0 at 70 (below 95), not the pre-KI KO's 0.0."""
+    """Pinned (CP1): a knock-in decided at the instant puts schedule 2 in force there (D6), so the probability belongs to
+    the post-KI KO at that instant, decided on the spot. Both KOs there are 0.0 at 70, so the event id and its regime,
+    not the number, are what this pins."""
     req = IntradayValuationRequest(product=_ko_reset(sse_calendar),
                                    pricing_env=flat_env(_at(KO_DAY, 15, 0), spot=70.0, vol=VOL, r=R, q=Q),
                                    session_calendar=sse_sessions, variance_profile=DESK, lifecycle_state=_checkpoint(),
