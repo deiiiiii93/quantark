@@ -9,6 +9,11 @@ During 0.x the public API may still change between minor versions.
 
 ### Added
 
+- `python -m quantark.util.calendar.update_holidays [--apply] [--dir DIR] [--since YEAR]`
+  (`quantark.util.calendar.update_holidays`): refreshes `holidayfile/china_sse.csv` and `holidayfile/china.csv` from
+  the A-share trading days Sina publishes (through akshare, installed separately). Every year the source covers whole
+  gets exactly its closed days in both files; later years (estimates until their notice is out) are kept. Without
+  `--apply` it only shows the changes. A year whose source is missing trading days is refused, never written.
 - `variance_swap_fair_strike(surface, spot, rate_curve_or_r, q_curve_or_q, maturity)` (`quantark.volmodels.varswap`): the
   fair strike of a variance swap as a vol (0.20, not 20) from the smile at that expiry, by full replication of the log
   contract, K^2 = (2/T) * integral of the undiscounted OTM Black price over K^2 (puts below the forward, calls above),
@@ -74,6 +79,11 @@ During 0.x the public API may still change between minor versions.
 
 ### Fixed
 
+- The China holiday files: `china_sse.csv` lacked ten 2019 closures (Qingming, two Labour Day days, Dragon Boat,
+  Mid-Autumn, National Day); `china.csv` lacked 2026-05-05 and the 2027 closures of the State Council's notice
+  (02-12, 05-04, 05-05), and its 2028–2030 estimate is now the same as `china_sse.csv`'s. Both were checked against
+  the exchanges' and the State Council's notices and Sina's trading days; `CalendarType.CHINA` and `CHINA_SSE` now
+  agree on every year both cover. Provenance per year: `holidayfile/README.md`.
 - **A local-vol American, barrier or double barrier solve held its memory until a full garbage collection.** The
   prepared problem's identity thunks referred back to the problem, a cycle that kept every step's coefficients, the
   factorizations and, for an American, the exercise LCP's matrix of each step (`_STEP_MATRICES`, keyed weakly on the
