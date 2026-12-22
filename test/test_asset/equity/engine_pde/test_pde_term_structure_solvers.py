@@ -246,16 +246,20 @@ def test_term_pde_not_pathologically_slower_than_flat():
 
     from quantark.asset.equity.engine.pde import SnowballPDESolver
 
-    def best_time(env):
-        best = float("inf")
-        for _ in range(3):
-            start = time.perf_counter()
-            SnowballPDESolver().price(_standard_snowball(), env)
-            best = min(best, time.perf_counter() - start)
-        return best
+    def timed(env):
+        # this thread's CPU time, not wall time: under a loaded xdist run the wall clock also counts the
+        # time the worker is descheduled (wall-clock min-of-5 ratios reached 3.9x under load against
+        # 1.5-1.8x idle; CPU-time ratios stayed 1.2-1.9x either way). The solve is single-threaded.
+        start = time.thread_time()
+        SnowballPDESolver().price(_standard_snowball(), env)
+        return time.thread_time() - start
 
-    flat = best_time(make_term_env("flat"))
-    term = best_time(make_term_env("kinked"))
+    # interleave the arms so both see the same machine state (same caches, same core class)
+    flat_env, term_env = make_term_env("flat"), make_term_env("kinked")
+    flat = term = float("inf")
+    for _ in range(5):
+        flat = min(flat, timed(flat_env))
+        term = min(term, timed(term_env))
     assert term <= 2.0 * flat + 0.05  # catches pathology, not noise
 
 
