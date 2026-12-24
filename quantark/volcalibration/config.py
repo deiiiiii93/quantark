@@ -233,6 +233,10 @@ class SurfaceBuildConfig:
     extrapolation: str = "flat_total_variance"
     max_abs_implied_rate: float = 0.10
     max_rmse_over_forward: float = 0.01
+    #: Settlement surfaces only. ``None``: forwards from one line over all strikes. A continuous rate: from the
+    #: ``parity_strikes`` strikes closest to the index at that rate (see ``SettlementNormalizer``).
+    parity_rate: Optional[float] = None
+    parity_strikes: int = 5
 
     def __post_init__(self) -> None:
         if not 0.0 <= float(self.sabr_beta) <= 1.0:
@@ -248,6 +252,12 @@ class SurfaceBuildConfig:
             raise ValidationError(
                 "surface.parity_gate.max_rmse_over_forward must be positive"
             )
+        if self.parity_rate is not None and not math.isfinite(float(self.parity_rate)):
+            raise ValidationError("surface.parity_forward.rate must be finite")
+        if int(self.parity_strikes) < 3:
+            raise ValidationError("surface.parity_forward.strikes must be at least 3")
+        if self.parity_rate is None and int(self.parity_strikes) != 5:
+            raise ValidationError("surface.parity_forward.strikes needs surface.parity_forward.rate")
 
     def fingerprint_payload(self) -> Dict[str, Any]:
         """The canonical block ``builder_fingerprint`` hashes.
@@ -266,7 +276,7 @@ class SurfaceBuildConfig:
             "artifact_schema_version": _ARTIFACT_SCHEMA_VERSION_IN_FINGERPRINT,
         }
         defaults = SurfaceBuildConfig()
-        for name in ("extrapolation", "max_abs_implied_rate", "max_rmse_over_forward"):
+        for name in ("extrapolation", "max_abs_implied_rate", "max_rmse_over_forward", "parity_rate", "parity_strikes"):
             value = getattr(self, name)
             if value != getattr(defaults, name):
                 payload[name] = value
@@ -403,6 +413,9 @@ class RunConfig:
             raise ValidationError("name must be non-empty")
         if int(self.workers) < 1:
             raise ValidationError("run.workers must be at least 1")
+        if self.surface.parity_rate is not None and self.underlying.price_field != PRICE_FIELD_SETTLEMENT:
+            raise ValidationError("surface.parity_forward applies to settlement prices only; this run reads "
+                                  f"{self.underlying.price_field!r}")
 
     def echo(self) -> Dict[str, Any]:
         """The resolved config, as echoed into both manifests and status."""

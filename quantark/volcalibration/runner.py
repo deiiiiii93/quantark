@@ -72,6 +72,8 @@ def surface_limits_for(config: RunConfig) -> SurfaceLimits:
         extrapolation=str(surface.extrapolation),
         max_abs_implied_rate=float(surface.max_abs_implied_rate),
         max_rmse_over_forward=float(surface.max_rmse_over_forward),
+        parity_rate=surface.parity_rate,
+        parity_strikes=int(surface.parity_strikes),
     )
 
 
@@ -97,6 +99,8 @@ def normalizer_for(convention: str, price_field: str, limits: SurfaceLimits):
                 min_expiries=limits.min_expiries,
                 max_abs_implied_rate=limits.max_abs_implied_rate,
                 max_rmse_over_forward=limits.max_rmse_over_forward,
+                parity_rate=limits.parity_rate,
+                parity_strikes=limits.parity_strikes,
             )
         from quantark.volcalibration.normalize.listed import ListedNormalizer
 

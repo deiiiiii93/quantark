@@ -38,9 +38,11 @@ SURFACE_KEYS = frozenset(
         "min_common_strikes",
         "extrapolation",
         "parity_gate",
+        "parity_forward",
     }
 )
 PARITY_GATE_KEYS = frozenset({"max_abs_implied_rate", "max_rmse_over_forward"})
+PARITY_FORWARD_KEYS = frozenset({"rate", "strikes"})
 CALIBRATION_KEYS = frozenset(
     {
         "variants",
@@ -168,6 +170,8 @@ def load_run_config_text(text: str, *, base_dir) -> RunConfig:
     _reject_unknown(surface_block, SURFACE_KEYS, "surface")
     gate = _mapping(surface_block.get("parity_gate"), "surface.parity_gate")
     _reject_unknown(gate, PARITY_GATE_KEYS, "surface.parity_gate")
+    parity = _mapping(surface_block.get("parity_forward"), "surface.parity_forward")
+    _reject_unknown(parity, PARITY_FORWARD_KEYS, "surface.parity_forward")
     defaults = SurfaceBuildConfig()
     surface = SurfaceBuildConfig(
         sabr_beta=_opt_float(surface_block, "sabr_beta", "surface", defaults.sabr_beta),
@@ -200,6 +204,8 @@ def load_run_config_text(text: str, *, base_dir) -> RunConfig:
             "surface.parity_gate",
             defaults.max_rmse_over_forward,
         ),
+        parity_rate=_opt_float(parity, "rate", "surface.parity_forward", defaults.parity_rate),
+        parity_strikes=_opt_int(parity, "strikes", "surface.parity_forward", defaults.parity_strikes),
     )
 
     calibration_block = _mapping(document.get("calibration"), "calibration")

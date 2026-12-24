@@ -113,6 +113,22 @@ the maturity derivation, the expiry-date check and the IV-inversion units, and
 a parameterized version would let a caller select combinations no real venue
 produces.
 
+**How a settlement forward is read (`surface.parity_forward`, optional).** By default each expiry's forward comes from
+one least-squares line of `C - P` over every paired strike, with the discount factor free. Exchange settlement marks at
+strikes far from the index can sit off parity; they then drag the line (the implied rate goes far from any real one) or
+fail the quality gate, which drops the expiry. With
+
+```yaml
+surface:
+  parity_forward: {rate: 0.02, strikes: 5}   # continuous rate; strikes defaults to 5
+```
+
+the forward is the median of `K + (C - P) e^{rT}` over the strikes closest to the index (within 10% of it, three at
+least) at that rate, and the quality gate holds the median absolute parity gap of those strikes to
+`max_rmse_over_forward`: one bad mark among them neither moves the forward nor drops the expiry. The setting enters the builder fingerprint, so a
+store built without it is rebuilt, and the artifact records it under `admission.parity_forward`. Leave it out and
+nothing changes. It needs `price_field: settlement`.
+
 **The strike-grid rule is declared, not inferred.** Listed ladders share
 observed strikes, so their grid is the strikes the market quoted (inside the
 quoted-range overlap, iterated to a fixed point). Delta-quoted books share

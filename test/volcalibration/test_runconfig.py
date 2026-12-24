@@ -216,3 +216,33 @@ def test_run_config_rejects_a_non_positive_worker_count(tmp_path):
             calibration=CalibrationRunConfig(),
             workers=0,
         )
+
+
+# ------------------------------------------------- surface.parity_forward
+
+PARITY_YAML = MINIMAL_YAML + "surface:\n  parity_forward: {rate: 0.02}\n"
+
+
+def test_the_parity_forward_reaches_the_normalizer_and_the_fingerprint(tmp_path):
+    from quantark.volcalibration.runner import normalizer_for, surface_limits_for
+
+    config = load_run_config_text(PARITY_YAML, base_dir=tmp_path)
+    assert (config.surface.parity_rate, config.surface.parity_strikes) == (0.02, 5)
+    assert config.surface.fingerprint_payload() == {**FROZEN_CONFIG_BLOCK, "parity_rate": 0.02}
+    limits = surface_limits_for(config)
+    normalizer = normalizer_for("listed_strike", "settlement", limits)
+    assert (limits.parity_rate, normalizer._parity_rate, normalizer._parity_strikes) == (0.02, 0.02, 5)
+    more = load_run_config_text(PARITY_YAML.replace("0.02}", "0.02, strikes: 7}"), base_dir=tmp_path)
+    assert more.surface.fingerprint_payload() == {**FROZEN_CONFIG_BLOCK, "parity_rate": 0.02, "parity_strikes": 7}
+
+
+@pytest.mark.parametrize("text, message", [
+    (PARITY_YAML.replace("rate: 0.02", "strikes: 7"), "needs surface.parity_forward.rate"),
+    (PARITY_YAML.replace("0.02}", "0.02, strikes: 2}"), "at least 3"),
+    (PARITY_YAML.replace("0.02}", ".nan}"), "finite"),
+    (PARITY_YAML.replace("rate: 0.02", "rates: 0.02"), "unknown key"),
+    (PARITY_YAML.replace("price_field: settlement", "price_field: mid_or_last"), "settlement prices only"),
+])
+def test_a_parity_forward_that_would_be_ignored_or_wrong_is_refused(tmp_path, text, message):
+    with pytest.raises(ValidationError, match=message):
+        load_run_config_text(text, base_dir=tmp_path)

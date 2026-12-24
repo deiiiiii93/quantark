@@ -22,11 +22,11 @@ import math
 import re
 from collections import Counter
 from datetime import date, timedelta
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-from quantark.util.exceptions import NumericalError
+from quantark.util.exceptions import NumericalError, ValidationError
 from quantark.volcalibration.admission import AdmissionError, AdmissionReason
 from quantark.volcalibration.quotes import ExpiryQuotes, IvNode, QuoteSet
 from quantark.volcalibration.snapshot import QuoteSnapshot
@@ -38,6 +38,9 @@ MIN_PARITY_PAIRS = 3
 MAX_ABS_PARITY_IMPLIED_RATE = 0.10
 MAX_PARITY_RMSE_FORWARD_RATIO = 0.01
 NEAR_ATM_PARITY_PAIR_COUNT = 9
+# The near-spot forward (``parity_rate`` set): how many strikes, and how far from the index they may lie.
+NEAR_SPOT_STRIKES = 5
+NEAR_SPOT_REACH = 0.10
 
 # CFFEX shifts expiry off the third Friday when it falls on a holiday.  The
 # generic rule cannot predict these, so known shifts are tabulated; an unknown
@@ -141,7 +144,24 @@ class SettlementNormalizer:
         min_expiries: int = 2,
         max_abs_implied_rate: float = MAX_ABS_PARITY_IMPLIED_RATE,
         max_rmse_over_forward: float = MAX_PARITY_RMSE_FORWARD_RATIO,
+        parity_rate: Optional[float] = None,
+        parity_strikes: int = NEAR_SPOT_STRIKES,
     ) -> None:
+        """``parity_rate`` picks how each expiry's forward is read from put-call parity.
+
+        ``None`` (default): one least-squares line of ``C - P`` over every paired strike, the discount factor its
+        slope. A rate (continuous, a decimal): the median of ``K + (C - P) e^{rT}`` over the ``parity_strikes``
+        paired strikes closest to the index within ``NEAR_SPOT_REACH`` of it, with ``e^{-rT}`` the discount factor.
+        The second ignores strikes far from the index, where exchange settlement marks can sit off parity and drag the
+        line. The quality gate then judges the strikes used, holding their median absolute parity gap (not the RMS)
+        to ``max_rmse_over_forward``.
+        """
+        if parity_rate is not None and not math.isfinite(float(parity_rate)):
+            raise ValidationError(f"parity_rate must be finite, got {parity_rate!r}")
+        if int(parity_strikes) < MIN_PARITY_PAIRS:
+            raise ValidationError(f"parity_strikes must be at least {MIN_PARITY_PAIRS}, got {parity_strikes!r}")
+        self._parity_rate = None if parity_rate is None else float(parity_rate)
+        self._parity_strikes = int(parity_strikes)
         self._min_expiries = int(min_expiries)
         # The parity gate is enforced here and only *recorded* in the artifact,
         # so the run config has to reach this constructor or the recorded
@@ -225,8 +245,19 @@ class SettlementNormalizer:
 
             strike_array = np.asarray(strikes_for_parity, dtype=float)
             difference_array = np.asarray(differences, dtype=float)
-            slope, intercept = np.polyfit(strike_array, difference_array, 1)
-            discount_factor = -float(slope)
+            if self._parity_rate is None:
+                slope, intercept = np.polyfit(strike_array, difference_array, 1)
+                discount_factor = -float(slope)
+            else:
+                distance = np.abs(strike_array / snapshot.spot - 1.0)
+                near = np.argsort(distance, kind="stable")[: self._parity_strikes]
+                near = near[distance[near] <= NEAR_SPOT_REACH]
+                if near.size < MIN_PARITY_PAIRS:
+                    excluded.append({**base, "reason": "fewer_than_three_pairs_near_spot"})
+                    continue
+                strike_array, difference_array = strike_array[near], difference_array[near]
+                discount_factor = math.exp(-self._parity_rate * maturity)
+                intercept = discount_factor * float(np.median(strike_array + difference_array / discount_factor))
             if not math.isfinite(discount_factor) or discount_factor <= 0.0:
                 excluded.append(
                     {
@@ -249,28 +280,32 @@ class SettlementNormalizer:
             implied_rate = -math.log(discount_factor) / maturity
             parity_rmse_points = float(np.sqrt(np.mean(np.square(residuals))))
             parity_rmse_ratio = parity_rmse_points / forward
+            # A median forward is judged by the typical gap: the RMS would drop it for the one bad mark it ignores.
+            gate_ratio = (parity_rmse_ratio if self._parity_rate is None
+                          else float(np.median(np.abs(residuals))) / forward)
             gate_passed = bool(
                 abs(implied_rate) <= self._max_abs_implied_rate
-                and parity_rmse_ratio <= self._max_rmse_over_forward
+                and gate_ratio <= self._max_rmse_over_forward
             )
             parity_evaluation = {
                 **base,
                 "T": maturity,
-                "pair_count": len(strikes_for_parity),
+                "pair_count": int(strike_array.size),
                 "forward": forward,
                 "discount_factor": discount_factor,
                 "implied_rate": implied_rate,
                 "parity_rmse_points": parity_rmse_points,
                 "parity_rmse_forward_ratio": parity_rmse_ratio,
                 "quality_gate_passed": gate_passed,
-                "near_atm_sensitivity": _near_atm_parity_sensitivity(
+            }
+            if self._parity_rate is None:
+                parity_evaluation["near_atm_sensitivity"] = _near_atm_parity_sensitivity(
                     strike_array,
                     difference_array,
                     primary_forward=forward,
                     primary_rate=implied_rate,
                     maturity=maturity,
-                ),
-            }
+                )
             if not gate_passed:
                 excluded.append(
                     {
@@ -369,7 +404,7 @@ class SettlementNormalizer:
                     q=q,
                     nodes=tuple(nodes),
                     diagnostics={
-                        "n_pairs": float(len(strikes_for_parity)),
+                        "n_pairs": float(strike_array.size),
                         "parity_rmse_points": parity_rmse_points,
                         "parity_rmse_over_forward": parity_rmse_ratio,
                         "implied_rate": implied_rate,

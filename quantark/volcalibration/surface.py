@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -80,6 +80,8 @@ class SurfaceLimits:
     extrapolation: str = EXTRAPOLATION_POLICY
     max_abs_implied_rate: float = MAX_ABS_PARITY_IMPLIED_RATE
     max_rmse_over_forward: float = MAX_PARITY_RMSE_FORWARD_RATIO
+    parity_rate: Optional[float] = None
+    parity_strikes: int = 5
 
 
 DEFAULT_SURFACE_LIMITS = SurfaceLimits()
@@ -528,5 +530,11 @@ def build_artifact(
         ],
         "sabr_fit_domain": "nodes_inside_strike_grid_only",
     }
+    if limits.parity_rate is not None:
+        smoothed["admission"]["parity_forward"] = {
+            "method": "median_over_strikes_nearest_spot",
+            "rate": float(limits.parity_rate),
+            "strikes": int(limits.parity_strikes),
+        }
     return smoothed
 

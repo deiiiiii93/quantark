@@ -9,6 +9,10 @@ During 0.x the public API may still change between minor versions.
 
 ### Added
 
+- `surface.parity_forward: {rate, strikes}` in a `quantark.volcalibration` run config (`SurfaceBuildConfig.parity_rate`,
+  `parity_strikes`; the same arguments on `SettlementNormalizer`): read each settlement expiry's forward from the strikes
+  closest to the index at a given rate, instead of one line over every strike with the discount factor free. Off by
+  default: existing surfaces, their fingerprints and artifacts are unchanged.
 - `futures_curve_extrapolation="surface_long_slope_carry"` (`AutocallableEngineConfig`, `term_dividend_yield`): the futures
   chain, then the option forwards past the last future, then, beyond the last option, the average forward carry from the
   last-but-one future to that option. `surface_forward_carry` continues the last option segment's carry alone there; up to
