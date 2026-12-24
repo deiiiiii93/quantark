@@ -45,12 +45,13 @@ def test_a_term_dividend_source_also_matches():
     assert report.passed, report.summary()
 
 
-def test_a_surface_forward_carry_tail_matches():
+@pytest.mark.parametrize("extrapolation", ["surface_forward_carry", "surface_long_slope_carry", "surface_slope_only_carry"])
+def test_a_surface_carry_tail_matches(extrapolation):
     # The simulation takes the tail past the last listed contract from the
     # path's own carry curve; the replay reads it from market_data's surface
     # history, which the oracle's dataset must therefore carry.
     cfg = ensemble_config(engine_config=pde_engine_config(
-        dividend_source="futures_curve", futures_curve_extrapolation="surface_forward_carry",
+        dividend_source="futures_curve", futures_curve_extrapolation=extrapolation,
         futures_curve_min_tenor_days=1,
     ))
     report = run_oracle(cfg, _paths(n_paths=2), 1)

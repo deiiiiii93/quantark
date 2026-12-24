@@ -16,7 +16,11 @@ from quantark.param.carry import CarryCurve, futures_quote_carry
 from quantark.param.curve.interpolation import CurveInterpolation
 from quantark.util.exceptions import ValidationError
 
-EXTRAPOLATIONS = ("flat_q", "flat_forward_carry", "surface_forward_carry", "flat_q_log_linear")
+#: The conventions whose curve beyond the last future comes from the day's option forwards (an artifact).
+_OPTION_TAILS = {"surface_forward_carry": "last_segment", "surface_long_slope_carry": "long_slope",
+                 "surface_slope_only_carry": "slope_only"}
+SURFACE_EXTRAPOLATIONS = tuple(_OPTION_TAILS)
+EXTRAPOLATIONS = ("flat_q", "flat_forward_carry", *SURFACE_EXTRAPOLATIONS, "flat_q_log_linear")
 
 #: The one convention whose tail can be anchored.
 ANCHORED_EXTRAPOLATION = "flat_q_log_linear"
@@ -61,7 +65,13 @@ def term_dividend_yield(
     the 0.18 q curves under that rate; ``flat_forward_carry`` is the log-linear ``CarryCurve`` of the chain).
 
     ``surface_forward_carry``: the chain in log-forward space continued past
-    its last node with ``artifact.implied_q_pillars``' forward carry.  One
+    its last node with ``artifact.implied_q_pillars``' forward carry.
+    ``surface_long_slope_carry``: the same curve up to the last option pillar;
+    beyond it, the average forward carry from the last-but-one future to that
+    pillar (two quotes at least; no pillar past the chain gives
+    ``flat_forward_carry``).  ``surface_slope_only_carry``: the futures chain,
+    then that same average forward carry straight from the last future; the
+    option forwards set the slope and are not on the curve.  One
     quote is the flat one-node limit of the other conventions;
     ``flat_forward_carry`` continues the last segment's forward carry;
     ``flat_q`` holds the endpoint zero yield and is linear in zero q between
@@ -82,9 +92,9 @@ def term_dividend_yield(
         require_anchorable(extrapolation)
     if not quotes:
         raise ValidationError("term_dividend_yield needs at least one eligible futures quote")
-    if extrapolation == "surface_forward_carry":
+    if extrapolation in SURFACE_EXTRAPOLATIONS:
         if artifact is None:
-            raise ValidationError("'surface_forward_carry' requires an artifact with implied_q_pillars")
+            raise ValidationError(f"{extrapolation!r} requires an artifact with implied_q_pillars")
         from quantark.backtest.replay.product_replay import surface_tail_carry_yield
 
         return surface_tail_carry_yield(
@@ -92,6 +102,7 @@ def term_dividend_yield(
             forward_nodes=[(q.maturity, q.price) for q in quotes],
             artifact=artifact,
             rate_curve=rate_curve,
+            tail=_OPTION_TAILS[extrapolation],
         )
     if len(quotes) == 1 and tail_anchor is not None:
         return futures_q_curve([quotes[0].maturity], [_implied_q(quotes[0], float(spot), rate_curve)], rate_curve,

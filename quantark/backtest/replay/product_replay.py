@@ -44,7 +44,7 @@ from quantark.util.numerical import is_close, is_zero, same_instant
 from quantark.util.run_fixings import participates, step_fixings, update_live
 
 from .carry_context import SUPPORTED_EXTRAPOLATIONS, CarryCurveContext
-from .dividend_source import term_dividend_yield
+from .dividend_source import SURFACE_EXTRAPOLATIONS, term_dividend_yield
 from .market import (
     derive_implied_dividend_yield,
 )
@@ -174,6 +174,7 @@ def surface_tail_carry_yield(
     forward_nodes: list[tuple[float, float]],
     artifact,
     rate_curve,
+    tail: str = "last_segment",
 ):
     """The IM chain in log-forward space with an option-forward tail, as a carry-input ``CarryCurve``.
 
@@ -183,7 +184,11 @@ def surface_tail_carry_yield(
     the calendar-spread slope).  Beyond the last contract the artifact's
     parity-forward pillars supply the forward carry, level matched at the
     join (``CarryCurve.extended_with``), then the last option segment's
-    carry continues flat.  The curve goes into ``div_yield`` as is: the environment derives q with its own rate.  Shared by the replay engine and the standalone
+    carry continues flat.  That is ``tail="last_segment"``.  The other two continue the
+    average forward carry from the last-but-one CONTRACT to the last option, so futures and
+    options both set it: ``"long_slope"`` beyond the last option, ``"slope_only"`` straight
+    from the last contract, with no option point on the curve.  Without an option past the
+    chain both are the last two contracts' slope.  The curve goes into ``div_yield`` as is: the environment derives q with its own rate.  Shared by the replay engine and the standalone
     study so the two can never drift.
     """
     im = CarryCurve.from_forward_nodes(spot, forward_nodes)
@@ -193,7 +198,17 @@ def surface_tail_carry_yield(
     r0 = float(rate_curve.get_rate(1.0))
     times, yields = artifact.implied_q_pillars(rate=r0)
     option = CarryCurve.from_dividend_yields(times, yields, r0)
-    return im.extended_with(option)
+    curve = im.extended_with(option)
+    if tail == "last_segment":
+        return curve
+    if tail not in ("long_slope", "slope_only"):
+        raise ValidationError(f"unknown option tail {tail!r}")
+    if len(forward_nodes) < 2:
+        raise ValidationError("the long-slope tail needs two eligible futures: it starts at the last but one")
+    start = sorted(float(t) for t, _ in forward_nodes)[-2]
+    if tail == "long_slope":
+        return curve.with_long_slope_tail(start)
+    return im.with_tail_slope(curve.interval_carry(start, curve.tenors[-1]))
 
 
 class ProductReplay:
@@ -569,8 +584,8 @@ class ProductReplay:
                 self.last_carry_context = context
                 return context.dividend()
             artifact = (
-                self._surface_artifact(date, "surface_forward_carry")
-                if extrapolation == "surface_forward_carry"
+                self._surface_artifact(date, extrapolation)
+                if extrapolation in SURFACE_EXTRAPOLATIONS
                 else None
             )
             return term_dividend_yield(

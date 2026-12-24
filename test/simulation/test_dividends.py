@@ -45,7 +45,7 @@ def test_flat_active_source_returns_the_active_contract_yield():
 
 def test_term_sources_reprice_the_listed_contracts_beyond_the_minimum_tenor():
     mp, chain = _chain_and_path()
-    for extrapolation in ("flat_q", "flat_forward_carry", "surface_forward_carry"):
+    for extrapolation in ("flat_q", "flat_forward_carry", "surface_forward_carry", "surface_long_slope_carry", "surface_slope_only_carry"):
         cfg = AutocallableEngineConfig(dividend_source="futures_curve", futures_curve_extrapolation=extrapolation,
                                        futures_curve_min_tenor_days=7)
         div = dividend_yield_for_day(chain, 0, spot=mp.spot[0, 0], rate=RATE, engine_config=cfg,

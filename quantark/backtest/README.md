@@ -594,6 +594,8 @@ unreported cross-market basis. Both are rejected at configuration time.
 | `flat_q_log_linear` | flat forward q (`q T` linear) | last zero q held | yes |
 | `flat_forward_carry` | flat forward carry (`(r - q) T` linear) | last forward carry continues | yes |
 | `surface_forward_carry` | log-linear forward | the IV artifact's forward carry | yes |
+| `surface_long_slope_carry` | log-linear forward | the IV artifact's forward carry up to its last option, then the average from the last-but-one contract to that option | yes |
+| `surface_slope_only_carry` | log-linear forward | the average forward carry from the last-but-one contract to the last option; no option point on the curve | yes |
 
 The bucket hedge takes the first three. Despite its name, `flat_q` is only flat in the tail. `flat_q_log_linear` and
 `flat_forward_carry` agree between contracts under a flat rate and differ in

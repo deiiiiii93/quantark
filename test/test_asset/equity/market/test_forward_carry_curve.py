@@ -133,3 +133,45 @@ def test_extended_with_from_a_one_node_curve():
     out = im.extended_with(opt)
     assert out.carry(0.03) == pytest.approx(-0.028)
     assert out.carry(1.0) == pytest.approx(-0.028 + (opt.carry(1.0) - opt.carry(0.03)))
+
+
+# ---------------------------------------------------------------------------
+# with_long_slope_tail: the average forward carry from an earlier point to the last node runs on
+# ---------------------------------------------------------------------------
+def test_long_slope_tail_continues_the_average_forward_carry_from_start():
+    out = CarryCurve(NODES).with_long_slope_tail(0.25)
+    slope = (-0.10 + 0.02) / 0.75
+    for T, B in NODES:
+        assert out.carry(T) == B                       # nothing moves up to the last node
+    assert out.carry(0.75) == CarryCurve(NODES).carry(0.75)
+    for T in (1.5, 2.0, 3.0, 5.0):                     # through the helper node at 2.0 and beyond it
+        assert out.carry(T) == pytest.approx(-0.10 + slope * (T - 1.0), abs=1e-14)
+    assert out.last_observable_tenor == 1.0
+
+
+def test_long_slope_tail_from_the_last_but_one_node_is_the_plain_flat_forward_tail():
+    plain, out = CarryCurve(NODES), CarryCurve(NODES).with_long_slope_tail(0.5)
+    for T in (0.3, 1.0, 1.7, 2.0, 4.0):
+        assert out.carry(T) == pytest.approx(plain.carry(T), abs=1e-14)
+
+
+def test_long_slope_tail_marks_its_helper_node_as_extrapolated():
+    from quantark.param.node_roles import NodeRole
+
+    out = CarryCurve(NODES, node_roles=(NodeRole.CALIBRATED,) * 3).with_long_slope_tail(0.25)
+    assert out.node_roles == (NodeRole.CALIBRATED,) * 3 + (NodeRole.EXTRAPOLATED,)
+
+
+@pytest.mark.parametrize("start", [-0.1, 1.0, 1.5, float("nan")])
+def test_long_slope_tail_refuses_a_start_outside_the_curve(start):
+    with pytest.raises(ValidationError):
+        CarryCurve(NODES).with_long_slope_tail(start)
+
+
+def test_tail_slope_continues_the_given_forward_carry():
+    out = CarryCurve(NODES).with_tail_slope(-0.03)
+    assert [out.carry(T) for T, _ in NODES] == [B for _, B in NODES]
+    for T in (1.5, 2.0, 4.0):
+        assert out.carry(T) == pytest.approx(-0.10 - 0.03 * (T - 1.0), abs=1e-14)
+    with pytest.raises(ValidationError):
+        CarryCurve(NODES).with_tail_slope(float("inf"))

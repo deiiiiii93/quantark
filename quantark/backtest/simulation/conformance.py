@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 from quantark.backtest.replay import ReplayBacktestConfig, ReplayBacktestEngine
+from quantark.backtest.replay.dividend_source import SURFACE_EXTRAPOLATIONS
 from quantark.util.exceptions import ValidationError
 
 from .config import EnsembleConfig
@@ -104,10 +105,10 @@ def run_oracle(
             products=list(config.products),
             market_data=to_market_dataset(
                 paths, path_index, multiplier=config.hedge.multiplier,
-                # the simulation's surface_forward_carry tail is the path's carry curve
+                # the simulation's surface tail is the path's carry curve
                 carry_tail=(getattr(config.engine_config, "dividend_source", None) == "futures_curve"
                             and getattr(config.engine_config, "futures_curve_extrapolation", None)
-                            == "surface_forward_carry"),
+                            in SURFACE_EXTRAPOLATIONS),
             ),
             hedge=config.hedge,
             engine_config=config.engine_config,

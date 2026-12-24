@@ -102,7 +102,7 @@ The term-structure branches go through `term_dividend_yield` in
 `quantark.backtest.replay.dividend_source` — the engine and the q
 term-structure study call the identical function — so a model name means the
 same thing on a real path and a simulated one.  For the
-`surface_forward_carry` convention, where the engine reads an option surface
+`surface_*_carry` conventions, where the engine reads an option surface
 past the last listed contract, the simulated path supplies its own curve as
 the tail through `CurveTailPillars`.
 

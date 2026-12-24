@@ -579,6 +579,78 @@ class TestSurfaceForwardCarryTail:
         assert env.get_div_yield(1.0) != pytest.approx(q3, abs=1e-6)
 
 
+class TestSurfaceLongSlopeCarryTail:
+    """futures_curve_extrapolation="surface_long_slope_carry": the option points stay on the curve; beyond the last one the
+    average forward carry from the last-but-one future to that option continues."""
+
+    def _env(self, history_dir, extrapolation, **config):
+        dataset = _market_data(surface_history=VolSurfaceHistory(history_dir))
+        replay = _replay(dataset, AutocallableEngineConfig(
+            dividend_source="futures_curve", futures_curve_extrapolation=extrapolation, futures_curve_min_tenor_days=1, **config))
+        env, *_ = _build_env(replay, dataset, DATES[0])
+        return env, replay
+
+    def test_same_curve_up_to_the_last_option_then_the_long_slope(self, history_dir):
+        env, replay = self._env(history_dir, "surface_long_slope_carry")
+        last_pair, _ = self._env(history_dir, "surface_forward_carry")
+        d = DATES[0]
+
+        def carry(t, e=env):
+            return (RATE - e.get_div_yield(t)) * t
+
+        for t in (*(_ttm(expiry, d) for _, expiry, _ in CHAIN), 0.3, 0.5, 0.8, 1.0):
+            assert env.get_div_yield(t) == pytest.approx(last_pair.get_div_yield(t), abs=1e-14)
+        start, q_start = _ttm(CHAIN[-2][1], d), CHAIN[-2][2]
+        slope = (carry(1.0) - (RATE - q_start) * start) / (1.0 - start)
+        for t in (1.5, 2.0, 3.0):
+            assert carry(t) == pytest.approx(carry(1.0) + slope * (t - 1.0), abs=1e-12)
+        assert carry(2.0) != pytest.approx(carry(2.0, last_pair), abs=1e-4)
+        assert replay.last_surface_provenance is not None and replay.last_carry_context is None
+
+    def test_slope_only_runs_the_same_slope_from_the_last_future(self, history_dir):
+        env, _ = self._env(history_dir, "surface_slope_only_carry")
+        points, _ = self._env(history_dir, "surface_long_slope_carry")
+        d = DATES[0]
+        start, last = _ttm(CHAIN[-2][1], d), _ttm(CHAIN[-1][1], d)
+
+        def carry(t, e):
+            return (RATE - e.get_div_yield(t)) * t
+
+        for t in (0.1, start, last):
+            assert env.get_div_yield(t) == pytest.approx(points.get_div_yield(t), abs=1e-14)
+        slope = (carry(1.0, points) - carry(start, points)) / (1.0 - start)
+        for t in (0.5, 1.0, 2.0, 3.0):
+            assert carry(t, env) == pytest.approx(carry(last, points) + slope * (t - last), abs=1e-12)
+        assert carry(1.0, env) != pytest.approx(carry(1.0, points), abs=1e-4)      # the option forward is not repriced
+
+    @pytest.mark.parametrize("extrapolation", ["surface_long_slope_carry", "surface_slope_only_carry"])
+    def test_one_eligible_contract_fails_closed(self, history_dir, extrapolation):
+        dataset = _market_data(surface_history=VolSurfaceHistory(history_dir))
+        replay = _replay(dataset, AutocallableEngineConfig(
+            dividend_source="futures_curve", futures_curve_extrapolation=extrapolation, futures_curve_min_tenor_days=55))
+        with pytest.raises(ValidationError, match="two eligible futures"):
+            _build_env(replay, dataset, DATES[0])
+
+    def test_without_an_option_past_the_chain_it_is_flat_forward_carry(self):
+        class Short:
+            def implied_q_pillars(self, rate):
+                return [0.05, 0.1], [0.03, 0.02]
+
+        quotes = [IndexFuturesQuote(contract=c, maturity=t, price=SPOT * math.exp((RATE - q) * t), multiplier=200.0)
+                  for c, t, q in (("A", 0.1, 0.12), ("B", 0.3, 0.10), ("C", 0.5, 0.07))]
+        rates = FlatRateCurve(rate=RATE)
+        points, slope, plain = (term_dividend_yield(quotes, spot=SPOT, rate_curve=rates, extrapolation=e, artifact=Short())
+                                for e in ("surface_long_slope_carry", "surface_slope_only_carry", "flat_forward_carry"))
+        for t in (0.1, 0.4, 0.5, 1.0, 2.0, 3.0):
+            for ours in (points, slope):
+                assert ours.dividend_yield(t, rates) == pytest.approx(plain.dividend_yield(t, rates), abs=1e-14)
+
+    def test_without_an_artifact_fails_closed(self):
+        quotes = [IndexFuturesQuote(contract=c, maturity=t, price=SPOT * 0.99, multiplier=200.0) for c, t in (("A", 0.1), ("B", 0.2))]
+        with pytest.raises(ValidationError, match="surface_long_slope_carry"):
+            term_dividend_yield(quotes, spot=SPOT, rate_curve=FlatRateCurve(rate=RATE), extrapolation="surface_long_slope_carry")
+
+
 class TestSharedDividendRule:
     """The extracted ``term_dividend_yield`` is the engine's own rule."""
 
@@ -591,7 +663,8 @@ class TestSharedDividendRule:
             for c, e, q in CHAIN
         ]
         artifact = VolSurfaceHistory(history_dir).surface_for(d)
-        for extrapolation in ("flat_q", "flat_forward_carry", "surface_forward_carry", "flat_q_log_linear"):
+        for extrapolation in ("flat_q", "flat_forward_carry", "surface_forward_carry", "surface_long_slope_carry",
+                              "surface_slope_only_carry", "flat_q_log_linear"):
             replay = _replay(dataset, AutocallableEngineConfig(
                 dividend_source="futures_curve", futures_curve_extrapolation=extrapolation,
                 futures_curve_min_tenor_days=1))

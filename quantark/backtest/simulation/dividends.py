@@ -60,7 +60,7 @@ def dividend_yield_for_day(
     ``active_contract`` (``FlatDividendYield(q, bound=None)``).  ``"futures_curve"``:
     every listed contract with at least ``futures_curve_min_tenor_days`` to
     expiry through the shared ``term_dividend_yield``; for
-    ``surface_forward_carry`` the path's own curve supplies the tail.
+    the ``surface_*_carry`` conventions the path's own curve supplies the tail.
     ``"surface_forwards"`` has no meaning on a simulated path and raises.
     """
     source = engine_config.dividend_source

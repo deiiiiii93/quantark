@@ -188,7 +188,13 @@ class AutocallableEngineConfig:
       held in log-forward space and continued past its last contract with
       the admitted IV-surface artifact's option-implied FORWARD carry, level
       matched at the join, then flat forward carry; needs
-      ``market_data.surface_history``).  The minimum tenor (default one week,
+      ``market_data.surface_history``) or ``"surface_long_slope_carry"`` (the
+      same curve up to the artifact's last option pillar, then the average
+      forward carry from the last-but-one contract to that pillar; at least
+      two eligible contracts, or the day fails closed) or
+      ``"surface_slope_only_carry"`` (that average carry straight from the last
+      contract: options set the slope and are not points on the curve; two
+      eligible contracts as well).  The minimum tenor (default one week,
       at least one day: a contract expiring today has no defined yield)
       drops delivery-week contracts, whose annualised basis is noise (a 1%
       basis two days out reads as a 180% yield); a day left with ONE eligible
@@ -249,7 +255,8 @@ class AutocallableEngineConfig:
         Literal["active_contract", "futures_curve", "surface_forwards"]
     ] = None
     futures_curve_extrapolation: Literal[
-        "flat_q", "flat_forward_carry", "surface_forward_carry", "flat_q_log_linear"
+        "flat_q", "flat_forward_carry", "surface_forward_carry", "surface_long_slope_carry",
+        "surface_slope_only_carry", "flat_q_log_linear"
     ] = "flat_q"
     futures_curve_min_tenor_days: int = 7
     # Run 7 (replay on a business-day clock, D1): None keeps today's calendar-day envs, byte-identical.

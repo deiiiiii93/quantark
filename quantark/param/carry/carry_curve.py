@@ -50,6 +50,7 @@ from quantark.param.carry.base import (
 )
 from quantark.param.curve.interpolation import CurveInterpolation, TermInterpolator, long_end_rule
 from quantark.param.extrapolation import CarryExtrapolation
+from quantark.param.node_roles import NodeRole
 from quantark.util.exceptions import ValidationError
 
 #: The removed 0.18 forward carry curve's two long-end rules: under LOG_LINEAR_DF these configurations ARE that class.
@@ -639,6 +640,28 @@ class CarryCurve(Carry):
             if t_j > t_n:
                 nodes.append((float(t_j), b_n + float(b_j) - base))
         return self._plain_rebuilt(nodes, extrapolation=CarryExtrapolation.FLAT_FORWARD_CARRY)
+
+    def with_long_slope_tail(self, start: float) -> "CarryCurve":
+        """Beyond the last node ``T_n``, continue with the average forward carry between ``start`` and ``T_n``,
+        ``(B(T_n) - B(start)) / (T_n - start)``, instead of the last segment's alone. Up to ``T_n`` nothing moves.
+
+        ``start`` at the last-but-one node gives the last segment's slope, i.e. plain ``FLAT_FORWARD_CARRY``. A plain
+        ``CarryCurve`` comes back even for a subclass, as with :meth:`extended_with`.
+        """
+        start, (t_n, b_n) = finite(start, "start"), self._nodes[-1]
+        if not 0.0 <= start < t_n:
+            raise ValidationError(f"the tail slope must start in [0, {t_n}), before the last node, got {start}")
+        slope = (b_n - float(self.carry(start))) / (t_n - start)
+        return self.with_tail_slope(slope)
+
+    def with_tail_slope(self, slope: float) -> "CarryCurve":
+        """Beyond the last node, continue with the given forward carry ``dB/dt = slope``; the nodes do not move.
+        The slope is held by one node a year past the last under ``FLAT_FORWARD_CARRY`` (so it runs on beyond that node
+        too); it is no market point, and ``last_observable_tenor`` stays this curve's."""
+        (t_n, b_n), slope = self._nodes[-1], finite(slope, "slope")
+        roles = None if self.node_roles is None else (*self.node_roles, NodeRole.EXTRAPOLATED)
+        return self._plain_rebuilt([*self._nodes, (t_n + 1.0, b_n + slope)], node_roles=roles,
+                                   extrapolation=CarryExtrapolation.FLAT_FORWARD_CARRY)
 
     # ----------------------------------------------------------------- capabilities
 

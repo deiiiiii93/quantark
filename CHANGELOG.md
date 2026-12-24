@@ -9,6 +9,14 @@ During 0.x the public API may still change between minor versions.
 
 ### Added
 
+- `futures_curve_extrapolation="surface_long_slope_carry"` (`AutocallableEngineConfig`, `term_dividend_yield`): the futures
+  chain, then the option forwards past the last future, then, beyond the last option, the average forward carry from the
+  last-but-one future to that option. `surface_forward_carry` continues the last option segment's carry alone there; up to
+  the last option the two curves are the same. Without an option past the chain it is `flat_forward_carry`; with fewer
+  than two eligible futures it raises. Underneath, `CarryCurve.with_long_slope_tail(start)`.
+- `futures_curve_extrapolation="surface_slope_only_carry"`: the futures chain, then that same average forward carry straight
+  from the last future. The options set the slope only, so the curve does not reprice their forwards. Same limits.
+  Underneath, `CarryCurve.with_tail_slope(slope)`.
 - `python -m quantark.util.calendar.update_holidays [--apply] [--dir DIR] [--since YEAR]`
   (`quantark.util.calendar.update_holidays`): refreshes `holidayfile/china_sse.csv` and `holidayfile/china.csv` from
   the A-share trading days Sina publishes (through akshare, installed separately). Every year the source covers whole
