@@ -7,6 +7,18 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Fixed
+
+- `fit_svi_slice` no longer stops where the CPU's rounding leaves it. The L-BFGS-B search on finite-difference
+  gradients is replaced by an exact linear solve for (a, b, rho) on a small (m, sigma) grid that follows the quotes,
+  polished with exact derivatives; the no-arbitrage refit now solves under the exact butterfly, Lee and positivity
+  constraints instead of penalties. Exact 10-day to 1-year slices are recovered to round-off (0.20.5: up to 0.29 vol
+  point off, depending on the machine), and quotes moved by a few ulp no longer move the fit. **Fitted parameters
+  move** for every caller of `SVIVolSurface.fit_from_quotes`; the weighted squared error was higher on none of the
+  slices measured (exact, nudged, noisy and real option smiles). `refit_applied` can be true where it was not: a
+  better free fit that breaks the butterfly condition is found and then refitted. Median time per slice 3-11 ms
+  (0.20.5: 39-137 ms); a refitted slice takes a few tenths of a second, as before.
+
 ## [0.20.5] - 2026-12-25
 
 ### Added
