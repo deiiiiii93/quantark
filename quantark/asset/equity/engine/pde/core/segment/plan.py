@@ -93,6 +93,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from ..groups import Backend
+from ..plan_rules import SegmentPlan, Unsupported, exact_plan
 
 __all__ = ["Unsupported", "SegmentPlan", "BoundPlan", "SegmentInputs", "OpTable", "build_inputs", "exact_plan",
            "plain_steps", "index_runs", "DISCRETE_STAGE", "SPARSE_LU_SINGULAR",
@@ -113,12 +114,6 @@ OP_NAMES = {COPY_RANGE: "COPY_RANGE", FP_CORRECT: "FP_CORRECT", ADD_ZERO: "ADD_Z
 
 
 @dataclass(frozen=True)
-class Unsupported:
-    """Why a march (or a step) cannot run in the segment kernel; the march runs in Python and records it."""
-    reason: str
-
-
-@dataclass(frozen=True)
 class BoundPlan:
     """A plan bound to one march's states (after the terminal conditions).
 
@@ -132,47 +127,7 @@ class BoundPlan:
     reasons: Dict[int, str]
 
 
-@dataclass(frozen=True)
-class SegmentPlan:
-    """What an adapter's ``segment_plan`` returns when its plain steps can be handed to a kernel.
-
-    Attributes:
-        name: the plan, for provenance.
-        bind: ``bind(prepared, states) -> BoundPlan``, called after ``allocate`` and ``terminal``.
-        branch_surfaces: the (alive, ki) states a life surface's ``branch`` capture copies on a plain step (the
-            plan guarantees nothing runs between the solve and the capture there), or ``None``: no capture.
-        value_surface: whether a value-surface request's pre-event columns equal the post columns on a plain step
-            (the family captures in ``step_events`` and a plain step has no event).
-    """
-    name: str
-    bind: Callable
-    branch_surfaces: Optional[Tuple[str, str]] = None
-    value_surface: bool = False
-
-
-def exact_plan(adapter, adapter_cls, solver_cls, methods: Sequence[str] = ()) -> Optional[Unsupported]:
-    """``None`` when ``adapter`` is exactly ``adapter_cls``, its solver is ``solver_cls`` or one of the library's own
-    PDE solver subclasses of it, and every solver method in ``methods`` is ``solver_cls``'s own (spec A2), else the
-    ``Unsupported`` naming what differs.
-
-    A solver class defined outside ``quantark.asset.equity.engine.pde`` is never planned: it may override a hook the
-    stage methods delegate to (``_boundary_rows_v0``, ``_termination_rows``, ``_certain_knock_out_row`` ...), which no
-    identity check here sees. The library's own subclasses (the local-vol solvers) are covered by the parity matrix."""
-    if type(adapter) is not adapter_cls:
-        return Unsupported(f"{type(adapter).__name__}: no segment plan")
-    solver_type = type(adapter.solver)
-    if not issubclass(solver_type, solver_cls):
-        return Unsupported(f"{solver_type.__name__}: not a {solver_cls.__name__}")
-    for name in methods:
-        if getattr(solver_type, name, None) is not getattr(solver_cls, name):
-            return Unsupported(f"{solver_type.__name__}: stage overridden ({name})")
-    if solver_type is not solver_cls and not solver_type.__module__.startswith(_LIBRARY_SOLVERS):
-        return Unsupported(f"{solver_type.__name__}: a solver subclass outside the library")
-    return None
-
-
 DISCRETE_STAGE = "discrete event stage"
-_LIBRARY_SOLVERS = "quantark.asset.equity.engine.pde."
 
 #: What a singular SPARSE_LU group raises (``NumericalError``), as ``core.backends.sparse_lu_factor`` words ``splu``'s
 #: exact-singularity error (spec A9)

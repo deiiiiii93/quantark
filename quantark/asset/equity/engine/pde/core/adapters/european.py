@@ -97,7 +97,7 @@ class EuropeanAdapter(FamilyAdapter):
     def _european_segment_plan(self, prepared, adapter_cls):
         from quantark.asset.equity.engine.pde.base_pde_solver import BasePDESolver
         from quantark.asset.equity.engine.pde.european_pde_solver import EuropeanPDESolver
-        from ..segment.plan import SegmentPlan, Unsupported, exact_plan
+        from ..plan_rules import SegmentPlan, Unsupported, exact_plan
 
         refused = exact_plan(self, adapter_cls, EuropeanPDESolver, self._SEGMENT_STAGES)
         if refused is not None:

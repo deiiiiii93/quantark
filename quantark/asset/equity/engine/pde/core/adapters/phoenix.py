@@ -245,7 +245,7 @@ class PhoenixAdapter(SnowballAdapter):
         return self._phoenix_segment_plan(prepared, PhoenixAdapter, PhoenixPDESolver)
 
     def _phoenix_segment_plan(self, prepared, adapter_cls, solver_cls):
-        from ..segment.plan import SegmentPlan, exact_plan
+        from ..plan_rules import SegmentPlan, exact_plan
         refused = exact_plan(self, adapter_cls, solver_cls, self._SEGMENT_STAGES)
         if refused is not None:
             return refused

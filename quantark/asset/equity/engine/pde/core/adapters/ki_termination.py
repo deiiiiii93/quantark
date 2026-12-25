@@ -115,5 +115,5 @@ class KITerminationSnowballAdapter(SnowballAdapter):
     # --- march ------------------------------------------------------------------------
 
     def segment_plan(self, prepared):
-        from ..segment.plan import Unsupported
+        from ..plan_rules import Unsupported
         return Unsupported(f"{type(self).__name__}: the termination seed stage has no segment op")

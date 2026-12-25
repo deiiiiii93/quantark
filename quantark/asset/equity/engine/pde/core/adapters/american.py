@@ -375,7 +375,7 @@ class AmericanAdapter(FamilyAdapter):
 
     def segment_plan(self, prepared):
         from quantark.asset.equity.engine.pde.american_pde_solver import AmericanPDESolver
-        from ..segment.plan import SegmentPlan, exact_plan
+        from ..plan_rules import SegmentPlan, exact_plan
 
         refused = exact_plan(self, AmericanAdapter, AmericanPDESolver, self._SEGMENT_STAGES)
         if refused is not None:

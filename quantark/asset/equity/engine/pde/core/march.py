@@ -18,6 +18,7 @@ from .backends import FactorizationCache, banded_advance, factor, sparse_lu_adva
 from .components import CentralDifference, CrankNicolson, validate_advanced
 from .groups import Backend, GroupState
 from .march_backend import ENV_VAR, numba_available
+from .plan_rules import Unsupported
 from .samples import SampleKind
 from quantark.util.enum.engine_enums import PDEMarchBackend
 from quantark.util.exceptions import PricingError
@@ -77,7 +78,6 @@ def _rows_ahead(prepared, states) -> bool:
     bulk = getattr(adapter, "segment_boundaries", None)
     if bulk is None or not prepared.request.price or prepared.statistics is not None:
         return False
-    from .segment.plan import Unsupported
     if isinstance(adapter.segment_plan(prepared), Unsupported) or not bulk(prepared, states):
         return False
     # the valuation column's rows once more through the scalar path: the same values, and the solver's t = 0 row

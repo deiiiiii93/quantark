@@ -612,7 +612,7 @@ class SnowballAdapter(FamilyAdapter):
         return self._snowball_segment_plan(prepared, SnowballAdapter, SnowballPDESolver)
 
     def _snowball_segment_plan(self, prepared, adapter_cls, solver_cls):
-        from ..segment.plan import SegmentPlan, Unsupported, exact_plan
+        from ..plan_rules import SegmentPlan, Unsupported, exact_plan
         refused = exact_plan(self, adapter_cls, solver_cls, self._SEGMENT_STAGES)
         if refused is not None:
             return refused

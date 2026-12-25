@@ -273,7 +273,7 @@ class _BarrierFamilyAdapter(FamilyAdapter):
         return solver._current_time(solver._total_tau, tau)
 
     def _barrier_segment_plan(self, prepared, adapter_cls, solver_cls):
-        from ..segment.plan import SegmentPlan, exact_plan
+        from ..plan_rules import SegmentPlan, exact_plan
 
         refused = exact_plan(self, adapter_cls, solver_cls, self._SEGMENT_STAGES)
         if refused is not None:
