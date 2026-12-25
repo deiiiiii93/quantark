@@ -18,6 +18,13 @@ During 0.x the public API may still change between minor versions.
   slices measured (exact, nudged, noisy and real option smiles). `refit_applied` can be true where it was not: a
   better free fit that breaks the butterfly condition is found and then refitted. Median time per slice 3-11 ms
   (0.20.5: 39-137 ms); a refitted slice takes a few tenths of a second, as before.
+- `calculate_spot_greeks_curve` on the QUAD V1 snowball, Phoenix, KO-reset and knock-in-termination engines reads
+  price, delta and gamma off the exact first step from each level, differentiated analytically, instead of
+  differencing the nodes of the t=0 surface. Next to a knock-in level the node gradient was wrong on a right surface:
+  up to 58 hands (per-unit delta x 2500) with daily and 476 with continuous monitoring; now at most 0.15 hand from the
+  reference on 48 frozen states and from QUAD V2 on every contract type tested, gamma within 6e-5. The curve's price
+  between nodes moves too (it was interpolated linearly). `price()`, event statistics and bumped Greeks are bitwise
+  unchanged, so RFQ quotes and SA-CVA exposures do not move.
 
 ## [0.20.5] - 2026-12-25
 

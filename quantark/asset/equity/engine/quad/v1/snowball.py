@@ -643,7 +643,7 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
                         grid, spot, smoothing_width, group_records, product.is_reverse)
             ki_record = self._match_record(obs_time, ki_records) if ki_records else None
             ki_record, ki_narrower = self._instant_ki(ki_record, shared_ki)
-            if step_index == 1 and first_exact:
+            if step_index == 1 and (first_exact or self._first_step_slot is not None):
                 first_ko = ko_record if ko_record is not None and ko_is_reachable else None
                 first_ko_value = ko_value if ko_record is not None else 0.0
                 # the pre-event surfaces: the maturity seed itself when the first event is maturity
@@ -714,6 +714,14 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
 
         first_value = None
         if first_event is not None:
+            def read_first_step(centres):
+                fs, out_y, in_y = self._first_step_nodes(
+                    math_utils, spot, *march.first_coefficients, first_levels, first_pre, terminal_surfaces, first_event,
+                    touch=bridge, terminal_product=product, pricing_env=pricing_env, centres=centres)
+                return fs.centre_derivatives(in_y) if knocked_in_at_valuation else fs.centre_derivatives(out_y, in_y)
+
+            self._offer_first_step(grid, spot, read_first_step)
+        if first_event is not None and first_exact:
             # F at the spot is the price; F at the nodes near the first event's barriers replaces the lattice's t=0
             # values there, so the recorded surfaces and the spot-greeks grid agree with the price
             v_out, v_in, first_out, first_in = self._first_step_two_state(
@@ -798,6 +806,7 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             candidate.record_backward_grids = self.record_backward_grids
             candidate._local_steps_allowed = allow_local
             candidate._exact_lattice_mass = self._exact_lattice_mass
+            candidate._first_step_slot = self._first_step_slot
             try:
                 if fold is None:
                     value = float(candidate.price(product, pricing_env))
@@ -1851,12 +1860,13 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
 
     def _first_step_quadrature(self, math_utils, spot: float, tau1: float, alpha1: float, beta1: float,
                                levels: Sequence[float], *, touch=None, band: bool = True,
-                               terminal=None, pricing_env=None) -> GaussianFirstStep:
+                               terminal=None, pricing_env=None, centres=None) -> GaussianFirstStep:
         """The exact first step's quadrature: centre 0 (the spot) and, with ``band``, every lattice node within the
         Gaussian's reach of a barrier observed at the first event (``levels``, spot units), where the lattice's t=0
         values are replaced by F (``fs.band``: their node indices). ``touch``: ``(log barrier, is_reverse)`` of a
         continuous knock-in. ``terminal``: the product, when a state holds its maturity seed at the first event (its
-        redemption's kinks become breakpoints too)."""
+        redemption's kinks become breakpoints too). ``centres``: these log offsets from the spot instead of the spot
+        and the band."""
         h = float(math_utils.h)
         std = math.sqrt(2.0 * tau1)
         mean = 2.0 * alpha1 * tau1
@@ -1866,7 +1876,7 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             {safe_log(level / float(spot)) for level in self._terminal_levels(terminal, pricing_env)})
         grid = math_utils.grid
         band_index = np.zeros(0, dtype=np.int64)
-        if band:
+        if band and centres is None:
             # six standard deviations from a barrier the lattice's own step sees the jump with mass < 1e-9; and the
             # spot's own neighbourhood (four cells: the readout's and the grid greeks' stencils), so the surface the
             # spot greeks read is the price's quadrature wherever the spot is
@@ -1879,7 +1889,8 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
         if touch is not None and touch[0] is not None:
             touch_arg = (float(touch[0]), bool(touch[1]))
         fs = GaussianFirstStep(
-            grid, h, mean=mean, std=std, disc=disc, centres=np.concatenate([[0.0], grid[band_index]]),
+            grid, h, mean=mean, std=std, disc=disc,
+            centres=np.concatenate([[0.0], grid[band_index]]) if centres is None else centres,
             breakpoints=logs + kinks, touch=touch_arg,
             # a continuous knock-in level is a kink of the not-knocked-in pre-event surface: never interpolated across
             kinks=() if touch_arg is None else (touch_arg[0],),
@@ -1905,6 +1916,61 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             )
         return np.repeat(array[..., :1], n_nodes, axis=-1)
 
+    def _first_step_nodes(self, math_utils, spot, tau1, alpha1, beta1, levels, pre, terminal_fn, first_event, *,
+                          touch=None, terminal_product=None, pricing_env=None, centres=None):
+        """``(quadrature, out, in)``: the exact first step's quadrature and the two note states after the first event
+        at its nodes (arguments as :meth:`_first_step_two_state` and :meth:`_first_step_quadrature`)."""
+        pre_out, pre_in = (None, None) if pre is None else pre
+        fs = self._first_step_quadrature(math_utils, spot, tau1, alpha1, beta1, levels, touch=touch,
+                                         terminal=terminal_product if (pre_out is None or pre_in is None) else None,
+                                         pricing_env=pricing_env, centres=centres)
+        terminal = None
+        if pre_out is None or pre_in is None:
+            terminal = terminal_fn(spot * np.exp(fs.y))
+        out_y = terminal[1] if pre_out is None else fs.lift(pre_out)
+        in_y = terminal[0] if pre_in is None else fs.lift(pre_in)
+        with self._pointwise():
+            out_y, in_y = first_event(fs.y, out_y, in_y)
+        return fs, out_y, in_y
+
+    #: the first-step reader slot of a running :meth:`calculate_spot_greeks_curve` (a list its solve fills), ``None``
+    #: outside one: a plain ``price()`` keeps nothing for the curve
+    _first_step_slot: Optional[list] = None
+
+    def _offer_first_step(self, grid, spot: float, read) -> None:
+        """Hand a running spot-greeks curve the solve's exact first step: ``read(centres)`` gives ``(V, V', V'')`` of
+        the surface the price reads at log offsets ``centres`` from ``spot``, valid on ``grid``."""
+        if self._first_step_slot is not None:
+            self._first_step_slot[:] = [(np.array(grid, dtype=float), float(spot), read)]
+
+    def calculate_spot_greeks_curve(self, product, pricing_env, spot_levels) -> list:
+        """Price, delta and gamma along spot levels from ONE ``price()``.
+
+        Each level is the exact first step (``first_step``) from that level onto the pre-event surfaces at the first
+        event date, differentiated analytically under the integral: next to a barrier the t=0 surface bends within a
+        cell or, at a continuously monitored knock-in, has a kink, which no difference of its nodes resolves. This
+        holds whether or not the price's own first step was the exact one. The note's state (knocked in or not,
+        missed coupons, reset trigger) is the one at the pricing environment's spot, at every level. Levels outside
+        the lattice, and contracts decided at the valuation instant, keep the base readout.
+        """
+        slot: list = []
+        self._first_step_slot = slot
+        try:
+            rows = super().calculate_spot_greeks_curve(product, pricing_env, spot_levels)
+        finally:
+            self._first_step_slot = None
+        if not slot or any(row["calculation_mode"] != "engine_grid" for row in rows):
+            return rows
+        grid, spot, read = slot[0]
+        centres = np.array([safe_log(row["spot"] / spot) for row in rows], dtype=float)
+        inside = np.flatnonzero((centres >= grid[0]) & (centres <= grid[-1]))
+        if inside.size:
+            value, first, second = read(centres[inside])
+            for k, v, d1, d2 in zip(inside, value, first, second):
+                level = rows[k]["spot"]
+                rows[k].update(price=float(v), delta=float(d1) / level, gamma=float(d2 - d1) / (level * level))
+        return rows
+
     def _first_step_two_state(self, math_utils, spot, tau1, alpha1, beta1, levels, pre, terminal_fn, first_event,
                               v_out0, v_in0, *, touch=None, terminal_product=None, pricing_env=None):
         """F on the two note states: ``(v_out0, v_in0)`` with the band nodes replaced by F, and F at the spot.
@@ -1914,17 +1980,9 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
         nodes; a kink of the redemption is never interpolated). ``first_event(y, out_y, in_y)`` is the engine's own
         event map at the first event on the points ``y``.
         """
-        pre_out, pre_in = (None, None) if pre is None else pre
-        fs = self._first_step_quadrature(math_utils, spot, tau1, alpha1, beta1, levels, touch=touch,
-                                         terminal=terminal_product if (pre_out is None or pre_in is None) else None,
-                                         pricing_env=pricing_env)
-        terminal = None
-        if pre_out is None or pre_in is None:
-            terminal = terminal_fn(spot * np.exp(fs.y))
-        out_y = terminal[1] if pre_out is None else fs.lift(pre_out)
-        in_y = terminal[0] if pre_in is None else fs.lift(pre_in)
-        with self._pointwise():
-            out_y, in_y = first_event(fs.y, out_y, in_y)
+        fs, out_y, in_y = self._first_step_nodes(
+            math_utils, spot, tau1, alpha1, beta1, levels, pre, terminal_fn, first_event, touch=touch,
+            terminal_product=terminal_product, pricing_env=pricing_env)
         f_out, f_in = fs.expect_bridged(out_y, in_y), fs.expect(in_y)
         v_out0 = np.array(v_out0, dtype=float, copy=True)
         v_in0 = np.array(v_in0, dtype=float, copy=True)

@@ -358,7 +358,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                 # the zero-gap instant (D14): each knock-out record pays its own cash
                 group_values = {id(rec): ko_cash(rec) for rec in instant.pre_records + instant.post_records}
 
-            if step_index == 1 and first_exact:
+            if step_index == 1 and (first_exact or self._first_step_slot is not None):
                 # the pre-event states at the first event: a state seeded here holds its maturity seed exactly
                 first_pre = (
                     None if (seed_now or not out_live) else v_out.copy(),
@@ -400,7 +400,17 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         )
 
         first_value = None
-        if first_event is not None:
+        if first_event is not None and (carried_knock_in or first_out_live):
+            def read_first_step(centres):
+                fs, out_y, in_y = self._first_step_nodes(
+                    math_utils, spot, *march.first_coefficients, first_levels, first_pre,
+                    lambda values: (terminal_in(values), terminal_out(values)), first_event,
+                    touch=bridge if first_out_live else None, terminal_product=product, pricing_env=pricing_env,
+                    centres=centres)
+                return fs.centre_derivatives(in_y) if carried_knock_in else fs.centre_derivatives(out_y, in_y)
+
+            self._offer_first_step(grid, spot, read_first_step)
+        if first_event is not None and first_exact:
             # the exact first step (S3b): F at the spot is the price, F near the first event's barriers the t=0 values
             v_out, v_in, first_out, first_in = self._first_step_two_state(
                 math_utils, spot, *march.first_coefficients, first_levels,
@@ -1036,21 +1046,30 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
 
     def _first_step_three_state(self, math_utils, spot, coefficients, levels, pre, terminal_fn, first_event, *,
                                 product, pricing_env, band: bool):
-        """The exact first step (S3b) on the three states: ``pre`` = the pre-event ``(out, in, trig)`` lattice states
+        """The exact first step (S3b) on the three states: ``(quadrature, (E out, E in, E trig))``, each state's
+        expectation at the spot (index 0) and, with ``band``, at the band nodes (:meth:`_first_step_three_nodes`)."""
+        fs, states_y = self._first_step_three_nodes(
+            math_utils, spot, coefficients, levels, pre, terminal_fn, first_event, product=product,
+            pricing_env=pricing_env, band=band)
+        return fs, tuple(fs.expect(state) for state in states_y)
+
+    def _first_step_three_nodes(self, math_utils, spot, coefficients, levels, pre, terminal_fn, first_event, *,
+                                product, pricing_env, band: bool = False, centres=None):
+        """The three states at the exact first step's nodes: ``pre`` = the pre-event ``(out, in, trig)`` lattice states
         at the first event, ``None`` for a state holding its maturity seed there (``terminal_fn(spot values) -> (out,
         in, trig)`` evaluates it exactly at the nodes); ``first_event`` the node's event map
-        (``_trigger_event_at``), evaluated pointwise. Returns ``(quadrature, (E out, E in, E trig))``: each state's
-        expectation at the spot (index 0) and, with ``band``, at the band nodes."""
+        (``_trigger_event_at``), evaluated pointwise. Returns ``(quadrature, (out, in, trig))``."""
         tau1, alpha1, beta1 = coefficients
         seeded = any(state is None for state in pre)
         fs = self._first_step_quadrature(math_utils, spot, tau1, alpha1, beta1, levels, band=band,
-                                         terminal=product if seeded else None, pricing_env=pricing_env)
+                                         terminal=product if seeded else None, pricing_env=pricing_env,
+                                         centres=centres)
         spots_y = spot * np.exp(fs.y)
         terminal = terminal_fn(spots_y) if seeded else (None, None, None)
         states_y = tuple(terminal[k] if pre[k] is None else fs.lift(pre[k]) for k in range(3))
         with self._pointwise():
             states_y = first_event(fs.y, spots_y, *states_y)
-        return fs, tuple(fs.expect(state) for state in states_y)
+        return fs, states_y
 
     def _trigger_march(self, product, pricing_env, pre_ko_records, post_ko_records, *, spot, maturity, rate, div, vol,
                        triggered_now: bool):
@@ -1134,7 +1153,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             instant = self._reset_instant_at(obs_time, instants)
             group_values = (None if instant is None else
                             {id(rec): ko_cash(rec) for rec in instant.pre_records + instant.post_records})
-            if step_index == 1 and first_exact:
+            if step_index == 1 and (first_exact or self._first_step_slot is not None):
                 held = seed_now or not out_live         # a state seeded here holds its maturity seed exactly
                 pre = (None if held else v_out.copy(), None if len(times) == 1 else v_in.copy(),
                        None if held else v_trig.copy())
@@ -1155,7 +1174,16 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         )
 
         first_value = None
-        if first is not None:
+        if first is not None and first[3]:
+            def read_first_step(centres):
+                levels, pre, event, _ = first
+                fs, states_y = self._first_step_three_nodes(
+                    math_utils, spot, march.first_coefficients, levels, pre, terminal_states, event, product=product,
+                    pricing_env=pricing_env, centres=centres)
+                return fs.centre_derivatives(states_y[2 if triggered_now else 0])
+
+            self._offer_first_step(grid, spot, read_first_step)
+        if first is not None and first_exact:
             levels, pre, event, live = first
             fs, (e_out, e_in, e_trig) = self._first_step_three_state(
                 math_utils, spot, march.first_coefficients, levels, pre, terminal_states, event, product=product,

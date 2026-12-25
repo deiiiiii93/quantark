@@ -195,6 +195,7 @@ class GaussianFirstStep:
         self.disc = float(disc)
         self.centres = np.asarray(centres, dtype=float)
         self._breaks = np.asarray(sorted(float(b) for b in breakpoints), dtype=float)
+        self._touch_level = None if touch is None else (float(touch[0]), bool(touch[1]))
         self._WP = None                   # ``W * P`` (``expect_bridged``), built on first use
         if self.std < self.h:
             self._own_nodes(touch)
@@ -415,6 +416,36 @@ class GaussianFirstStep:
             for block in _row_blocks(self.W.shape[0], self.W.shape[1]):
                 np.multiply(self.W[block], self.P[block], out=self._WP[block])
         return v_out @ self.W.T + (np.asarray(v_in, dtype=float) - v_out) @ self._WP.T
+
+    def centre_derivatives(self, v_out, v_in=None) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """``(V, dV/dc, d2V/dc2)`` at every centre ``c``, differentiated under the integral (one state, ``n_y`` values).
+
+        ``v_out`` alone: :meth:`expect`; with ``v_in``: :meth:`expect_bridged`, whose touch probability moves with the
+        centre as well. The Gaussian gives ``dW = W z / s`` and ``d2W = W (z^2 - 1) / s^2``; on the live side the
+        touch probability ``P = exp(-2 d0 d1 / s^2)`` gives ``dP = -+ P 2 d0 / s^2`` and ``d2P = P (2 d0 / s^2)^2``
+        (0 beyond the barrier, where ``P = 1``: the derivatives there are the knocked side's own)."""
+        v_out = np.asarray(v_out, dtype=float)
+        bridged = v_in is not None and self.P is not None
+        gap = np.asarray(v_in, dtype=float) - v_out if bridged else None
+        out = np.empty((3, self.centres.size))
+        for block in _row_blocks(self.centres.size, self.y.size):
+            centre = self.centres[block, None]
+            w = self.W[block]
+            z = (self.y[None, :] - (centre + self.mean)) / self.std
+            dw = w * z / self.std
+            d2w = w * (z * z - 1.0) / (self.std * self.std)
+            out[0, block], out[1, block], out[2, block] = w @ v_out, dw @ v_out, d2w @ v_out
+            if bridged:
+                p = self.P[block]
+                log_barrier, is_reverse = self._touch_level
+                side = -1.0 if is_reverse else 1.0                     # the live side of the barrier
+                live = (side * (self.y[None, :] - log_barrier) > 0.0) & (side * (centre - log_barrier) > 0.0)
+                rate = np.where(live, -2.0 * (self.y[None, :] - log_barrier) / (self.std * self.std), 0.0)
+                dp, d2p = p * rate, p * rate * rate
+                out[0, block] += (w * p) @ gap
+                out[1, block] += (dw * p + w * dp) @ gap
+                out[2, block] += (d2w * p + 2.0 * dw * dp + w * d2p) @ gap
+        return out[0], out[1], out[2]
 
     def readout_dual(self) -> np.ndarray:
         """The spot's (centre 0) quadrature weights: the dual F puts on the nodes (``adjoint``). A copy: ``W``'s

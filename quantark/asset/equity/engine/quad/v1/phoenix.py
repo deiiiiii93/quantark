@@ -783,7 +783,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                     [arr.copy() for arr in v_out_list],
                 )
 
-            if step_index == 1 and first_exact:
+            if step_index == 1 and (first_exact or self._first_step_slot is not None):
                 # the exact first step (S3b): the pre-event states (the maturity seed when the first event is maturity)
                 first_pre = None if len(times) == 1 else (
                     [arr.copy() for arr in v_in_list], [arr.copy() for arr in v_out_list],
@@ -874,6 +874,17 @@ class PhoenixQuadEngine(SnowballQuadEngine):
         value_surface = (
             v_in_list[memory_state] if knocked_in_now else v_out_list[memory_state]
         )
+        if self._first_step_slot is not None:
+            def read_first_step(centres):
+                fs, ins_y, outs_y, _, _ = self._phoenix_first_step_nodes(
+                    product, math_utils, spot, *march.first_coefficients, first_levels, first_pre, terminal_lists,
+                    terminal_w, expiry_coupons, observe, times[0], touch=bridge, pricing_env=pricing_env,
+                    centres=centres)
+                if knocked_in_now:
+                    return fs.centre_derivatives(ins_y[memory_state])
+                return fs.centre_derivatives(outs_y[memory_state], ins_y[memory_state])
+
+            self._offer_first_step(grid, spot, read_first_step)
         self._last_spot_greeks_grid = (spot_grid.copy(), value_surface.copy())
         if first_values is not None:
             value = first_values["in" if knocked_in_now else "out"][memory_state]
@@ -1025,15 +1036,14 @@ class PhoenixQuadEngine(SnowballQuadEngine):
             survive = survive * (1.0 - ko_weight)
         return v_in_list, v_out_list, w_in, w_out, 1.0 - survive, False
 
-    def _phoenix_first_step(self, product, math_utils, spot, tau1, alpha1, beta1, levels, pre, terminal_lists,
-                            terminal_w, expiry, observe, first_time, v_in_list, v_out_list, w_in, w_out, *, touch=None,
-                            pricing_env=None):
-        """The exact first step (S3b) on every memory state and the termination surfaces: the price's own
-        observation (``observe``) on the quadrature nodes, pointwise. Returns ``(values, v_in_list, v_out_list, w_in,
-        w_out)``: F at the spot per state (``values['out'][k]``, ``['in'][k]``, ``['w_out']``, ``['w_in']``) and the
-        t=0 surfaces with the band nodes replaced by F."""
+    def _phoenix_first_step_nodes(self, product, math_utils, spot, tau1, alpha1, beta1, levels, pre, terminal_lists,
+                                  terminal_w, expiry, observe, first_time, *, touch=None, pricing_env=None,
+                                  centres=None):
+        """``(quadrature, ins, outs, w_in, w_out)``: the exact first step's quadrature and every memory state (and the
+        termination surfaces) after the first observation at its nodes."""
         fs = self._first_step_quadrature(math_utils, spot, tau1, alpha1, beta1, levels, touch=touch,
-                                         terminal=product if pre is None else None, pricing_env=pricing_env)
+                                         terminal=product if pre is None else None, pricing_env=pricing_env,
+                                         centres=centres)
         y = fs.y
         if pre is None:
             ins_y, outs_y = terminal_lists(spot * np.exp(y))
@@ -1048,6 +1058,18 @@ class PhoenixQuadEngine(SnowballQuadEngine):
             ins_y, outs_y, w_in_y, w_out_y = observe(
                 first_time, y, spot * np.exp(y), 0.0, ins_y, outs_y, w_in_y, w_out_y
             )
+        return fs, ins_y, outs_y, w_in_y, w_out_y
+
+    def _phoenix_first_step(self, product, math_utils, spot, tau1, alpha1, beta1, levels, pre, terminal_lists,
+                            terminal_w, expiry, observe, first_time, v_in_list, v_out_list, w_in, w_out, *, touch=None,
+                            pricing_env=None):
+        """The exact first step (S3b) on every memory state and the termination surfaces: the price's own
+        observation (``observe``) on the quadrature nodes, pointwise. Returns ``(values, v_in_list, v_out_list, w_in,
+        w_out)``: F at the spot per state (``values['out'][k]``, ``['in'][k]``, ``['w_out']``, ``['w_in']``) and the
+        t=0 surfaces with the band nodes replaced by F."""
+        fs, ins_y, outs_y, w_in_y, w_out_y = self._phoenix_first_step_nodes(
+            product, math_utils, spot, tau1, alpha1, beta1, levels, pre, terminal_lists, terminal_w, expiry, observe,
+            first_time, touch=touch, pricing_env=pricing_env)
         if len(ins_y) != len(v_in_list):
             raise PricingError("the exact first step's memory states do not match the lattice's")
         values = {"out": [], "in": []}
