@@ -179,6 +179,7 @@ class QuadratureMath:
         fft_padding_factor: int = 1,
         fft_filter_alpha: float = 0.0,
         fft_filter_power: int = 8,
+        margin: float = 0.0,
     ) -> None:
         self.grid_x = int(grid_x)
         self.spot = float(spot)
@@ -265,6 +266,14 @@ class QuadratureMath:
                 self.h = snapped
                 half_width = 0.5 * (self.grid_x - 1) * self.h
                 self.constant_c = math.exp(half_width)
+        # ``margin`` (log units) widens the domain on both sides by whole cells: the same cell and alignment, so the
+        # nodes a lattice without it would have keep their places
+        extra_cells = int(math.ceil(float(margin) / self.h)) if margin > 0.0 else 0
+        if extra_cells:
+            extra_cells += extra_cells % 2                       # the composite rule's parity per side
+            self.grid_x += 2 * extra_cells
+            half_width = half_width + extra_cells * self.h
+            self.constant_c = math.exp(half_width)
         self._barrier_cell_offset: Optional[float] = None
 
         grid_shift = 0.0
@@ -277,7 +286,7 @@ class QuadratureMath:
             idx = max(0, min(idx, self.grid_x - 1))
             grid_shift = self.align_log - (-half_width + idx * self.h)
 
-        if self.cell_snap_ratio == 1.0:
+        if self.cell_snap_ratio == 1.0 and not extra_cells:
             # untouched arithmetic on the default path, so a grid that was
             # not snapped stays bit-identical to the one built before this
             # option existed

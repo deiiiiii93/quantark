@@ -4,7 +4,7 @@ import pytest
 
 from quantark.param.vol.svi import SVIParams, fit_svi_slice
 from quantark.param.vol.svi.svi_fit import DENSE_Y, _butterfly_and_jacobian
-from quantark.util.exceptions import NumericalError
+from quantark.util.exceptions import NumericalError, ValidationError
 
 TRUE = SVIParams(a=0.02, b=0.4, rho=-0.3, m=0.05, sigma=0.2)
 Y = np.linspace(-0.6, 0.6, 15)
@@ -197,3 +197,20 @@ def test_refit_on_the_positivity_edge_is_accepted():
     fit = fit_svi_slice(y, w, None, 90 / 365)
     assert fit.refit_applied
     assert _sse(fit, y, w) < 0.00056
+
+
+@pytest.mark.parametrize("field, value", [
+    ("y", np.nan), ("y", np.inf), ("w", np.nan), ("w", np.inf), ("weights", np.nan), ("weights", np.inf),
+    ("weights", -1.0), ("weights", "all zero"), ("weights", "short"),
+])
+def test_bad_quotes_and_weights_are_refused(field, value):
+    y = np.linspace(-0.2, 0.2, 7)
+    data = {"y": y, "w": 0.02 + 0.05 * y * y, "weights": np.ones(7)}
+    if value == "all zero":
+        data[field] = np.zeros(7)
+    elif value == "short":
+        data[field] = np.ones(6)
+    else:
+        data[field][2] = value
+    with pytest.raises(ValidationError):
+        fit_svi_slice(data["y"], data["w"], data["weights"], 0.25)

@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
 import numpy as np
 
+from quantark.asset.equity.engine.quad.v1.first_step import SpotCurveRequest
 from quantark.asset.equity.engine.quad.v1.local_step import UnderResolvedStepError
 from quantark.asset.equity.engine.quad.v1.quad_math import QuadratureMath
 from quantark.asset.equity.engine.quad.v1.term_inputs import build_quad_term_params
@@ -157,6 +158,10 @@ class V1SetupMixin:
             times = self._insert_settlement_times(times, settlement_records, maturity)
         return times
 
+    #: the spot-greeks curve a solve is serving (``SnowballQuadEngine.calculate_spot_greeks_curve``), else ``None``: a
+    #: plain ``price()`` keeps nothing for a curve, and its lattice and event maps are its own
+    _spot_curve: Optional[SpotCurveRequest] = None
+
     def _march_setup(
         self,
         pricing_env,
@@ -219,6 +224,17 @@ class V1SetupMixin:
                 )
         if not early:
             math_utils = lattice(reachable_ko, float(np.max(vol_vec)) if sizing_vol is None else sizing_vol)
+        if reachability_records is not None and self._spot_curve is not None:
+            # a spot-greeks curve: the knock-outs any of its levels reaches stay in force (the lattice above keeps the
+            # base spot's alignment). One observed at the valuation instant is decided on the base spot.
+            for level in self._spot_curve.levels:
+                from_level = self._reachable_ko_observations(
+                    reachability_records, times, level, rate_vec, div_vec, vol_vec, dt, is_reverse=product.is_reverse,
+                )
+                reachable_ko = tuple(
+                    active or (at_level and float(rec.observation_time) > Tolerance.ZERO)
+                    for active, at_level, rec in zip(reachable_ko, from_level, reachability_records)
+                )
         spot_grid = spot * np.exp(math_utils.grid)
         tau = 0.5 * vol_vec * vol_vec * dt
         self._require_resolved_kernels(times, tau, math_utils.h, level_groups=level_groups)
@@ -508,6 +524,7 @@ class V1SetupMixin:
             fft_padding_factor=fft_padding_factor,
             fft_filter_alpha=fft_filter_alpha,
             fft_filter_power=fft_filter_power,
+            margin=0.0 if self._spot_curve is None else self._spot_curve.reach(spot),
         )
         built = sizing if sizing.cell_width is not None else replace(sizing, cell_width=math_utils.h)
         if self.__dict__.get("_capture_sizing"):

@@ -14,9 +14,9 @@ During 0.x the public API may still change between minor versions.
   (as the compiled one did), also for a knock-in level below the grid, each curve time is looked up once for them, and
   a term structure's coefficient sets are checked and factored with less copying. One-year snowball, thread CPU time:
   flat curves 64 -> 48 ms, four-pillar term curves 102 -> 72 ms (continuous knock-in); 79 -> 53 and 110 -> 73 ms
-  (daily). Because flat curves gained as much, the term/flat ratio stays above its 1.20 budget (1.37-1.54, was
-  1.40-1.61); term curves now take 0.93-1.13 of the previous flat time. Statistics marches, folded cash legs and
-  custom row methods keep the step-by-step rows.
+  (daily). Because flat curves gained as much, the term/flat ratio stays above its 1.20 budget (1.37-1.64, was
+  1.40-1.61, with fresh and with reused curves); term curves now take 0.93-1.17 of the previous flat time. Statistics
+  marches, folded cash legs and custom row methods keep the step-by-step rows.
 
 ### Fixed
 
@@ -24,18 +24,27 @@ During 0.x the public API may still change between minor versions.
   gradients is replaced by an exact linear solve for (a, b, rho) on a small (m, sigma) grid that follows the quotes,
   polished with exact derivatives; the no-arbitrage refit now solves under the exact butterfly, Lee and positivity
   constraints instead of penalties. Exact 10-day to 1-year slices are recovered to round-off (0.20.5: up to 0.29 vol
-  point off, depending on the machine), and quotes moved by a few ulp no longer move the fit. **Fitted parameters
-  move** for every caller of `SVIVolSurface.fit_from_quotes`; the weighted squared error was higher on none of the
-  slices measured (exact, nudged, noisy and real option smiles). `refit_applied` can be true where it was not: a
-  better free fit that breaks the butterfly condition is found and then refitted. Median time per slice 3-11 ms
-  (0.20.5: 39-137 ms); a refitted slice takes a few tenths of a second, as before.
+  point off, depending on the machine), and quotes of such a slice moved by a few ulp no longer move the fit. On noisy
+  slices that need the no-arbitrage refit, 3 of 151 still moved, by at most 0.1 vol point. **Fitted parameters move**
+  for every caller of `SVIVolSurface.fit_from_quotes`; the weighted squared error was higher on none of the slices
+  measured (exact, nudged, noisy, and 5,740 smiles of stored CSI 1000 option surfaces); a review found one random
+  slice in 630 that is 0.013 % higher. `refit_applied` can be true where it was not: a better free fit that breaks the
+  butterfly condition is found and then refitted. Median time per slice 3-11 ms (0.20.5: 39-137 ms); a refitted slice
+  takes a few tenths of a second, as before. **Whether a surface builds can change**, because the wings beyond the
+  quotes move and the calendar check reads them out to +-1.5 in log-moneyness: of 1,047 stored surfaces 253 that
+  raised now build and 52 that built now raise `NumericalError`, each of these crossing at +-1.5 with quotes within
+  +-0.26. Quotes or weights that are not finite, a negative weight and weights summing to zero raise
+  `ValidationError`.
 - `calculate_spot_greeks_curve` on the QUAD V1 snowball, Phoenix, KO-reset and knock-in-termination engines reads
   price, delta and gamma off the exact first step from each level, differentiated analytically, instead of
   differencing the nodes of the t=0 surface. Next to a knock-in level the node gradient was wrong on a right surface:
-  up to 58 hands (per-unit delta x 2500) with daily and 476 with continuous monitoring; now at most 0.15 hand from the
-  reference on 48 frozen states and from QUAD V2 on every contract type tested, gamma within 6e-5. The curve's price
-  between nodes moves too (it was interpolated linearly). `price()`, event statistics and bumped Greeks are bitwise
-  unchanged, so RFQ quotes and SA-CVA exposures do not move.
+  up to 58 hands (per-unit delta x 2500) with daily and 476 with continuous monitoring; now at most 0.2 hand from the
+  reference on 48 frozen states and from QUAD V2 on every contract type tested, gamma within 8e-5. The curve's solve
+  also widens its lattice to its outermost level and keeps every knock-out one of the levels can reach, so levels far
+  from the base spot hold as well: they were up to 1,100 hands off next to a knock-out the base spot cannot reach, and
+  tens of thousands beyond the edge of a short life's lattice. The curve's price between nodes moves too (it was
+  interpolated linearly). `price()`, event statistics and bumped Greeks are bitwise unchanged, so RFQ quotes and
+  SA-CVA exposures do not move.
 
 ## [0.20.5] - 2026-12-25
 

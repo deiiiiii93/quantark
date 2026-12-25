@@ -221,3 +221,64 @@ def test_auto_converge_reads_the_accepted_grid():
     assert row["price"] == pytest.approx(SnowballQuadEngine(params).price(product, env), rel=1e-9)
     assert row["delta"] == pytest.approx(ref["delta"], abs=1.0 * HAND)
     assert row["gamma"] == pytest.approx(ref["gamma"], abs=1e-3)
+
+
+def _dated(ko_dates, ki_dates, maturity):
+    return create_standard_snowball(
+        initial_price=100.0, strike=100.0, maturity=maturity, ko_barrier=103.0, ko_rate=0.10, ki_barrier=75.0,
+        num_observations=len(ko_dates), include_principal=False, ko_observation_dates=list(ko_dates),
+        ki_continuous=False, ki_observation_type=ObservationType.DISCRETE, ki_observation_dates=list(ki_dates))
+
+
+_DAY = 1.0 / 365.0
+_FAR_FROM_SPOT = {
+    # the base spot cannot reach the first knock-out within the engine's tail envelope; the levels next to it can
+    "ko_tomorrow_spot_90": (lambda: _dated([_DAY, 0.5, 1.0], [_DAY * k for k in range(1, 366)], 1.0), 90.0,
+                            [75.1, 90.0, 102.0, 102.9, 103.2, 106.0]),
+    "ko_in_an_hour_spot_100": (lambda: _dated([_DAY / 24.0, 0.5, 1.0], [_DAY * k for k in range(1, 366)], 1.0), 100.0,
+                               [100.0, 102.7, 102.95, 103.05, 104.0]),
+    # a short life: the base lattice ends near the knock-in level, or before it
+    "seven_days_left": (lambda: _dated([7 * _DAY], [_DAY * k for k in range(1, 8)], 7 * _DAY), 100.0,
+                        [60.0, 73.5, 75.1, 76.0, 100.0, 103.2, 140.0]),
+    "four_days_left": (lambda: _dated([4 * _DAY], [_DAY * k for k in range(1, 5)], 4 * _DAY), 100.0,
+                       [60.0, 73.5, 75.1, 76.0, 100.0, 103.2, 140.0]),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_FAR_FROM_SPOT))
+def test_levels_far_from_the_base_spot_match_quad_v2(case):
+    build, spot, levels = _FAR_FROM_SPOT[case]
+    engine = SnowballQuadEngine(QuadParams())
+    rows = engine.calculate_spot_greeks_curve(build(), _env(spot), levels)
+    reference = SnowballQuadEngineV2(QuadV2Params()).calculate_spot_greeks_curve(build(), _env(spot), levels)
+    for row, ref in zip(rows, reference, strict=True):
+        assert row["price"] == pytest.approx(ref["price"], abs=5e-4), row["spot"]
+        assert row["delta"] == pytest.approx(ref["delta"], abs=1.0 * HAND), row["spot"]
+        assert row["gamma"] == pytest.approx(ref["gamma"], abs=2e-3), row["spot"]
+    at_spot = next(row for row in rows if row["spot"] == spot)
+    price = SnowballQuadEngine(QuadParams()).price(build(), _env(spot))
+    assert at_spot["price"] == pytest.approx(price, rel=1e-9)
+    assert engine.price(build(), _env(spot)) == price
+
+
+_FAR_OTHER_FAMILIES = {
+    "phoenix": (_phoenix, PhoenixQuadEngine, PhoenixQuadEngineV2),
+    "phoenix_continuous": (lambda: _phoenix(continuous=True), PhoenixQuadEngine, PhoenixQuadEngineV2),
+    "ko_reset": (_ko_reset, KOResetSnowballQuadEngine, KOResetSnowballQuadEngineV2),
+    "ki_termination": (_ki_termination, KITerminationSnowballQuadEngine, KITerminationSnowballQuadEngineV2),
+    "reverse": (lambda: _snowball(reverse=True), SnowballQuadEngine, SnowballQuadEngineV2),
+}
+
+
+@pytest.mark.parametrize("family", sorted(_FAR_OTHER_FAMILIES))
+def test_other_families_far_from_the_base_spot_match_quad_v2(family):
+    """Six days of life left, levels across both barriers and beyond the base spot's own lattice."""
+    build, engine, engine_v2 = _FAR_OTHER_FAMILIES[family]
+    product = _aged(build(), elapsed=1.0 - 6 / 365.0)
+    levels = [70.0, 96.5, 97.3, 110.0, 124.8, 125.2, 140.0] if family == "reverse" else [
+        60.0, 73.5, 74.9, 75.1, 76.0, 90.0, 102.9, 103.2, 140.0]
+    rows = engine(QuadParams()).calculate_spot_greeks_curve(product, _env(100.0), levels)
+    reference = _v2(engine_v2).calculate_spot_greeks_curve(product, _env(100.0), levels)
+    for row, ref in zip(rows, reference, strict=True):
+        assert row["price"] == pytest.approx(ref["price"], abs=5e-4), row["spot"]
+        assert row["delta"] == pytest.approx(ref["delta"], abs=1.0 * HAND), row["spot"]

@@ -488,16 +488,23 @@ def fit_svi_slice(y, w, weights, expiry_t: float) -> SVISliceFit:
     breaks positivity, the Lee bound or ``g >= 0`` is refitted once under them (``refit_applied``).
 
     Raises:
-        ValidationError: fewer than 5 quotes, unequal lengths, or a total variance that is not positive.
+        ValidationError: fewer than 5 quotes, unequal lengths, a value that is not finite, a total variance that is
+            not positive, a negative weight or no positive one.
         NumericalError: the refit found no arbitrage-free slice.
     """
     y = np.asarray(y, dtype=float)
     w = np.asarray(w, dtype=float)
     if y.size != w.size or y.size < 5:
         raise ValidationError("need >= 5 (y, w) points of equal length")
+    if not (np.all(np.isfinite(y)) and np.all(np.isfinite(w))):
+        raise ValidationError("log-moneyness and total variances must be finite")
     if np.any(w <= 0.0):
         raise ValidationError("total variances must be positive")
     weights = np.ones_like(w) if weights is None else np.asarray(weights, dtype=float)
+    if weights.shape != w.shape:
+        raise ValidationError("need one weight per quote")
+    if not np.all(np.isfinite(weights)) or np.any(weights < 0.0) or not float(weights.sum()) > 0.0:
+        raise ValidationError("weights must be finite and non-negative, with a positive sum")
     s = _Slice.of(y, w, weights / float(weights.sum()))
 
     free = sorted((_polish(s.residuals, _slide(s, start), s.lower, s.upper) for start in _free_starts(s)), key=_value)

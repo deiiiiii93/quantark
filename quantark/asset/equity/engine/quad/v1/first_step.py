@@ -40,6 +40,7 @@ from numpy.lib.stride_tricks import as_strided
 
 __all__ = [
     "GaussianFirstStep",
+    "SpotCurveRequest",
     "pointwise_breach",
     "pointwise_event_values",
     "pointwise_piecewise_event",
@@ -164,6 +165,19 @@ def _row_blocks(n_rows: int, n_cols: int):
     """Slices of at most ``_BLOCK_ENTRIES // n_cols`` rows (at least one) covering ``range(n_rows)``."""
     step = max(1, _BLOCK_ENTRIES // max(int(n_cols), 1))
     return [slice(lo, min(lo + step, n_rows)) for lo in range(0, int(n_rows), step)]
+
+
+class SpotCurveRequest:
+    """A running spot-greeks curve: the ``levels`` its one solve must serve and the first-step reader that solve
+    leaves in ``offer`` (``(lattice, spot, read)``, ``SnowballQuadEngine._offer_first_step``)."""
+
+    def __init__(self, levels: Sequence[float]) -> None:
+        self.levels = tuple(float(level) for level in levels)
+        self.offer: Optional[tuple] = None
+
+    def reach(self, spot: float) -> float:
+        """The largest log distance of a level from ``spot``."""
+        return max((abs(math.log(level / float(spot))) for level in self.levels), default=0.0)
 
 
 class GaussianFirstStep:

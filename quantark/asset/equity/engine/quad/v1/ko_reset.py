@@ -358,7 +358,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
                 # the zero-gap instant (D14): each knock-out record pays its own cash
                 group_values = {id(rec): ko_cash(rec) for rec in instant.pre_records + instant.post_records}
 
-            if step_index == 1 and (first_exact or self._first_step_slot is not None):
+            if step_index == 1 and (first_exact or self._spot_curve is not None):
                 # the pre-event states at the first event: a state seeded here holds its maturity seed exactly
                 first_pre = (
                     None if (seed_now or not out_live) else v_out.copy(),
@@ -1153,7 +1153,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             instant = self._reset_instant_at(obs_time, instants)
             group_values = (None if instant is None else
                             {id(rec): ko_cash(rec) for rec in instant.pre_records + instant.post_records})
-            if step_index == 1 and (first_exact or self._first_step_slot is not None):
+            if step_index == 1 and (first_exact or self._spot_curve is not None):
                 held = seed_now or not out_live         # a state seeded here holds its maturity seed exactly
                 pre = (None if held else v_out.copy(), None if len(times) == 1 else v_in.copy(),
                        None if held else v_trig.copy())

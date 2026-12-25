@@ -783,7 +783,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
                     [arr.copy() for arr in v_out_list],
                 )
 
-            if step_index == 1 and (first_exact or self._first_step_slot is not None):
+            if step_index == 1 and (first_exact or self._spot_curve is not None):
                 # the exact first step (S3b): the pre-event states (the maturity seed when the first event is maturity)
                 first_pre = None if len(times) == 1 else (
                     [arr.copy() for arr in v_in_list], [arr.copy() for arr in v_out_list],
@@ -874,7 +874,7 @@ class PhoenixQuadEngine(SnowballQuadEngine):
         value_surface = (
             v_in_list[memory_state] if knocked_in_now else v_out_list[memory_state]
         )
-        if self._first_step_slot is not None:
+        if self._spot_curve is not None:
             def read_first_step(centres):
                 fs, ins_y, outs_y, _, _ = self._phoenix_first_step_nodes(
                     product, math_utils, spot, *march.first_coefficients, first_levels, first_pre, terminal_lists,

@@ -25,6 +25,7 @@ from quantark.asset.equity.engine.pde.grid.events import breach_fractions, proje
 from quantark.asset.equity.engine.quad.v1.bridge_endpoint import breach_quadrature_weights
 from quantark.asset.equity.engine.quad.v1.first_step import (
     GaussianFirstStep,
+    SpotCurveRequest,
     pointwise_breach,
     pointwise_event_values,
 )
@@ -643,7 +644,7 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
                         grid, spot, smoothing_width, group_records, product.is_reverse)
             ki_record = self._match_record(obs_time, ki_records) if ki_records else None
             ki_record, ki_narrower = self._instant_ki(ki_record, shared_ki)
-            if step_index == 1 and (first_exact or self._first_step_slot is not None):
+            if step_index == 1 and (first_exact or self._spot_curve is not None):
                 first_ko = ko_record if ko_record is not None and ko_is_reachable else None
                 first_ko_value = ko_value if ko_record is not None else 0.0
                 # the pre-event surfaces: the maturity seed itself when the first event is maturity
@@ -806,7 +807,7 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             candidate.record_backward_grids = self.record_backward_grids
             candidate._local_steps_allowed = allow_local
             candidate._exact_lattice_mass = self._exact_lattice_mass
-            candidate._first_step_slot = self._first_step_slot
+            candidate._spot_curve = self._spot_curve
             try:
                 if fold is None:
                     value = float(candidate.price(product, pricing_env))
@@ -1933,15 +1934,11 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             out_y, in_y = first_event(fs.y, out_y, in_y)
         return fs, out_y, in_y
 
-    #: the first-step reader slot of a running :meth:`calculate_spot_greeks_curve` (a list its solve fills), ``None``
-    #: outside one: a plain ``price()`` keeps nothing for the curve
-    _first_step_slot: Optional[list] = None
-
     def _offer_first_step(self, grid, spot: float, read) -> None:
         """Hand a running spot-greeks curve the solve's exact first step: ``read(centres)`` gives ``(V, V', V'')`` of
         the surface the price reads at log offsets ``centres`` from ``spot``, valid on ``grid``."""
-        if self._first_step_slot is not None:
-            self._first_step_slot[:] = [(np.array(grid, dtype=float), float(spot), read)]
+        if self._spot_curve is not None:
+            self._spot_curve.offer = (np.array(grid, dtype=float), float(spot), read)
 
     def calculate_spot_greeks_curve(self, product, pricing_env, spot_levels) -> list:
         """Price, delta and gamma along spot levels from ONE ``price()``.
@@ -1949,19 +1946,21 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
         Each level is the exact first step (``first_step``) from that level onto the pre-event surfaces at the first
         event date, differentiated analytically under the integral: next to a barrier the t=0 surface bends within a
         cell or, at a continuously monitored knock-in, has a kink, which no difference of its nodes resolves. This
-        holds whether or not the price's own first step was the exact one. The note's state (knocked in or not,
-        missed coupons, reset trigger) is the one at the pricing environment's spot, at every level. Levels outside
-        the lattice, and contracts decided at the valuation instant, keep the base readout.
+        holds whether or not the price's own first step was the exact one. The solve's lattice is widened to give
+        every level the reach the spot has, and keeps every knock-out one of the levels can reach. The note's state
+        (knocked in or not, missed coupons, reset trigger) is the one at the pricing environment's spot, at every
+        level. Contracts decided at the valuation instant keep the base readout.
         """
-        slot: list = []
-        self._first_step_slot = slot
+        levels = [float(level) for level in spot_levels]
+        request = SpotCurveRequest(level for level in levels if math.isfinite(level) and level > 0.0)
+        self._spot_curve = request                 # (a bad level is refused by the base method, before any solve)
         try:
-            rows = super().calculate_spot_greeks_curve(product, pricing_env, spot_levels)
+            rows = super().calculate_spot_greeks_curve(product, pricing_env, levels)
         finally:
-            self._first_step_slot = None
-        if not slot or any(row["calculation_mode"] != "engine_grid" for row in rows):
+            self._spot_curve = None
+        if request.offer is None or any(row["calculation_mode"] != "engine_grid" for row in rows):
             return rows
-        grid, spot, read = slot[0]
+        grid, spot, read = request.offer
         centres = np.array([safe_log(row["spot"] / spot) for row in rows], dtype=float)
         inside = np.flatnonzero((centres >= grid[0]) & (centres <= grid[-1]))
         if inside.size:
