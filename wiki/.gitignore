@@ -1,0 +1,5 @@
+# Built by build_html.py
+*.html
+/api/
+/assets/
+__pycache__/
