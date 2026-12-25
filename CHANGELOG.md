@@ -86,7 +86,9 @@ During 0.x the public API may still change between minor versions.
   0.1%, eight starts shaped like a short slice are tried before the penalised refit. This changes the fits of every
   caller, `SVISurface` included: on 156 random exact arbitrage-free slices from 10 days to a year, 20 came back up to
   1 vol point and more off (taken for arbitrage and refitted); now the worst misses by 0.04 vol points. A poor slice
-  that takes the extra starts fits in about 0.3 s instead of 0.04 s.
+  that takes the extra starts fits in about 0.3 s instead of 0.04 s. Known limit: on a very short expiry the optimiser
+  can still stop early, and whether it does depends on the CPU's rounding. With the quotes of 81 other slices moved in
+  their last digits, 4 of 2,025 fits (10 and 18 days) missed by more than 0.1 vol points, the worst by 0.29.
 - A local-vol PDE solve is faster with the same numbers, bit for bit: the surface's rows and the stencils of every
   step are built once a solve, and a discretely monitored barrier finds its next observation by bisection. A cold
   6-month double shark of 16 solves went from 1.58 s to 1.08 s, an American put from 0.60 s to 0.46 s.
