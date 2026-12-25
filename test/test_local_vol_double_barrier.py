@@ -469,5 +469,6 @@ def test_a_barrier_solve_on_a_smile_is_freed_by_reference_counting():
     finally:
         tracemalloc.stop()
         gc.enable()
-    assert price == 2.6996917889004863                      # before the change (2026-12-22, d772ce19)
+    # before the change (2026-12-22, d772ce19), recorded on arm64; x86 differs in the last digits
+    assert price == pytest.approx(2.6996917889004863, rel=1e-12)
     assert held < 5.0, held

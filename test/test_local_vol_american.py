@@ -224,7 +224,7 @@ def _held_after(solve):
 def test_a_smile_solve_is_freed_by_reference_counting():
     """A local vol's coefficients change every step, so each step's exercise LCP has its own matrix: none is kept
     past its step, and the prepared problem (its coefficients, its factorizations) goes when the solve returns, the
-    cyclic collector off. The price is the one the kept matrices gave, bit for bit."""
+    cyclic collector off. The price is the one the kept matrices gave."""
     from quantark.asset.equity.engine.pde import LocalVolAmericanPDESolver
     from quantark.asset.equity.engine.pde.core.adapters import american
 
@@ -233,7 +233,8 @@ def test_a_smile_solve_is_freed_by_reference_counting():
                                      div_yield=env.get_div_yield)
     price, held = _held_after(lambda: LocalVolAmericanPDESolver(local_vol_surface=surface).price(
         _american(OptionType.PUT), env))
-    assert price == 7.844681792550808                       # before the change (2026-12-22, d772ce19)
+    # before the change (2026-12-22, d772ce19), recorded on arm64; x86 differs in the last digits
+    assert price == pytest.approx(7.844681792550808, rel=1e-12)
     assert held < HELD_AFTER_SOLVE_MB, held
     assert len(american._STEP_MATRICES) == 0                 # the coefficients went, and their entry with them
 
