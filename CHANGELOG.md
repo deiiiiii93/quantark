@@ -7,6 +7,8 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.20.5] - 2026-12-25
+
 ### Added
 
 - `surface.parity_forward: {rate, strikes}` in a `quantark.volcalibration` run config (`SurfaceBuildConfig.parity_rate`,
