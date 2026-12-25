@@ -28,7 +28,10 @@ separates concerns across composable layers:
 #### Equity derivatives
 - **Vanilla**: European and American options (analytical BS93/BS02/BAW, MC LSM, PDE)
 - **Asian, Digital, Barrier, Double-Barrier, One-Touch, Double-One-Touch** options
-- **Autocallables**: Snowball, Phoenix, KO-Reset Snowball (MC, PDE, Quad engines)
+- **American and double-barrier options under local vol**: `LocalVolAmericanPDESolver`, `LocalVolDoubleBarrierPDESolver`
+- **Autocallables**: Snowball, Phoenix, KO-Reset Snowball (MC, PDE, Quad engines), Digital Coupon Note (DCN: MC, PDE)
+- **Snowball variants**: knock-in that ends the note (spot-linked or fixed loss), knock-in rebate, knock-out terms that
+  switch at a trigger level, booster (`quantark.asset.equity.product.option.autocallable_package_helpers`)
 - **Structured**: Range Accrual, Accumulator, Single/Double Sharkfin
 - **Total Return Swaps**: single-asset, multi-asset, and dual-currency, with realized-cashflow accounting
 - **Delta-One**: spot instruments and futures
@@ -36,6 +39,8 @@ separates concerns across composable layers:
 #### Stochastic models & engines
 - **Processes**: Black-Scholes-Merton (continuous dividend yield), Heston, Local Vol (Dupire), Stochastic Local Vol (SLV)
 - **Engines**: Analytical (closed-form), Monte Carlo (QMC — Sobol, Brownian bridge, randomized QMC, antithetic/control-variate variance reduction), PDE (finite-difference, banded solvers), Quadrature, Tree
+- **Calibration** (`quantark.volcalibration`): dated option quotes to an admitted IV surface and calibrated Local Vol / Heston / SLV; see its [README](quantark/volcalibration/README.md)
+- **Variance swaps**: `variance_swap_fair_strike` (`quantark.volmodels.varswap`) replicates the fair strike from the smile
 - **Shared MC layer** (`quantark/montecarlo/`): reusable QMC path generation across equity and FX
 
 #### Fixed income
@@ -55,7 +60,8 @@ separates concerns across composable layers:
 - **Portfolio VaR**: Historical (full revaluation), Parametric (variance-covariance with Greeks/DV01), and Monte Carlo — with risk-factor attribution and a backtesting framework
 - **Stress testing**: scenario-based shocks across all asset classes
 - **Dynamic scenarios**: multi-day path simulation
-- **Hedging backtests**: delta / DV01 / convexity-neutral strategies (equity / FI / FX)
+- **Hedging backtests**: delta / DV01 / convexity-neutral strategies (equity / FI / FX), and a product replay on market history that hedges with index futures priced off a futures (or futures plus options) carry curve
+- **PnL explain** (`quantark.pnlexplain`): full-revaluation waterfall and Greeks-based Taylor explain between two snapshots
 - **ISDA SIMM v2.6**: initial margin with CRIF, calibration, and dashboard
 - **SA-CCR**: Basel counterparty EAD (RC + PFE)
 - **SA-CVA**: Basel (MAR50) SBA CVA capital
@@ -68,6 +74,8 @@ separates concerns across composable layers:
 - **Routes** for digitals, barriers/one-touches and autocallables through QUAD V2, PDE, MC and admissible closed forms,
   each reporting its numerical status (PDE resolution, MC sampling error); point and desk-bump Greeks, a declared-step
   intraday theta, roll-through-events scenarios, spot curves and batch aggregation
+- **Next knock-out probability**: `IntradayValuationRequest(event_statistics=True)` returns the event statistics and the
+  probability of knocking out at the next observation (QUAD V2, discretely monitored autocallables)
 - **Evidence**: an independent Gaussian-transition reference gates every route on a one-day-to-one-second
   time-to-fixing ladder; see `quantark/intraday/README.md` and the generated
   [intraday capability matrix](docs/execution/intraday-capability-matrix.md)
@@ -78,7 +86,12 @@ separates concerns across composable layers:
 - **Workstation**: a local browser page that reads a saved scenario grid at live prices, with hedge tickets and RFQ, is
   a package of its own now: `quantark-workstation` (`import quantark_workstation`)
 
+#### Request for quote
+- **`quantark.rfq`** solves the one unknown term of a trade (a KO rate, a strike, a vol, a premium on a cash leg) for a
+  target value, one row at a time or from an xlsx template; see its [README](quantark/rfq/README.md)
+
 #### Cross-cutting
+- **China holiday calendars** checked against the exchange notices; `python -m quantark.util.calendar.update_holidays` refreshes them
 - **Greeks**: analytical (closed-form) and numerical (finite-difference) — Delta, Gamma, Vega, Theta, Rho, DV01
 - **Robust error handling**: professional exception hierarchy
 - **Numerical stability**: shared `quantark.util.numerical` toolkit (protected math, tolerance-aware comparisons), careful boundary checking and validation
@@ -106,12 +119,14 @@ pip install git+https://github.com/deiiiiii93/quantark
 > **Version numbers.** This README and the [CHANGELOG](CHANGELOG.md) name behaviour changes by the
 > milestones 0.6.0 to 0.10.0 (for example "the 0.7.0 base-family mask"). Those were internal
 > milestones that were never published; they all ship in **0.5.5**, the first release after 0.5.0.
-> The next release after 0.5.5 is **0.11.0** (unified event statistics), numbered past those
-> milestone labels so that no version is reused.
+> The next release after 0.5.5 was **0.11.0** (unified event statistics), numbered past those
+> milestone labels so that no version is reused. Versions 0.18.0 to 0.19.1 were not published
+> either; they ship in **0.20.0**.
 
 Optional accelerator (Numba): `pip install "quantark[accel]"` compiles the Monte Carlo QE
-kernels and the PDE mesh builder. Results are bit-identical with or without it; a cold PDE
-solve is faster with it.
+kernels and the PDE mesh builder, bit-identical with or without it, and lets long 1D
+autocallables march in a compiled batch that keeps the Python march's arithmetic. The full
+compiled PDE march is opt-in (`march_backend` below).
 
 For development (editable install with test tooling):
 
@@ -242,7 +257,7 @@ pde_loaded = PDEParams.from_config({"accuracy": "high", "grid": {"time_steps": 8
 
 Quad presets accept either preset names or explicit config objects; see the docstrings in `quantark/asset/equity/param/` for the full schema.
 
-### PDE parameters (0.8.0)
+### PDE parameters
 
 Every 1D PDE route (`PDEEngine` and its solvers, the local-vol vanilla and barrier
 solvers, DCN) is configured by one `PDEParams`, keyword arguments only:
@@ -251,11 +266,12 @@ solvers, DCN) is configured by one `PDEParams`, keyword arguments only:
 |---|---|---|
 | `accuracy` | A faster preview or a finer answer. | Selects the `GridConfig` preset: fast (200 pts, 4/day), standard (400, 4/day), high (800, 8/day). |
 | `grid` | Override one preset field. | Each non-`None` `GridConfig` field replaces that preset value; the rest inherit. |
-| `stepper` | A different time weighting or damping schedule, or you are writing a stepper. | `None` is the built-in `CrankNicolson()` (below). A custom stepper runs on every 1D route. |
-| `operator` | You are writing an operator (an exponentially fitted stencil, say). | `None` is the built-in `CentralDifference()`: the central-difference tridiagonal with upwind rows on zero-diffusion steps. |
+| `stepper` | A different time weighting or damping schedule, or you are writing a stepper. | `None` is the built-in `CrankNicolson()` (below). A custom stepper runs on every 1D route; under continuous knock-in it must advance through `CrankNicolson.step`. |
+| `operator` | You are writing an operator (an exponentially fitted stencil, say). | `None` is the built-in `CentralDifference()`: the central-difference tridiagonal with upwind rows on zero-diffusion steps. A custom operator is refused (`PricingError`) under continuous knock-in. |
 | `readout` | You are writing a readout. | `None` is the built-in `StandardReadout()`: linear price interpolation, delta and gamma from the local cubic. |
 | `event_projection` | Validating the event treatment. | `None` is `"cell_average"` on every core route: the autocallables, the barrier / double-barrier / one-touch / double-one-touch discrete observations, and the DCN's daily dates. `"nodal"` assigns whole nodes (the 0.7.0 base-family mask). Continuous monitoring and a valuation-date observation stay nodal either way. |
 | `cache_enabled` | Memory pressure, or a fresh solve every call. | The same numbers to round-off: a cached run shares one factorization across intervals whose `dt` differ by an ULP. |
+| `march_backend` | Speed (needs `quantark[accel]`). | `None` is the Python march; `"numba"` advances plain steps in a compiled kernel, within 1e-9 relative of it. `QUANTARK_PDE_MARCH_BACKEND` sets the process default. See `docs/pde-core.md`. |
 
 `CrankNicolson` (`quantark.asset.equity.engine.pde.core.components`) carries the
 scheme's settings:
@@ -325,14 +341,20 @@ node: daily KI goes from 1,008 to 1,260 steps. Where it is worse, and stays the 
 The local-vol Phoenix takes the half-step default with the core, but no certification
 study covers it: it is not a certified route.
 
-Products with continuous knock-in keep full-step: there the first-passage correction
-needs `sigma * sqrt(dt)` larger than a cell, and half-step moved seven of nine resolved
-cases away from an exact reference. **On a continuous-knock-in product, refine `points`
-together with `steps_per_day`**: time-only refinement drifts (Snowball `ordinary`
-96.46045, 96.46211, 96.46310, 96.46417 at 8, 16, 32, 64 steps per day). The correction
-carries an error of its own that joint refinement does not remove: about 5e-4 contracts in
-pv on the certified cases, 9e-3 on a three-month Snowball, 1.3e-2 at 8% volatility one
-point above the barrier.
+Products with continuous knock-in keep full-step. Since 0.20.0 the 1D routes solve the
+knock-in as an interface inside each step, in place of the earlier first-passage
+correction, so the price no longer drifts as `steps_per_day` grows. **What is left is mostly
+spatial: on a continuous-knock-in product, raise `points`.** Price error per 100 notional
+against QUAD V2 (KO 103 monthly, KI 85, coupon 15%, r 2.5%, q 3%; measured on 0.20.5):
+
+| Case | 400 points, 4/day (default) | 400 points, 32/day | 800 points, 4/day | 1,600 points, 4/day |
+|---|---|---|---|---|
+| 1 year, vol 22%, spot 100 | +1.5e-4 | +9.6e-5 | −3.7e-4 | −4.5e-5 |
+| 3 months, vol 22%, spot 100 | −3.9e-4 | −5.0e-4 | −1.0e-5 | +8.8e-5 |
+| 1 year, vol 8%, spot 86 | +1.7e-4 | +1.4e-4 | +6.5e-5 | +3.6e-5 |
+
+The barrier falls between nodes, so the error need not fall at every refinement. The 2D
+Heston / SLV solvers still use the first-passage correction.
 
 **Projection.** A discrete observation of the barrier family enters each dual cell at the
 record's exact level instead of overwriting whole nodes. Monthly observations, flat
@@ -444,7 +466,7 @@ The names removed in 0.6.0, 0.7.0 and 0.10.0 (among them `GridLayerMixin`, the l
 and DCN preset tables and `resolve_config(profiles=)`) are listed in `CHANGELOG.md`. How the solvers share
 one core, and how to write a custom component, is in `docs/pde-core.md`.
 
-### PDE event statistics (0.9.0)
+### PDE event statistics
 
 The 1D Snowball, Phoenix and KO-reset solvers (and their local-vol variants) march the
 statistics in the price's own groups, so the cashflows add up to the price:
@@ -466,7 +488,7 @@ Field semantics (the knock-in fields, the Phoenix memory and EXPIRY coupon cash,
 KO-reset maturity buckets, the valuation-date rules) are in
 `quantark/asset/equity/engine/docs/autocallable_event_stats_api.md`.
 
-### Accrual time (unreleased)
+### Accrual time (since 0.5.5)
 
 An autocallable's cash depends on its accrual terms only. Each knock-out, coupon and knock-in
 record carries an `AccrualPeriod` derived when the product is built: a numeric schedule accrues
@@ -484,7 +506,7 @@ AccrualConfig(accrual_calendar=cal, accrual_bus_days_in_year=244)   # required f
 A dated contract with annualized cash needs `initial_date`. After changing a built product's
 accrual terms or schedules, call `product.validate()` to derive its periods again.
 
-### Cash-leg folding (unreleased)
+### Cash-leg folding (since 0.11.0)
 
 Cash legs on an autocallable position normally price on the event route: one
 `price_with_events` solve per bump, the legs valued on its event distribution. With
@@ -522,7 +544,7 @@ risk.total                    # trade greeks; DRILLDOWN adds risk.product, risk.
   2D Heston Snowball PDE, which marches one knock-out schedule (its cash cannot bind).
 - The execution kernel takes the same switch: `TradeState(..., fold_mode=FoldMode.TOTAL)`.
 
-### Andreasen–Huge local vol (unreleased, opt-in)
+### Andreasen–Huge local vol (since 0.11.0, opt-in)
 
 `build_dupire_local_vol` evaluates Dupire only at the quoted maturities and interpolates in
 between, so its surface does not reprice its own input: on the 2024-02-08 CSI1000 fixture the
@@ -556,7 +578,7 @@ ah.local_vol(spot_grid, t)    # lazy reference local vol at any t; ah.to_local_v
   makes market vega bump the quotes and recalibrate AH (and model risk run on AH); a prebuilt
   AH surface already works with model risk's local-vol bump. The default stays Dupire.
 
-### Continuous-KI bridge refinement (unreleased, opt-in)
+### Continuous-KI bridge refinement (since 0.11.0, opt-in)
 
 The snowball / phoenix / KO-reset MC engines monitor a continuous knock-in on one node per
 business day, with a Brownian-bridge crossing probability between nodes. Under local or
@@ -582,7 +604,7 @@ engine = LocalVolSnowballMCEngine(params, local_vol_surface=lv,
 - Defaults are unchanged bit for bit. Evidence and the rejected alternatives (barrier-local
   bridge variance, front-loaded grids): `docs/research/mc_ki_bridge_refinement/README.md`.
 
-### Curve construction (unreleased)
+### Curve construction (since 0.11.0)
 
 Rate and carry term structures built from market instruments, with the interpolation and
 extrapolation chosen per curve. Guide: `docs/curve-construction.md`. Demo:
@@ -605,7 +627,8 @@ assert max(abs(r) for r in reprice_quotes(quotes, discount)) < 1e-12      # roun
 
 projection = bootstrap_projection_curve(quotes[:4], discount_curve=ois_curve, config=cfg)   # dual-curve
 carry = build_carry_curve(spot, FuturesQuote.from_index_futures_curve(futures), discount)  # futures / option pairs
-env = PricingEnvironment(rate_curve=discount, div_yield=carry, ...)  # q(T) = r(T) − B(T)/T under the env rate
+env = PricingEnvironment(spot_quote=SpotQuote(spot), vol_surface=vol, rate_curve=discount,
+                         div_yield=carry, valuation_date=today)  # q(T) = r(T) − B(T)/T under the env rate
 ```
 
 `ZeroCurve` is a `RateCurve` and `CarryCurve` a `Carry` (placed in `div_yield` itself), so every pricing engine,
@@ -623,7 +646,7 @@ execution fingerprints dispatch on the pillar-curve protocol (`pillars` + `with_
 `(P(t_a)/P(t_b) − 1)/dcf` over the index window in the leg's own day count, via `simple_forward_rate`; the old
 continuously-compounded shortcut is gone. See the guide for the size of the move per index type.
 
-### Market parameters (0.19.0)
+### Market parameters
 
 `quantark.param` is the only source of market inputs: rate (`FlatRateCurve`, `ZeroCurve`), carry (`FlatDividendYield`,
 `DividendCurve` for dividend input; `FlatCarryYield`, `CarryCurve` for carry / futures input; one object in
@@ -694,7 +717,8 @@ quantark/
 │   └── credit/        # CDS, basket CDS (hazard-curve engine)
 ├── volmodels/          # Heston, Local Vol (Dupire), SLV kernels + Black-Scholes / curves
 ├── montecarlo/         # Shared QMC layer (Sobol, Brownian bridge, RQMC, variance reduction)
-├── param/              # Market data: quote/, rrf/, div/, vol/ (incl. sabr/, vannavolga/)
+├── volcalibration/     # Option quotes → IV surface artifact → calibrated Local Vol / Heston / SLV
+├── param/              # Market data: quote/, rrf/, curve/, div/, carry/, credit/, vol/ (incl. sabr/, vannavolga/)
 ├── priceenv/           # Pricing environments (equity & FX)
 ├── intraday/           # Timestamp valuation: sessions, variance profiles, provisional fixings, routes, Greeks
 ├── execution/          # PricingSession kernel: capability matrix, determinism policy, batch / scenarios
@@ -704,6 +728,9 @@ quantark/
 ├── dynamicscenario/    # Multi-day scenario simulation
 ├── hedging/            # Hedging strategies, futures hedge ledger and futures book risk (shared by backtest and quantark-workstation)
 ├── backtest/           # Hedging-strategy backtesting (delta / DV01 / convexity-neutral)
+├── pnlexplain/         # Two-snapshot PnL explain (revaluation waterfall + Taylor)
+├── modelvalidation/    # Engine certification studies and certificates
+├── validation/         # Statistical primitives behind the certification
 ├── simm/               # ISDA SIMM v2.6 initial margin (engines, crif, calibration, dashboard)
 ├── saccr/              # Basel SA-CCR counterparty EAD (RC + PFE)
 ├── sacva/              # Basel SA-CVA (MAR50) CVA capital
