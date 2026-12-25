@@ -1262,6 +1262,13 @@ class BasePDESolver(BaseEngine):
             memo = per_object[key] = {}
         return memo
 
+    @staticmethod
+    def _remember_df(memo: dict, key, value: float) -> None:
+        """Store a forward discount factor in its curve's memo (emptied when full)."""
+        if len(memo) >= _DF_MEMO_MAX_ENTRIES:
+            memo.clear()
+        memo[key] = value
+
     def _df_between_times(
         self, pricing_env: PricingEnvironment, start_time: float, end_time: float
     ) -> float:
@@ -1292,9 +1299,7 @@ class BasePDESolver(BaseEngine):
             df_end = pricing_env.get_discount_factor(end_time)
             df_start = pricing_env.get_discount_factor(start_time)
             v = float(safe_divide(df_end, df_start, fallback=1.0))
-            if len(memo) >= _DF_MEMO_MAX_ENTRIES:
-                memo.clear()
-            memo[key] = v
+            self._remember_df(memo, key, v)
         return v
 
     def _carry_df_between_times(
@@ -1324,9 +1329,7 @@ class BasePDESolver(BaseEngine):
                 else 0.0
             )
             v = float(np.exp(-(w_end - w_start)))
-            if len(memo) >= _DF_MEMO_MAX_ENTRIES:
-                memo.clear()
-            memo[key] = v
+            self._remember_df(memo, key, v)
         return v
 
     def _cashflow_value_at_time(

@@ -139,20 +139,21 @@ def sparse_lu_factor(A, dt, theta):
 
 
 def banded_factor(l, c, u, dt, theta):
-    # the 0.6.0 banded build branch (snowball_pde_solver.py), verbatim
-    lower = -theta * dt * l[2:-1]
-    main = 1.0 - theta * dt * c[1:-1]
-    upper = -theta * dt * u[1:-2]
+    # the 0.6.0 banded build branch (snowball_pde_solver.py): its operations in its operand order, written in place
+    # (a term structure builds one per step)
+    n = len(c) - 2
+    implicit, explicit = theta * dt, (1.0 - theta) * dt
+    banded = np.empty((3, n))
+    banded[0, 0] = banded[2, n - 1] = 0.0
+    np.multiply(-theta * dt, u[1:-2], out=banded[0, 1:])
+    main = banded[1]
+    np.multiply(implicit, c[1:-1], out=main)
+    np.subtract(1.0, main, out=main)
+    np.multiply(-theta * dt, l[2:-1], out=banded[2, :-1])
 
-    banded = np.zeros((3, len(main)))
-    banded[0, 1:] = upper
-    banded[1, :] = main
-    banded[2, :-1] = lower
-
-    lower1 = (1.0 - theta) * dt * l[2:-1]
-    main1 = 1.0 + (1.0 - theta) * dt * c[1:-1]
-    upper1 = (1.0 - theta) * dt * u[1:-2]
-    return banded, lower1, main1, upper1
+    main1 = explicit * c[1:-1]
+    np.add(1.0, main1, out=main1)
+    return banded, explicit * l[2:-1], main1, explicit * u[1:-2]
 
 
 _GTSV, = get_lapack_funcs(("gtsv",), (np.empty(1),))

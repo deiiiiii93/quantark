@@ -7,6 +7,17 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Changed
+
+- 1D PDE snowball values are 24-34% faster, bit for bit the same; KO-reset values gain as much, Phoenix values about
+  25%, knock-in-termination values nothing. The ordinary march now writes the time-only boundary rows before it starts
+  (as the compiled one did), also for a knock-in level below the grid, each curve time is looked up once for them, and
+  a term structure's coefficient sets are checked and factored with less copying. One-year snowball, thread CPU time:
+  flat curves 64 -> 48 ms, four-pillar term curves 102 -> 72 ms (continuous knock-in); 79 -> 53 and 110 -> 73 ms
+  (daily). Because flat curves gained as much, the term/flat ratio stays above its 1.20 budget (1.37-1.54, was
+  1.40-1.61); term curves now take 0.93-1.13 of the previous flat time. Statistics marches, folded cash legs and
+  custom row methods keep the step-by-step rows.
+
 ### Fixed
 
 - `fit_svi_slice` no longer stops where the CPU's rounding leaves it. The L-BFGS-B search on finite-difference

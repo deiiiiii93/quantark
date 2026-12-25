@@ -74,6 +74,7 @@ from quantark.util.numerical import (
     is_close,
     is_greater_than_or_close,
     is_less_than_or_close,
+    safe_divide,
     same_instant,
 )
 
@@ -2436,16 +2437,18 @@ class SnowballPDESolver(BasePDESolver):
         return memo[1:]
 
     def _value_edges(self, product, env, spots, times):
-        """Batch time-only edges when KO is certain on one side and KI on the other.
+        """Batch time-only edges when KO is certain on one side; on the other KI is certain, or lies beyond the grid
+        (the not-knocked-in row is then the discounted fixed redemption at every time).
 
-        Return None for any missing condition: the scalar rows then handle no-event values,
+        Return None for any missing condition: the scalar rows then handle the other no-event values,
         folding and partially observed schedules. Use the same backward discount memo order.
         """
         if self._fold is not None or not product.has_ki_barrier or not self._is_cache_enabled():
             return None
-        if not self._edge_beyond_knock_out(product, spots) or not self._edge_beyond_knock_in(product, spots):
+        if not self._edge_beyond_knock_out(product, spots):
             return None
         principal, rebate, call_rebate = self._rebate_terms(product, env)
+        knock_in_certain = self._edge_beyond_knock_in(product, spots)
         now = self._total_tau - (self._total_tau - times)
         expired = None
         if not self._ki_continuous:
@@ -2453,12 +2456,15 @@ class SnowballPDESolver(BasePDESolver):
             levels = barrier if isinstance(barrier, (list, tuple)) else [barrier]
             outside = spots[-1] > max(levels) if product.is_reverse else spots[0] < min(levels)
             latest = latest_observation_time(self._get_cached_ki_profile(env, product)["observation_times"])
-            if not outside or latest is None:
+            if latest is None:
                 return None
-            if not observation_remains(latest, now[-1]):
+            knock_in_certain = outside
+            if outside and not observation_remains(latest, now[-1]):
                 if call_rebate:
                     return None
                 expired = now - latest >= Tolerance.ZERO
+        if not knock_in_certain and call_rebate:
+            return None
         dates, records, last = self._ko_index(product, env)
         if not dates or any(same_instant(left, right) for left, right in zip(dates, dates[1:])):
             return None
@@ -2478,7 +2484,9 @@ class SnowballPDESolver(BasePDESolver):
         maturity, carry, redemption = maturity * delay, carry * delay, payoffs * units
         lower, upper = self._knocked_in_rows(product, env, spots, maturity, lambda: (maturity, carry))
         knock_in = upper.value if product.is_reverse else lower.value
-        if expired is not None:
+        if not knock_in_certain:
+            knock_in = (principal + rebate) * maturity
+        elif expired is not None:
             knock_in = np.where(expired, (principal + rebate) * maturity, knock_in)
         alive = (redemption, knock_in) if product.is_reverse else (knock_in, redemption)
         return alive, (lower.value, upper.value)
@@ -2496,11 +2504,48 @@ class SnowballPDESolver(BasePDESolver):
         if hit is not None and dividends.get("autocall_edges") is hit and hit[0] == key:
             return hit[1]
         discounts = np.empty((3, len(now)))
-        for step in range(len(now) - 1, -1, -1):
-            current, settlement = now[step], payments[step]
-            discounts[0, step] = self._df_between_times(env, current, self._total_tau)
-            discounts[1, step] = self._carry_df_between_times(env, current, self._total_tau)
-            discounts[2, step] = self._df_between_times(env, current, settlement)
+        horizon = float(self._total_tau)
+        rate_at, carry_at = {}, {}            # each curve time once: the loop below asks for most of them three times
+
+        def rate_df(time):
+            value = rate_at.get(time)
+            if value is None:
+                value = rate_at[time] = env.get_discount_factor(time)
+            return value
+
+        def carry_exponent(time):
+            value = carry_at.get(time)
+            if value is None:
+                value = carry_at[time] = float(env.get_div_yield(time)) * time if time > 0.0 else 0.0
+            return value
+
+        def forward_df(start, end):
+            # _df_between_times on the lookups above: its memo, its keys, its arithmetic
+            if end <= start:
+                return 1.0
+            key = (round(start, 12), round(end, 12))
+            value = rates.get(key)
+            if value is None:
+                value = float(safe_divide(rate_df(end), rate_df(start), fallback=1.0))
+                self._remember_df(rates, key, value)
+            return value
+
+        def forward_carry(start, end):
+            if end <= start:
+                return 1.0
+            key = ("q", round(start, 12), round(end, 12))
+            value = dividends.get(key)
+            if value is None:
+                value = float(np.exp(-(carry_exponent(end) - carry_exponent(start))))
+                self._remember_df(dividends, key, value)
+            return value
+
+        currents, settlements = now.tolist(), payments.tolist()
+        for step in range(len(currents) - 1, -1, -1):
+            current = currents[step]
+            discounts[0, step] = forward_df(current, horizon)
+            discounts[1, step] = forward_carry(current, horizon)
+            discounts[2, step] = forward_df(current, settlements[step])
         discounts.setflags(write=False)
         rates["autocall_edges"] = dividends["autocall_edges"] = (key, discounts)
         return discounts

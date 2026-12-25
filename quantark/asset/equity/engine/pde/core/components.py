@@ -535,12 +535,20 @@ def validate_schedule(schedule, layout, component) -> None:
 
 
 def validate_coefficients(sc, n_steps, num_x, component) -> None:
+    finite_blocks = {}          # a term structure's sets are rows of a few blocks: a finite block clears its rows
     for k, lcu in enumerate(sc.lcu_sets):
         for name, arr in zip("lcu", lcu):
             arr = np.asarray(arr)
             if arr.shape != (num_x,):
                 _fail(component, f"set {k} {name} has shape {arr.shape}, expected ({num_x},)")
-            if not np.all(np.isfinite(arr)):
+            block = arr.base
+            if type(block) is np.ndarray:
+                finite = finite_blocks.get(id(block))
+                if finite is None:
+                    finite = finite_blocks[id(block)] = bool(np.isfinite(block).all())
+                if finite:
+                    continue
+            if not np.isfinite(arr).all():
                 _fail(component, f"set {k} {name} is not finite")
     idx = np.asarray(sc.set_index)
     if not np.issubdtype(idx.dtype, np.integer) or idx.shape != (n_steps,):

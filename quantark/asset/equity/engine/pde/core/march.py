@@ -61,10 +61,30 @@ def _can_batch(prepared):
 def _march_python(prepared) -> MarchResult:
     """Reference march, also used for custom components and rolling statistics."""
     states, captures, after_solve = _seed(prepared)
-    advance = _python_step(prepared, states, captures, after_solve)
+    advance = _python_step(prepared, states, captures, after_solve, rows_ready=_rows_ahead(prepared, states))
     for step in range(len(prepared.layout.time.dt) - 1, -1, -1):
         advance(step)
     return MarchResult(states=states, captures=captures)
+
+
+def _rows_ahead(prepared, states) -> bool:
+    """Write every step's Dirichlet rows before the march where they depend on time only, and say so.
+
+    The rows are the scalar ones bit for bit, with each curve time looked up once. Only for a planned family's own
+    stages (``segment_plan``: exact adapter, no overridden row method) and a value march without the statistics group,
+    whose rows are built from the scalar row records of the same step. Otherwise the march writes them step by step."""
+    adapter = prepared.adapter
+    bulk = getattr(adapter, "segment_boundaries", None)
+    if bulk is None or not prepared.request.price or prepared.statistics is not None:
+        return False
+    from .segment.plan import Unsupported
+    if isinstance(adapter.segment_plan(prepared), Unsupported) or not bulk(prepared, states):
+        return False
+    # the valuation column's rows once more through the scalar path: the same values, and the solver's t = 0 row
+    # records that diagnostics read
+    for group in prepared.groups:
+        adapter.boundaries(prepared, group, states, 0)
+    return True
 
 
 def _seed(prepared):
