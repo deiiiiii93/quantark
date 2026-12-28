@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
-from quantark.param import GridVolSurface, FlatRateCurve
+from quantark.param import CurveInterpolation, FlatRateCurve, GridVolSurface, ZeroCurve
+from quantark.param.extrapolation import RateExtrapolation
 from quantark.util.exceptions import ValidationError, NumericalError
 from quantark.volmodels.localvol.surface import LocalVolSurface
 from quantark.volmodels.localvol.dupire import build_dupire_local_vol
@@ -231,3 +232,23 @@ def test_boundary_rejection_includes_stencil_hint():
         build_dupire_local_vol(
             surf, spot=100.0, rate_curve=FlatRateCurve(0.0), div_yield=lambda t: 0.0,
         )
+
+
+def test_a_slow_then_fast_variance_is_not_refused_at_the_first_maturity():
+    """Total variance that rises at every maturity carries no calendar arbitrage. The first maturity's one-sided stencil
+    extrapolated a slow start under a fast second interval to a falling variance, and refused the surface."""
+    strikes, mats = np.linspace(80.0, 120.0, 9), [0.1, 0.2, 1.0]
+    w = np.array([0.0200, 0.0204, 0.1000])
+    iv = np.sqrt(w / mats)[:, None] * np.ones(strikes.size)
+    lv = build_dupire_local_vol(GridVolSurface(strikes, mats, iv), 100.0, FlatRateCurve(0.0), lambda t: 0.0)
+    # the two-sided slope at 0.1 between w(0) = 0 and w(0.2): equal intervals, so their mean slope
+    assert lv.lv_grid[0] == pytest.approx(np.full(strikes.size, np.sqrt(0.0204 / 0.2)), rel=1e-12)
+
+
+def test_the_first_maturity_reads_the_forward_from_spot():
+    """With carry, the row at time zero sits at the spot: a flat vol stays flat at the first maturity."""
+    strikes, mats = np.linspace(80.0, 120.0, 9), [0.1, 0.2, 1.0]
+    rates = ZeroCurve([(0.1, 0.01), (0.2, 0.06), (1.0, 0.03)], CurveInterpolation.LINEAR_ZERO,
+                      RateExtrapolation.FLAT_ZERO_RATE)
+    lv = build_dupire_local_vol(GridVolSurface(strikes, mats, np.full((3, 9), 0.2)), 100.0, rates, lambda t: 0.02)
+    assert lv.lv_grid == pytest.approx(np.full((3, 9), 0.2), rel=1e-12)

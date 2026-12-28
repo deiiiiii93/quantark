@@ -99,7 +99,8 @@ def test_every_fixture_put_reprices_within_the_bar(expiry_index):
 
 @pytest.mark.slow
 def test_the_dupire_builder_fails_the_same_check():
-    """Control: the default builder overprices the 8d quotes by more than 10 vol points on average."""
+    """Control: the default builder, sampled at the expiries alone, overprices the 8d quotes by 3.6 vol points on
+    average (19 before its first maturity used zero variance at time zero)."""
     grid, spot, q = _fixture()
     dupire = build_dupire_local_vol(grid, spot=spot, rate_curve=FlatRateCurve(R), div_yield=lambda t: q)
     t = float(grid.maturities[0])
@@ -107,7 +108,7 @@ def test_the_dupire_builder_fails_the_same_check():
     strikes = np.asarray(grid.strikes, dtype=float)
     quotes = [(t, strikes[j], iv[j]) for j in range(0, strikes.size, 4)]
     gaps = _gaps_vol_points(dupire, _flat_env(spot, q, grid), quotes, spot, lambda _: R, lambda _: q)
-    assert float(np.mean(gaps)) > 10.0, gaps.round(3).tolist()
+    assert float(np.mean(gaps)) > 2.0, gaps.round(3).tolist()
 
 
 @pytest.mark.slow

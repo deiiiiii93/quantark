@@ -110,3 +110,49 @@ def test_fit_from_quotes_rmse_gate():
     ]
     rmse = np.sqrt(np.mean([(a - b) ** 2 for a, b in ivs]))
     assert rmse < 0.0025  # spec LV round-trip IV gate: RMSE < 0.25 vol pt
+
+
+def test_the_default_sample_holds_every_expiry_and_the_times_between():
+    surface = SVIVolSurface(synthetic_svi_slices(), forward_provider=lambda t: 100.0)
+    expiries = [f.expiry_t for f in surface.slice_fits()]
+    maturities = surface.maturities
+    assert set(expiries) <= set(maturities) and maturities == sorted(set(maturities))
+    assert len(maturities) == 4 * len(expiries) and 0.0 < maturities[0] < expiries[0]
+    assert len(surface.strikes) == 121
+
+
+def test_the_default_local_vol_reprices_the_surface():
+    """The local vol built from the default sample gives the surface's own vols back, the first expiry included. On
+    31 strikes and 9 even maturities, with a one-sided first row, stored index surfaces were 2.2 vol points off there."""
+    from datetime import datetime
+
+    from scipy.optimize import brentq
+
+    from quantark.asset.equity.engine.analytical import BlackScholesEngine
+    from quantark.asset.equity.engine.pde.grid import GridConfig
+    from quantark.asset.equity.engine.pde.local_vol_pde_solver import LocalVolPDESolver
+    from quantark.asset.equity.param import PDEParams
+    from quantark.asset.equity.product.option import EuropeanVanillaOption
+    from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+    from quantark.priceenv import PricingEnvironment
+    from quantark.util.enum import OptionType
+    from quantark.volmodels.localvol import build_dupire_local_vol
+
+    spot = 100.0
+    surface = SVIVolSurface(synthetic_svi_slices(), forward_provider=lambda t: spot)
+    local_vol = build_dupire_local_vol(surface, spot, FlatRateCurve(0.0), lambda t: 0.0)
+
+    def env(vol):
+        return PricingEnvironment(spot_quote=SpotQuote(spot=spot, asset_name="X"), vol_surface=FlatVolSurface(vol),
+                                  rate_curve=FlatRateCurve(0.0), div_yield=FlatDividendYield(0.0),
+                                  valuation_date=datetime(2026, 1, 5))
+
+    for t in (f.expiry_t for f in surface.slice_fits()):
+        params = PDEParams(grid=GridConfig(points=800, time_steps=max(100, int(300 * t))))
+        for z in (-1.0, 0.0, 1.0):
+            strike = spot * float(np.exp(z * 0.2 * np.sqrt(t)))
+            option = EuropeanVanillaOption(strike=strike, maturity=t,
+                                           option_type=OptionType.CALL if z >= 0.0 else OptionType.PUT)
+            price = LocalVolPDESolver(params, local_vol_surface=local_vol).price(option, env(0.2))
+            implied = brentq(lambda v: BlackScholesEngine().price(option, env(v)) - price, 0.01, 2.0)
+            assert implied == pytest.approx(surface.get_vol(strike, t), abs=0.0025), (t, z)

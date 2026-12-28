@@ -15,6 +15,16 @@ During 0.x the public API may still change between minor versions.
   multiplied them by 1e-4 must stop. The sign is unchanged: positive when the trade gains as rates fall. `bump_size`
   sets only the bump the number is measured with.
 
+- **Default local-vol prices move, most of all at short expiries.** `build_dupire_local_vol` now uses the fact that total
+  variance is zero at time zero. Its first maturity took a one-sided slope through the first three maturities, which
+  could find a falling variance on a surface that has none: it refused about 1 in 10 of 347 stored index surfaces
+  ("calendar arbitrage ... boundary node") and now refuses none. The surfaces it accepted were overpriced at the first
+  maturity. `SVIVolSurface` also samples itself more finely by default for the builder: 121 strikes instead of 31, and 4
+  maturities per interval between expiries instead of 9 even ones that missed the expiries. On stored SVI surfaces the
+  local vol now gives the first sampled maturity's vol back within about 0.1 vol point on average, against 2.2 before.
+  A `GridVolSurface` keeps its own nodes, so on widely spaced expiries an error of a few vol points can remain at the
+  shortest one; `LocalVolConstruction.ANDREASEN_HUGE` is exact there. Explicit `sample_strikes` / `sample_maturities`
+  are used as given.
 - **TF prices of hard-callable convertibles move, and no longer depend on the grid.** Where the shares are worth exactly
   the call price, a call now forces conversion: the value is held in shares and carries no credit spread. The model left
   that split open and the grid decided it, so the TF tree and the TF PDE moved by about 0.9 per 100 with the step count.
