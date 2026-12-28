@@ -313,3 +313,16 @@ digits -- ULP drift inside the gate's tolerance, see the cross-architecture note
 | `book_summary.json` | `initial_portfolio_value` / `total_pnl` | -29924.962133 / 2345.674462 | -29924.995339 / 2345.707668 (+0.033206) |
 
 Days 2024-01-04 .. 06 (both notes knocked out) are unchanged. Trades, actions and rebalances are unchanged.
+
+## 2026-12-28 regeneration: the Dupire builder's first maturity uses zero variance at time zero
+
+`build_dupire_local_vol` took a one-sided slope at the first maturity; it now uses the exact row at T = 0. The local vol of
+the `localvol` case moves at its first maturity only, and with it four `localvol` files. `scalar_bsm` and `book` hold no
+local vol: the first is byte-identical, the second drifts in the last digits and keeps its committed files.
+
+| file | field | before | after |
+|---|---|---|---|
+| `localvol_calibration_records.json` | `lv_min` 01-02, 01-03 / 01-04 | 0.178803 / 0.215708 | 0.179892 / 0.216611 |
+| `localvol_greeks` 2024-01-02 / 01-03 | `delta` | 18.035711 / 96.742306 | 18.316696 / 96.662751 |
+| `localvol_greeks` 2024-01-02 / 01-03 | `gamma` | -20.458421 / -3.484272 | -20.571391 / -3.533946 |
+| `localvol_summary.json` | `initial_portfolio_value` / `total_pnl` | -9986.251675 / -14.844215 | -9985.908729 / -15.187161 |
