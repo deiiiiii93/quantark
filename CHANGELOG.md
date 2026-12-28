@@ -19,6 +19,10 @@ During 0.x the public API may still change between minor versions.
 
 - **`IRSDiscountEngine.duration` was 10,000 times too large.** It divided that DV01 by the basis point once more. It is
   now in years, and the key-rate durations add up to it.
+- **`fixed_leg_duration` and `floating_leg_duration` of `IRSDiscountEngine.full_analysis` were the annuity over the leg's
+  value**, one over the coupon: 22.2 years for the 4.5 % leg of a five-year swap. They are now each leg's own rate
+  sensitivity over its value, in years and without a notional exchange, as the leg values are. That swap's fixed leg is
+  about 2.5 years; the floating leg's is negative, because its coupons grow with rates.
 
 - **`IRSDiscountEngine.key_rate_durations` returned the whole parallel duration at every tenor**, so the default ladder
   added up to 11 times the swap's risk. Each key tenor now moves the zero rates around it by a triangle (new

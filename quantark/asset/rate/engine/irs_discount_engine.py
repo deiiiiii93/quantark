@@ -7,7 +7,7 @@ Supports both single-curve and dual-curve pricing methodologies.
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional, List, Dict, Tuple, Union
+from typing import Callable, Optional, List, Dict, Tuple, Union
 import math
 
 from quantark.asset.rate.product.irs import (
@@ -45,8 +45,10 @@ class IRSPricingResults:
         bpv: Basis point value (same as DV01)
         duration: Modified duration
         convexity: Convexity measure
-        fixed_leg_duration: Duration of fixed leg
-        floating_leg_duration: Duration of floating leg
+        fixed_leg_duration: Duration of the fixed leg's coupons in years, -(dPV/dr) / |PV|
+        floating_leg_duration: The same for the floating leg, negative as its coupons grow with rates.
+            The leg values hold no notional exchange, so neither do these; receive_leg_pv and pay_leg_pv
+            times their durations differ by dv01 / 1bp (positive leg values)
         key_rate_durations: Bucket sensitivities (optional)
         weighted_average_life: WAL in years
     """
@@ -591,6 +593,23 @@ class IRSDiscountEngine:
 
         return dv01 / (npv * BASIS_POINT)
 
+    def _leg_duration(self, leg_pv: Callable[[], float]) -> float:
+        """``-(dPV/dr) / |PV|`` of one leg in years, both curves moved in parallel; zero for a leg worth nothing."""
+        discount, projection = self.pricing_env.rate_curve, self.projection_curve
+
+        def bumped(shift: float) -> float:
+            self.pricing_env.rate_curve = discount.parallel_shifted(shift)
+            self.projection_curve = projection.parallel_shifted(shift)
+            return leg_pv()
+
+        try:
+            up, down = bumped(BASIS_POINT), bumped(-BASIS_POINT)
+        finally:
+            self.pricing_env.rate_curve = discount
+            self.projection_curve = projection
+        base = abs(leg_pv())            # last: a floating leg keeps the forward rates it was last valued with
+        return 0.0 if base < 1e-10 else (down - up) / (2 * BASIS_POINT * base)
+
     def convexity(
         self,
         swap: Union[InterestRateSwap, BasisSwap],
@@ -794,17 +813,12 @@ class IRSDiscountEngine:
         conv = self.convexity(swap, valuation_date)
         wal = self.weighted_average_life(swap, valuation_date)
 
-        # Leg durations (simplified)
-        fixed_dur = self._calculate_annuity(swap.fixed_leg, valuation_date)
-        float_annuity = self._calculate_floating_annuity(
-            swap.floating_leg, valuation_date
+        fixed_leg_dur = self._leg_duration(
+            lambda: self.fixed_leg_pv(swap.fixed_leg, valuation_date)
         )
-
-        fixed_pv = self.fixed_leg_pv(swap.fixed_leg, valuation_date)
-        float_pv = self.floating_leg_pv(swap.floating_leg, valuation_date)
-
-        fixed_leg_dur = fixed_dur / fixed_pv if abs(fixed_pv) > 1e-10 else 0
-        float_leg_dur = float_annuity / float_pv if abs(float_pv) > 1e-10 else 0
+        float_leg_dur = self._leg_duration(
+            lambda: self.floating_leg_pv(swap.floating_leg, valuation_date)
+        )
 
         return IRSPricingResults(
             npv=npv,

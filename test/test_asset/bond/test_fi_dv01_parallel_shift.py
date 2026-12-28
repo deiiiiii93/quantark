@@ -193,6 +193,33 @@ def test_irs_duration_is_in_years():
     assert engine.duration(swap) == pytest.approx((down - up) / (2 * BP) / npv, rel=1e-9)
 
 
+def _leg_duration_in_closed_form(swap, rate):
+    """Coupons fixed in amount: the value-weighted mean payment time on a flat continuously compounded curve."""
+    flows = [((cf.payment_date - VD).days / 365.0, cf.notional * cf.day_count_fraction)
+             for cf in swap.fixed_leg.get_fixed_cashflows() if cf.payment_date > VD]
+    weights = [amount * math.exp(-rate * t) for t, amount in flows]
+    return sum(w * t for w, (t, _) in zip(weights, flows)) / sum(weights)
+
+
+def test_irs_leg_durations_are_the_legs_own_and_add_up_to_the_swap():
+    """They were annuity / value, that is 1 / coupon: 22.2 years for the 4.5 % leg of a five-year swap."""
+    from quantark.asset.rate.engine import IRSDiscountEngine
+
+    swap = _irs()
+    flat = IRSDiscountEngine(_env(FlatRateCurve(0.04))).full_analysis(swap)
+    assert flat.fixed_leg_duration == pytest.approx(_leg_duration_in_closed_form(swap, 0.04), rel=1e-6)
+    assert 2.0 < flat.fixed_leg_duration < 3.0 and flat.floating_leg_duration < 0.0
+
+    engine = IRSDiscountEngine(_env())
+    res = engine.full_analysis(swap)                                  # a payer: receives floating, pays fixed
+    by_leg = res.receive_leg_pv * res.floating_leg_duration - res.pay_leg_pv * res.fixed_leg_duration
+    assert by_leg * BP == pytest.approx(res.dv01, rel=1e-9)
+    # the analysis leaves the floating leg on the market's forward rates, not on a bumped curve's
+    rates = [cf.forward_rate for cf in swap.floating_leg.get_floating_cashflows()]
+    engine.floating_leg_pv(swap.floating_leg, VD)
+    assert rates == [cf.forward_rate for cf in swap.floating_leg.get_floating_cashflows()]
+
+
 @pytest.mark.parametrize("make_curve", [_curve, lambda: FlatRateCurve(0.04)], ids=["term", "flat"])
 def test_irs_key_rate_durations_add_up_to_the_duration(make_curve):
     """Before, every tenor carried the full parallel duration, so the default ladder added up to 11 times the risk."""
