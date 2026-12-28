@@ -7,6 +7,8 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.20.6] - 2026-12-28
+
 ### Changed
 
 - **The default European PDE price moves up to three months to expiry.** `EuropeanPDESolver` now uses the finer default
@@ -39,9 +41,9 @@ During 0.x the public API may still change between minor versions.
 - `SVIVolSurface.fit_from_quotes` ties expiries whose wings cross instead of raising: the crossing slices are refitted so
   that each later expiry's total variance stays above the earlier one's out to +-1.5 in log-moneyness, with a little
   forward variance between them. A slice may lose at most 0.1 vol point of RMS fit for it (`SVISliceFit.calendar_refit`);
-  a surface that needs more still raises, naming the expiries. Of 1,047 stored CSI 1000 surfaces 1,029 build (557
-  before); the 557 are bitwise the same. The calendar check itself is unchanged. Direct construction from given slices
-  still raises on a crossing.
+  a surface that needs more still raises, naming the expiries. Of 1,047 stored CSI 1000 surfaces 1,029 build (0.20.5:
+  356; 557 with the new slice fit below alone, and tying leaves those 557 bitwise the same). The calendar check itself
+  is unchanged. Direct construction from given slices still raises on a crossing.
 - A rebate, margin or other `AutocallableCashLeg` can be valued inside a knock-out day. The note counts that day's
   observation as past once its time has passed, and the leg now does too; it was refused with a schedule length
   mismatch. Midnight valuations and note prices do not move, and an observation dated later the same day still counts.
