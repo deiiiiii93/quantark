@@ -14,6 +14,7 @@ import pandas as pd
 from quantark.util.io import atomic_write_json
 
 from .schema import (
+    DROPPED_QUOTE_COLUMNS,
     HEDGE_ATTRIBUTION_COLUMNS,
     HEDGE_LEG_COLUMNS,
     HEDGE_STRESS_COLUMNS,
@@ -57,6 +58,7 @@ class AutocallableBacktestResults:
         hedge_legs=None,
         hedge_attribution=None,
         hedge_stresses=None,
+        dropped_quotes=None,
     ) -> None:
         self.config = config
         # Carry risk frames: empty with fixed columns when recording is off,
@@ -65,6 +67,7 @@ class AutocallableBacktestResults:
         self._hedge_legs = [dict(r) for r in (hedge_legs or [])]
         self._hedge_attribution = [dict(r) for r in (hedge_attribution or [])]
         self._hedge_stresses = [dict(r) for r in (hedge_stresses or [])]
+        self._dropped_quotes = [dict(r) for r in (dropped_quotes or [])]
         self._run_info = dict(run_info or {})
         self._states = states
         self._greeks = greeks
@@ -103,6 +106,11 @@ class AutocallableBacktestResults:
     def hedge_stresses_df(self) -> pd.DataFrame:
         """One row per scheduled finite scenario."""
         return _risk_frame(self._hedge_stresses, HEDGE_STRESS_COLUMNS, indexed=True)
+
+    @property
+    def dropped_quotes_df(self) -> pd.DataFrame:
+        """One row per futures quote left out of a day's curve."""
+        return _risk_frame(self._dropped_quotes, DROPPED_QUOTE_COLUMNS, indexed=True)
 
     @property
     def explain_df(self) -> pd.DataFrame:
@@ -270,11 +278,13 @@ class BookBacktestResults:
     def __init__(self, *, config, states, greeks, rebalances, trades, actions,
                  daily_event_summary, event_probabilities, surfaces, products_meta,
                  calibration_records=None, run_info=None, explain_frames=None,
-                 hedge_legs=None, hedge_attribution=None, hedge_stresses=None):
+                 hedge_legs=None, hedge_attribution=None, hedge_stresses=None,
+                 dropped_quotes=None):
         self.config = config
         self._hedge_legs = [dict(r) for r in (hedge_legs or [])]
         self._hedge_attribution = [dict(r) for r in (hedge_attribution or [])]
         self._hedge_stresses = [dict(r) for r in (hedge_stresses or [])]
+        self._dropped_quotes = [dict(r) for r in (dropped_quotes or [])]
         self._states = states
         self._greeks = greeks
         self._rebalances = rebalances
@@ -330,6 +340,11 @@ class BookBacktestResults:
     def hedge_stresses_df(self):
         """One row per scheduled finite scenario."""
         return _risk_frame(self._hedge_stresses, HEDGE_STRESS_COLUMNS, indexed=False)
+
+    def dropped_quotes_df(self):
+        """One row per futures quote left out of a day's curve."""
+        return _risk_frame(self._dropped_quotes, DROPPED_QUOTE_COLUMNS, indexed=False)
+
     def event_probability_df(self): return self._frame(self._event_probabilities)
     def surfaces_df(self): return self._frame(self._surfaces)
 

@@ -165,8 +165,11 @@ class CarryExposureRecorder:
         product_maturity: Optional[float] = None,
         flat_parallel_rhoq: Optional[float] = None,
         flat_fit_rmse_bp: float = NAN,
+        dropped: Sequence[str] = (),
     ) -> None:
-        """Append this date's leg rows, attribution row and stress rows."""
+        """Append this date's leg rows, attribution row and stress rows.
+
+        ``dropped``: contracts whose quote was left out of today's curve; a held one is kept, not retired."""
         if not self.record:
             return
         settings = self.settings
@@ -185,6 +188,7 @@ class CarryExposureRecorder:
             risk=risk,
             targets=targets,
             carried=carried,
+            dropped=dropped,
             held=held,
             chain_prices=chain_prices,
             chain_multipliers=chain_multipliers,
@@ -232,13 +236,15 @@ class CarryExposureRecorder:
         self.cost["recorded_dates"] += 1.0
         if risk is not None:
             self._node_sets.add(tuple(risk.contracts))
+            # the curve's nodes, then any leg held off the curve: its P&L belongs to the day too
+            marked = (*risk.contracts, *sorted(split_holdings(risk, held)[1]))
             self._previous = CarryDaySnapshot(
                 date=date,
                 spot=risk.spot,
                 coordinates=tuple(risk.contracts),
-                prices={c: float(chain_prices[c]) for c in risk.contracts},
+                prices={c: float(chain_prices[c]) for c in marked},
                 multipliers={
-                    c: float(chain_multipliers[c]) for c in risk.contracts
+                    c: float(chain_multipliers[c]) for c in marked
                 },
                 delta_f=risk.delta_f_derived,
                 buckets={b.contract: b.bucket_currency for b in risk.buckets},
@@ -338,6 +344,7 @@ class CarryExposureRecorder:
         risk,
         targets,
         carried,
+        dropped,
         held,
         chain_prices,
         chain_multipliers,
@@ -429,7 +436,7 @@ class CarryExposureRecorder:
                     "no_trade_error_contracts": (
                         after - rounded if math.isfinite(rounded) else NAN
                     ),
-                    "retired": contract not in nodes,
+                    "retired": contract not in nodes and contract not in dropped,
                     "unrealized_pnl": NAN,
                     "product_rhoq_bp": _bp(product_rhoq, notional),
                     "hedge_rhoq_bp": _bp(hedge_rhoq, notional),
@@ -515,7 +522,7 @@ class CarryExposureRecorder:
             status = "first_date"
         elif risk is None or tuple(risk.contracts) != previous.coordinates:
             status = "coordinate_set_changed"
-        elif any(c not in chain_prices for c in previous.coordinates):
+        elif any(c not in chain_prices for c in previous.prices):
             status = "missing_carried_mark"
 
         if status == "ok":
@@ -526,16 +533,16 @@ class CarryExposureRecorder:
                 previous.holdings.get(c, 0.0)
                 * previous.multipliers[c]
                 * (float(chain_prices[c]) - previous.prices[c])
-                for c in previous.coordinates
+                for c in previous.prices
             )
             linear_spot = previous.delta_f * (spot - previous.spot)
             linear_forwards = sum(
                 (
-                    previous.buckets[c]
+                    previous.buckets.get(c, 0.0)
                     + previous.holdings.get(c, 0.0) * previous.multipliers[c]
                 )
                 * (float(chain_prices[c]) - previous.prices[c])
-                for c in previous.coordinates
+                for c in previous.prices
             )
             remainder = product_dv + hedge_price_pnl - linear_spot - linear_forwards
             # The replay has no financing account; the pending-receivable

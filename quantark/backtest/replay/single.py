@@ -146,6 +146,7 @@ class AutocallableBacktestEngine:
             hedge_legs=getattr(inner, "_hedge_legs", None),
             hedge_attribution=getattr(inner, "_hedge_attribution", None),
             hedge_stresses=getattr(inner, "_hedge_stresses", None),
+            dropped_quotes=getattr(inner, "_dropped_quotes", None),
         )
         records_path = getattr(
             self.config.engine_config.vol_model_calibration, "records_path", None

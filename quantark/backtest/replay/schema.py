@@ -158,6 +158,11 @@ HEDGE_ATTRIBUTION_COLUMNS: tuple[str, ...] = (
     "remainder_after_linear", "spot_gamma_frozen_q_diagnostic",
 )
 
+#: one row per futures quote left out of the day's curve (|q| > 100 %); ``held``: the hedge's hands in it
+DROPPED_QUOTE_COLUMNS: tuple[str, ...] = (
+    "date", "contract", "futures_price", "maturity", "spot", "implied_yield", "held",
+)
+
 HEDGE_STRESS_COLUMNS: tuple[str, ...] = (
     "date", "objective", "holdings_kind", "scenario_id", "scenario_family",
     "shock_definition", "bump_metadata", "product_pnl", "hedge_pnl",

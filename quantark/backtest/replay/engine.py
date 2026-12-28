@@ -1,6 +1,6 @@
 """Per-underlying multi-product net-delta hedging backtest (autocallable lifecycle aware)."""
 from __future__ import annotations
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Optional
 import copy
@@ -19,6 +19,7 @@ from .config import (
     SurfaceGridConfig,
     validate_engine_config_trading_clock,
 )
+from .dropped_quotes import QUOTE_DROPPED, counted_holdings, net_of_kept_legs
 from .market import AutocallableMarketDataSet
 from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
 
@@ -132,6 +133,9 @@ class ReplayBacktestEngine:
         self._is_bucket = isinstance(config.strategy, FuturesBucketHedgeStrategy)
         self._carry_recording = getattr(config, "carry_recording", None)
         self._hedge_infeasibility: Optional[dict[str, Any]] = None
+        # today's quotes left out of the futures curve, ``contract -> (record, multiplier)``, and every day's rows
+        self._dropped_today: dict[str, tuple] = {}
+        self._dropped_quotes: list[dict[str, Any]] = []
         self._carry_recorder = None
         if self._carry_recording is not None and self._carry_recording.record:
             from .carry_recorder import CarryExposureRecorder
@@ -298,6 +302,33 @@ class ReplayBacktestEngine:
             return 0.0
         return self.hedge_book.quantity(str(selected["contract"]))
 
+    # ------------------------------------------------------------------
+    # Quotes left out of the day's futures curve
+    # ------------------------------------------------------------------
+
+    def _note_dropped_quotes(self, date, market) -> None:
+        """Record the day's quotes beyond 100 % implied yield, before any roll, price or trade."""
+        _, dropped = self._replays[0].curve_quotes(date, market)
+        rows = self._chain_rows(self.config.market_data.get_futures_slice(date)) if dropped else {}
+        self._dropped_today = {d.contract: (d, float(rows[d.contract]["multiplier"])) for d in dropped}
+        self._dropped_quotes.extend(
+            {"date": date, "contract": d.contract, "futures_price": d.price, "maturity": d.maturity, "spot": d.spot,
+             "implied_yield": d.implied_yield, "held": self.hedge_book.quantity(d.contract)}
+            for d in dropped)
+
+    def _kept_contract(self, contract: Optional[str]) -> Optional[str]:
+        """``contract`` when the hedge holds it and its quote was left out today, else ``None``."""
+        held = contract is not None and self.hedge_book.quantity(contract) != 0.0
+        return contract if held and contract in self._dropped_today else None
+
+    def _kept_legs(self, carried) -> dict:
+        """The carried legs whose quote was left out today: ``contract -> (quantity, maturity, price, multiplier)``."""
+        return {
+            contract: (float(quantity), record.maturity, record.price, multiplier)
+            for contract, quantity in carried.items() if quantity
+            for record, multiplier in ([self._dropped_today[contract]] if contract in self._dropped_today else ())
+        }
+
     def _chain_rows(self, futures_slice) -> dict:
         """Today's whole chain as ``contract -> row``."""
         return {
@@ -335,7 +366,7 @@ class ReplayBacktestEngine:
             # a rolling book's trade starts its run on its own entry date
             replay.start_date = self._start_date if bp.entry_date is None else bp.entry_date
         self._entered = [False] * len(self._replays)
-        self._eligible_contracts: Optional[tuple] = None
+        self._eligible_contracts: Optional[frozenset] = None
 
         current_contract: Optional[str] = None
         # The carry leg rolls on its OWN policy when the run decouples it.
@@ -349,11 +380,16 @@ class ReplayBacktestEngine:
             trades_before = len(self._trades)
             market = self.config.market_data.get_market_row(date)
 
+            self._note_dropped_quotes(date, market)
             if self.hedge.kind == "futures":
                 futures_slice = self.config.market_data.get_futures_slice(date)
                 selected = self.hedge.roll_policy.select_contract(
                     futures_slice, date, current_contract
                 )
+                waiting = None if self._is_bucket else self._kept_contract(current_contract)
+                if waiting is not None:
+                    # no order in a contract the curve left out, so a roll out of it waits too
+                    selected = futures_slice[futures_slice["contract"] == waiting].iloc[0]
                 if current_contract != str(selected["contract"]):
                     # A bucket hedge holds several legs and closes a retired
                     # one through the validated rebalance plan.  The legacy
@@ -696,6 +732,7 @@ class ReplayBacktestEngine:
             hedge_legs=self._hedge_legs,
             hedge_attribution=self._hedge_attribution,
             hedge_stresses=self._hedge_stresses,
+            dropped_quotes=self._dropped_quotes,
             products_meta=[
                 {
                     "position_id": bp.position_id,
@@ -1024,6 +1061,8 @@ class ReplayBacktestEngine:
             should_rebalance = self.strategy.should_rebalance(
                 current_contracts, target
             )
+            if not is_spot and self._kept_contract(str(selected["contract"])) is not None:
+                target, should_rebalance, reason = current_contracts, False, QUOTE_DROPPED
             if should_rebalance:
                 reason = "delta_rebalance"
         else:
@@ -1057,7 +1096,8 @@ class ReplayBacktestEngine:
                 "threshold_status": (
                     "outside_band" if should_rebalance else "inside_band"
                 ),
-                "no_trade_reason": None if should_rebalance else "inside_band",
+                "no_trade_reason": (
+                    None if should_rebalance else QUOTE_DROPPED if reason == QUOTE_DROPPED else "inside_band"),
                 "reason": reason,
             }
         )
@@ -1127,14 +1167,18 @@ class ReplayBacktestEngine:
             return None, {c: 0.0 for c in carried}
         # Opening, reopening, or a curve that gained or lost a node: a delta-limited hedge takes its whole plan that
         # day, as a single-contract hedge rolls; on other days only the delta limit trades it.
-        whole_plan = not any(carried.values()) or self._eligible_contracts != risk.contracts
-        self._eligible_contracts = risk.contracts
+        # A quote left out for the day is not a lost node: its leg is kept.
+        nodes = frozenset(risk.contracts) | frozenset(self._dropped_today)
+        whole_plan = not any(carried.values()) or self._eligible_contracts != nodes
+        self._eligible_contracts = nodes
+        kept = self._kept_legs(carried)
+        whole = bool(kept) and bool(getattr(self.strategy, "round_contracts", False))
         try:
             targets = self.strategy.target_legs(
                 buckets=risk.buckets,
                 delta_q=risk.delta_q,
                 spot=risk.spot,
-                held_contracts=carried,
+                held_contracts=counted_holdings(carried, kept, risk.buckets, whole=whole) if kept else carried,
                 rebalance_to_plan=whole_plan,
             )
         except ValidationError as error:
@@ -1150,6 +1194,13 @@ class ReplayBacktestEngine:
                 f"objective={getattr(self.strategy, 'objective', None)!r}, "
                 f"eligible={list(risk.contracts)}: {error}"
             ) from error
+        if kept:
+            held = {contract: leg[0] for contract, leg in kept.items()}
+            targets = replace(
+                targets,
+                scaled={**net_of_kept_legs(targets.scaled, kept, risk.buckets, whole=False), **held},
+                rounded={**net_of_kept_legs(targets.rounded, kept, risk.buckets, whole=whole), **held},
+            )
         return targets, dict(targets.rounded)
 
     def _rebalance_buckets(
@@ -1190,7 +1241,10 @@ class ReplayBacktestEngine:
             elif retired:
                 reason = "bucket_leg_retired"
                 trade_type = "hedge_close"
-            should = abs(delta) > 1e-12
+            kept = any_alive and contract in self._dropped_today and current != 0.0
+            if kept:
+                reason, trade_type = QUOTE_DROPPED, "hedge_rebalance"
+            should = abs(delta) > 1e-12 and not kept
             if should and not retired and any_alive:
                 # A retired close and a terminated book both bypass the band.
                 should = self.strategy.should_rebalance(current, target)
@@ -1246,7 +1300,7 @@ class ReplayBacktestEngine:
                     "threshold_status": (
                         "outside_band" if should else "inside_band"
                     ),
-                    "no_trade_reason": None if should else "inside_band",
+                    "no_trade_reason": None if should else (QUOTE_DROPPED if kept else "inside_band"),
                     "reason": reason,
                 }
             )
@@ -1309,6 +1363,7 @@ class ReplayBacktestEngine:
                 else "none"
             ),
             price_at=price_at,
+            dropped=tuple(self._dropped_today),
         )
         self._hedge_legs = self._carry_recorder.legs
         self._hedge_attribution = self._carry_recorder.attribution
