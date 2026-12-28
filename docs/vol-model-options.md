@@ -5,9 +5,11 @@ Two opt-in refinements for local and stochastic vol. The defaults do not change.
 ## Andreasen–Huge local vol (since 0.11.0, opt-in)
 
 `build_dupire_local_vol` evaluates Dupire only at the quoted maturities and interpolates in
-between, so its surface does not reprice its own input: on the 2024-02-08 CSI1000 fixture the
-production LV PDE overprices the 8-day quotes by about +19 vol points and the 316-day quotes by
-+1.5. `build_andreasen_huge_local_vol` takes the same arguments and reprices every quote
+between, so on widely spaced maturities its surface does not reprice its own input: on the
+2024-02-08 CSI1000 fixture the production LV PDE overprices the 8-day quotes by about +3.6 vol
+points and underprices the 36-day quotes by 1.7 on average (up to 5 on one quote). Before its first
+maturity used zero variance at time zero, the 8-day error was +19. An `SVIVolSurface` samples itself
+between its expiries and does not have this error. `build_andreasen_huge_local_vol` takes the same arguments and reprices every quote
 (Andreasen & Huge, "Volatility interpolation", 2011): one implicit forward-Dupire step per
 expiry, calibrated exactly, with the local vol read as Dupire on the resulting price surface.
 
