@@ -293,6 +293,20 @@ class FRNDiscountEngine:
             f"Discount margin did not converge after {max_iterations} iterations"
         )
 
+    def _current_index_rate(self, frn: FloatingRateBond, valuation_date: datetime) -> float:
+        """The index rate assumed for every unfixed coupon when none is given.
+
+        In an accrual period, that period's coupon less the spread. Outside one (a note that has not started
+        accruing), the index's own rate for the first coupon still to pay: its fixing, else its projection. The
+        note's forward rates must be up to date.
+        """
+        current_rate = frn.get_current_coupon_rate(valuation_date)
+        if current_rate is not None:
+            return current_rate - frn.spread
+        for cf in frn.get_floating_cashflows(valuation_date):
+            return cf.forward_rate if cf.index_fixing is None else cf.index_fixing
+        raise ValidationError("No future coupon to read the index rate from")
+
     def price_from_yield(
         self,
         frn: FloatingRateBond,
@@ -316,7 +330,8 @@ class FRNDiscountEngine:
             settlement_date: Settlement date
             clean_price: Whether to return clean price (default: True)
             assumed_index_rate: Assumed constant index rate for projection
-                               (if None, uses current fixing or forward rate)
+                               (if None, the current coupon's index rate; before the
+                               first accrual, the index's rate for the first coupon)
 
         Returns:
             FRN price (clean or dirty based on clean_price flag)
@@ -336,11 +351,7 @@ class FRNDiscountEngine:
 
         # Determine the assumed index rate for projection
         if assumed_index_rate is None:
-            current_rate = frn.get_current_coupon_rate(valuation_date)
-            if current_rate is not None:
-                assumed_index_rate = current_rate - frn.spread
-            else:
-                assumed_index_rate = self.pricing_env.rate_curve.get_rate(0.25)
+            assumed_index_rate = self._current_index_rate(frn, valuation_date)
 
         # Get future floating cashflows
         floating_cfs = frn.get_floating_cashflows(settlement_date)
@@ -477,7 +488,8 @@ class FRNDiscountEngine:
             settlement_date: Settlement date
             clean_price: Whether price is clean price (default: True)
             assumed_index_rate: Assumed constant index rate for projection
-                               (if None, uses current fixing or forward rate)
+                               (if None, the current coupon's index rate; before the
+                               first accrual, the index's rate for the first coupon)
             max_iterations: Maximum iterations for solver
             tolerance: Convergence tolerance
 
@@ -508,14 +520,7 @@ class FRNDiscountEngine:
 
         # Determine the assumed index rate for projection
         if assumed_index_rate is None:
-            # Try to get from latest fixing or current period
-            current_rate = frn.get_current_coupon_rate(valuation_date)
-            if current_rate is not None:
-                # Current coupon includes spread, so extract index rate
-                assumed_index_rate = current_rate - frn.spread
-            else:
-                # Use forward rate at short tenor
-                assumed_index_rate = self.pricing_env.rate_curve.get_rate(0.25)
+            assumed_index_rate = self._current_index_rate(frn, valuation_date)
 
         # Get future floating cashflows and build projected cashflows
         floating_cfs = frn.get_floating_cashflows(settlement_date)
@@ -876,11 +881,7 @@ class FRNDiscountEngine:
                 )
                 # Determine the index rate that was actually used
                 if index_rate_used is None:
-                    current_coupon = frn.get_current_coupon_rate(valuation_date)
-                    if current_coupon is not None:
-                        index_rate_used = current_coupon - frn.spread
-                    else:
-                        index_rate_used = self.pricing_env.rate_curve.get_rate(0.25)
+                    index_rate_used = self._current_index_rate(frn, valuation_date)
             except ValidationError:
                 pass
 

@@ -692,6 +692,26 @@ class TestYieldToMaturity(unittest.TestCase):
         # Premium price -> lower YTM
         self.assertLess(ytm_premium, ytm_par)
 
+    def test_a_note_not_yet_accruing_assumes_its_own_index_rate(self):
+        """It assumed the curve's 3-month zero rate, whatever the index and however far off the start."""
+        curve = ZeroCurve([(0.25, 0.01), (1.0, 0.03), (5.0, 0.05)], CurveInterpolation.LINEAR_ZERO,
+                          RateExtrapolation.FLAT_ZERO_RATE)
+        engine = FRNDiscountEngine(PricingEnvironment(rate_curve=curve, valuation_date=self.valuation_date))
+        frn = create_simple_frn(issue_date=datetime(2025, 1, 1), maturity_date=datetime(2029, 1, 1),
+                                denominator=100.0, index=SOFR_3M, spread=0.005,
+                                payment_frequency=PaymentFrequency.QUARTERLY)
+        used = engine.full_analysis(frn, market_price=100.0).assumed_index_rate
+        first = frn.get_floating_cashflows(self.valuation_date)[0]
+        self.assertEqual(used, first.forward_rate)
+        self.assertGreater(used, 0.03)                       # a year out on a rising curve; the old rule gave 1 %
+        self.assertEqual(engine.yield_to_maturity(frn, 100.0),
+                         engine.yield_to_maturity(frn, 100.0, assumed_index_rate=used))
+        self.assertEqual(engine.price_from_yield(frn, 0.05),
+                         engine.price_from_yield(frn, 0.05, assumed_index_rate=used))
+        # once it has fixed, the fixing
+        frn.add_fixing(first.fixing_date, 0.042)
+        self.assertEqual(engine.full_analysis(frn, market_price=100.0).assumed_index_rate, 0.042)
+
     def test_ytm_with_assumed_rate(self):
         """Test YTM with explicit assumed index rate."""
         assumed_rate = 0.06  # 6%
