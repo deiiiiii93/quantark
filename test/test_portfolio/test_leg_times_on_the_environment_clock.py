@@ -207,6 +207,78 @@ def test_a_rebate_leg_lines_up_with_the_note_inside_the_day():
         assert _position(product, engine, [leg]).get_trade_value_breakdown(env).leg_pvs[leg.leg_id].pv > 0.0
 
 
+def _rebate(product, **kwargs):
+    obs = tuple(d / 365.0 for d in _ko_days(product))
+    return AutocallableCashLeg(RECEIVES, name="rebate", leg_type=AutocallableLegType.REBATE, notional=1e6, rate=0.05,
+                               observation_schedule=obs, accrual_factors=obs, settlement_schedule=obs,
+                               terminal_accrual_factor=obs[-1], terminal_settlement_time=obs[-1],
+                               terminal_events=frozenset({EventType.MATURITY_NO_KO}), **kwargs)
+
+
+def _rebate_by_hand(product, env, engine, days):
+    """1e6 x 5 % x the accrual to each knock-out in ``days`` (whole days from the start), then to maturity."""
+    p = engine.price_with_events(product, env, streams=STREAMS).event_distribution.probabilities
+    last = _ko_days(product)[-1]
+    return 1e6 * 0.05 * (sum(float(x) * d / 365.0 * _df(env, d) for d, x in zip(days, p[EventType.KO], strict=True))
+                         + p[EventType.MATURITY_NO_KO] * last / 365.0 * _df(env, last))
+
+
+@pytest.mark.parametrize("folding", [None, FoldMode.TOTAL])
+@pytest.mark.parametrize("hour", [10, 16])
+@pytest.mark.parametrize("clock", ["calendar", *CLOCKS])
+def test_a_rebate_leg_follows_the_note_inside_a_knock_out_day(clock, hour, folding):
+    """The note counts today's observation as past, so its leg has no entry for it (refused before)."""
+    product, env, engine = _note(**CLOCKS.get(clock, {}))
+    day = _ko_days(product)[1]
+    inside = _aged(env, day + hour / 24.0)
+    position = _position(product, engine, [_rebate(product)], cash_leg_folding=folding)
+    expected = _rebate_by_hand(product, inside, engine, [d for d in _ko_days(product) if d > day])
+    pv = position.get_trade_value(inside) - engine.price(product, inside)
+    assert pv == pytest.approx(expected, rel=1e-9 if folding is None else 1e-6)
+    # at midnight today's observation is still ahead for both
+    morning = _aged(env, day)
+    expected = _rebate_by_hand(product, morning, engine, [d for d in _ko_days(product) if d >= day])
+    assert position.get_trade_value(morning) - engine.price(product, morning) == pytest.approx(expected, rel=1e-6)
+
+
+@pytest.mark.parametrize("clock", ["calendar", "trading", "act_360"])
+def test_an_observation_later_today_is_still_counted(clock):
+    product, env, engine = _note(**CLOCKS.get(clock, {}))
+    record = product.barrier_config.ko_observation_schedule.records[1]
+    day = _ko_days(product)[1]
+    record.observation_date += timedelta(hours=15)
+    position = _position(product, engine, [_rebate(product)])
+    for hour, ahead in ((10, [d for d in _ko_days(product) if d >= day]), (16, [d for d in _ko_days(product) if d > day])):
+        inside = _aged(env, day + hour / 24.0)
+        pv = position.get_trade_value(inside) - engine.price(product, inside)
+        assert pv == pytest.approx(_rebate_by_hand(product, inside, engine, ahead), rel=1e-9), hour
+
+
+@pytest.mark.parametrize("route", [None, FoldMode.TOTAL])
+@pytest.mark.parametrize("clock", ["calendar", "trading", "act_360"])
+def test_rebate_theta_around_a_knock_out_day_reads_the_note_it_moves_to(clock, route):
+    """From the knock-out day theta is tomorrow's value less today's. From the day before, theta keeps the observation
+    it lands on (its own rule for the note, 2026-10-07), and so does the leg."""
+    from quantark.asset.equity.riskmeasures.greeks.theta_shift import shift_for_theta
+
+    product, env, engine = _note(**CLOCKS.get(clock, {}))
+    ko, gc = _ko_days(product), GreeksCalculator()
+    middle = next(d for d in ko if (START + timedelta(days=d)).weekday() in (1, 2))      # both steps are one day
+    position = _position(product, engine, [_rebate(product)], cash_leg_folding=route)
+    for age in (middle - 1, middle):
+        today = _aged(env, age + 10 / 24.0)
+        tomorrow = replace(today, valuation_date=today.valuation_date + timedelta(days=1))
+        note, ahead = product, [d for d in ko if d > age]
+        if age < middle:
+            note = shift_for_theta(product, today, 1 / 365.0, tomorrow.valuation_date).product
+        after, before = (_rebate_by_hand(n, e, engine, ahead) for n, e in ((note, tomorrow), (product, today)))
+        risk = position.get_trade_risk(today, gc, greeks=["theta"])
+        alone = _position(product, engine, [_rebate(product)]).get_trade_risk(today, gc, greeks=["theta"]).product
+        # up to 0.18 of the 25,500 leg value is the calculator's bumped lattice (the note's own theta shows it too);
+        # a missed or doubled knock-out is thousands
+        assert risk.total["theta"] - alone["theta"] == pytest.approx(after - before, abs=0.5), age
+
+
 def test_leg_theta_is_the_next_business_day_with_periods_ending_on_saturdays():
     product, env0, engine = _note(**TRADING)
     leg = _interest([0, *range(3, 366, 7)], SurvivalBasis.ENTER_PERIOD)

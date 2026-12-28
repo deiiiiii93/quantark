@@ -318,6 +318,15 @@ class AutocallableCashLeg(CashLeg):
             terminal_settlement_time=new_terminal_settlement,
         )
 
+    def without_observations_at_zero(self) -> "AutocallableCashLeg":
+        """The leg without its entries at time 0: observations its note has already decided."""
+        ahead = [not is_zero(float(t)) for t in self.observation_schedule]
+        if all(ahead):
+            return self
+        kept = {name: tuple(x for x, keep in zip(getattr(self, name), ahead) if keep)
+                for name in ("observation_schedule", "accrual_factors", "settlement_schedule")}
+        return replace(self, **kept)
+
     def with_times(self, place, reference=None) -> "AutocallableCashLeg":
         """See :meth:`CashLeg.with_times`."""
 

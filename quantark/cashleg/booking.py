@@ -90,6 +90,30 @@ def legs_seen_from(legs: Sequence[CashLeg], anchor, date) -> Tuple[CashLeg, ...]
 _BOOKING_DAY_COUNTS = (DayCountConvention.CALENDAR_DAYS, DayCountConvention.ACT_365)
 
 
+def _knock_out_decided_today(product, pricing_env) -> bool:
+    """Whether ``product`` has knock-out records dated today and counts all of them as past.
+
+    The note's own rule (``active_record_indices``): a record dated before the valuation instant is past, one later
+    today is still ahead. Theta keeps an observation landing on its bumped date by moving the record to that instant,
+    so it is ahead here too. Phoenix coupons are observed on the knock-out records; a knock-out-reset note has two
+    schedules. A product without such records (a DCN counts whole dates) decides nothing.
+    """
+    from quantark.asset.equity.product.option.observation_schedule import active_record_indices
+
+    today, decided = _day(pricing_env.valuation_date), False
+    for name in ("barrier_config", "post_barrier_config"):
+        schedule = getattr(getattr(product, name, None), "ko_observation_schedule", None)
+        if schedule is None:
+            continue
+        ahead = set(active_record_indices(schedule, pricing_env))
+        for index, record in enumerate(schedule.records):
+            if record.observation_date is not None and _day(record.observation_date) == today:
+                if index in ahead:
+                    return False
+                decided = True
+    return decided
+
+
 def legs_on_environment_clock(legs: Sequence[CashLeg], product, pricing_env) -> Tuple[CashLeg, ...]:
     """Legs whose times are calendar days / 365 from the valuation date, placed where ``pricing_env`` puts those dates
     for the dated ``product`` (``note_times``, its observations' own rule), so a period start, end or payment keeps its
@@ -99,6 +123,9 @@ def legs_on_environment_clock(legs: Sequence[CashLeg], product, pricing_env) -> 
 
     On a ``BUSINESS_DAYS`` clock a holiday has the time of a business day, which may be an observation's. The survival
     of a period that starts or ends on a holiday is therefore read halfway between the business days around it.
+
+    An ``AutocallableCashLeg`` follows its note on an observation day: when the note counts today's knock-out as past
+    (``_knock_out_decided_today``), the leg's entry for today goes too, so both value the same outcomes.
 
     The legs themselves are returned when the clocks are the same: days / 365, valued at midnight.
     """
@@ -133,9 +160,11 @@ def legs_on_environment_clock(legs: Sequence[CashLeg], product, pricing_env) -> 
         after = sit([d + timedelta(days=1) for d in dates])
         return np.where(on_a_day, before, before + (days - whole) * (after - before))
 
+    decided = _knock_out_decided_today(product, pricing_env)
     moved = []
     for leg in legs:
-        there = copy(leg.with_times(lambda times: placed(times, times_of), lambda times: placed(times, references_of)))
+        ahead = leg.without_observations_at_zero() if decided and isinstance(leg, AutocallableCashLeg) else leg
+        there = copy(ahead.with_times(lambda times: placed(times, times_of), lambda times: placed(times, references_of)))
         object.__setattr__(there, "placed_from", (leg, today))
         moved.append(there)
     return tuple(moved)
