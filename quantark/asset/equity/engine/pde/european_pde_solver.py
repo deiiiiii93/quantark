@@ -16,6 +16,10 @@ from quantark.priceenv import PricingEnvironment
 from .base_pde_solver import BasePDESolver
 from .core.adapters.european import EuropeanAdapter
 from .core.prepare import Operation, OutputRequest
+from .near_expiry import refine_short_vanilla
+
+#: fewest time steps of a default European up to three months: a density per day leaves a life of days too few
+_MIN_STEPS = 64
 
 
 class EuropeanPDESolver(BasePDESolver):
@@ -42,16 +46,27 @@ class EuropeanPDESolver(BasePDESolver):
         return True
 
     def grid_request(self, product, market, tau):
-        return self._generic_grid_request(product, market, tau)
-    
-    def __init__(self, params: Optional[PDEParams] = None):
+        """The shared vanilla request, refined up to three months to expiry (``near_expiry_grid``)."""
+        request = self._generic_grid_request(product, market, tau)
+        if not self.near_expiry_grid:
+            return request
+        return refine_short_vanilla(request, tau, self.params, min_steps=_MIN_STEPS)
+
+    def __init__(self, params: Optional[PDEParams] = None, *, near_expiry_grid: bool = True):
         """
         Initialize European option PDE solver.
         
         Args:
             params: PDE engine configuration parameters
+            near_expiry_grid: refine the default grid up to three months to expiry. ``False`` where the vanilla is
+                one part of a difference whose other part keeps the preset grid (a knock-in as vanilla less
+                knock-out).
         """
         super().__init__(params)
+        self.near_expiry_grid = bool(near_expiry_grid)
+
+    def _constructor_kwargs(self) -> dict:
+        return {**super()._constructor_kwargs(), "near_expiry_grid": self.near_expiry_grid}
     
     def price(
         self,

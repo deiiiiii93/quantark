@@ -97,7 +97,7 @@ class BarrierPDESolver(BasePDESolver):
     def _vanilla_solver(self):
         """The solver of a knock-in's vanilla part (spec 3C §5.3: the local-vol barrier overrides it)."""
         from .european_pde_solver import EuropeanPDESolver
-        return EuropeanPDESolver(self.params)
+        return EuropeanPDESolver(self.params, near_expiry_grid=False)      # on the knock-out part's grid
 
     def _terminal_payoff(self, product, pricing_env, s_vec):
         """The payoff the march starts from, before the maturity event (spec 3C decision 30): per contract, with

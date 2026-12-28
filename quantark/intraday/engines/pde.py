@@ -215,14 +215,18 @@ class PDERoute:
             # nothing is left to solve: the day-level solver's zero-maturity shortcut means "already processed"
             return decided_price_outcome(ctx)
         if isinstance(twin, EuropeanVanillaOption) and type(engine) is not EuropeanPDESolver:
-            # a knocked-in barrier's vanilla twin, priced with the barrier engine's params; a European request on its
+            # a knocked-in barrier's vanilla twin, priced with the barrier engine's params and grid; a European request on its
             # own engine takes the common path below
-            solver = EuropeanPDESolver(deepcopy(engine.params))
+            solver = EuropeanPDESolver(deepcopy(engine.params), near_expiry_grid=False)
             pv = float(solver.price(twin, env))
             return EnginePriceOutcome(pv, "pde_vanilla_after_ki",
                                       _layout_numbers(_solved_plan(solver, twin, env), ctx.spot) or {}, {},
                                       engine_used=solver)
         solver = deepcopy(engine)
+        if type(solver) is EuropeanPDESolver:
+            # this route refines time itself, by re-solving on an explicit number of steps, on which the day-level
+            # near-expiry splits do not apply: counting them would end its search too early
+            solver.near_expiry_grid = False
         pv = float(solver.price(twin, env))
         _release_solution_grids(solver)
         plan = _solved_plan(solver, twin, env)

@@ -167,7 +167,9 @@ class _EquityPDESessionBase(LegacyPriceAdapter):
 
     # -- preparation ---------------------------------------------------------
     def _clone_engine(self, engine):
-        return type(engine)(params=engine.params)
+        # a solver's own constructor arguments: a clone built from ``params`` alone would price on another grid
+        kwargs = getattr(engine, "_constructor_kwargs", None)
+        return type(engine)(**(kwargs() if kwargs is not None else {"params": engine.params}))
 
     def _market_fields(self, env) -> tuple:
         return (env.rate_curve, env.div_yield, env.vol_surface, env.spot_quote)
