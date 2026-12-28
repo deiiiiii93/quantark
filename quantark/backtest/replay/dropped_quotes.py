@@ -91,7 +91,8 @@ def net_of_kept_legs(
     counted = counted_holdings(held, kept, buckets, rule)
     if all(abs(q - counted.get(c, 0.0)) <= Tolerance.RELATIVE * max(1.0, abs(q)) for c, q in out.items()):
         return {c: float(held.get(c, 0.0)) for c in out}
-    for leg in kept.values():
+    # legs against the hedge first: what they add is there for the legs that hedge to reduce
+    for leg in sorted(kept.values(), key=lambda leg: leg.currency * rule.side > 0.0):
         order = _by_distance(buckets, leg.maturity)
         first = order[0]
         amount = rule.hands(leg.currency / (first.price * first.multiplier))

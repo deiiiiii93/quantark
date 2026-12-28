@@ -228,3 +228,11 @@ def test_rounding_down_never_over_hedges():
     helps, hurts = {"X": KeptLeg(4.0, 0.4, 110.0, 1.0)}, {"X": KeptLeg(-4.0, 0.4, 110.0, 1.0)}     # 4.4 hands of B
     assert net_of_kept_legs({"B": 10.0}, {}, helps, NODES, down) == {"B": 5.0}
     assert net_of_kept_legs({"B": 10.0}, {}, hurts, NODES, down) == {"B": 14.0}
+
+
+@pytest.mark.parametrize("names", [("L", "S"), ("S", "L")])
+def test_two_kept_legs_of_opposite_sign_net_the_same_in_any_order(names):
+    legs = {"L": KeptLeg(12.0, 0.1, 100.0, 1.0), "S": KeptLeg(-5.0, 0.4, 100.0, 1.0)}
+    down = HandRule(side=1.0, whole=True, down=True)
+    out = net_of_kept_legs({"A": 5.0, "B": 3.0}, {}, {n: legs[n] for n in names}, NODES[:2], down)
+    assert out == {"A": 0.0, "B": 1.0}                         # with the kept 12 - 5 the book holds the planned 8

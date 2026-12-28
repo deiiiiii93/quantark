@@ -56,9 +56,9 @@ During 0.x the public API may still change between minor versions.
   measured (exact, nudged, noisy, and 5,740 smiles of stored CSI 1000 option surfaces); a review found one random
   slice in 630 that is 0.013 % higher. `refit_applied` can be true where it was not: a better free fit that breaks the
   butterfly condition is found and then refitted. Median time per slice 3-11 ms (0.20.5: 39-137 ms); a refitted slice
-  takes a few tenths of a second, as before. The wings beyond the quotes move,
-  so expiries can cross there where they did not; the entry above ties them. Quotes or weights that are not finite, a negative weight and weights summing to zero raise
-  `ValidationError`.
+  takes a few tenths of a second, as before. The wings beyond the quotes move, so expiries can cross there where they
+  did not; the entry above ties them. Quotes or weights that are not finite, a negative weight and weights summing to
+  zero raise `ValidationError`.
 - `calculate_spot_greeks_curve` on the QUAD V1 snowball, Phoenix, KO-reset and knock-in-termination engines reads
   price, delta and gamma off the exact first step from each level, differentiated analytically, instead of
   differencing the nodes of the t=0 surface. Next to a knock-in level the node gradient was wrong on a right surface:
