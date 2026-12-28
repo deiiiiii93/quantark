@@ -313,12 +313,8 @@ class CarryExposureRecorder:
             # well defined, so a scenario it cannot construct records a
             # status rather than ending a year-long replay.
             #
-            # This is not hypothetical.  On 2024-02-05 the eleven-day IM2402
-            # implied +93.3% carry during the CSI 1000 basis blowout; the
-            # curve object bounds a yield at 100%, so the audit's pinned-spot
-            # direction -- a 1% spot move with every quote held fixed -- runs
-            # out of room, while the bucket and nodal-yield bumps the hedge is
-            # actually SIZED from stay comfortably inside it.
+            # This is not hypothetical: a chain can lose the nodes a scenario
+            # needs, and a bumped price can leave its domain.
             #
             # Nothing is inferred from a mapped Greek here: every measurement
             # stays NaN, and an inconclusive date keeps the run out of a

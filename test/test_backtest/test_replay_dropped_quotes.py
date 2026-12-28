@@ -16,7 +16,7 @@ from quantark.backtest.replay import (
     ReplayBacktestEngine,
     ReplayProduct,
 )
-from quantark.backtest.replay.dropped_quotes import counted_holdings, net_of_kept_legs
+from quantark.backtest.replay.dropped_quotes import HandRule, KeptLeg, counted_holdings, net_of_kept_legs
 
 BROKEN = ("2024-01-03", "2024-01-04")
 DAYS = [pd.Timestamp(d) for d in fixtures.MARKET_DATES]
@@ -58,26 +58,47 @@ def bucket(objective="spot_far", **kwargs):
     return FuturesBucketHedgeStrategy(objective=objective, **{"round_contracts": False, **kwargs})
 
 
-@pytest.mark.parametrize("rule", ["flat_q", "flat_forward_carry"])
-@pytest.mark.parametrize("objective", ["nodes", "spot_far", "spot_parallel"])
-def test_the_kept_leg_is_not_traded_and_the_book_is_hedged_once(objective, rule):
+CHAINS = {c[0]: [d for d in fixtures.MARKET_CHAIN if d[0] != c[0]] for c in fixtures.MARKET_CHAIN}
+
+
+def open_delta(results, day):
+    return results.greeks_df().set_index("date").loc[day, "post_hedge_delta"]
+
+
+@pytest.mark.parametrize("contract", ["IM2401", "IM2402", "IM2403"])
+@pytest.mark.parametrize("objective, rule", [
+    ("nodes", "flat_q"), ("spot_far", "flat_q"), ("spot_parallel", "flat_q"), ("spot_far", "flat_forward_carry")])
+def test_the_kept_leg_is_not_traded_and_the_book_is_hedged_once(objective, rule, contract):
+    """Every leg in turn, the short one of a spread included."""
     dates = fixtures.MARKET_DATES[:4]                            # IM2401 leaves the curve on the fifth day
-    engine, results, held = run(broken_dataset(dates=dates), bucket(objective), rule=rule)
-    before, first, second, after = (held[d]["IM2402"] for d in DAYS[:4])
+    _, results, held = run(broken_dataset(contract, dates=dates), bucket(objective), rule=rule)
+    before, first, second, after = (held[d][contract] for d in DAYS[:4])
     assert before != 0.0 and first == before and second == before and after != before
     trades = results.trades_df()
-    assert not ((trades["contract"] == "IM2402") & trades["date"].isin(DAYS[1:3])).any()
+    assert not ((trades["contract"] == contract) & trades["date"].isin(DAYS[1:3])).any()
     rows = results.rebalances_df()
-    kept = rows[(rows["active_contract"] == "IM2402") & rows["date"].isin(DAYS[1:3])]
+    kept = rows[(rows["active_contract"] == contract) & rows["date"].isin(DAYS[1:3])]
     assert set(kept["reason"]) == {"quote_dropped"} and set(kept["no_trade_reason"]) == {"quote_dropped"}
     assert not kept["should_rebalance"].any()
 
-    # the same book on a chain without IM2402: its total hedge delta is what the kept leg and the others add up to
-    plain = [c for c in fixtures.MARKET_CHAIN if c[0] != "IM2402"]
-    _, reference, _ = run(fixtures.market_dataset(chain=plain, dates=dates), bucket(objective), rule=rule)
+    # the same book on a chain without the contract: its open delta is what the kept leg and the others leave together
+    _, reference, _ = run(fixtures.market_dataset(chain=CHAINS[contract], dates=dates), bucket(objective), rule=rule)
     for day in DAYS[1:3]:
-        delta = [r.greeks_df().set_index("date").loc[day, "post_hedge_delta"] for r in (results, reference)]
-        assert delta[0] == pytest.approx(delta[1], abs=1e-6 * 50.0 * fixtures.MARKET_MULTIPLIER)
+        assert open_delta(results, day) == pytest.approx(open_delta(reference, day), abs=0.01)
+
+
+@pytest.mark.parametrize("contract", ["IM2401", "IM2402", "IM2403"])
+def test_a_delta_limited_hedge_stays_within_its_limit(contract):
+    strategy = bucket(round_contracts=True, rounding="down", delta_limit=0.3)
+    _, results, held = run(broken_dataset(contract, dates=fixtures.MARKET_DATES[:4]), strategy)
+    frame = results.greeks_df().set_index("date")
+    for day in DAYS[1:3]:
+        assert held[day][contract] == held[DAYS[0]][contract]
+        product = frame.loc[day, "post_hedge_delta"] - sum(
+            q * fixtures.MARKET_MULTIPLIER * float(broken_dataset(contract).get_futures_slice(day).set_index("contract")
+                                                   .loc[c, "futures_price"]) / fixtures.MARKET_SPOT
+            for c, q in held[day].items())
+        assert abs(frame.loc[day, "post_hedge_delta"]) <= 0.3 * abs(product) + 1e-6
 
 
 def test_the_result_lists_the_dropped_quotes():
@@ -161,17 +182,49 @@ def test_a_single_contract_hedge_waits_also_on_its_roll_day(roll_day):
         assert set(held[DAYS[3]]) == {"IM2403"}
 
 
+def test_a_contract_rolled_into_on_its_drop_day_is_traded():
+    """The rule keeps what the hedge was holding; it does not freeze a leg opened today."""
+    from quantark.backtest.replay.config import HedgeSpec
+
+    _, results, held = run(broken_dataset(), hedge=HedgeSpec(roll_policy=SwitchOn("IM2403", "IM2402", "2024-01-03")))
+    assert set(held[DAYS[1]]) == {"IM2402"}
+    rows = results.rebalances_df().set_index("date")
+    assert rows.loc[DAYS[1], "reason"] != "quote_dropped" and rows.loc[DAYS[2], "reason"] == "quote_dropped"
+
+
 class Leg:
     def __init__(self, contract, tenor, price=100.0, multiplier=1.0):
         self.contract, self.tenor_years, self.price, self.multiplier = contract, tenor, price, multiplier
 
 
+NODES = [Leg("A", 0.1), Leg("B", 0.4), Leg("C", 0.9, price=50.0)]
+LONG = HandRule(side=1.0, whole=True)
+KEPT = {"X": KeptLeg(10.0, 0.45, 100.0, 1.0)}
+
+
 def test_the_kept_leg_comes_off_the_nearest_plans_first_and_never_past_zero():
-    buckets = [Leg("A", 0.1), Leg("B", 0.4), Leg("C", 0.9, price=50.0)]
-    kept = {"X": (10.0, 0.45, 100.0, 1.0)}                                       # quantity, maturity, price, multiplier
-    assert counted_holdings({"A": 1.0, "X": 10.0}, kept, buckets, whole=True) == {"A": 1.0, "B": 10.0}
+    assert counted_holdings({"A": 1.0, "X": 10.0}, KEPT, NODES, LONG) == {"A": 1.0, "B": 10.0}
     plan = {"A": 5.0, "B": 7.0, "C": 8.0}
-    assert net_of_kept_legs(plan, kept, buckets, whole=True) == {"A": 2.0, "B": 0.0, "C": 8.0}
-    assert net_of_kept_legs({"A": -5.0, "B": 0.0, "C": 8.0}, kept, buckets, whole=True) == {
-        "A": -5.0, "B": 0.0, "C": 0.0}                                           # never past zero, never a short leg
-    assert net_of_kept_legs(plan, {}, buckets, whole=True) == plan
+    assert net_of_kept_legs(plan, {}, KEPT, NODES, LONG) == {"A": 2.0, "B": 0.0, "C": 8.0}
+    assert net_of_kept_legs({"A": -5.0, "B": 0.0, "C": 8.0}, {}, KEPT, NODES, LONG) == {"A": -5.0, "B": 0.0, "C": 0.0}
+    assert net_of_kept_legs(plan, {}, {}, NODES, LONG) == plan
+
+
+def test_a_kept_leg_against_the_hedge_adds_to_the_plan():
+    short = {"X": KeptLeg(-10.0, 0.45, 100.0, 1.0)}
+    assert net_of_kept_legs({"A": 5.0, "B": 7.0, "C": 8.0}, {}, short, NODES, LONG) == {"A": 5.0, "B": 17.0, "C": 8.0}
+
+
+def test_a_plan_equal_to_the_counted_holdings_is_no_trade():
+    held = {"B": -3.0, "X": 10.0}
+    counted = counted_holdings(held, KEPT, NODES, LONG)
+    assert counted == {"B": 7.0}
+    assert net_of_kept_legs(counted, held, KEPT, NODES, LONG) == {"B": -3.0}
+    assert net_of_kept_legs({"B": 8.0}, held, KEPT, NODES, LONG) == {"B": -2.0}             # one more hand is one hand
+
+
+def test_rounding_down_never_over_hedges():
+    down = HandRule(side=1.0, whole=True, down=True)
+    helps, hurts = {"X": KeptLeg(4.0, 0.4, 110.0, 1.0)}, {"X": KeptLeg(-4.0, 0.4, 110.0, 1.0)}     # 4.4 hands of B
+    assert net_of_kept_legs({"B": 10.0}, {}, helps, NODES, down) == {"B": 5.0}
+    assert net_of_kept_legs({"B": 10.0}, {}, hurts, NODES, down) == {"B": 14.0}

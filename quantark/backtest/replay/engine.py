@@ -19,7 +19,7 @@ from .config import (
     SurfaceGridConfig,
     validate_engine_config_trading_clock,
 )
-from .dropped_quotes import QUOTE_DROPPED, counted_holdings, net_of_kept_legs
+from .dropped_quotes import QUOTE_DROPPED, HandRule, KeptLeg, counted_holdings, net_of_kept_legs
 from .market import AutocallableMarketDataSet
 from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
 
@@ -322,9 +322,9 @@ class ReplayBacktestEngine:
         return contract if held and contract in self._dropped_today else None
 
     def _kept_legs(self, carried) -> dict:
-        """The carried legs whose quote was left out today: ``contract -> (quantity, maturity, price, multiplier)``."""
+        """The carried legs whose quote was left out today."""
         return {
-            contract: (float(quantity), record.maturity, record.price, multiplier)
+            contract: KeptLeg(float(quantity), record.maturity, record.price, multiplier)
             for contract, quantity in carried.items() if quantity
             for record, multiplier in ([self._dropped_today[contract]] if contract in self._dropped_today else ())
         }
@@ -381,11 +381,13 @@ class ReplayBacktestEngine:
             market = self.config.market_data.get_market_row(date)
 
             self._note_dropped_quotes(date, market)
+            waiting = None
             if self.hedge.kind == "futures":
                 futures_slice = self.config.market_data.get_futures_slice(date)
                 selected = self.hedge.roll_policy.select_contract(
                     futures_slice, date, current_contract
                 )
+                # decided before the roll: a contract rolled into today is not one the hedge was holding
                 waiting = None if self._is_bucket else self._kept_contract(current_contract)
                 if waiting is not None:
                     # no order in a contract the curve left out, so a roll out of it waits too
@@ -667,6 +669,7 @@ class ReplayBacktestEngine:
                     multiplier,
                     any_alive,
                     spot=float(market["spot"]),
+                    quote_dropped=waiting is not None,
                 )
             self._record_day(
                 date=date,
@@ -1029,6 +1032,7 @@ class ReplayBacktestEngine:
         multiplier: float,
         any_alive: bool,
         spot: float = 0.0,
+        quote_dropped: bool = False,
     ) -> None:
         is_spot = self.hedge.kind == "spot"
         # Guarded single-contract path: at most one leg is ever open here.
@@ -1061,7 +1065,7 @@ class ReplayBacktestEngine:
             should_rebalance = self.strategy.should_rebalance(
                 current_contracts, target
             )
-            if not is_spot and self._kept_contract(str(selected["contract"])) is not None:
+            if quote_dropped:
                 target, should_rebalance, reason = current_contracts, False, QUOTE_DROPPED
             if should_rebalance:
                 reason = "delta_rebalance"
@@ -1168,17 +1172,20 @@ class ReplayBacktestEngine:
         # Opening, reopening, or a curve that gained or lost a node: a delta-limited hedge takes its whole plan that
         # day, as a single-contract hedge rolls; on other days only the delta limit trades it.
         # A quote left out for the day is not a lost node: its leg is kept.
-        nodes = frozenset(risk.contracts) | frozenset(self._dropped_today)
+        kept = self._kept_legs(carried)
+        nodes = frozenset(risk.contracts) | frozenset(kept)
         whole_plan = not any(carried.values()) or self._eligible_contracts != nodes
         self._eligible_contracts = nodes
-        kept = self._kept_legs(carried)
-        whole = bool(kept) and bool(getattr(self.strategy, "round_contracts", False))
+        fractional = HandRule(side=-math.copysign(1.0, risk.delta_q))
+        rule = replace(
+            fractional, whole=bool(getattr(self.strategy, "round_contracts", False)),
+            down=getattr(self.strategy, "rounding", "nearest") == "down")
         try:
             targets = self.strategy.target_legs(
                 buckets=risk.buckets,
                 delta_q=risk.delta_q,
                 spot=risk.spot,
-                held_contracts=counted_holdings(carried, kept, risk.buckets, whole=whole) if kept else carried,
+                held_contracts=counted_holdings(carried, kept, risk.buckets, rule) if kept else carried,
                 rebalance_to_plan=whole_plan,
             )
         except ValidationError as error:
@@ -1195,11 +1202,11 @@ class ReplayBacktestEngine:
                 f"eligible={list(risk.contracts)}: {error}"
             ) from error
         if kept:
-            held = {contract: leg[0] for contract, leg in kept.items()}
+            held = {contract: leg.quantity for contract, leg in kept.items()}
             targets = replace(
                 targets,
-                scaled={**net_of_kept_legs(targets.scaled, kept, risk.buckets, whole=False), **held},
-                rounded={**net_of_kept_legs(targets.rounded, kept, risk.buckets, whole=whole), **held},
+                scaled={**net_of_kept_legs(targets.scaled, carried, kept, risk.buckets, fractional), **held},
+                rounded={**net_of_kept_legs(targets.rounded, carried, kept, risk.buckets, rule), **held},
             )
         return targets, dict(targets.rounded)
 
