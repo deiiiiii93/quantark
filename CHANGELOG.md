@@ -9,6 +9,22 @@ During 0.x the public API may still change between minor versions.
 
 ### Changed
 
+- **The default European PDE price moves up to three months to expiry.** `EuropeanPDESolver` now uses the finer default
+  grid the American put has there: 800 price points (1,600 at accuracy "high"), the last day split, and at least about
+  64 time steps. On a strike of 100 the error against Black-Scholes was up to 1.1e-3 one day before expiry and 2.5e-4
+  at one to three months; it is now at most 1.0e-4 up to 22 % volatility and 2.1e-4 at 45 %. Beyond three months, with
+  explicit points or steps in `PDEParams.grid`, for the vanilla part of a barrier, for local vol and in
+  `quantark.intraday` nothing changes. `EuropeanPDESolver(near_expiry_grid=False)` gives the previous grid.
+- A futures quote implying a dividend yield beyond 100 % is left out of every futures curve, with a logged warning and a
+  `DroppedFuturesQuote` on the result (`CarryCurve.dropped_quotes`, `IndexFuturesCurve.dropped_quotes`,
+  `CarryCurveContext.dropped_quotes`). The `flat_q` rules raised an error on such a day and `flat_forward_carry` kept the
+  quote. It still raises when no quote is left. The decision is made once on the market's quotes: a bumped scenario
+  neither drops nor recovers one. A curve with nothing to drop is bitwise the same.
+- In a replay backtest a hedge held in such a contract is kept, marked at its own price and not traded that day
+  (`reason` and `no_trade_reason` "quote_dropped"). The other contracts of a bucket hedge are planned with it counted,
+  so the book is hedged once. A single-contract hedge places no order that day, so its delta stays open. New
+  `dropped_quotes_df` on the results lists every such quote and the hands held. The hedge attribution's P&L now
+  includes any leg held in a contract that is not on the day's curve.
 - 1D PDE snowball values are 24-34% faster, bit for bit the same; KO-reset values gain as much, Phoenix values about
   25%, knock-in-termination values nothing. The ordinary march now writes the time-only boundary rows before it starts
   (as the compiled one did), also for a knock-in level below the grid, each curve time is looked up once for them, and
@@ -20,6 +36,16 @@ During 0.x the public API may still change between minor versions.
 
 ### Fixed
 
+- `SVIVolSurface.fit_from_quotes` ties expiries whose wings cross instead of raising: the crossing slices are refitted so
+  that each later expiry's total variance stays above the earlier one's out to +-1.5 in log-moneyness, with a little
+  forward variance between them. A slice may lose at most 0.1 vol point of RMS fit for it (`SVISliceFit.calendar_refit`);
+  a surface that needs more still raises, naming the expiries. Of 1,047 stored CSI 1000 surfaces 1,029 build (557
+  before); the 557 are bitwise the same. The calendar check itself is unchanged. Direct construction from given slices
+  still raises on a crossing.
+- A rebate, margin or other `AutocallableCashLeg` can be valued inside a knock-out day. The note counts that day's
+  observation as past once its time has passed, and the leg now does too; it was refused with a schedule length
+  mismatch. Midnight valuations and note prices do not move, and an observation dated later the same day still counts.
+- A pricing session prices a 1D PDE engine with all of that engine's constructor arguments, not only its `params`.
 - `fit_svi_slice` no longer stops where the CPU's rounding leaves it. The L-BFGS-B search on finite-difference
   gradients is replaced by an exact linear solve for (a, b, rho) on a small (m, sigma) grid that follows the quotes,
   polished with exact derivatives; the no-arbitrage refit now solves under the exact butterfly, Lee and positivity
@@ -30,10 +56,8 @@ During 0.x the public API may still change between minor versions.
   measured (exact, nudged, noisy, and 5,740 smiles of stored CSI 1000 option surfaces); a review found one random
   slice in 630 that is 0.013 % higher. `refit_applied` can be true where it was not: a better free fit that breaks the
   butterfly condition is found and then refitted. Median time per slice 3-11 ms (0.20.5: 39-137 ms); a refitted slice
-  takes a few tenths of a second, as before. **Whether a surface builds can change**, because the wings beyond the
-  quotes move and the calendar check reads them out to +-1.5 in log-moneyness: of 1,047 stored surfaces 253 that
-  raised now build and 52 that built now raise `NumericalError`, each of these crossing at +-1.5 with quotes within
-  +-0.26. Quotes or weights that are not finite, a negative weight and weights summing to zero raise
+  takes a few tenths of a second, as before. The wings beyond the quotes move,
+  so expiries can cross there where they did not; the entry above ties them. Quotes or weights that are not finite, a negative weight and weights summing to zero raise
   `ValidationError`.
 - `calculate_spot_greeks_curve` on the QUAD V1 snowball, Phoenix, KO-reset and knock-in-termination engines reads
   price, delta and gamma off the exact first step from each level, differentiated analytically, instead of

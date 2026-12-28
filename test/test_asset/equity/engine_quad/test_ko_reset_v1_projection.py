@@ -109,36 +109,18 @@ AC1 = {
     "european_ki": (97.64974529389099, 97.65708401419982),
     "discrete_low_vol": (100.23774379760054, 100.2397547727824),
 }
-#: AC1 bar: at 1001 nodes within 2e-3 abs of the reference and >= 4x closer than the base
-AC1_ABS = 2e-3
-AC1_RATIO = 4.0
-#: measured misses of the AC1 bar (reported for a ruling, not tuned) -- none since the jump quadrature (CHANGELOG
-#: [Unreleased]): near_ki was -2.121e-3 abs (4.95x closer than the base's +1.050e-2), now +2.5e-7; discrete_low_vol was
-#: +6.72e-4 (2.99x), now +7.0e-6. All seven now within 8.1e-6 of the reference (ordinary +8.1e-6, below_ki -1.5e-6,
-#: low_vol +5.1e-6, discrete_ki +6.0e-6, european_ki +5.8e-6)
-AC1_MISSES: set = set()
-
-
-@pytest.mark.parametrize("name", [
-    pytest.param(n, marks=pytest.mark.xfail(strict=True, reason="AC1 bar missed (measured, reported for a ruling)"))
-    if n in AC1_MISSES else n for n in VARIANTS])
-def test_seven_variants_meet_the_ac1_bar(name):
-    product, e = variant(name)
-    reference, base = AC1[name]
-    new = kor().price(product, e)
-    new_error, base_error = abs(new - reference), abs(base - reference)
-    assert new_error <= AC1_ABS, (new - reference, base - reference)
-    assert base_error >= AC1_RATIO * new_error, (new - reference, base - reference)
+#: at 1001 nodes all seven are within 8.1e-6 of the reference since the jump quadrature (ordinary +8.1e-6, near_ki
+#: +2.5e-7, below_ki -1.5e-6, low_vol +5.1e-6, discrete_ki +6.0e-6, european_ki +5.8e-6, discrete_low_vol +7.0e-6);
+#: the base was 2.0e-3 .. 1.4e-2 away
+AC1_ABS = 2e-5
 
 
 @pytest.mark.parametrize("name", list(VARIANTS))
-def test_seven_variants_are_closer_to_the_reference_than_the_base(name):
-    """Every variant, the two AC1 misses included: closer to V2 than the base by more than 2.9x, within 2.2e-3 abs."""
+def test_seven_variants_meet_the_ac1_bar(name):
     product, e = variant(name)
     reference, base = AC1[name]
-    new = kor().price(product, e)
-    assert abs(new - reference) <= 2.2e-3, new - reference
-    assert abs(base - reference) >= 2.9 * abs(new - reference), (new - reference, base - reference)
+    assert abs(kor().price(product, e) - reference) <= AC1_ABS
+    assert abs(base - reference) > 50.0 * AC1_ABS                      # the bar would catch the old rule
 
 
 def test_the_projection_converges_under_refinement():
