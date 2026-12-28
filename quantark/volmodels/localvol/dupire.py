@@ -11,7 +11,15 @@ forward):
 w_y, w_yy are finite-differenced on the smooth w in log-strike (well conditioned, unlike
 differentiating call prices). For a flat implied-vol surface (w_y = w_yy = 0, dw/dT = sigma^2)
 this returns sigma to machine precision on any well-formed grid. Requires >= 3 strikes and
->= 3 maturities. Admissibility (default ON): calendar dw/dT|_y >= 0 (in moneyness,
+>= 3 maturities.
+
+Time derivatives use the exact row at T = 0, where w = 0 and F = spot, so the first maturity is an
+interior node. A one-sided stencil there extrapolates the first three maturities backwards: on a
+smile whose variance grows faster at first it gave a falling variance on calendar-free input, and
+overpriced the shortest expiries. The last maturity stays one-sided.
+
+The local vol is evaluated at the grid's nodes and interpolated between them, so its accuracy is the
+grid's: an iv surface defined between its expiries should be sampled there too. Admissibility (default ON): calendar dw/dT|_y >= 0 (in moneyness,
 rate-agnostic) and butterfly D > 0. Vol flooring is OPT-IN (off by default -> raise on
 non-positive local variance).
 """
@@ -85,10 +93,12 @@ def build_dupire_local_vol(
 
     w_y = fd1_nonuniform(w, ln_k)                                  # dw/dy == dw/dln K at fixed T
     w_yy = fd2_nonuniform(w, ln_k)
-    dw_dT_K = fd1_nonuniform(w.T, T).T                             # dw/dT at fixed strike
+    T0 = np.concatenate(([0.0], T))                                # with the exact row at T = 0
+    w0 = np.vstack((np.zeros(nK), w))
+    dw_dT_K = fd1_nonuniform(w0.T, T0).T[1:]                       # dw/dT at fixed strike
     # d ln(F_T)/dT via the SAME fd1_nonuniform stencil as dw_dT_K, so dw/dT|_y is a consistent
     # discrete operator (b(T) = d ln F/dT); avoids backward/central stencil mismatch.
-    dlnF_dT = fd1_nonuniform(ln_fwd, T)                            # (nT,)
+    dlnF_dT = fd1_nonuniform(np.concatenate(([np.log(spot)], ln_fwd)), T0)[1:]   # (nT,)
     dw_dT_y = dw_dT_K + dlnF_dT[:, None] * w_y           # dw/dT at fixed moneyness
 
     if np.any(w <= _W_FLOOR):
@@ -106,12 +116,12 @@ def build_dupire_local_vol(
     )
 
     if validate_arbitrage:
-        # Boundary nodes (first/last maturity row, first/last strike column) use one-sided
+        # Boundary nodes (last maturity row, first/last strike column) use one-sided
         # FD stencils, which can manufacture tiny spurious arbitrage violations on an
         # otherwise-admissible surface. Give those nodes 10x the interior tolerance (F3);
         # interior nodes keep the exact check. The rejection message hints at the cause.
         is_edge = np.zeros((nT, nK), dtype=bool)
-        is_edge[0, :] = is_edge[-1, :] = True     # first/last maturity: one-sided dw/dT
+        is_edge[-1, :] = True                      # last maturity: one-sided dw/dT
         is_edge[:, 0] = is_edge[:, -1] = True      # first/last strike: one-sided w_y/w_yy
 
         cal_thresh = np.where(is_edge, 10.0 * Tolerance.PRECISION, Tolerance.PRECISION)
