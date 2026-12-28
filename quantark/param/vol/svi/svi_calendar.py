@@ -21,6 +21,10 @@ CALENDAR_TOL = -1e-8          # min allowed w(y,T2)-w(y,T1) on the dense grid (s
 MAX_FIT_LOSS = 0.1
 #: an anchor that costs no slice more than this is taken without trying the others
 _GOOD_FIT_LOSS = 0.01
+#: a refitted slice's total variance rises from its neighbour's by at least this share of what a flat vol would add
+#: between the two expiries (expiries that only touch leave no forward variance for a local vol); the second share is
+#: tried only when the first does not fit the quotes within ``MAX_FIT_LOSS``
+_MIN_RISES = (0.1, 1e-3)
 #: arbitrage-free starts of a refit, beside the slice's present fit
 _STARTS = 6
 
@@ -37,12 +41,14 @@ def _rms_vol_points(quotes: Quotes, fit: SVISliceFit) -> float:
     return 100.0 * float(np.sqrt(np.average(miss * miss, weights=weights)))
 
 
-def _refit(quotes: Quotes, fit: SVISliceFit, side: float, neighbour: SVISliceFit) -> Optional[SVISliceFit]:
+def _refit(quotes: Quotes, fit: SVISliceFit, side: float, neighbour: SVISliceFit,
+           min_rise: float) -> Optional[SVISliceFit]:
     """The slice's best arbitrage-free fit above (``side`` +1) or below (-1) ``neighbour``; ``None``: not reached."""
     y, w, weights = quotes
     s = _Slice.of(y, w, weights / float(weights.sum()))
     p = fit.params
-    band = (side, neighbour.params.total_variance(DENSE_Y))
+    rise = min_rise * abs(fit.expiry_t / neighbour.expiry_t - 1.0)
+    band = (side, neighbour.params.total_variance(DENSE_Y) * (1.0 + side * rise))
     starts = [np.array([p.a, p.b, p.rho, p.m, p.sigma])] + _refit_starts(s)[:_STARTS]
     found = [_constrained_polish(s, start, band, tolerance=-0.5 * CALENDAR_TOL) for start in starts]
     found = [each for each in found if each is not None]
@@ -54,16 +60,17 @@ def _refit(quotes: Quotes, fit: SVISliceFit, side: float, neighbour: SVISliceFit
                        n_quotes=fit.n_quotes, refit_applied=True, calendar_refit=True)
 
 
-def _sweep(slices: Sequence[Quotes], fits: Sequence[SVISliceFit], anchor: int) -> Optional[List[SVISliceFit]]:
+def _sweep(slices: Sequence[Quotes], fits: Sequence[SVISliceFit], anchor: int,
+           min_rise: float) -> Optional[List[SVISliceFit]]:
     tied = list(fits)
     for i in range(anchor + 1, len(tied)):
         if _gap(tied[i - 1], tied[i]) < CALENDAR_TOL:
-            tied[i] = _refit(slices[i], tied[i], 1.0, tied[i - 1])
+            tied[i] = _refit(slices[i], tied[i], 1.0, tied[i - 1], min_rise)
             if tied[i] is None:
                 return None
     for i in range(anchor - 1, -1, -1):
         if _gap(tied[i], tied[i + 1]) < CALENDAR_TOL:
-            tied[i] = _refit(slices[i], tied[i], -1.0, tied[i + 1])
+            tied[i] = _refit(slices[i], tied[i], -1.0, tied[i + 1], min_rise)
             if tied[i] is None:
                 return None
     return tied
@@ -86,14 +93,17 @@ def tie_expiries(slices: Sequence[Quotes], fits: Sequence[SVISliceFit]) -> List[
     free = [_rms_vol_points(quotes, fit) for quotes, fit in zip(slices, fits)]
     last = len(fits) - 1
     best, least = None, float("inf")
-    for anchor in (0, last, *range(1, last)):
-        tied = _sweep(slices, fits, anchor)
-        if tied is None:
-            continue
-        loss = max(_rms_vol_points(quotes, fit) - own for quotes, fit, own in zip(slices, tied, free))
-        if loss < least:
-            best, least = tied, loss
-        if least <= _GOOD_FIT_LOSS:
+    for min_rise in _MIN_RISES:
+        for anchor in (0, last, *range(1, last)):
+            tied = _sweep(slices, fits, anchor, min_rise)
+            if tied is None:
+                continue
+            loss = max(_rms_vol_points(quotes, fit) - own for quotes, fit, own in zip(slices, tied, free))
+            if loss < least:
+                best, least = tied, loss
+            if least <= _GOOD_FIT_LOSS:
+                break
+        if least <= MAX_FIT_LOSS:
             break
     if best is None or least > MAX_FIT_LOSS:
         pairs = ", ".join(f"T={a.expiry_t:g} and T={b.expiry_t:g}" for a, b in crossing)

@@ -63,6 +63,11 @@ def test_crossing_wings_are_tied_and_the_quotes_still_fit():
         p = new.params
         assert float(np.min(p.g(DENSE_Y))) >= -1e-8
         assert p.b * (1.0 + abs(p.rho)) <= LEE_WING_BOUND + 1e-9
+    # a refitted expiry leaves at least a tenth of a flat vol's forward variance
+    for low, high in zip(after, after[1:]):
+        if low.calendar_refit or high.calendar_refit:
+            w = low.params.total_variance(DENSE_Y)
+            assert np.all(high.params.total_variance(DENSE_Y) - w >= 0.09 * w * (high.expiry_t / low.expiry_t - 1.0))
     assert any(f.calendar_refit for f in after) and not all(f.calendar_refit for f in after)
     assert [f.to_dict().get("calendar_refit", False) for f in after] == [f.calendar_refit for f in after]
 
