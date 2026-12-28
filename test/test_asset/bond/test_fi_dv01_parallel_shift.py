@@ -90,7 +90,7 @@ def test_swaption_dv01_on_term_curve_is_parallel_shift():
     s = _swaption()
     up = SwaptionEngine(_shifted_env(BP), vol=0.20).price(s, VD)
     down = SwaptionEngine(_shifted_env(-BP), vol=0.20).price(s, VD)
-    assert SwaptionEngine(_env(), vol=0.20).dv01(s) == pytest.approx((down - up) / (2 * BP), rel=1e-12)
+    assert SwaptionEngine(_env(), vol=0.20).dv01(s) == pytest.approx((down - up) / 2, rel=1e-12)
 
 
 def test_cap_dv01_on_term_curve_is_parallel_shift():
@@ -102,7 +102,7 @@ def test_cap_dv01_on_term_curve_is_parallel_shift():
                      notional=10_000_000, strike=0.05, index=SOFR_3M)
     up = CapFloorEngine(_shifted_env(BP), vol=0.20).price(cap, VD)
     down = CapFloorEngine(_shifted_env(-BP), vol=0.20).price(cap, VD)
-    assert CapFloorEngine(_env(), vol=0.20).dv01(cap) == pytest.approx((down - up) / (2 * BP), rel=1e-12)
+    assert CapFloorEngine(_env(), vol=0.20).dv01(cap) == pytest.approx((down - up) / 2, rel=1e-12)
 
 
 def test_fra_dv01_on_term_curve_is_parallel_shift():
@@ -114,7 +114,7 @@ def test_fra_dv01_on_term_curve_is_parallel_shift():
                      notional=10_000_000, fixed_rate=0.05, index=SOFR_3M)
     up = FRAEngine(_shifted_env(BP)).price(fra, VD)
     down = FRAEngine(_shifted_env(-BP)).price(fra, VD)
-    assert FRAEngine(_env()).dv01(fra) == pytest.approx((down - up) / (2 * BP), rel=1e-12)
+    assert FRAEngine(_env()).dv01(fra) == pytest.approx((down - up) / 2, rel=1e-12)
 
 
 def _irs():
@@ -133,7 +133,7 @@ def test_irs_dv01_on_term_curve_is_parallel_shift():
     swap = _irs()
     up = IRSDiscountEngine(_shifted_env(BP)).price(swap, VD)
     down = IRSDiscountEngine(_shifted_env(-BP)).price(swap, VD)
-    assert IRSDiscountEngine(_env()).dv01(swap) == pytest.approx((down - up) / (2 * BP), rel=1e-12)
+    assert IRSDiscountEngine(_env()).dv01(swap) == pytest.approx((down - up) / 2, rel=1e-12)
 
 
 def test_irs_dv01_dual_curve_shifts_both_and_restores_projection():
@@ -148,7 +148,7 @@ def test_irs_dv01_dual_curve_shifts_both_and_restores_projection():
                            projection_curve=proj.parallel_shifted(BP)).price(swap, VD)
     down = IRSDiscountEngine(_env(disc.parallel_shifted(-BP)),
                              projection_curve=proj.parallel_shifted(-BP)).price(swap, VD)
-    assert engine.dv01(swap) == pytest.approx((down - up) / (2 * BP), rel=1e-12)
+    assert engine.dv01(swap) == pytest.approx((down - up) / 2, rel=1e-12)
     assert engine.pricing_env.rate_curve is disc
     assert engine.projection_curve is proj                       # not the discount curve
 
@@ -165,13 +165,36 @@ def test_irs_convexity_on_term_curve_is_parallel_shift():
     assert engine.convexity(swap) == pytest.approx(expected, rel=1e-9)
 
 
-def _parallel_duration(engine, swap):
-    """-(dP/dr) / |P| in years: ``dv01()`` is the derivative per unit of rate."""
-    return engine.dv01(swap) / abs(engine.price(swap, VD))
+def test_rates_dv01_is_per_basis_point_whatever_the_bump():
+    """It was the move per 100 % of rate, 10,000 times its name, and ``duration()`` divided by the basis point again."""
+    from quantark.asset.rate.engine import CapFloorEngine, FRAEngine, IRSDiscountEngine, SwaptionEngine
+    from quantark.asset.rate.product.cap_floor import create_cap
+    from quantark.asset.rate.product.fra import create_fra
+    from quantark.param.index import SOFR_3M
+
+    cap = create_cap(start_date=datetime(2024, 3, 15), end_date=datetime(2026, 3, 15), notional=10_000_000,
+                     strike=0.05, index=SOFR_3M)
+    fra = create_fra(trade_date=VD, settlement_date=datetime(2024, 4, 15), tenor_months=3, notional=10_000_000,
+                     fixed_rate=0.05, index=SOFR_3M)
+    for engine, product in ((IRSDiscountEngine(_env()), _irs()), (FRAEngine(_env()), fra),
+                            (SwaptionEngine(_env(), vol=0.20), _swaption()), (CapFloorEngine(_env(), vol=0.20), cap)):
+        dv01 = engine.dv01(product)
+        assert engine.dv01(product, bump_size=5 * BP) == pytest.approx(dv01, rel=1e-3), type(engine).__name__
+    # 10mm on a quarter of a year earns about 10mm x 0.25 x 1bp = 250 per basis point; the buyer gains as rates rise
+    assert -260.0 < FRAEngine(_env()).dv01(fra) < -240.0
+
+
+def test_irs_duration_is_in_years():
+    from quantark.asset.rate.engine import IRSDiscountEngine
+
+    swap, engine = _irs(), IRSDiscountEngine(_env())
+    npv = abs(engine.price(swap, VD))
+    up, down = (IRSDiscountEngine(_shifted_env(s)).price(swap, VD) for s in (BP, -BP))
+    assert engine.duration(swap) == pytest.approx((down - up) / (2 * BP) / npv, rel=1e-9)
 
 
 @pytest.mark.parametrize("make_curve", [_curve, lambda: FlatRateCurve(0.04)], ids=["term", "flat"])
-def test_irs_key_rate_durations_add_up_to_the_parallel_duration(make_curve):
+def test_irs_key_rate_durations_add_up_to_the_duration(make_curve):
     """Before, every tenor carried the full parallel duration, so the default ladder added up to 11 times the risk."""
     from quantark.asset.rate.engine.irs_discount_engine import IRSDiscountEngine
 
@@ -179,7 +202,7 @@ def test_irs_key_rate_durations_add_up_to_the_parallel_duration(make_curve):
     engine = IRSDiscountEngine(_env(make_curve()))
     base = engine.price(swap, VD)
     krds = engine.key_rate_durations(swap)
-    assert sum(krds.values()) == pytest.approx(_parallel_duration(engine, swap), rel=1e-6)
+    assert sum(krds.values()) == pytest.approx(engine.duration(swap), rel=1e-6)
     # a five-year swap (it ends 1,827 days out, a touch over 5 x 365): the risk sits at five years, none from ten on
     assert max(krds, key=lambda t: abs(krds[t])) == 5.0
     assert all(krds[t] == 0.0 for t in (10.0, 15.0, 20.0, 30.0))
@@ -206,7 +229,7 @@ def test_irs_key_rate_durations_move_both_curves_of_a_dual_curve_engine():
     disc, proj = _curve(), FlatRateCurve(0.055)
     engine = IRSDiscountEngine(_env(disc), projection_curve=proj)
     swap = _irs()
-    assert sum(engine.key_rate_durations(swap).values()) == pytest.approx(_parallel_duration(engine, swap), rel=1e-6)
+    assert sum(engine.key_rate_durations(swap).values()) == pytest.approx(engine.duration(swap), rel=1e-6)
     assert engine.pricing_env.rate_curve is disc and engine.projection_curve is proj
 
 
@@ -217,7 +240,7 @@ def test_irs_key_rate_durations_keep_the_callers_tenors_and_refuse_bad_ones():
     swap, engine = _irs(), IRSDiscountEngine(_env())
     assert list(engine.key_rate_durations(swap, key_tenors=[5, 1.0])) == [5, 1.0]
     alone = engine.key_rate_durations(swap, key_tenors=[2.0])[2.0]            # one tenor carries the whole curve
-    assert alone == pytest.approx(_parallel_duration(engine, swap), rel=1e-6)
+    assert alone == pytest.approx(engine.duration(swap), rel=1e-6)
     for bad in ([], [1.0, 1.0], [0.0, 1.0]):
         with pytest.raises(ValidationError):
             engine.key_rate_durations(swap, key_tenors=bad)

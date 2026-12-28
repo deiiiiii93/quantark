@@ -30,6 +30,8 @@ from quantark.param.rrf.projection import simple_forward_rate
 from quantark.util.exceptions import ValidationError, MarketDataError
 from quantark.util.numerical import safe_divide
 
+from .units import BASIS_POINT
+
 
 @dataclass
 class FRAPricingResults:
@@ -179,7 +181,7 @@ class FRAEngine:
         """
         Calculate DV01 (dollar value of 1 basis point).
 
-        Uses central difference: DV01 = (P_down - P_up) / (2 * bump)
+        Uses central difference: DV01 = (P_down - P_up) / (2 * bump) * 1bp
 
         Args:
             fra: Forward Rate Agreement
@@ -187,7 +189,7 @@ class FRAEngine:
             bump_size: Bump size (default: 1bp)
 
         Returns:
-            DV01 value
+            DV01: the value gained when rates fall by one basis point, whatever ``bump_size``
         """
         if valuation_date is None:
             valuation_date = self.pricing_env.valuation_date
@@ -208,7 +210,7 @@ class FRAEngine:
             self.pricing_env.rate_curve = original_curve
             self.projection_curve = original_projection
 
-        return (npv_down - npv_up) / (2 * bump_size)
+        return (npv_down - npv_up) / (2 * bump_size) * BASIS_POINT
 
     def full_analysis(
         self,

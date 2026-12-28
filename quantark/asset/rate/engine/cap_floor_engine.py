@@ -34,6 +34,8 @@ from quantark.param.rrf.projection import missing_fixing_message, simple_forward
 from quantark.util.exceptions import ValidationError, MarketDataError
 from quantark.util.numerical import safe_log, safe_sqrt, safe_divide, is_zero
 
+from .units import BASIS_POINT
+
 
 @dataclass
 class CapletPricingResult:
@@ -190,7 +192,7 @@ class CapFloorEngine:
             bump_size: Rate bump (default: 1bp)
 
         Returns:
-            DV01 value
+            DV01: the value gained when rates fall by one basis point, whatever ``bump_size``
         """
         if valuation_date is None:
             valuation_date = self.pricing_env.valuation_date
@@ -211,7 +213,7 @@ class CapFloorEngine:
             self.pricing_env.rate_curve = original_curve
             self.projection_curve = original_projection
 
-        return (npv_down - npv_up) / (2 * bump_size)
+        return (npv_down - npv_up) / (2 * bump_size) * BASIS_POINT
 
     def vega(
         self,

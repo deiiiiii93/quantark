@@ -25,6 +25,8 @@ from quantark.param.rrf.key_rate import KeyRateShiftedCurve
 from quantark.param.rrf.rate_curve import validated_knot_tenors
 from quantark.util.exceptions import ValidationError, MarketDataError
 
+from .units import BASIS_POINT
+
 
 @dataclass
 class IRSPricingResults:
@@ -516,13 +518,10 @@ class IRSDiscountEngine:
             bump_size: Size of rate bump (default: 1bp = 0.0001)
 
         Returns:
-            DV01 value
+            DV01: the value gained when rates fall by one basis point, whatever ``bump_size``
         """
         if valuation_date is None:
             valuation_date = self.pricing_env.valuation_date
-
-        # Base NPV
-        base_npv = self.price(swap, valuation_date)
 
         # Parallel shift of BOTH curves (shape preserved; a flat curve stays flat)
         original_curve = self.pricing_env.rate_curve
@@ -542,11 +541,8 @@ class IRSDiscountEngine:
         self.pricing_env.rate_curve = original_curve
         self.projection_curve = original_projection
 
-        # DV01 = (P_down - P_up) / (2 * bump)
-        # Note: swap value increases when rates decrease
-        dv01 = (npv_down - npv_up) / (2 * bump_size)
-
-        return dv01
+        # DV01 = (P_down - P_up) / (2 * bump) * 1bp, positive when the swap gains as rates fall
+        return (npv_down - npv_up) / (2 * bump_size) * BASIS_POINT
 
     def bpv(
         self,
@@ -573,16 +569,15 @@ class IRSDiscountEngine:
         """
         Calculate modified duration.
 
-        Duration = -dP/dY * (1/P) = DV01 / (P * 0.0001)
-
-        For swaps, this is the percentage change per 1bp rate move.
+        Duration = -dP/dY * (1/|P|) = DV01 / (|P| * 0.0001), in years. Zero when the swap is worth nothing, and
+        large when it is worth little: a swap near par has a small value to divide by.
 
         Args:
             swap: Swap to calculate duration for
             valuation_date: Valuation date
 
         Returns:
-            Modified duration
+            Modified duration in years
         """
         if valuation_date is None:
             valuation_date = self.pricing_env.valuation_date
@@ -594,8 +589,7 @@ class IRSDiscountEngine:
 
         dv01 = self.dv01(swap, valuation_date)
 
-        # Duration in years: dv01 / (npv * 0.0001)
-        return dv01 / (npv * 0.0001)
+        return dv01 / (npv * BASIS_POINT)
 
     def convexity(
         self,
@@ -662,8 +656,7 @@ class IRSDiscountEngine:
 
         Each key tenor moves the zero rates around it by a triangle: the full bump at the tenor, falling linearly to
         zero at the neighbouring key tenors, held flat before the first and after the last one. The discount and the
-        projection curve move together. The durations therefore add up to the parallel duration ``-(dP/dr) / |P|`` in
-        years (to the bump's second order), whatever the key tenors and whatever nodes the curves have.
+        projection curve move together. The durations therefore add up to ``duration()`` (to the bump's second order), whatever the key tenors and whatever nodes the curves have.
 
         Args:
             swap: Swap to calculate KRDs for

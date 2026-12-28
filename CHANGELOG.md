@@ -7,7 +7,18 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Changed
+
+- **The DV01 of the rates engines is now per basis point, 10,000 times smaller than before.** `dv01()` of
+  `IRSDiscountEngine` (and `bpv()`), `FRAEngine`, `CapFloorEngine` and `SwaptionEngine`, and the `dv01` / `bpv` of their
+  results, returned the value change per 100 % of rate, against their own description and the bond engines. Code that
+  multiplied them by 1e-4 must stop. The sign is unchanged: positive when the trade gains as rates fall. `bump_size`
+  sets only the bump the number is measured with.
+
 ### Fixed
+
+- **`IRSDiscountEngine.duration` was 10,000 times too large.** It divided that DV01 by the basis point once more. It is
+  now in years, and the key-rate durations add up to it.
 
 - **`IRSDiscountEngine.key_rate_durations` returned the whole parallel duration at every tenor**, so the default ladder
   added up to 11 times the swap's risk. Each key tenor now moves the zero rates around it by a triangle (new
