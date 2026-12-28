@@ -7,7 +7,7 @@ from datetime import datetime
 
 from quantark.asset.rate.product.fra import create_fra
 from quantark.asset.rate.engine.fra_engine import FRAEngine, FRAPricingResults
-from quantark.param.index import SOFR_3M
+from quantark.param.index import SOFR_3M, IndexFixing, IndexFixingStore
 from quantark.param.rrf import FlatRateCurve
 from quantark.priceenv import PricingEnvironment
 
@@ -144,6 +144,50 @@ class TestFRAEnginePricing(unittest.TestCase):
         par = engine.par_rate(self.fra)
         fwd = engine.forward_rate(self.fra)
         self.assertAlmostEqual(par, fwd, places=10)
+
+
+class TestFRAEngineFixing(unittest.TestCase):
+    """Between its fixing date and settlement a FRA pays a known rate."""
+
+    START = datetime(2024, 4, 15)                      # a Monday; SOFR_3M fixes two business days before
+    FIXING = datetime(2024, 4, 11)
+
+    def _fra(self, rate=None):
+        store = IndexFixingStore()
+        if rate is not None:
+            store.add_fixing(IndexFixing(fixing_date=self.FIXING, rate=rate, index_name=SOFR_3M.name))
+        return create_fra(trade_date=datetime(2024, 1, 15), settlement_date=self.START, tenor_months=3,
+                          notional=10_000_000, fixed_rate=0.05, index=SOFR_3M, fixing_store=store)
+
+    @staticmethod
+    def _engine(valuation, rate=0.05):
+        return FRAEngine(PricingEnvironment(rate_curve=FlatRateCurve(rate=rate), valuation_date=valuation))
+
+    def test_fixing_date_is_the_index_lag_before_the_start(self):
+        self.assertEqual(self._fra().get_fixing_date(), self.FIXING)
+
+    def test_a_known_fixing_decides_the_settlement_amount(self):
+        for valuation in (self.FIXING, datetime(2024, 4, 11, 16, 0), datetime(2024, 4, 12)):
+            fra, engine = self._fra(0.061), self._engine(valuation)
+            dcf = fra.day_count_fraction()
+            df = engine.pricing_env.rate_curve.get_discount_factor((self.START - valuation).days / 365.0)
+            expected = 10_000_000 * dcf * (0.061 - 0.05) / (1.0 + 0.061 * dcf) * df
+            self.assertAlmostEqual(engine.price(fra), expected, places=6)
+            self.assertEqual(engine.forward_rate(fra), 0.061)
+            self.assertEqual(engine.full_analysis(fra).forward_rate, 0.061)
+
+    def test_a_fixed_fra_keeps_discounting_risk_only(self):
+        projected, fixed = (self._engine(datetime(2024, 4, 12)).dv01(self._fra(r)) for r in (None, 0.061))
+        self.assertLess(abs(fixed), 0.05 * abs(projected))
+        self.assertNotEqual(fixed, 0.0)
+
+    def test_a_fixing_after_the_valuation_date_is_not_read(self):
+        engine = self._engine(datetime(2024, 4, 10))
+        self.assertEqual(engine.price(self._fra(0.061)), engine.price(self._fra()))
+
+    def test_without_a_stored_fixing_the_projection_stands(self):
+        engine = self._engine(datetime(2024, 4, 12))
+        self.assertAlmostEqual(engine.forward_rate(self._fra()), 0.0496, places=4)
 
 
 class TestFRAEngineDV01(unittest.TestCase):

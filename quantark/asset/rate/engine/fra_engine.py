@@ -7,7 +7,7 @@ Pricing formula:
 where:
     N     = notional
     dcf   = day count fraction for the accrual period
-    L     = forward rate for the accrual period
+    L     = forward rate for the accrual period, or the stored fixing once the rate has fixed
     K     = agreed FRA rate (fixed rate)
     df(T) = discount factor to settlement date
 
@@ -258,22 +258,26 @@ class FRAEngine:
         self, fra: ForwardRateAgreement, valuation_date: datetime
     ) -> float:
         """
-        Calculate the forward rate for the FRA accrual period.
+        The reference rate of the FRA: its stored fixing once known, else the forward.
 
         The simple forward on the projection curve over the accrual period in the
         FRA's own day-count basis — the rate the settlement formula
         ``N·dcf·(L − K)/(1 + L·dcf)`` expects. A FRA whose accrual has already
         started is projected from the valuation date over the remaining window
-        (``simple_forward_rate``'s ``t_start < 0`` branch); the engine does not
-        consult the FRA's fixing store.
+        (``simple_forward_rate``'s ``t_start < 0`` branch). From the fixing date on,
+        the rate in the FRA's fixing store is used instead; without one stored, the
+        projection stands.
 
         Args:
             fra: Forward Rate Agreement
             valuation_date: Valuation date
 
         Returns:
-            Simple forward rate
+            Fixed rate, or simple forward rate
         """
+        fixing = fra.get_fixing(valuation_date)
+        if fixing is not None:
+            return fixing
         t1 = (fra.accrual_start - valuation_date).days / 365.0
         t2 = (fra.accrual_end - valuation_date).days / 365.0
         return simple_forward_rate(self.projection_curve, t1, t2, fra.day_count_fraction())

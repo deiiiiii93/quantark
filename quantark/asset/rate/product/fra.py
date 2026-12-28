@@ -126,6 +126,30 @@ class ForwardRateAgreement:
         """
         return (self.accrual_end - valuation_date).days / 365.0
 
+    def get_fixing_date(self) -> datetime:
+        """The date the reference rate fixes: the index's lag in business days before the accrual start."""
+        if self.index.fixing_lag_days > 0:
+            return self.calendar.add_business_days(
+                self.accrual_start, -self.index.fixing_lag_days
+            )
+        return self.accrual_start
+
+    def get_fixing(self, valuation_date: datetime) -> Optional[float]:
+        """
+        The stored fixing of the reference rate, once it is known.
+
+        Args:
+            valuation_date: Date to value from. A fixing dated after it is not
+                read, so a store holding later history does not leak into it.
+
+        Returns:
+            The fixed rate, or None when it has not fixed or is not stored
+        """
+        fixing_date = self.get_fixing_date()
+        if fixing_date.date() > valuation_date.date():
+            return None
+        return self.fixing_store.get_fixing(self.index.name, fixing_date)
+
     def day_count_fraction(self) -> float:
         """
         Calculate the day count fraction for the accrual period.
@@ -173,6 +197,7 @@ def create_fra(
     index: RateIndex,
     day_count_convention: DayCountConvention = DayCountConvention.ACT_360,
     calendar: Optional[Calendar] = None,
+    fixing_store: Optional[IndexFixingStore] = None,
 ) -> ForwardRateAgreement:
     """
     Create a Forward Rate Agreement from trade date and tenor.
@@ -186,6 +211,7 @@ def create_fra(
         index: Reference rate index
         day_count_convention: Day count convention
         calendar: Business day calendar
+        fixing_store: Store for historical index fixings
 
     Returns:
         ForwardRateAgreement object
@@ -216,4 +242,5 @@ def create_fra(
         day_count_convention=day_count_convention,
         calendar=calendar,
         trade_date=trade_date,
+        fixing_store=fixing_store,
     )
