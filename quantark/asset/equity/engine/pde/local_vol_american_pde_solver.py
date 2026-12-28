@@ -1,7 +1,7 @@
 """Equity local-volatility PDE solver for American vanillas, on the shared core."""
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 from quantark.asset.equity.engine.localvol_greeks import local_vol_rho_theta
 from quantark.asset.equity.param import PDEParams
@@ -34,6 +34,11 @@ class LocalVolAmericanPDESolver(LocalVolSurfaceMixin, AmericanPDESolver):
         reject_removed_kwargs(type(self).__name__, removed)
         super().__init__(params)
         self._init_local_vol(local_vol_surface)
+
+    def _constructor_kwargs(self) -> Dict[str, Any]:
+        kwargs = super()._constructor_kwargs()
+        del kwargs["split_last_day"]                # not offered here: explicit steps are the caller's
+        return kwargs
 
     def price(self, product, pricing_env) -> float:
         return self._with_surface(pricing_env, lambda: AmericanPDESolver.price(self, product, pricing_env))

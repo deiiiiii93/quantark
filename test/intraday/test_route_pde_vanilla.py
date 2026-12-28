@@ -125,7 +125,7 @@ def test_daily_agreement_at_a_close_under_the_uniform_profile(sse_sessions, unif
     res = value_intraday(_engine(product), request)
     ctx = resolve_context(request)
     outcome = route_for(ctx, _engine(product)).price(ctx, _engine(product))
-    refined = type(outcome.engine_used)(deepcopy(outcome.engine_used.params))          # the solved params, a fresh binder
+    refined = type(outcome.engine_used)(**deepcopy(outcome.engine_used._constructor_kwargs()))      # a fresh binder
     same_grid = _daily_price(maker(FRIDAY), sigma, datetime(2026, 9, 14), engine=refined)
     default_grid = _daily_price(maker(FRIDAY), sigma, datetime(2026, 9, 14))
     twin_unrefined = float(_engine(product).price(ctx.numerical.product, ctx.pricing_env))
@@ -146,6 +146,35 @@ def test_european_daily_agreement_across_weekends_via_the_total_variance(sse_ses
     total_variance = 0.04 * float(ctx.time_map.to_trading(tau))
     daily = _daily_price(_european(FIVE_PLUS), sqrt(total_variance / tau), datetime(2026, 9, 14))
     assert res.price == pytest.approx(daily, abs=budgets.price_budget(100.0), rel=0.0)
+
+
+@pytest.mark.parametrize("expiry", [datetime(2026, 9, 15), datetime(2026, 9, 16), datetime(2026, 9, 18),
+                                    datetime(2026, 9, 24)], ids=["today", "1d", "3d", "7d"])
+@pytest.mark.parametrize("spot", [99.0, 100.0, 101.0])
+def test_a_short_american_put_is_resolved_and_accurate(sse_sessions, desk, expiry, spot):
+    """The refined solve marches the last-day steps its search counted. It dropped them, and a put was up to 1.1e-3 off
+    (one day and five hours, at the money), some of them reported as resolved. Reference: the same twin on 3,201 and
+    6,401 points and 3,000 steps, extrapolated in the cell size (the two differ by at most 2.4e-6)."""
+    product = _american(expiry)
+    request = _req(sse_sessions, desk, product, spot=spot)
+    res = value_intraday(_engine(product), request)
+    ctx = resolve_context(request)
+    coarse, fine = (float(AmericanPDESolver(PDEParams(grid=GridConfig(points=p, max_points=p, time_steps=3000))).price(
+        ctx.numerical.product, ctx.pricing_env)) for p in (3201, 6401))
+    assert res.numerical["resolution"] == "resolved"
+    assert res.price == pytest.approx(fine + (fine - coarse) / 3.0, abs=7e-5, rel=0.0)
+
+
+def test_an_american_on_explicit_steps_keeps_the_callers_time_grid(sse_sessions, desk):
+    from quantark.intraday.engines import route_for
+
+    product = _american(datetime(2026, 9, 16))
+    ctx = resolve_context(_req(sse_sessions, desk, product))
+    for grid, split in ((None, True), (GridConfig(points=800), True), (GridConfig(steps_per_day=4), False),
+                        (GridConfig(time_steps=8), False)):
+        engine = AmericanPDESolver(PDEParams(grid=grid))
+        solver = route_for(ctx, engine).price(ctx, engine).engine_used
+        assert solver.split_last_day is split and engine.split_last_day is False, grid
 
 
 # 3 -------------------------------------------------------------------------------------------------------------

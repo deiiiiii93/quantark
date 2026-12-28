@@ -267,8 +267,6 @@ shortcut and were reconciled to the exact formulas.
 
 ## Open items
 
-- `FRAEngine` never consults `fra.fixing_store`; a FRA whose accrual has
-  started is projected from the curve (`t_start < 0` branch).
 - `SwaptionEngine.forward_swap_rate` on a swaption whose underlying swap has
   already ended returns 0.0 (it used to return a number from the old
   shortcut); `price` is unaffected (`is_expired` returns 0 first). The

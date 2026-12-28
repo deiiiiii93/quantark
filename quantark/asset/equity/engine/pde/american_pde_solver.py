@@ -72,7 +72,9 @@ class AmericanPDESolver(BasePDESolver):
         request = self._generic_grid_request(product, market, tau)
         date_times = self._exercise_date_times
         if date_times is None:
-            return request if product.is_call() else refine_short_vanilla(request, tau, self.params)
+            if product.is_call():
+                return request
+            return refine_short_vanilla(request, tau, self.params, always_split=self.split_last_day)
         interior = tuple(
             float(time) for time in date_times if 0.0 < time < tau
         )
@@ -81,14 +83,18 @@ class AmericanPDESolver(BasePDESolver):
             event_times=(*request.event_times, *interior),
         )
     
-    def __init__(self, params: Optional[PDEParams] = None):
+    def __init__(self, params: Optional[PDEParams] = None, *, split_last_day: bool = False):
         """
         Initialize American option PDE solver.
         
         Args:
             params: PDE engine configuration parameters
+            split_last_day: split the last day of a short put on explicit steps too, not on the preset steps only.
+                For a caller that re-solves the preset grid with more steps (the intraday route): without the splits
+                the solve would march fewer steps than the caller counted.
         """
         super().__init__(params)
+        self.split_last_day = bool(split_last_day)
         self._exercise_timings: Optional[AmericanExerciseTimings] = None
         self._exercise_boundary_delay_dfs: Optional[np.ndarray] = None
         self._exercise_boundary_put_rows: Optional[np.ndarray] = None
@@ -98,6 +104,9 @@ class AmericanPDESolver(BasePDESolver):
         self._exercise_lcp_tie: float = 0.0
         self._exercise_dates: Optional[tuple[datetime, ...]] = None
         self._exercise_date_times: Optional[np.ndarray] = None
+
+    def _constructor_kwargs(self) -> dict:
+        return {**super()._constructor_kwargs(), "split_last_day": self.split_last_day}
 
     def _prepare_solve_state(
         self,

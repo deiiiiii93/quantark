@@ -7,6 +7,22 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`IRSDiscountEngine.key_rate_durations` returned the whole parallel duration at every tenor**, so the default ladder
+  added up to 11 times the swap's risk. Each key tenor now moves the zero rates around it by a triangle (new
+  `quantark.param.rrf.key_rate.KeyRateShiftedCurve`), on any rate curve, and the durations add up to the parallel
+  duration. A five-year swap's risk now sits at five years. Key tenors must be positive and distinct.
+- **`FRAEngine` ignored the FRA's fixing store.** From the fixing date to settlement the stored fixing is now the
+  reference rate: the settlement amount is known and only its discounting still moves. A fixing dated after the
+  valuation date is not read, and without a stored fixing the rate is projected as before. New
+  `ForwardRateAgreement.get_fixing_date()` and `get_fixing(valuation_date)`; `create_fra` takes a `fixing_store`.
+- **Intraday American puts close to expiry were up to 1.1e-3 off on a strike of 100**, some of them reported as
+  `resolved`. The route's step search counted the extra steps on the last day, and the refined solve then dropped them.
+  It now marches them (`AmericanPDESolver(split_last_day=True)`, set by the route): the error is at most 6e-5 up to
+  seven trading days before expiry and these puts report `resolved`. Longer puts, calls, explicit time steps and every
+  day-level price are unchanged.
+
 ## [0.20.6] - 2026-12-28
 
 ### Changed

@@ -164,6 +164,10 @@ def _with_time_factor(grid, factor: float, max_steps: int):
     return replace(scaled, max_steps=max_steps)
 
 
+def _explicit_steps(grid) -> bool:
+    return grid is not None and (grid.time_steps is not None or grid.steps_per_day is not None)
+
+
 def _basis_label(grid, factor: float) -> str:
     if grid.time_steps is not None:
         return f"{int(round(grid.time_steps * factor))} time steps"
@@ -203,7 +207,7 @@ class PDERoute:
         return self._price(ctx, engine)
 
     def _price(self, ctx, engine) -> EnginePriceOutcome:
-        from quantark.asset.equity.engine.pde import EuropeanPDESolver
+        from quantark.asset.equity.engine.pde import AmericanPDESolver, EuropeanPDESolver
         from quantark.asset.equity.product.option import EuropeanVanillaOption
 
         num, env = ctx.numerical, ctx.pricing_env
@@ -264,6 +268,9 @@ class PDERoute:
                 refined.params.grid = replace(_with_time_factor(grid, factor, max(int(grid.max_steps), requested)),
                                               points=points, max_points=max(int(grid.max_points or 0), points))
                 refined._grid_binder = None
+                if type(refined) is AmericanPDESolver and not _explicit_steps(engine.params.grid):
+                    # the search counted the last-day splits of the preset grid: the solve must march them too
+                    refined.split_last_day = True
                 pv = float(refined.price(twin, env))
                 _release_solution_grids(refined)
                 plan = _solved_plan(refined, twin, env)
