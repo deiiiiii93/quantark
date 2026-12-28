@@ -457,6 +457,15 @@ class ConvertibleBondTFEngine:
                     if bond.is_convertible_at(node_date) and conversion_value > call_price:
                         action = "convert"
                         optimal_value = conversion_value
+                    elif (
+                        bond.is_convertible_at(node_date)
+                        and i + 1 < len(S)
+                        and bond.conversion_ratio * S[i + 1] > call_price
+                    ):
+                        # Parity reaches the call price between this node and the next: the call forces
+                        # conversion, so the value is held in shares (see ConvertibleBondTFTreeEngine)
+                        action = "convert"
+                        optimal_value = call_price
                     else:
                         action = "call"
                         optimal_value = call_price
@@ -469,7 +478,7 @@ class ConvertibleBondTFEngine:
 
             # Update components based on action
             if action == "convert":
-                u_new[i] = conversion_value
+                u_new[i] = optimal_value
                 v_new[i] = 0.0
                 P_new[i] = 1.0
             elif action == "call":

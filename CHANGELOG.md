@@ -15,8 +15,18 @@ During 0.x the public API may still change between minor versions.
   multiplied them by 1e-4 must stop. The sign is unchanged: positive when the trade gains as rates fall. `bump_size`
   sets only the bump the number is measured with.
 
+- **TF prices of hard-callable convertibles move, and no longer depend on the grid.** Where the shares are worth exactly
+  the call price, a call now forces conversion: the value is held in shares and carries no credit spread. The model left
+  that split open and the grid decided it, so the TF tree and the TF PDE moved by about 0.9 per 100 with the step count.
+  On a bond callable at 105 the spread between step counts falls from 0.94 to about 0.1, and the price is within 0.1 of
+  the GS tree. On one callable at 120 the price rises by about 1.5, to within 0.2 of it. A call where the shares are
+  worth less than the call price still pays cash. Bonds without a hard call are unchanged.
+
 ### Fixed
 
+- `FRNDiscountEngine.yield_to_maturity`, `price_from_yield` and `full_analysis` assumed the curve's 3-month zero rate as
+  the index rate of a note that has not started accruing. They now take the note's own index rate for its first coupon:
+  the fixing, or else the projection. Notes already accruing are unchanged.
 - **`IRSDiscountEngine.duration` was 10,000 times too large.** It divided that DV01 by the basis point once more. It is
   now in years, and the key-rate durations add up to it.
 - **`fixed_leg_duration` and `floating_leg_duration` of `IRSDiscountEngine.full_analysis` were the annuity over the leg's

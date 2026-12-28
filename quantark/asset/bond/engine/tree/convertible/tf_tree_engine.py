@@ -58,6 +58,12 @@ class ConvertibleBondTFTreeEngine:
     issuer calls (holder takes parity or the call price), the holder puts
     (V = B = put price).
 
+    Where parity equals the call price the two are worth the same, but the
+    split matters: cash carries the credit spread, shares do not. There a call
+    forces conversion (B = 0). On the lattice that is the called node just
+    below the crossing; without the rule its cash was an artefact of where the
+    nodes fell, and the price moved by about 0.9 per 100 with the step count.
+
     Time steps are equal in total variance w(t) = sigma(spot, t)^2 t, so a vol
     term structure keeps u = exp(sqrt(w(T) / N)) constant and the tree
     recombining; flat vol gives equal steps in time. Rates enter per step as
@@ -287,9 +293,13 @@ class ConvertibleBondTFTreeEngine:
                 callable_nodes = np.array([bond.is_callable_at(node_date, s) for s in stock])
             called = callable_nodes & (V > call_price)
             converts = called & can_convert & (parity > call_price)
+            # Parity reaches the call price between this node and the next: the call forces conversion
+            above = np.append(parity[1:], np.inf)
+            forced = called & can_convert & ~converts & (above > call_price)
+            in_shares = converts | forced
             V = np.where(converts, parity, np.where(called, call_price, V))
-            B = np.where(converts, 0.0, np.where(called, call_price, B))
-            P = np.where(converts, 1.0, np.where(called, 0.0, P))
+            B = np.where(in_shares, 0.0, np.where(called, call_price, B))
+            P = np.where(in_shares, 1.0, np.where(called, 0.0, P))
 
         return self._apply_put(V, B, P, put_price)
 

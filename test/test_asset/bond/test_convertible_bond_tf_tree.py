@@ -288,14 +288,41 @@ def test_tree_agrees_with_tf_pde(case):
     assert abs(tree.conversion_probability - pde.conversion_probability) <= 0.05
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Open item: a hard call splits V into cash (B, risky-discounted) or shares at the call point, and on a "
-        "lattice a node just below parity = call price is spuriously called for cash; whether such a node exists "
-        "alternates with the grid, so both TF engines move ~0.9 with N on hard-callable bonds (GS does not)."
-    ),
-)
-def test_hard_callable_converges_in_n():
-    bond = _demo_bond(call_schedule=[CallScheduleEntry(datetime(2026, 1, 1), 105.0)])
-    assert abs(_tree(DEMO_ENV, 500).price(bond) - _tree(DEMO_ENV, 600).price(bond)) <= 0.1
+HARD_CALLS = {105.0: 128.22, 120.0: 129.71}          # call price from 2026: the GS tree, mean of N = 1000, 1001, 2000
+
+
+def _hard_callable(call_price):
+    return _demo_bond(call_schedule=[CallScheduleEntry(datetime(2026, 1, 1), call_price)])
+
+
+@pytest.mark.parametrize("call_price", list(HARD_CALLS))
+def test_hard_callable_converges_in_n(call_price):
+    """At parity = call price a call forces conversion (owner ruling, 2026-12-28). The split was left to whichever node
+    fell next to the crossing, and the 105 call moved by 0.94 between these step counts."""
+    bond = _hard_callable(call_price)
+    prices = [_tree(DEMO_ENV, n).price(bond) for n in (250, 251, 500, 501, 600, 1000)]
+    assert max(prices) - min(prices) <= 0.12
+    assert prices[-1] == pytest.approx(HARD_CALLS[call_price], abs=0.2)
+
+
+@pytest.mark.parametrize("call_price", list(HARD_CALLS))
+def test_hard_callable_tree_agrees_with_tf_pde(call_price):
+    bond = _hard_callable(call_price)
+    params = [ConvertibleBondPDEParams(num_space_steps=n, num_time_steps=1000, max_stock_multiple=math.exp(6.0 * 0.3 * 2.2))
+              for n in (400, 401, 800)]
+    prices = [ConvertibleBondTFEngine(DEMO_ENV, p).price(bond) for p in params]
+    assert max(prices) - min(prices) <= 0.15
+    assert prices[-1] == pytest.approx(_tree(DEMO_ENV, 1000).price(bond), abs=0.15)
+
+
+def test_a_call_well_below_parity_still_pays_cash():
+    """Only the crossing is a forced conversion: where the shares are worth less than the call price, a call is cash."""
+    engine = _tree(DEMO_ENV)
+    bond = _hard_callable(105.0)
+    parity = np.array([80.0, 90.0, 100.0, 110.0])
+    V, B, P = engine._apply_decisions(bond, parity / bond.conversion_ratio, datetime(2026, 6, 1),
+                                      np.array([104.0, 106.0, 107.0, 111.0]), np.array([90.0, 80.0, 60.0, 30.0]),
+                                      np.full(4, 0.5), None)
+    assert V.tolist() == pytest.approx([104.0, 105.0, 105.0, 110.0])
+    assert B.tolist() == pytest.approx([90.0, 105.0, 0.0, 0.0])
+    assert P.tolist() == [0.5, 0.0, 1.0, 1.0]
