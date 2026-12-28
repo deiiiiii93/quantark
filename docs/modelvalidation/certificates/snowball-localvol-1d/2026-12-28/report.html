@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Certification: snowball-localvol-1d</title>
+<style>
+:root {
+  --ground: #eceff1;
+  --paper: #ffffff;
+  --ink: #16212b;
+  --muted: #5d6d79;
+  --rule: #ccd6dc;
+  --rail: #dfe6ea;
+  --accent: #0f7a56;
+  --pass: #0f7a56;
+  --fail: #b3261e;
+  --warn: #a8690f;
+  --err: #6b5b95;
+  --pass-bg: #e4f1eb;
+  --fail-bg: #fae9e7;
+  --warn-bg: #f8eeda;
+  --err-bg: #ece9f3;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ground: #10171d;
+    --paper: #18212a;
+    --ink: #e4ecf1;
+    --muted: #93a4b0;
+    --rule: #31404c;
+    --rail: #26323c;
+    --accent: #46c391;
+    --pass: #46c391;
+    --fail: #f08b80;
+    --warn: #dfa445;
+    --err: #a595c9;
+    --pass-bg: #17332a;
+    --fail-bg: #3a211f;
+    --warn-bg: #35291480;
+    --err-bg: #262137;
+  }
+}
+:root[data-theme="dark"] {
+  --ground: #10171d;
+  --paper: #18212a;
+  --ink: #e4ecf1;
+  --muted: #93a4b0;
+  --rule: #31404c;
+  --rail: #26323c;
+  --accent: #46c391;
+  --pass: #46c391;
+  --fail: #f08b80;
+  --warn: #dfa445;
+  --err: #a595c9;
+  --pass-bg: #17332a;
+  --fail-bg: #3a211f;
+  --warn-bg: #35291480;
+  --err-bg: #262137;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: Charter, "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  font-size: 16px;
+  line-height: 1.55;
+}
+.sheet {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 40px 24px 80px;
+}
+
+.masthead { border-bottom: 3px solid var(--ink); padding-bottom: 18px; }
+.eyebrow {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--muted); margin: 0 0 10px;
+}
+h1 {
+  font-size: clamp(26px, 4vw, 36px); line-height: 1.12; margin: 0 0 6px;
+  letter-spacing: -0.01em; text-wrap: balance;
+}
+.subtitle { margin: 0; color: var(--muted); font-size: 16px; }
+
+.banner {
+  display: flex; flex-wrap: wrap; gap: 10px 28px; align-items: baseline;
+  margin: 22px 0 0; padding: 16px 20px;
+  background: var(--paper); border: 1px solid var(--rule); border-radius: 5px;
+  border-left: 5px solid var(--rule);
+}
+.banner.pass { border-left-color: var(--pass); }
+.banner.fail { border-left-color: var(--fail); }
+.banner.warn { border-left-color: var(--warn); }
+.banner .headline { font-size: 19px; font-weight: 600; }
+.banner .note { color: var(--muted); font-size: 14.5px; }
+
+.quick {
+  margin: 18px 0 0; padding: 12px 18px; border-radius: 5px;
+  background: var(--warn-bg); border-left: 4px solid var(--warn);
+  font-size: 15px;
+}
+
+.stats { display: flex; flex-wrap: wrap; gap: 12px; margin: 22px 0 0; }
+.stat {
+  flex: 1 1 150px; background: var(--paper); border: 1px solid var(--rule);
+  border-radius: 5px; padding: 12px 16px;
+}
+.stat .k {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--muted); display: block; margin-bottom: 4px;
+}
+.stat .v {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 21px; font-variant-numeric: tabular-nums; font-weight: 600;
+}
+.stat .v.small { font-size: 15px; font-weight: 500; }
+
+section { margin: 40px 0 0; }
+h2 {
+  font-size: 19px; margin: 0 0 4px; letter-spacing: -0.005em;
+  border-bottom: 1px solid var(--rule); padding-bottom: 7px;
+}
+.lede { color: var(--muted); font-size: 14.5px; margin: 8px 0 14px; max-width: 74ch; }
+
+.scroll { overflow-x: auto; }
+table {
+  width: 100%; border-collapse: collapse; background: var(--paper);
+  border: 1px solid var(--rule); font-size: 13.5px;
+}
+th, td {
+  text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--rule);
+  white-space: nowrap;
+}
+th {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 10.5px; letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--muted); font-weight: 600; background: var(--rail);
+}
+tbody tr:last-child td { border-bottom: none; }
+td.num {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums; text-align: right;
+}
+td.name { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
+td.wrap { white-space: normal; }
+
+.pill {
+  display: inline-block; padding: 1px 9px; border-radius: 999px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.07em;
+}
+.pill.pass { background: var(--pass-bg); color: var(--pass); }
+.pill.fail { background: var(--fail-bg); color: var(--fail); }
+.pill.warn { background: var(--warn-bg); color: var(--warn); }
+.pill.err  { background: var(--err-bg);  color: var(--err); }
+
+.gauge { display: flex; align-items: center; gap: 8px; min-width: 132px; }
+.track {
+  position: relative; flex: 1; height: 7px; border-radius: 4px;
+  background: var(--rail); overflow: hidden; min-width: 74px;
+}
+.fill { position: absolute; inset: 0 auto 0 0; border-radius: 4px; }
+.fill.pass { background: var(--pass); }
+.fill.fail { background: var(--fail); }
+.fill.warn { background: var(--warn); }
+.fill.err  { background: var(--err); }
+.gauge .pct {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
+  min-width: 38px; text-align: right;
+}
+
+/* Engines side by side: the point is comparing one grid against another. */
+.configs {
+  display: grid; gap: 22px;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  align-items: start;
+}
+.config-block { min-width: 0; }
+h3.cfg-name {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 14px; font-weight: 600; margin: 0 0 4px;
+  padding-bottom: 5px; border-bottom: 2px solid var(--accent);
+}
+p.cfg-head { margin: 0 0 10px; font-size: 13.5px; color: var(--muted); }
+p.cfg-head strong {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase;
+  font-weight: 600; color: var(--ink);
+}
+.configs table { font-size: 12.5px; table-layout: fixed; width: 100%; }
+.configs td { padding: 5px 11px; }
+/* Setting names are long and the columns are narrow: wrap rather than clip,
+   so no reviewer has to scroll a nested box to read a grid setting. */
+.configs td.name { white-space: normal; overflow-wrap: anywhere; width: 62%; }
+.configs td.num { white-space: normal; overflow-wrap: anywhere; }
+
+.meta {
+  margin: 44px 0 0; padding-top: 14px; border-top: 1px solid var(--rule);
+  font-size: 13px; color: var(--muted);
+}
+.meta dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 18px; margin: 0; }
+.meta dt {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 10.5px; letter-spacing: 0.09em; text-transform: uppercase;
+}
+.meta dd {
+  margin: 0; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px; word-break: break-all; color: var(--ink);
+}
+code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.92em;
+}
+.empty { color: var(--muted); font-style: italic; font-size: 14px; }
+
+@media print {
+  body { background: #fff; }
+  .sheet { max-width: none; padding: 0; }
+  section { break-inside: avoid; }
+}
+</style>
+</head><body><div class='sheet'>
+<header class="masthead">
+<p class="eyebrow">quantark &middot; engine release certification</p>
+<h1>snowball-localvol-1d</h1>
+<p class="subtitle">Deterministic engines measured against a statistically controlled stochastic benchmark, in hedge contracts.</p>
+</header>
+<div class="banner pass"><span class="headline">All candidates admitted</span><span class="note">Every cell was measured against a benchmark that met its budget.</span></div>
+<div class="stats"><div class="stat"><span class="k">cells</span><span class="v">48</span></div><div class="stat"><span class="k">candidates</span><span class="v">1</span></div><div class="stat"><span class="k">worst cell margin</span><span class="v">14%</span></div><div class="stat"><span class="k">benchmark batches</span><span class="v">64</span></div><div class="stat"><span class="k">cell bound</span><span class="v small">0.5 c</span></div><div class="stat"><span class="k">bias bound</span><span class="v small">0.1 c</span></div></div>
+<section><h2>Decisions</h2><p class="lede">One decision per candidate engine. ADMITTED requires every cell to pass against a benchmark sharp enough to discriminate; REJECTED requires confident evidence of disagreement; INCONCLUSIVE means the evidence cannot say.</p><div class="scroll"><table><thead><tr><th>candidate</th><th>decision</th><th>cells</th></tr></thead><tbody><tr><td class="name">equity.snowball.localvol_pde</td><td><span class="pill pass">ADMITTED</span></td><td><span class="pill pass">48 PASS</span></td></tr></tbody></table></div></section>
+<section><h2>Engine configuration</h2><p class="lede">The settings each engine was handed, resolved rather than named: a profile like <code>standard</code> is an indirection whose meaning can change between releases, so the certificate records what it expanded to. These are the <em>requested</em> settings.</p><div class="configs"><div class="config-block"><h3 class="cfg-name">equity.snowball.localvol_pde</h3><p class="cfg-head"><strong>spatial points</strong> 400 &middot; <strong>steps/day</strong> 4 &middot; <strong>std devs</strong> 4 &middot; <strong>eps_crit</strong> 0.003 &middot; <strong>max points</strong> 2000 &middot; <strong>max steps</strong> 12000 &middot; <strong>day count</strong> 252</p><div class="scroll"><table><thead><tr><th>setting</th><th>value</th></tr></thead><tbody><tr><td class="name">accuracy</td><td class="num">standard</td></tr><tr><td class="name">engine</td><td class="num">LocalVolSnowballPDESolver</td></tr><tr><td class="name">greeks</td><td class="num">risk-module bump: central difference at S(1 +- spot_bump) on the frozen base layout</td></tr><tr><td class="name">grid.<wbr>bounds</td><td class="num">&mdash;, &mdash;</td></tr><tr><td class="name">grid.<wbr>day_<wbr>count</td><td class="num">252</td></tr><tr><td class="name">grid.<wbr>discrete_<wbr>monitoring_<wbr>damping</td><td class="num">half_step, 1, 1</td></tr><tr><td class="name">grid.<wbr>eps_<wbr>crit</td><td class="num">0.003</td></tr><tr><td class="name">grid.<wbr>event_<wbr>damping_<wbr>steps</td><td class="num">2</td></tr><tr><td class="name">grid.<wbr>max_<wbr>points</td><td class="num">2000</td></tr><tr><td class="name">grid.<wbr>max_<wbr>steps</td><td class="num">12000</td></tr><tr><td class="name">grid.<wbr>num_<wbr>std</td><td class="num">4</td></tr><tr><td class="name">grid.<wbr>points</td><td class="num">400</td></tr><tr><td class="name">grid.<wbr>steps_<wbr>per_<wbr>day</td><td class="num">4</td></tr><tr><td class="name">grid.<wbr>terminal_<wbr>damping_<wbr>steps</td><td class="num">1</td></tr></tbody></table></div></div><div class="config-block"><h3 class="cfg-name">benchmark</h3><div class="scroll"><table><thead><tr><th>setting</th><th>value</th></tr></thead><tbody><tr><td class="name">engine</td><td class="num">LocalVolSnowballMCEngine</td></tr><tr><td class="name">estimator</td><td class="num">plain</td></tr><tr><td class="name">greeks</td><td class="num">paired central difference (common random numbers)</td></tr><tr><td class="name">lv_<wbr>time_<wbr>sampling</td><td class="num">integrated</td></tr><tr><td class="name">method</td><td class="num">randomized_quasi</td></tr><tr><td class="name">paths_<wbr>per_<wbr>batch</td><td class="num">65536</td></tr><tr><td class="name">substeps_<wbr>per_<wbr>interval</td><td class="num">8</td></tr></tbody></table></div></div></div></section>
+<section><h2>Benchmark sampling</h2><p class="lede">Sampling continues until the benchmark is sharp enough for the gate that will judge it. A case that stopped at <code>max_batches</code> never reached that point, and its cells cannot certify anything.</p><div class="scroll"><table><thead><tr><th>case</th><th>batches</th><th>stopped because</th><th>standard errors (raw units)</th></tr></thead><tbody><tr><td>calm_discrete_ki</td><td class="num">4</td><td><span class="pill pass">se_budget_met</span></td><td class="name">delta 0.00665, gamma 6.33e-05, pv 1.19</td></tr><tr><td>calm_european_ki</td><td class="num">4</td><td><span class="pill pass">se_budget_met</span></td><td class="name">delta 0.00784, gamma 0.000152, pv 1.01</td></tr><tr><td>calm_inside_listed_grid</td><td class="num">4</td><td><span class="pill pass">se_budget_met</span></td><td class="name">delta 0.00469, gamma 0.000203, pv 0.506</td></tr><tr><td>calm_near_expiry</td><td class="num">4</td><td><span class="pill pass">se_budget_met</span></td><td class="name">delta 0.00363, gamma 0.000157, pv 0.556</td></tr><tr><td>calm_near_ki</td><td class="num">4</td><td><span class="pill pass">se_budget_met</span></td><td class="name">delta 0.00217, gamma 7.41e-05, pv 0.384</td></tr><tr><td>calm_near_ko</td><td class="num">4</td><td><span class="pill pass">se_budget_met</span></td><td class="name">delta 0.00364, gamma 9.73e-05, pv 0.928</td></tr><tr><td>calm_ordinary</td><td class="num">4</td><td><span class="pill pass">se_budget_met</span></td><td class="name">delta 0.00452, gamma 0.000171, pv 0.905</td></tr><tr><td>calm_stepdown_ko</td><td class="num">4</td><td><span class="pill pass">se_budget_met</span></td><td class="name">delta 0.00765, gamma 0.000169, pv 0.891</td></tr><tr><td>crash_discrete_ki</td><td class="num">4</td><td><span class="pill pass">se_budget_met</span></td><td class="name">delta 0.00216, gamma 0.000222, pv 0.88</td></tr><tr><td>crash_european_ki</td><td class="num">4</td><td><span class="pill pass">se_budget_met</span></td><td class="name">delta 0.00768, gamma 0.000127, pv 1.19</td></tr><tr><td>crash_inside_listed_grid</td><td class="num">4</td><td><span class="pill pass">se_budget_met</span></td><td class="name">delta 0.0059, gamma 0.00013, pv 0.472</td></tr><tr><td>crash_near_expiry</td><td class="num">4</td><td><span class="pill pass">se_budget_met</span></td><td class="name">delta 0.00293, gamma 0.000288, pv 0.626</td></tr><tr><td>crash_near_ki</td><td class="num">4</td><td><span class="pill pass">se_budget_met</span></td><td class="name">delta 0.00306, gamma 0.000278, pv 0.798</td></tr><tr><td>crash_near_ko</td><td class="num">4</td><td><span class="pill pass">se_budget_met</span></td><td class="name">delta 0.00439, gamma 0.000119, pv 0.803</td></tr><tr><td>crash_ordinary</td><td class="num">4</td><td><span class="pill pass">se_budget_met</span></td><td class="name">delta 0.00253, gamma 0.000224, pv 1.14</td></tr><tr><td>crash_stepdown_ko</td><td class="num">4</td><td><span class="pill pass">se_budget_met</span></td><td class="name">delta 0.00607, gamma 0.000293, pv 0.794</td></tr></tbody></table></div><p class="lede">Policy: 65,536 paths per batch, 4&ndash;32 batches, seed 20260828, relative bump 0.01.</p></section>
+<section><h2>Cells</h2><p class="lede">One row per candidate &times; case &times; quantity. The gauge shows how much of the 0.5 c cell bound the disagreement interval (|error| + k&middot;SE) consumed &mdash; a pass near 100% is a pass with no room left. Envelope is the candidate's own discretization error from its refinement ladder.</p><div class="scroll"><table><thead><tr><th>candidate</th><th>case</th><th>quantity</th><th>reference</th><th>SE</th><th>candidate</th><th>err (c)</th><th>envelope (c)</th><th>interval vs bound</th><th>verdict</th></tr></thead><tbody><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_ordinary</td><td>pv</td><td class="num">4640.92</td><td class="num">1.14</td><td class="num">4641.05</td><td class="num">0.002656</td><td class="num">0.000771</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:9.6%"></div></div><span class="pct">10%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_ordinary</td><td>delta</td><td class="num">0.670499</td><td class="num">0.00253</td><td class="num">0.670926</td><td class="num">0.0004272</td><td class="num">5.63e-05</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:1.5%"></div></div><span class="pct">1%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_ordinary</td><td>gamma</td><td class="num">-0.000589404</td><td class="num">0.000224</td><td class="num">-0.000858253</td><td class="num">-0.01342</td><td class="num">3.56e-05</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:7.2%"></div></div><span class="pct">7%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_inside_listed_grid</td><td>pv</td><td class="num">4650.16</td><td class="num">0.472</td><td class="num">4649.58</td><td class="num">-0.01158</td><td class="num">0.000552</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:6.1%"></div></div><span class="pct">6%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_inside_listed_grid</td><td>delta</td><td class="num">0.662002</td><td class="num">0.0059</td><td class="num">0.661592</td><td class="num">-0.0004102</td><td class="num">9.7e-05</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:2.4%"></div></div><span class="pct">2%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_inside_listed_grid</td><td>gamma</td><td class="num">-0.00106829</td><td class="num">0.00013</td><td class="num">-0.000863548</td><td class="num">0.01022</td><td class="num">0.000259</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:4.6%"></div></div><span class="pct">5%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_near_ko</td><td>pv</td><td class="num">4718.13</td><td class="num">0.803</td><td class="num">4717.86</td><td class="num">-0.005456</td><td class="num">0.000622</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:7.5%"></div></div><span class="pct">8%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_near_ko</td><td>delta</td><td class="num">0.56052</td><td class="num">0.00439</td><td class="num">0.557128</td><td class="num">-0.003392</td><td class="num">3.74e-06</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:2.4%"></div></div><span class="pct">2%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_near_ko</td><td>gamma</td><td class="num">-0.000895048</td><td class="num">0.000119</td><td class="num">-0.000948169</td><td class="num">-0.002652</td><td class="num">0.000314</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:2.9%"></div></div><span class="pct">3%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_near_ki</td><td>pv</td><td class="num">4050.52</td><td class="num">0.798</td><td class="num">4051.51</td><td class="num">0.01997</td><td class="num">0.000111</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:10.4%"></div></div><span class="pct">10%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_near_ki</td><td>delta</td><td class="num">0.916824</td><td class="num">0.00306</td><td class="num">0.924939</td><td class="num">0.008115</td><td class="num">4.64e-05</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:2.8%"></div></div><span class="pct">3%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_near_ki</td><td>gamma</td><td class="num">-0.000307136</td><td class="num">0.000278</td><td class="num">-8.98968e-05</td><td class="num">0.01085</td><td class="num">3.71e-05</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:7.7%"></div></div><span class="pct">8%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_discrete_ki</td><td>pv</td><td class="num">4651.73</td><td class="num">0.88</td><td class="num">4650.79</td><td class="num">-0.01874</td><td class="num">0.000614</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:10.8%"></div></div><span class="pct">11%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_discrete_ki</td><td>delta</td><td class="num">0.679067</td><td class="num">0.00216</td><td class="num">0.664009</td><td class="num">-0.01506</td><td class="num">6.21e-05</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:3.9%"></div></div><span class="pct">4%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_discrete_ki</td><td>gamma</td><td class="num">-0.00109224</td><td class="num">0.000222</td><td class="num">-0.000876417</td><td class="num">0.01078</td><td class="num">3.67e-05</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:6.6%"></div></div><span class="pct">7%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_european_ki</td><td>pv</td><td class="num">4733.41</td><td class="num">1.19</td><td class="num">4732.82</td><td class="num">-0.01184</td><td class="num">6.56e-05</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:11.9%"></div></div><span class="pct">12%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_european_ki</td><td>delta</td><td class="num">0.578046</td><td class="num">0.00768</td><td class="num">0.564452</td><td class="num">-0.01359</td><td class="num">8.57e-05</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:5.8%"></div></div><span class="pct">6%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_european_ki</td><td>gamma</td><td class="num">-0.00108443</td><td class="num">0.000127</td><td class="num">-0.000883249</td><td class="num">0.01005</td><td class="num">3.47e-05</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:4.5%"></div></div><span class="pct">5%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_stepdown_ko</td><td>pv</td><td class="num">4671.57</td><td class="num">0.794</td><td class="num">4671.53</td><td class="num">-0.0008351</td><td class="num">0.000686</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:6.5%"></div></div><span class="pct">7%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_stepdown_ko</td><td>delta</td><td class="num">0.638555</td><td class="num">0.00607</td><td class="num">0.639553</td><td class="num">0.000998</td><td class="num">6.99e-05</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:2.6%"></div></div><span class="pct">3%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_stepdown_ko</td><td>gamma</td><td class="num">-0.000896486</td><td class="num">0.000293</td><td class="num">-0.000882295</td><td class="num">0.0007086</td><td class="num">1.79e-05</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:6.0%"></div></div><span class="pct">6%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_near_expiry</td><td>pv</td><td class="num">4801.38</td><td class="num">0.626</td><td class="num">4800.23</td><td class="num">-0.02312</td><td class="num">0.000506</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:9.6%"></div></div><span class="pct">10%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_near_expiry</td><td>delta</td><td class="num">0.582263</td><td class="num">0.00293</td><td class="num">0.587977</td><td class="num">0.005714</td><td class="num">0.000166</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:2.3%"></div></div><span class="pct">2%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>crash_near_expiry</td><td>gamma</td><td class="num">-0.00144105</td><td class="num">0.000288</td><td class="num">-0.00124435</td><td class="num">0.009822</td><td class="num">0.000722</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:7.7%"></div></div><span class="pct">8%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_ordinary</td><td>pv</td><td class="num">4886.23</td><td class="num">0.905</td><td class="num">4886.64</td><td class="num">0.008286</td><td class="num">0.000137</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:8.9%"></div></div><span class="pct">9%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_ordinary</td><td>delta</td><td class="num">0.573862</td><td class="num">0.00452</td><td class="num">0.572516</td><td class="num">-0.001346</td><td class="num">0.000238</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:2.1%"></div></div><span class="pct">2%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_ordinary</td><td>gamma</td><td class="num">-0.00125374</td><td class="num">0.000171</td><td class="num">-0.00150153</td><td class="num">-0.01237</td><td class="num">0.000838</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:5.9%"></div></div><span class="pct">6%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_inside_listed_grid</td><td>pv</td><td class="num">4978.75</td><td class="num">0.506</td><td class="num">4977.72</td><td class="num">-0.02068</td><td class="num">0.000121</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:8.2%"></div></div><span class="pct">8%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_inside_listed_grid</td><td>delta</td><td class="num">0.447086</td><td class="num">0.00469</td><td class="num">0.455993</td><td class="num">0.008907</td><td class="num">0.000131</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:3.7%"></div></div><span class="pct">4%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_inside_listed_grid</td><td>gamma</td><td class="num">-0.00197496</td><td class="num">0.000203</td><td class="num">-0.00186675</td><td class="num">0.005403</td><td class="num">0.000656</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:5.1%"></div></div><span class="pct">5%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_near_ko</td><td>pv</td><td class="num">4957.75</td><td class="num">0.928</td><td class="num">4957.94</td><td class="num">0.003876</td><td class="num">0.000814</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:8.2%"></div></div><span class="pct">8%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_near_ko</td><td>delta</td><td class="num">0.348237</td><td class="num">0.00364</td><td class="num">0.354938</td><td class="num">0.006701</td><td class="num">0.000167</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:2.8%"></div></div><span class="pct">3%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_near_ko</td><td>gamma</td><td class="num">-0.00122692</td><td class="num">9.73e-05</td><td class="num">-0.00122915</td><td class="num">-0.0001111</td><td class="num">0.00102</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:2.0%"></div></div><span class="pct">2%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_near_ki</td><td>pv</td><td class="num">4073.74</td><td class="num">0.384</td><td class="num">4072.68</td><td class="num">-0.02108</td><td class="num">0.000246</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:7.3%"></div></div><span class="pct">7%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_near_ki</td><td>delta</td><td class="num">1.04641</td><td class="num">0.00217</td><td class="num">1.03817</td><td class="num">-0.008236</td><td class="num">0.00113</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:2.5%"></div></div><span class="pct">3%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_near_ki</td><td>gamma</td><td class="num">-0.000181273</td><td class="num">7.41e-05</td><td class="num">0.000143657</td><td class="num">0.01622</td><td class="num">0.00247</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:4.7%"></div></div><span class="pct">5%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_discrete_ki</td><td>pv</td><td class="num">4947.46</td><td class="num">1.19</td><td class="num">4948.56</td><td class="num">0.02208</td><td class="num">0.000294</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:13.9%"></div></div><span class="pct">14%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_discrete_ki</td><td>delta</td><td class="num">0.460936</td><td class="num">0.00665</td><td class="num">0.465431</td><td class="num">0.004495</td><td class="num">0.000274</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:3.6%"></div></div><span class="pct">4%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_discrete_ki</td><td>gamma</td><td class="num">-0.00147507</td><td class="num">6.33e-05</td><td class="num">-0.00160311</td><td class="num">-0.006393</td><td class="num">0.000885</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:2.5%"></div></div><span class="pct">3%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_european_ki</td><td>pv</td><td class="num">5044.65</td><td class="num">1.01</td><td class="num">5044.67</td><td class="num">0.000529</td><td class="num">0.00014</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:8.2%"></div></div><span class="pct">8%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_european_ki</td><td>delta</td><td class="num">0.249809</td><td class="num">0.00784</td><td class="num">0.249103</td><td class="num">-0.0007054</td><td class="num">0.000228</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:3.3%"></div></div><span class="pct">3%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_european_ki</td><td>gamma</td><td class="num">-0.00144285</td><td class="num">0.000152</td><td class="num">-0.0014494</td><td class="num">-0.0003268</td><td class="num">0.000783</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:3.1%"></div></div><span class="pct">3%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_stepdown_ko</td><td>pv</td><td class="num">4893.82</td><td class="num">0.891</td><td class="num">4893.82</td><td class="num">-1.024e-05</td><td class="num">0.000866</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:7.1%"></div></div><span class="pct">7%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_stepdown_ko</td><td>delta</td><td class="num">0.542295</td><td class="num">0.00765</td><td class="num">0.539729</td><td class="num">-0.002566</td><td class="num">0.000157</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:3.6%"></div></div><span class="pct">4%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_stepdown_ko</td><td>gamma</td><td class="num">-0.00137087</td><td class="num">0.000169</td><td class="num">-0.00137985</td><td class="num">-0.0004482</td><td class="num">0.000365</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:3.5%"></div></div><span class="pct">3%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_near_expiry</td><td>pv</td><td class="num">5376.88</td><td class="num">0.556</td><td class="num">5375.71</td><td class="num">-0.02334</td><td class="num">0.00145</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:9.1%"></div></div><span class="pct">9%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_near_expiry</td><td>delta</td><td class="num">-0.105894</td><td class="num">0.00363</td><td class="num">-0.103586</td><td class="num">0.002308</td><td class="num">9.39e-05</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:1.9%"></div></div><span class="pct">2%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>calm_near_expiry</td><td>gamma</td><td class="num">-0.00366528</td><td class="num">0.000157</td><td class="num">-0.00349076</td><td class="num">0.008714</td><td class="num">0.000538</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:4.9%"></div></div><span class="pct">5%</span></div></td><td><span class="pill pass">PASS</span></td></tr></tbody></table></div></section>
+<section><h2>Aggregate bias</h2><p class="lede">Per-cell bounds are blind to a small error repeated with the same sign in every case. This gate catches exactly that: it measures the mean <em>signed</em> error across cells against a 0.1 c budget.</p><div class="scroll"><table><thead><tr><th>candidate</th><th>quantity</th><th>cells</th><th>mean bias (c)</th><th>SE (c)</th><th>bias vs bound</th><th>passed</th></tr></thead><tbody><tr><td class="name">equity.snowball.localvol_pde</td><td>pv</td><td class="num">16</td><td class="num">-0.004955</td><td class="num">0.00427</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:13.5%"></div></div><span class="pct">13%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>delta</td><td class="num">16</td><td class="num">-0.0004777</td><td class="num">0.00128</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:3.0%"></div></div><span class="pct">3%</span></div></td><td><span class="pill pass">PASS</span></td></tr><tr><td class="name">equity.snowball.localvol_pde</td><td>gamma</td><td class="num">16</td><td class="num">0.00294</td><td class="num">0.00233</td><td><div class="gauge"><div class="track"><div class="fill pass" style="width:7.6%"></div></div><span class="pct">8%</span></div></td><td><span class="pill pass">PASS</span></td></tr></tbody></table></div></section>
+<div class="meta"><dl><dt>evidence digest</dt><dd>eb702418f0217d43496e6065e6520eae7fe6ef4df1ff4b88cbe0beb74501b01d</dd><dt>machine</dt><dd>arm64 &middot; macOS-27.2.1-arm64-arm-64bit</dd><dt>python</dt><dd>3.11.8 &middot; numpy 2.4.6</dd><dt>quantark</dt><dd>f25914f5133fb5ade44a181e98f8ba55f0a0bcff</dd><dt>schema</dt><dd>1</dd></dl></div>
+</div></body></html>

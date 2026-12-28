@@ -1,0 +1,1682 @@
+{
+  "aggregates": [
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "cells": 16,
+      "mean_signed_bias_c": -0.004955339879372061,
+      "passed": true,
+      "quantity": "pv",
+      "se_adequate": true,
+      "se_of_mean_c": 0.004270801394155264,
+      "within_bound": true
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "cells": 16,
+      "mean_signed_bias_c": -0.0004777403644161335,
+      "passed": true,
+      "quantity": "delta",
+      "se_adequate": true,
+      "se_of_mean_c": 0.0012760971053124282,
+      "within_bound": true
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "cells": 16,
+      "mean_signed_bias_c": 0.002939647441412629,
+      "passed": true,
+      "quantity": "gamma",
+      "se_adequate": true,
+      "se_of_mean_c": 0.002332408294149893,
+      "within_bound": true
+    }
+  ],
+  "cells": [
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 4641.0495733334365,
+      "case": "crash_ordinary",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0007705986549155474,
+        "envelope_within_bound": true,
+        "interval_c": 0.04823842162175754,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.022791050157262772,
+        "signed_err_c": 0.0026563213072319947
+      },
+      "identity_hash": "1b31f135514aa2002f1268e9dd4cdcb6fe65a47b39c49c2185c8ba83847bc540",
+      "quantity": "pv",
+      "reference": {
+        "se": 1.1379810649547952,
+        "value": 4640.916940421429
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 0.670925741556533,
+      "case": "crash_ordinary",
+      "error": null,
+      "gate": {
+        "envelope_c": 5.63238870127103e-05,
+        "envelope_within_bound": true,
+        "interval_c": 0.005484473520212226,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.002528654756230057,
+        "signed_err_c": 0.0004271640077521122
+      },
+      "identity_hash": "1b31f135514aa2002f1268e9dd4cdcb6fe65a47b39c49c2185c8ba83847bc540",
+      "quantity": "delta",
+      "reference": {
+        "se": 0.0025286547562300564,
+        "value": 0.6704985775487808
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": -0.0008582529169131323,
+      "case": "crash_ordinary",
+      "error": null,
+      "gate": {
+        "envelope_c": 3.558993773181585e-05,
+        "envelope_within_bound": true,
+        "interval_c": 0.035806780783851695,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.01119143732516348,
+        "signed_err_c": -0.013423906133524734
+      },
+      "identity_hash": "1b31f135514aa2002f1268e9dd4cdcb6fe65a47b39c49c2185c8ba83847bc540",
+      "quantity": "gamma",
+      "reference": {
+        "se": 0.00022413783257438965,
+        "value": -0.0005894040516574501
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 4649.583024406689,
+      "case": "crash_inside_listed_grid",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0005522792550082246,
+        "envelope_within_bound": true,
+        "interval_c": 0.030488115459409822,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.009454092830377523,
+        "signed_err_c": -0.011579929798654777
+      },
+      "identity_hash": "f7852ccf0f3caf3c5dfd87b444e0d2e16eea97851e733c0f082885e6aff2860c",
+      "quantity": "pv",
+      "reference": {
+        "se": 0.4720527818182215,
+        "value": 4650.161222460462
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 0.661592003698948,
+      "case": "crash_inside_listed_grid",
+      "error": null,
+      "gate": {
+        "envelope_c": 9.698559180637557e-05,
+        "envelope_within_bound": true,
+        "interval_c": 0.012218057257680088,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.005903938003685375,
+        "signed_err_c": -0.00041018125030933833
+      },
+      "identity_hash": "f7852ccf0f3caf3c5dfd87b444e0d2e16eea97851e733c0f082885e6aff2860c",
+      "quantity": "delta",
+      "reference": {
+        "se": 0.005903938003685374,
+        "value": 0.6620021849492573
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": -0.0008635477994139411,
+      "case": "crash_inside_listed_grid",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.00025874026963940117,
+        "envelope_within_bound": true,
+        "interval_c": 0.023210577710545886,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.006493902966816349,
+        "signed_err_c": 0.010222771776913187
+      },
+      "identity_hash": "f7852ccf0f3caf3c5dfd87b444e0d2e16eea97851e733c0f082885e6aff2860c",
+      "quantity": "gamma",
+      "reference": {
+        "se": 0.00013005740850265213,
+        "value": -0.0010682855683355477
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 4717.862094809405,
+      "case": "crash_near_ko",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0006217877109213545,
+        "envelope_within_bound": true,
+        "interval_c": 0.03763517247075333,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.01608951909776055,
+        "signed_err_c": -0.005456134275232226
+      },
+      "identity_hash": "c0305fd5da16eb66769ac4d7af9ab5d7484b79997825ce491f65e66e1166f976",
+      "quantity": "pv",
+      "reference": {
+        "se": 0.8033665825462368,
+        "value": 4718.134525322708
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 0.557127678555453,
+      "case": "crash_near_ko",
+      "error": null,
+      "gate": {
+        "envelope_c": 3.7385900686359723e-06,
+        "envelope_within_bound": true,
+        "interval_c": 0.012167402156726868,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.004387705813435127,
+        "signed_err_c": -0.003391990529856615
+      },
+      "identity_hash": "c0305fd5da16eb66769ac4d7af9ab5d7484b79997825ce491f65e66e1166f976",
+      "quantity": "delta",
+      "reference": {
+        "se": 0.004387705813435126,
+        "value": 0.5605196690853096
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": -0.0009481693017896314,
+      "case": "crash_near_ko",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0003143874036683586,
+        "envelope_within_bound": true,
+        "interval_c": 0.014569294478667913,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.005958435351242177,
+        "signed_err_c": -0.00265242377618356
+      },
+      "identity_hash": "c0305fd5da16eb66769ac4d7af9ab5d7484b79997825ce491f65e66e1166f976",
+      "quantity": "gamma",
+      "reference": {
+        "se": 0.00011933326760086511,
+        "value": -0.0008950475713997525
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 4051.512468913774,
+      "case": "crash_near_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.00011146295839822407,
+        "envelope_within_bound": true,
+        "interval_c": 0.05193737953660335,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.015981949351125527,
+        "signed_err_c": 0.019973480834352297
+      },
+      "identity_hash": "f370e05566a5446d45d14447c50e39c9e6774e720570c6d821428ceb02aee86d",
+      "quantity": "pv",
+      "reference": {
+        "se": 0.7979955121485162,
+        "value": 4050.5151720435597
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 0.9249388233340841,
+      "case": "crash_near_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 4.6429619393606465e-05,
+        "envelope_within_bound": true,
+        "interval_c": 0.014225826681295836,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.003055561539591876,
+        "signed_err_c": 0.008114703602112085
+      },
+      "identity_hash": "f370e05566a5446d45d14447c50e39c9e6774e720570c6d821428ceb02aee86d",
+      "quantity": "delta",
+      "reference": {
+        "se": 0.0030555615395918756,
+        "value": 0.916824119731972
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": -8.989676076474949e-05,
+      "case": "crash_near_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 3.713417900328017e-05,
+        "envelope_within_bound": true,
+        "interval_c": 0.038598283155672666,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.013875659227898846,
+        "signed_err_c": 0.010846964699874975
+      },
+      "identity_hash": "f370e05566a5446d45d14447c50e39c9e6774e720570c6d821428ceb02aee86d",
+      "quantity": "gamma",
+      "reference": {
+        "se": 0.0002778964036986774,
+        "value": -0.00030713562715900663
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 4650.794768724939,
+      "case": "crash_discrete_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0006142855113213493,
+        "envelope_within_bound": true,
+        "interval_c": 0.05397362478035923,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.017618291958280827,
+        "signed_err_c": -0.018737040863797582
+      },
+      "identity_hash": "09e0aa5c9ae3db75e8a30ac55584af3cbf6c04ad0f58592de7660487896513f6",
+      "quantity": "pv",
+      "reference": {
+        "se": 0.8796998166835178,
+        "value": 4651.730328849161
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 0.6640086420109211,
+      "case": "crash_discrete_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 6.206732571278907e-05,
+        "envelope_within_bound": true,
+        "interval_c": 0.019373848452645805,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.0021576177027731844,
+        "signed_err_c": -0.015058613047099436
+      },
+      "identity_hash": "09e0aa5c9ae3db75e8a30ac55584af3cbf6c04ad0f58592de7660487896513f6",
+      "quantity": "delta",
+      "reference": {
+        "se": 0.002157617702773184,
+        "value": 0.6790672550580206
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": -0.0008764171282892478,
+      "case": "crash_discrete_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 3.6712714346913216e-05,
+        "envelope_within_bound": true,
+        "interval_c": 0.03291972313896655,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.011071839610443767,
+        "signed_err_c": 0.010776043918079016
+      },
+      "identity_hash": "09e0aa5c9ae3db75e8a30ac55584af3cbf6c04ad0f58592de7660487896513f6",
+      "quantity": "gamma",
+      "reference": {
+        "se": 0.00022174257522010384,
+        "value": -0.0010922356203513818
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 4732.820654641647,
+      "case": "crash_european_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 6.562275257122451e-05,
+        "envelope_within_bound": true,
+        "interval_c": 0.05956677010070418,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.02386551079072936,
+        "signed_err_c": -0.011835748519245457
+      },
+      "identity_hash": "fb5e304516508dc2b43243ecebe8d1ab62bdf76ff8eed9e97808af52e23d14f9",
+      "quantity": "pv",
+      "reference": {
+        "se": 1.191630012567447,
+        "value": 4733.411625992749
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 0.5644519879781714,
+      "case": "crash_european_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 8.574454811338673e-05,
+        "envelope_within_bound": true,
+        "interval_c": 0.0289569976029425,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.007681254937670599,
+        "signed_err_c": -0.013594487727601303
+      },
+      "identity_hash": "fb5e304516508dc2b43243ecebe8d1ab62bdf76ff8eed9e97808af52e23d14f9",
+      "quantity": "delta",
+      "reference": {
+        "se": 0.0076812549376705985,
+        "value": 0.5780464757057727
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": -0.0008832493176071538,
+      "case": "crash_european_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 3.467580987767541e-05,
+        "envelope_within_bound": true,
+        "interval_c": 0.022684427185530785,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.006319710366733587,
+        "signed_err_c": 0.010045006452063613
+      },
+      "identity_hash": "fb5e304516508dc2b43243ecebe8d1ab62bdf76ff8eed9e97808af52e23d14f9",
+      "quantity": "gamma",
+      "reference": {
+        "se": 0.00012656874563490226,
+        "value": -0.0010844268704938568
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 4671.532343218766,
+      "case": "crash_stepdown_ko",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0006858483671686226,
+        "envelope_within_bound": true,
+        "interval_c": 0.03265337042915363,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.015909131331899626,
+        "signed_err_c": -0.0008351077653543753
+      },
+      "identity_hash": "84e21bbece3f4fcacc90538b43ce22750b07416aed6f44523adeabcd6426271b",
+      "quantity": "pv",
+      "reference": {
+        "se": 0.7943596319896467,
+        "value": 4671.574041026353
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 0.6395525988333425,
+      "case": "crash_stepdown_ko",
+      "error": null,
+      "gate": {
+        "envelope_c": 6.994675725702228e-05,
+        "envelope_within_bound": true,
+        "interval_c": 0.013145550280945174,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.006073787496641703,
+        "signed_err_c": 0.0009979752876617678
+      },
+      "identity_hash": "84e21bbece3f4fcacc90538b43ce22750b07416aed6f44523adeabcd6426271b",
+      "quantity": "delta",
+      "reference": {
+        "se": 0.006073787496641702,
+        "value": 0.6385546235456807
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": -0.0008822947767189029,
+      "case": "crash_stepdown_ko",
+      "error": null,
+      "gate": {
+        "envelope_c": 1.791230402036658e-05,
+        "envelope_within_bound": true,
+        "interval_c": 0.030008558425923166,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.01464998395116885,
+        "signed_err_c": 0.0007085905235854665
+      },
+      "identity_hash": "84e21bbece3f4fcacc90538b43ce22750b07416aed6f44523adeabcd6426271b",
+      "quantity": "gamma",
+      "reference": {
+        "se": 0.00029340428353036535,
+        "value": -0.0008964861571041635
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 4800.228952002836,
+      "case": "crash_near_expiry",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0005056308901042409,
+        "envelope_within_bound": true,
+        "interval_c": 0.0482012773914401,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.012538868646101983,
+        "signed_err_c": -0.02312354009923614
+      },
+      "identity_hash": "d9dcee5ece7d3756797ebaed2bba38633725732e38d8e2d49904ddce2d880428",
+      "quantity": "pv",
+      "reference": {
+        "se": 0.6260788773119503,
+        "value": 4801.383534639708
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 0.5879769319090554,
+      "case": "crash_near_expiry",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.00016589317528481476,
+        "envelope_within_bound": true,
+        "interval_c": 0.011579867737038162,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.0029327300613256825,
+        "signed_err_c": 0.005714407614386797
+      },
+      "identity_hash": "d9dcee5ece7d3756797ebaed2bba38633725732e38d8e2d49904ddce2d880428",
+      "quantity": "delta",
+      "reference": {
+        "se": 0.002932730061325682,
+        "value": 0.5822625242946686
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": -0.0012443459000078445,
+      "case": "crash_near_expiry",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.00072215372474565,
+        "envelope_within_bound": true,
+        "interval_c": 0.03858084086945824,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.014379529809559725,
+        "signed_err_c": 0.009821781250338791
+      },
+      "identity_hash": "d9dcee5ece7d3756797ebaed2bba38633725732e38d8e2d49904ddce2d880428",
+      "quantity": "gamma",
+      "reference": {
+        "se": 0.0002879877312726194,
+        "value": -0.0014410527838073799
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 4886.6412904644985,
+      "case": "calm_ordinary",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.000136820830296889,
+        "envelope_within_bound": true,
+        "interval_c": 0.04454683916856386,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.01813032939856968,
+        "signed_err_c": 0.0082861803714245
+      },
+      "identity_hash": "c2fb18a8fb5403a8912b9eb69ee3e26062772ab52d85c29d86a78233bd930ce4",
+      "quantity": "pv",
+      "reference": {
+        "se": 0.9052663837164525,
+        "value": 4886.227552778064
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 0.5725163632979282,
+      "case": "calm_ordinary",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0002381607433222799,
+        "envelope_within_bound": true,
+        "interval_c": 0.010377648551219988,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.004516057323509382,
+        "signed_err_c": -0.001345533904201224
+      },
+      "identity_hash": "c2fb18a8fb5403a8912b9eb69ee3e26062772ab52d85c29d86a78233bd930ce4",
+      "quantity": "delta",
+      "reference": {
+        "se": 0.004516057323509381,
+        "value": 0.5738618972021294
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": -0.0015015314847637304,
+      "case": "calm_ordinary",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0008380696673671051,
+        "envelope_within_bound": true,
+        "interval_c": 0.029495828715960737,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.008561687005428675,
+        "signed_err_c": -0.012372454705103387
+      },
+      "identity_hash": "c2fb18a8fb5403a8912b9eb69ee3e26062772ab52d85c29d86a78233bd930ce4",
+      "quantity": "gamma",
+      "reference": {
+        "se": 0.00017147019751094107,
+        "value": -0.0012537406871517558
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 4977.718501482845,
+      "case": "calm_inside_listed_grid",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.00012131037513401042,
+        "envelope_within_bound": true,
+        "interval_c": 0.04097113544797918,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.010143141254423343,
+        "signed_err_c": -0.020684852939132494
+      },
+      "identity_hash": "69491f166c7cda389160a02853a3e8a75713bea4a2ccd59d1ccb0af7c5e23946",
+      "quantity": "pv",
+      "reference": {
+        "se": 0.5064576931316745,
+        "value": 4978.751317909191
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 0.45599270991087765,
+      "case": "calm_inside_listed_grid",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0001314778440248965,
+        "envelope_within_bound": true,
+        "interval_c": 0.018293359362022796,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.004693279173895497,
+        "signed_err_c": 0.008906801014231804
+      },
+      "identity_hash": "69491f166c7cda389160a02853a3e8a75713bea4a2ccd59d1ccb0af7c5e23946",
+      "quantity": "delta",
+      "reference": {
+        "se": 0.004693279173895496,
+        "value": 0.44708590889664585
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": -0.0018667493972308906,
+      "case": "calm_inside_listed_grid",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0006560687810679446,
+        "envelope_within_bound": true,
+        "interval_c": 0.025658089147372252,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.010127547985973904,
+        "signed_err_c": 0.005402993175424443
+      },
+      "identity_hash": "69491f166c7cda389160a02853a3e8a75713bea4a2ccd59d1ccb0af7c5e23946",
+      "quantity": "gamma",
+      "reference": {
+        "se": 0.0002028306632040364,
+        "value": -0.001974958481065988
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 4957.942965129502,
+      "case": "calm_near_ko",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0008144654140345276,
+        "envelope_within_bound": true,
+        "interval_c": 0.04103075466615783,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.01857760982811063,
+        "signed_err_c": 0.0038755350099365727
+      },
+      "identity_hash": "62f535b160867a68d40c8cd9edf870681a4f238d30c28ede645eb235ff8ac25c",
+      "quantity": "pv",
+      "reference": {
+        "se": 0.9275995652078831,
+        "value": 4957.749455597144
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 0.35493829603996513,
+      "case": "calm_near_ko",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.00016730268378201132,
+        "envelope_within_bound": true,
+        "interval_c": 0.013980574962839474,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.003639805483733425,
+        "signed_err_c": 0.006700963995372623
+      },
+      "identity_hash": "62f535b160867a68d40c8cd9edf870681a4f238d30c28ede645eb235ff8ac25c",
+      "quantity": "delta",
+      "reference": {
+        "se": 0.0036398054837334247,
+        "value": 0.3482373320445925
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": -0.001229147478305729,
+      "case": "calm_near_ko",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0010245744754667117,
+        "envelope_within_bound": true,
+        "interval_c": 0.00982585921418461,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.004857365327246143,
+        "signed_err_c": -0.00011112855969232463
+      },
+      "identity_hash": "62f535b160867a68d40c8cd9edf870681a4f238d30c28ede645eb235ff8ac25c",
+      "quantity": "gamma",
+      "reference": {
+        "se": 9.728145767505675e-05,
+        "value": -0.0012269218379538374
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 4072.68290415648,
+      "case": "calm_near_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.00024567843913102016,
+        "envelope_within_bound": true,
+        "interval_c": 0.03646376269941403,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.007690571651597071,
+        "signed_err_c": -0.021082619396219887
+      },
+      "identity_hash": "5fddad40fdf7a6e09d2fdf1e6ba596b7bc3b04c663f22f456d8b580d8dbcf938",
+      "quantity": "pv",
+      "reference": {
+        "se": 0.38399831766447584,
+        "value": 4073.735581479684
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 1.0381696512949548,
+      "case": "calm_near_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0011280160832352062,
+        "envelope_within_bound": true,
+        "interval_c": 0.012584196011389982,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.0021739969278448336,
+        "signed_err_c": -0.008236202155700314
+      },
+      "identity_hash": "5fddad40fdf7a6e09d2fdf1e6ba596b7bc3b04c663f22f456d8b580d8dbcf938",
+      "quantity": "delta",
+      "reference": {
+        "se": 0.002173996927844833,
+        "value": 1.046405853450655
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 0.00014365686725803834,
+      "case": "calm_near_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.002466853752738645,
+        "envelope_within_bound": true,
+        "interval_c": 0.023625954504443956,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.003700922466211642,
+        "signed_err_c": 0.016224109572020674
+      },
+      "identity_hash": "5fddad40fdf7a6e09d2fdf1e6ba596b7bc3b04c663f22f456d8b580d8dbcf938",
+      "quantity": "gamma",
+      "reference": {
+        "se": 7.412066171674021e-05,
+        "value": -0.00018127340302509547
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 4948.559130043761,
+      "case": "calm_discrete_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.00029376110988748704,
+        "envelope_within_bound": true,
+        "interval_c": 0.06972107471054106,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.023821067987778877,
+        "signed_err_c": 0.022078938734983303
+      },
+      "identity_hash": "3ab99b3271152c72ffb5c32b12f7fc4934440e000c9dae87e211922d434e0b56",
+      "quantity": "pv",
+      "reference": {
+        "se": 1.1894109367511863,
+        "value": 4947.4567054498375
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 0.465430635839907,
+      "case": "calm_discrete_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0002740669176846123,
+        "envelope_within_bound": true,
+        "interval_c": 0.017795993721236105,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.006650701789266146,
+        "signed_err_c": 0.004494590142703815
+      },
+      "identity_hash": "3ab99b3271152c72ffb5c32b12f7fc4934440e000c9dae87e211922d434e0b56",
+      "quantity": "delta",
+      "reference": {
+        "se": 0.006650701789266145,
+        "value": 0.4609360456972032
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": -0.0016031120300476333,
+      "case": "calm_discrete_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0008854116565381357,
+        "envelope_within_bound": true,
+        "interval_c": 0.012718200152510808,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.003162416289739817,
+        "signed_err_c": -0.006393367573031173
+      },
+      "identity_hash": "3ab99b3271152c72ffb5c32b12f7fc4934440e000c9dae87e211922d434e0b56",
+      "quantity": "gamma",
+      "reference": {
+        "se": 6.333566567776598e-05,
+        "value": -0.00147506810601577
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 5044.673481129066,
+      "case": "calm_european_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.00014029845978029415,
+        "envelope_within_bound": true,
+        "interval_c": 0.04102314110146881,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.020247071414179117,
+        "signed_err_c": 0.0005289982731105761
+      },
+      "identity_hash": "849d6120aba6a9d8f609a2e9531ecfc602055c2b5a0b9f1aebb0902f6198e9e9",
+      "quantity": "pv",
+      "reference": {
+        "se": 1.010957535134948,
+        "value": 5044.647067689842
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 0.2491034430012442,
+      "case": "calm_european_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.00022829019364062344,
+        "envelope_within_bound": true,
+        "interval_c": 0.016394351691810315,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.007844464427788389,
+        "signed_err_c": -0.0007054228362335381
+      },
+      "identity_hash": "849d6120aba6a9d8f609a2e9531ecfc602055c2b5a0b9f1aebb0902f6198e9e9",
+      "quantity": "delta",
+      "reference": {
+        "se": 0.007844464427788387,
+        "value": 0.24980886583747774
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": -0.001449395056511739,
+      "case": "calm_european_ki",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0007826392449249524,
+        "envelope_within_bound": true,
+        "interval_c": 0.015493077691602603,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.007583114396663805,
+        "signed_err_c": -0.0003268488982749914
+      },
+      "identity_hash": "849d6120aba6a9d8f609a2e9531ecfc602055c2b5a0b9f1aebb0902f6198e9e9",
+      "quantity": "gamma",
+      "reference": {
+        "se": 0.00015187171903382373,
+        "value": -0.0014428490516054735
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 4893.821459818841,
+      "case": "calm_stepdown_ko",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0008659363105575088,
+        "envelope_within_bound": true,
+        "interval_c": 0.0357125799139736,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.01785117201096112,
+        "signed_err_c": -1.0235892051363986e-05
+      },
+      "identity_hash": "4fae81fa3253c1472d36951ec34d501194857c33bf2116c1b26cf2c0b8943418",
+      "quantity": "pv",
+      "reference": {
+        "se": 0.8913277622379001,
+        "value": 4893.821970907678
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 0.5397286435647324,
+      "case": "calm_stepdown_ko",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.00015695280440486406,
+        "envelope_within_bound": true,
+        "interval_c": 0.017865321185355835,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.00764962585060844,
+        "signed_err_c": -0.0025660694841389557
+      },
+      "identity_hash": "4fae81fa3253c1472d36951ec34d501194857c33bf2116c1b26cf2c0b8943418",
+      "quantity": "delta",
+      "reference": {
+        "se": 0.007649625850608439,
+        "value": 0.5422947130488713
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": -0.0013798468717637618,
+      "case": "calm_stepdown_ko",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.00036470225621957535,
+        "envelope_within_bound": true,
+        "interval_c": 0.01734663509693736,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.00844922669059886,
+        "signed_err_c": -0.0004481817157396395
+      },
+      "identity_hash": "4fae81fa3253c1472d36951ec34d501194857c33bf2116c1b26cf2c0b8943418",
+      "quantity": "gamma",
+      "reference": {
+        "se": 0.00016921788527577246,
+        "value": -0.001370870859528096
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": 5375.711663727817,
+      "case": "calm_near_expiry",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0014501255148063133,
+        "envelope_within_bound": true,
+        "interval_c": 0.04561619728107685,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.011138257114504469,
+        "signed_err_c": -0.023339683052067912
+      },
+      "identity_hash": "5a743d6081aebed21a975a84e42e7496acfb2baafa2bd726e7e3d9a4a28945b6",
+      "quantity": "pv",
+      "reference": {
+        "se": 0.5561448728971783,
+        "value": 5376.877038609274
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": -0.10358604236999486,
+      "case": "calm_near_expiry",
+      "error": null,
+      "gate": {
+        "envelope_c": 9.386980224344867e-05,
+        "envelope_within_bound": true,
+        "interval_c": 0.009576718487911163,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.0036343345238247894,
+        "signed_err_c": 0.002308049440261584
+      },
+      "identity_hash": "5a743d6081aebed21a975a84e42e7496acfb2baafa2bd726e7e3d9a4a28945b6",
+      "quantity": "delta",
+      "reference": {
+        "se": 0.003634334523824789,
+        "value": -0.10589409181025644
+      },
+      "verdict": "PASS"
+    },
+    {
+      "candidate": "equity.snowball.localvol_pde",
+      "candidate_value": -0.0034907559946846726,
+      "case": "calm_near_expiry",
+      "error": null,
+      "gate": {
+        "envelope_c": 0.0005380959692023855,
+        "envelope_within_bound": true,
+        "interval_c": 0.02436627393579585,
+        "interval_within_bound": true,
+        "passed": true,
+        "se_budget_met": true,
+        "se_c": 0.007825932439972066,
+        "signed_err_c": 0.00871440905585172
+      },
+      "identity_hash": "5a743d6081aebed21a975a84e42e7496acfb2baafa2bd726e7e3d9a4a28945b6",
+      "quantity": "gamma",
+      "reference": {
+        "se": 0.00015673478606943104,
+        "value": -0.0036652848510946964
+      },
+      "verdict": "PASS"
+    }
+  ],
+  "decisions": {
+    "equity.snowball.localvol_pde": "ADMITTED"
+  },
+  "projected_sha256": "eb702418f0217d43496e6065e6520eae7fe6ef4df1ff4b88cbe0beb74501b01d",
+  "reference_config": {
+    "engine": "LocalVolSnowballMCEngine",
+    "estimator": "plain",
+    "greeks": "paired central difference (common random numbers)",
+    "lv_time_sampling": "integrated",
+    "method": "randomized_quasi",
+    "paths_per_batch": 65536,
+    "substeps_per_interval": 8
+  },
+  "references": {
+    "calm_discrete_ki": {
+      "batches": 4,
+      "identity_hash": "cf4586e10f49f1199d8a1ebf1f6d14a70b1dad0a54320e89330c5e9bbea864bc",
+      "seeds": [
+        20260828,
+        20260829,
+        20260830,
+        20260831
+      ],
+      "std_errors": {
+        "delta": 0.006650701789266145,
+        "gamma": 6.333566567776598e-05,
+        "pv": 1.1894109367511863
+      },
+      "stopped_reason": "se_budget_met",
+      "values": {
+        "delta": 0.4609360456972032,
+        "gamma": -0.00147506810601577,
+        "pv": 4947.4567054498375
+      }
+    },
+    "calm_european_ki": {
+      "batches": 4,
+      "identity_hash": "fa4bb3317c1669ef7b6d239dbebbeda21daac21dbdf7da19feb4290a867777a2",
+      "seeds": [
+        20260828,
+        20260829,
+        20260830,
+        20260831
+      ],
+      "std_errors": {
+        "delta": 0.007844464427788387,
+        "gamma": 0.00015187171903382373,
+        "pv": 1.010957535134948
+      },
+      "stopped_reason": "se_budget_met",
+      "values": {
+        "delta": 0.24980886583747774,
+        "gamma": -0.0014428490516054735,
+        "pv": 5044.647067689842
+      }
+    },
+    "calm_inside_listed_grid": {
+      "batches": 4,
+      "identity_hash": "3acd689b1d9cb576f90c6df17b06683725a42bbfb4a6e77ee35723f771673dec",
+      "seeds": [
+        20260828,
+        20260829,
+        20260830,
+        20260831
+      ],
+      "std_errors": {
+        "delta": 0.004693279173895496,
+        "gamma": 0.0002028306632040364,
+        "pv": 0.5064576931316745
+      },
+      "stopped_reason": "se_budget_met",
+      "values": {
+        "delta": 0.44708590889664585,
+        "gamma": -0.001974958481065988,
+        "pv": 4978.751317909191
+      }
+    },
+    "calm_near_expiry": {
+      "batches": 4,
+      "identity_hash": "271150430248d218a6b4b09c9c5a900ad4338aabc0e62ce89beaeff15190723a",
+      "seeds": [
+        20260828,
+        20260829,
+        20260830,
+        20260831
+      ],
+      "std_errors": {
+        "delta": 0.003634334523824789,
+        "gamma": 0.00015673478606943104,
+        "pv": 0.5561448728971783
+      },
+      "stopped_reason": "se_budget_met",
+      "values": {
+        "delta": -0.10589409181025644,
+        "gamma": -0.0036652848510946964,
+        "pv": 5376.877038609274
+      }
+    },
+    "calm_near_ki": {
+      "batches": 4,
+      "identity_hash": "1bdda91bdbb166067e85b4199d4642e38aa64223063a0b99107b149f085cfbfb",
+      "seeds": [
+        20260828,
+        20260829,
+        20260830,
+        20260831
+      ],
+      "std_errors": {
+        "delta": 0.002173996927844833,
+        "gamma": 7.412066171674021e-05,
+        "pv": 0.38399831766447584
+      },
+      "stopped_reason": "se_budget_met",
+      "values": {
+        "delta": 1.046405853450655,
+        "gamma": -0.00018127340302509547,
+        "pv": 4073.735581479684
+      }
+    },
+    "calm_near_ko": {
+      "batches": 4,
+      "identity_hash": "4f37bd1ba9c90d3732b496d78321a8c44e71888238fb5f43f6f2ce6b5c2aa03a",
+      "seeds": [
+        20260828,
+        20260829,
+        20260830,
+        20260831
+      ],
+      "std_errors": {
+        "delta": 0.0036398054837334247,
+        "gamma": 9.728145767505675e-05,
+        "pv": 0.9275995652078831
+      },
+      "stopped_reason": "se_budget_met",
+      "values": {
+        "delta": 0.3482373320445925,
+        "gamma": -0.0012269218379538374,
+        "pv": 4957.749455597144
+      }
+    },
+    "calm_ordinary": {
+      "batches": 4,
+      "identity_hash": "06a8d084f4faf72a2f4be7955252fd4357f841501f09056f4463b5a2f6b61cfc",
+      "seeds": [
+        20260828,
+        20260829,
+        20260830,
+        20260831
+      ],
+      "std_errors": {
+        "delta": 0.004516057323509381,
+        "gamma": 0.00017147019751094107,
+        "pv": 0.9052663837164525
+      },
+      "stopped_reason": "se_budget_met",
+      "values": {
+        "delta": 0.5738618972021294,
+        "gamma": -0.0012537406871517558,
+        "pv": 4886.227552778064
+      }
+    },
+    "calm_stepdown_ko": {
+      "batches": 4,
+      "identity_hash": "3ddbe820daad53a98c21635e7af191df175f2403d719305ea0f6efb17a2ebb2f",
+      "seeds": [
+        20260828,
+        20260829,
+        20260830,
+        20260831
+      ],
+      "std_errors": {
+        "delta": 0.007649625850608439,
+        "gamma": 0.00016921788527577246,
+        "pv": 0.8913277622379001
+      },
+      "stopped_reason": "se_budget_met",
+      "values": {
+        "delta": 0.5422947130488713,
+        "gamma": -0.001370870859528096,
+        "pv": 4893.821970907678
+      }
+    },
+    "crash_discrete_ki": {
+      "batches": 4,
+      "identity_hash": "74d1df9f62efb30134bcc3896aac9115b70b807c9bd9db090a0e72c353426559",
+      "seeds": [
+        20260828,
+        20260829,
+        20260830,
+        20260831
+      ],
+      "std_errors": {
+        "delta": 0.002157617702773184,
+        "gamma": 0.00022174257522010384,
+        "pv": 0.8796998166835178
+      },
+      "stopped_reason": "se_budget_met",
+      "values": {
+        "delta": 0.6790672550580206,
+        "gamma": -0.0010922356203513818,
+        "pv": 4651.730328849161
+      }
+    },
+    "crash_european_ki": {
+      "batches": 4,
+      "identity_hash": "01957e7b93a94ae613f8d61dbc955d80c9b579372c4aa83a07f831d43e465dc5",
+      "seeds": [
+        20260828,
+        20260829,
+        20260830,
+        20260831
+      ],
+      "std_errors": {
+        "delta": 0.0076812549376705985,
+        "gamma": 0.00012656874563490226,
+        "pv": 1.191630012567447
+      },
+      "stopped_reason": "se_budget_met",
+      "values": {
+        "delta": 0.5780464757057727,
+        "gamma": -0.0010844268704938568,
+        "pv": 4733.411625992749
+      }
+    },
+    "crash_inside_listed_grid": {
+      "batches": 4,
+      "identity_hash": "21b374956fcd22eacbdadb81d976d918b77d55a3bab2ff2307c617fa900b1a01",
+      "seeds": [
+        20260828,
+        20260829,
+        20260830,
+        20260831
+      ],
+      "std_errors": {
+        "delta": 0.005903938003685374,
+        "gamma": 0.00013005740850265213,
+        "pv": 0.4720527818182215
+      },
+      "stopped_reason": "se_budget_met",
+      "values": {
+        "delta": 0.6620021849492573,
+        "gamma": -0.0010682855683355477,
+        "pv": 4650.161222460462
+      }
+    },
+    "crash_near_expiry": {
+      "batches": 4,
+      "identity_hash": "d90554fbfeaffabf04cd31ac389f2ebfa1454d9fb6b7854e08972628083d2cc9",
+      "seeds": [
+        20260828,
+        20260829,
+        20260830,
+        20260831
+      ],
+      "std_errors": {
+        "delta": 0.002932730061325682,
+        "gamma": 0.0002879877312726194,
+        "pv": 0.6260788773119503
+      },
+      "stopped_reason": "se_budget_met",
+      "values": {
+        "delta": 0.5822625242946686,
+        "gamma": -0.0014410527838073799,
+        "pv": 4801.383534639708
+      }
+    },
+    "crash_near_ki": {
+      "batches": 4,
+      "identity_hash": "a5337dbd02f43bd24d4cdb599ee4b1c6268e9b0277a22a1fe6923028a0883d76",
+      "seeds": [
+        20260828,
+        20260829,
+        20260830,
+        20260831
+      ],
+      "std_errors": {
+        "delta": 0.0030555615395918756,
+        "gamma": 0.0002778964036986774,
+        "pv": 0.7979955121485162
+      },
+      "stopped_reason": "se_budget_met",
+      "values": {
+        "delta": 0.916824119731972,
+        "gamma": -0.00030713562715900663,
+        "pv": 4050.5151720435597
+      }
+    },
+    "crash_near_ko": {
+      "batches": 4,
+      "identity_hash": "5e497cc69c4c452ff4d9d310a06c21152816b37d353d2c90623336f4d84317e6",
+      "seeds": [
+        20260828,
+        20260829,
+        20260830,
+        20260831
+      ],
+      "std_errors": {
+        "delta": 0.004387705813435126,
+        "gamma": 0.00011933326760086511,
+        "pv": 0.8033665825462368
+      },
+      "stopped_reason": "se_budget_met",
+      "values": {
+        "delta": 0.5605196690853096,
+        "gamma": -0.0008950475713997525,
+        "pv": 4718.134525322708
+      }
+    },
+    "crash_ordinary": {
+      "batches": 4,
+      "identity_hash": "b95ae52ebeb8aa804b6bdc19083fe3060fe79897254e497a4e28f5140457f4da",
+      "seeds": [
+        20260828,
+        20260829,
+        20260830,
+        20260831
+      ],
+      "std_errors": {
+        "delta": 0.0025286547562300564,
+        "gamma": 0.00022413783257438965,
+        "pv": 1.1379810649547952
+      },
+      "stopped_reason": "se_budget_met",
+      "values": {
+        "delta": 0.6704985775487808,
+        "gamma": -0.0005894040516574501,
+        "pv": 4640.916940421429
+      }
+    },
+    "crash_stepdown_ko": {
+      "batches": 4,
+      "identity_hash": "6053cc12c1de834d650c3db5fc9f7b116996264aadc72513ec6faab744e7ef2e",
+      "seeds": [
+        20260828,
+        20260829,
+        20260830,
+        20260831
+      ],
+      "std_errors": {
+        "delta": 0.006073787496641702,
+        "gamma": 0.00029340428353036535,
+        "pv": 0.7943596319896467
+      },
+      "stopped_reason": "se_budget_met",
+      "values": {
+        "delta": 0.6385546235456807,
+        "gamma": -0.0008964861571041635,
+        "pv": 4671.574041026353
+      }
+    }
+  },
+  "runtime": {
+    "machine": "arm64",
+    "numpy": "2.4.6",
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "python": "3.11.8",
+    "quantark_git_sha": "f25914f5133fb5ade44a181e98f8ba55f0a0bcff"
+  },
+  "schema": 1,
+  "study": {
+    "bounds": {
+      "cell": 0.5,
+      "envelope_fraction": 0.5,
+      "interval_k": 2.0,
+      "mean_signed_bias": 0.1,
+      "se_budget_fraction": 0.25
+    },
+    "candidates": [
+      {
+        "name": "equity.snowball.localvol_pde",
+        "params": {
+          "accuracy": "standard",
+          "engine": "LocalVolSnowballPDESolver",
+          "greeks": "risk-module bump: central difference at S(1 +- spot_bump) on the frozen base layout",
+          "grid": {
+            "bounds": [
+              null,
+              null
+            ],
+            "day_count": 252,
+            "discrete_monitoring_damping": [
+              "half_step",
+              1,
+              1
+            ],
+            "eps_crit": 0.003,
+            "event_damping_steps": 2,
+            "max_points": 2000,
+            "max_steps": 12000,
+            "num_std": 4.0,
+            "points": 400,
+            "steps_per_day": 4.0,
+            "terminal_damping_steps": 1
+          }
+        }
+      }
+    ],
+    "cases": [
+      {
+        "environment_params": {},
+        "name": "crash_ordinary",
+        "product_params": {}
+      },
+      {
+        "environment_params": {},
+        "name": "crash_inside_listed_grid",
+        "product_params": {
+          "maturity": 0.75,
+          "months": 9
+        }
+      },
+      {
+        "environment_params": {
+          "spot_moneyness": 1.025
+        },
+        "name": "crash_near_ko",
+        "product_params": {}
+      },
+      {
+        "environment_params": {
+          "spot_moneyness": 0.86
+        },
+        "name": "crash_near_ki",
+        "product_params": {}
+      },
+      {
+        "environment_params": {},
+        "name": "crash_discrete_ki",
+        "product_params": {
+          "ki_monitoring": "discrete"
+        }
+      },
+      {
+        "environment_params": {},
+        "name": "crash_european_ki",
+        "product_params": {
+          "ki_monitoring": "european"
+        }
+      },
+      {
+        "environment_params": {},
+        "name": "crash_stepdown_ko",
+        "product_params": {
+          "ko_stepdown": 0.005
+        }
+      },
+      {
+        "environment_params": {},
+        "name": "crash_near_expiry",
+        "product_params": {
+          "maturity": 0.25,
+          "months": 3
+        }
+      },
+      {
+        "environment_params": {
+          "surface": "example/modelvalidation/data/iv_surface_20231115.json"
+        },
+        "name": "calm_ordinary",
+        "product_params": {}
+      },
+      {
+        "environment_params": {
+          "surface": "example/modelvalidation/data/iv_surface_20231115.json"
+        },
+        "name": "calm_inside_listed_grid",
+        "product_params": {
+          "maturity": 0.75,
+          "months": 9
+        }
+      },
+      {
+        "environment_params": {
+          "spot_moneyness": 1.025,
+          "surface": "example/modelvalidation/data/iv_surface_20231115.json"
+        },
+        "name": "calm_near_ko",
+        "product_params": {}
+      },
+      {
+        "environment_params": {
+          "spot_moneyness": 0.86,
+          "surface": "example/modelvalidation/data/iv_surface_20231115.json"
+        },
+        "name": "calm_near_ki",
+        "product_params": {}
+      },
+      {
+        "environment_params": {
+          "surface": "example/modelvalidation/data/iv_surface_20231115.json"
+        },
+        "name": "calm_discrete_ki",
+        "product_params": {
+          "ki_monitoring": "discrete"
+        }
+      },
+      {
+        "environment_params": {
+          "surface": "example/modelvalidation/data/iv_surface_20231115.json"
+        },
+        "name": "calm_european_ki",
+        "product_params": {
+          "ki_monitoring": "european"
+        }
+      },
+      {
+        "environment_params": {
+          "surface": "example/modelvalidation/data/iv_surface_20231115.json"
+        },
+        "name": "calm_stepdown_ko",
+        "product_params": {
+          "ko_stepdown": 0.005
+        }
+      },
+      {
+        "environment_params": {
+          "surface": "example/modelvalidation/data/iv_surface_20231115.json"
+        },
+        "name": "calm_near_expiry",
+        "product_params": {
+          "maturity": 0.25,
+          "months": 3
+        }
+      }
+    ],
+    "name": "snowball-localvol-1d",
+    "quantities": [
+      "pv",
+      "delta",
+      "gamma"
+    ],
+    "quick": false,
+    "sampling": {
+      "bump": 0.01,
+      "max_batches": 32,
+      "min_batches": 4,
+      "paths_per_batch": 65536,
+      "seed": 20260828
+    },
+    "source_text": "# Snowball under a real calibrated Dupire local-volatility surface.\n#\n# The 1-D local-vol counterpart of snowball_flat_bsm.yaml. One deterministic\n# engine -- LocalVolSnowballPDESolver -- is certified against a local-vol Monte\n# Carlo reference on TWO real CSI1000 surfaces:\n#\n#   2024-02-08  the crash bottom. The surface that put localvol on the MC route\n#               in Gate G2, and the worst cell in the sample (-1.2726 contracts\n#               against a converged reference, -2.88 sigma on PV).\n#   2023-11-15  the calm contrast: Dupire skew +0.0672 against the crash\n#               surface's -0.3689 (measured at the long end, the convention\n#               FINDING-2026-08-26 uses -- see pilot-localvol-1d/RESULTS.md),\n#               so 5.5x flatter. The contrast tests the FINDING's central claim\n#               that the discretization bias scales with surface steepness.\n#\n#               It is third-flattest of the cohort rather than flattest, and\n#               deliberately so: the two flattest by slope are poor contrasts on\n#               the evidence that matters -- 2024-06-14 has the flattest skew\n#               but was the SECOND-WORST cell in the FINDING (-0.6006\n#               contracts). Slope-flatness and empirical-calmness rank the\n#               cohort differently, so the contrast rests primarily on the\n#               empirical per-cell gaps (-1.2726 vs +0.2614).\n#\n# Both artifacts are COMMITTED under test/golden/modelvalidation/data/ (the `surface:` strings below keep\n# the legacy example/modelvalidation/data/ prefix: they enter the banked identity hashes, so they are\n# frozen logical ids that the builder maps to this folder). They are not\n# read from example/case_studies/mo_volmodels/data/history, which is excluded per-clone and\n# would not exist in CI -- and assert_anchors re-runs the deterministic arm on\n# every commit.\n#\n# Levels are declared as MONEYNESS and resolved against each artifact's own s0,\n# so one set of case shapes serves two different index levels and\n# contract_multiplier is computed rather than transcribed. Uncorrected, every\n# calm-surface error would be overstated by 6207.268 / 4993.105 = 1.243, which\n# risks a false REJECTED rather than a merely conservative pass.\n#\n# Scope: this certifies the surface machinery -- the Dupire read on the PDE\n# (S,t) mesh and the barrier-local sigma_loc(B) continuous-KI treatment. It does\n# NOT cover the flat-BSM product variants (parachute, airbag, protection_*,\n# reverse, call_rebate, disable_ko_after_ki, ...), which exercise payoff code\n# inherited from SnowballPDESolver and already certified under flat BSM. Nor\n# does it cover surfaces other than the two named, or maturities beyond 1.0\n# years, where this surface is majority-extrapolated. A certificate covers only\n# the configurations its YAML names.\n#\n# Offline study (hours, not minutes). Run it with:\n#   python -m quantark.modelvalidation run test/golden/modelvalidation/snowball_localvol_1d.yaml\n# Add --quick for a wiring check that is explicitly not bankable evidence.\n\nstudy: snowball-localvol-1d\nschema: 1\n\nquantities: [pv, delta, gamma]\n\nbounds:\n  cell: 0.5\n  mean_signed_bias: 0.1\n\nsampling:\n  paths_per_batch: 65536\n  min_batches: 4\n  max_batches: 32\n  seed: 20260828\n  bump: 0.01\n\n# One CSI1000 index-futures contract at multiplier 200 and spot 4993.105 is\n# exactly the study notional, so delta_quantum is 1.0 and raw delta reads\n# directly as hedge contracts -- the same normalization the flat-BSM study uses\n# (200 * 100 / 20000 = 1.0), which makes the two certificates comparable.\neconomic_scale:\n  builder: hedge_contracts\n  params:\n    hedge_multiplier: 200.0\n    hedge_inception_spot: 4993.105\n    notional: 998621.0\n\nenvironment:\n  builder: equity.snowball.localvol_market\n  params:\n    surface: example/modelvalidation/data/iv_surface_20240208.json\n    rate: 0.02\n\nproduct:\n  builder: equity.snowball.localvol\n  params:\n    strike_moneyness: 1.0\n    ko_barrier_moneyness: 1.03\n    ki_barrier_moneyness: 0.85\n    ko_rate: 0.15\n    rebate_rate: 0.15\n    months: 12\n    maturity: 1.0\n\n# Every value below was CONFIRMED BY MEASUREMENT before the run, not inherited\n# -- see docs/modelvalidation/pilot-localvol-1d/RESULTS.md controls 1 and 2.\n#\n#   substeps_per_interval  the 8 -> 16 rung shifts by 0.06 sigma (ordinary) and\n#                          0.55 sigma (near_ki), so the estimate has stopped\n#                          moving. substeps=4 would also have passed and costs\n#                          2.7x less; it was not adopted because the reading is\n#                          borderline on one cell (1.0 sigma) and 8 is the level\n#                          FINDING-2026-08-26 section 5 demonstrated.\n#   estimator              `plain` meets the 0.125-contract SE budget on pv,\n#                          delta AND gamma, so the pre-registered tiebreak takes\n#                          it. one_step_survival is tighter and faster and is\n#                          banked in RESULTS.md for a future amendment -- it was\n#                          not swapped in after the fact.\n#\n# ONE discretization serves all three quantities. Splitting it between PV and\n# Greeks would estimate P(h) and P(h/2) -- different numbers at finite h -- so\n# the certified delta would not be the derivative of the certified price.\nreference:\n  builder: equity.snowball.localvol_mc\n  params:\n    substeps_per_interval: 8\n    lv_time_sampling: integrated\n    estimator: plain\n\ncandidates:\n  - builder: equity.snowball.localvol_pde\n    params: {accuracy: standard}\n\ncases:\n  # ---- 2024-02-08, the crash bottom -------------------------------------\n  # At inception between the barriers. T=1.0 sits ~13% beyond the surface's\n  # last listed expiry (0.866y), where flat_total_variance extrapolation runs.\n  - {name: crash_ordinary}\n  # Entirely inside the listed expiries: isolates the engine from the\n  # extrapolation policy the case above necessarily includes.\n  - {name: crash_inside_listed_grid, product: {months: 9, maturity: 0.75}}\n  # Just under the KO barrier: the discontinuity sits inside the bump stencil,\n  # which is where a deterministic gamma usually breaks first.\n  - {name: crash_near_ko, environment: {spot_moneyness: 1.025}}\n  # Just above the KI barrier, where the barrier-local sigma_loc(B) coefficients\n  # bind. This is the cell the continuous-KI machinery exists for.\n  - {name: crash_near_ki, environment: {spot_moneyness: 0.86}}\n  # Discretely monitored KI on the KO dates: the benchmark drops its Brownian\n  # bridge crossing correction and the PDE its per-step first-passage transfer,\n  # so the continuous cells say nothing about this one.\n  - {name: crash_discrete_ki, product: {ki_monitoring: discrete}}\n  # European KI: the two-surface dynamic programme collapses to one terminal\n  # test and the knock-in probability becomes closed-form.\n  - {name: crash_european_ki, product: {ki_monitoring: european}}\n  # Step-down KO: twelve distinct levels compete for grid alignment where every\n  # case above had one -- now on a skewed surface rather than a flat one.\n  - {name: crash_stepdown_ko, product: {ko_stepdown: 0.005}}\n  # Three months, in the steepest part of the term structure (ATM 0.284 -> 0.429\n  # within three weeks). Time discretization error has nowhere to average out.\n  - {name: crash_near_expiry, product: {months: 3, maturity: 0.25}}\n\n  # ---- 2023-11-15, the calm contrast ------------------------------------\n  - {name: calm_ordinary,\n     environment: {surface: example/modelvalidation/data/iv_surface_20231115.json}}\n  - {name: calm_inside_listed_grid,\n     environment: {surface: example/modelvalidation/data/iv_surface_20231115.json},\n     product: {months: 9, maturity: 0.75}}\n  - {name: calm_near_ko,\n     environment: {surface: example/modelvalidation/data/iv_surface_20231115.json,\n                   spot_moneyness: 1.025}}\n  - {name: calm_near_ki,\n     environment: {surface: example/modelvalidation/data/iv_surface_20231115.json,\n                   spot_moneyness: 0.86}}\n  - {name: calm_discrete_ki,\n     environment: {surface: example/modelvalidation/data/iv_surface_20231115.json},\n     product: {ki_monitoring: discrete}}\n  - {name: calm_european_ki,\n     environment: {surface: example/modelvalidation/data/iv_surface_20231115.json},\n     product: {ki_monitoring: european}}\n  - {name: calm_stepdown_ko,\n     environment: {surface: example/modelvalidation/data/iv_surface_20231115.json},\n     product: {ko_stepdown: 0.005}}\n  - {name: calm_near_expiry,\n     environment: {surface: example/modelvalidation/data/iv_surface_20231115.json},\n     product: {months: 3, maturity: 0.25}}\n"
+  },
+  "wall_clock_seconds": 4350.543266057968
+}
