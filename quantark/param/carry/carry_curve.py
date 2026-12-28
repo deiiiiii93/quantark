@@ -204,6 +204,7 @@ class CarryCurve(Carry):
         valuation_date: Optional[datetime] = None,
         q_shift: float = 0.0,
         _levels: Optional[Sequence[float]] = None,
+        dropped_quotes: Sequence = (),
     ) -> None:
         if not isinstance(interpolation, CurveInterpolation):
             raise ValidationError(f"interpolation must be a CurveInterpolation, got {interpolation!r}")
@@ -236,6 +237,8 @@ class CarryCurve(Carry):
             float(last_observable_tenor) if last_observable_tenor is not None else float(times[-1])
         )
         self.valuation_date = valuation_date
+        #: futures quotes the builder left out (``DroppedFuturesQuote``); a record only
+        self.dropped_quotes = tuple(dropped_quotes)
         self._q_shift = finite(q_shift, "q_shift")
         levels = carries / times if _levels is None else np.asarray(list(_levels), dtype=float)
         # ``_levels``: the carry yields a from_yields curve was quoted in, kept exactly (its carry view is the
@@ -304,13 +307,15 @@ class CarryCurve(Carry):
 
     @classmethod
     def from_index_futures(cls, futures_curve, rate_curve) -> "CarryCurve":
-        """``B(T_i) = (r(T_i) - q_i) T_i`` from an ``IndexFuturesCurve``'s implied yields (0.18 forward carry curve's)."""
+        """``B(T_i) = (r(T_i) - q_i) T_i`` from an ``IndexFuturesCurve``'s implied yields (0.18 forward carry curve's).
+        Quotes beyond 100 % are left out and recorded in ``dropped_quotes`` (``IndexFuturesCurve.admitted``)."""
+        futures_curve = futures_curve.admitted(rate_curve)
         qs = futures_curve.implied_yields(rate_curve)
         nodes = [
             (float(quote.maturity), (float(rate_curve.get_rate(quote.maturity)) - float(q)) * float(quote.maturity))
             for quote, q in zip(futures_curve.quotes, qs)
         ]
-        return cls(nodes)
+        return cls(nodes, dropped_quotes=futures_curve.dropped_quotes)
 
     @classmethod
     def from_futures_quotes(
@@ -516,6 +521,7 @@ class CarryCurve(Carry):
             last_observable_tenor=self.last_observable_tenor,
             valuation_date=self.valuation_date,
             q_shift=self._q_shift if q_shift is None else q_shift,
+            dropped_quotes=self.dropped_quotes,
         )
 
     def _rebuilt(self, nodes, **overrides) -> "CarryCurve":

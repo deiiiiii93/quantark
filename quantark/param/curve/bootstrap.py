@@ -31,6 +31,7 @@ from typing import Callable, List, Optional, Sequence, Tuple
 import numpy as np
 from scipy.optimize import brentq
 
+from quantark.param.carry.futures_quotes import admitted_quotes, require_some_left
 from quantark.param.curve.carry_curve import CarryCurve
 from quantark.param.curve.interpolation import CurveInterpolation
 from quantark.param.curve.quotes import (
@@ -265,7 +266,8 @@ def build_carry_curve(
     """Carry curve ``B(T) = ln(F/S)`` from futures prices and option pairs.
 
     Futures give ``F`` directly; an option pair gives ``F = K + (C − P)/DF(T)`` on
-    ``rate_curve``. One quote per expiry (duplicates raise); ``F <= 0`` raises.
+    ``rate_curve``. One quote per expiry (duplicates raise); ``F <= 0`` raises. A futures quote whose implied
+    dividend yield is beyond 100 % is left out and recorded in ``CarryCurve.dropped_quotes``; option pairs are not.
     """
     try:
         s0 = float(spot)
@@ -275,6 +277,7 @@ def build_carry_curve(
         raise ValidationError(f"spot must be positive and finite, got {spot}")
     _check_anchor(rate_curve, valuation_date, "rate_curve")
     check_run_clock(quotes, valuation_date)
+    quotes = list(quotes)
     nodes: List[Tuple[float, float]] = []
     labels: List[str] = []
     for q in quotes:
@@ -297,6 +300,12 @@ def build_carry_curve(
             raise ValidationError(
                 f"quotes {labels[a]} and {labels[b]} share the expiry {nodes[a][0]}: one node per expiry"
             )
+    futures = [k for k in order if isinstance(quotes[k], FuturesQuote)]
+    kept, dropped = admitted_quotes([labels[k] for k in futures], [nodes[k][0] for k in futures],
+                                    [float(quotes[k].price) for k in futures], spot=s0, rate_curve=rate_curve)
+    left_out = set(futures) - {futures[i] for i in kept}
+    order = [k for k in order if k not in left_out]
+    require_some_left(order, dropped)
     sorted_nodes = [nodes[k] for k in order]
     return CarryCurve(
         sorted_nodes,
@@ -305,6 +314,7 @@ def build_carry_curve(
         node_roles=(NodeRole.CALIBRATED,) * len(sorted_nodes),
         last_observable_tenor=sorted_nodes[-1][0],
         valuation_date=valuation_date,
+        dropped_quotes=dropped,
     )
 
 

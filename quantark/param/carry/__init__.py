@@ -6,6 +6,7 @@ Dividend input -- :class:`FlatDividendYield`, :class:`DividendCurve`; carry inpu
 """
 from quantark.param.carry.base import Carry, CarryInput
 from quantark.param.carry.dividend import DividendCurve, FlatDividendYield, futures_quote_carry
+from quantark.param.carry.futures_quotes import DroppedFuturesQuote
 from quantark.param.carry.carry_curve import CarryCurve, FlatCarryYield
 from quantark.param.carry.composites import (
     CarryInvariantCarry,
@@ -30,4 +31,5 @@ __all__ = [
     "CarryInvariantCarry",
     "TradingClockDividendYield",
     "futures_quote_carry",
+    "DroppedFuturesQuote",
 ]

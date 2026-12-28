@@ -19,11 +19,12 @@ last contract; under any other rate ``q(T) + (r(T) - r_build(T))``, i.e. the
 forwards are held (a rate bump is pure discounting).
 """
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Optional, Sequence, Tuple
 
-from quantark.param.carry import Carry, DividendCurve
+from quantark.param.carry import Carry, DividendCurve, futures_quote_carry
+from quantark.param.carry.futures_quotes import DroppedFuturesQuote, admitted_quotes, require_some_left
 from quantark.param.curve.interpolation import CurveInterpolation
 from quantark.param.node_roles import NodeRole
 from quantark.param.rrf.rate_curve import RateCurve
@@ -56,6 +57,18 @@ class IndexFuturesQuote:
             )
 
 
+def split_futures_quotes(
+    quotes: Sequence[IndexFuturesQuote], *, spot: float, rate_curve: RateCurve
+) -> Tuple[Tuple[IndexFuturesQuote, ...], Tuple[DroppedFuturesQuote, ...]]:
+    """``(the quotes a curve may use, the recorded others)``: a quote whose implied dividend yield under
+    ``rate_curve`` is beyond 100 % is left out, with one warning per call that drops any."""
+    quotes = tuple(quotes)
+    kept, dropped = admitted_quotes(
+        [q.contract for q in quotes], [q.maturity for q in quotes], [q.price for q in quotes],
+        spot=float(spot), rate_curve=rate_curve)
+    return tuple(quotes[i] for i in kept), dropped
+
+
 def hedge_hands(delta_bucket: float, delta_per_hand: float) -> float:
     """Fractional hedge hands: -delta_bucket / delta_per_hand. No rounding."""
     if delta_per_hand <= 0.0:
@@ -67,6 +80,8 @@ def bump_term_yield_node(term_div, node_index: int, bump: float):
     """A copy of a term dividend curve with the q node ``node_index`` raised by ``bump``: the params pillar
     operation on a ``DividendCurve`` (the node yield) or on a futures-built carry-invariant curve (the q node of
     its inner curve, re-wrapped on the same build rate) -- bitwise the pre-0.19.0 node bump either way."""
+    if node_index == 0 and getattr(term_div, "futures_built", False) and not hasattr(term_div, "times"):
+        return term_div.adjusted(float(bump))   # one futures quote: its flat yield is the only node
     try:
         pillars = list(term_div.times)
     except AttributeError:
@@ -87,13 +102,15 @@ def futures_q_curve(
     *,
     interpolation: CurveInterpolation = CurveInterpolation.LINEAR_ZERO,
     tail_anchor: Optional[Tuple[float, float]] = None,
+    bound: Optional[float] = 1.0,
 ) -> Carry:
     """The q ``DividendCurve`` through futures nodes, its last zero q held beyond them, carry-invariant at
     ``rate_curve``.
 
     ``interpolation``: ``LINEAR_ZERO`` (zero q linear between nodes) or ``LOG_LINEAR_DF`` (forward q flat between
     nodes). ``tail_anchor``: an extra ``(time, zero_q)`` pillar beyond the last node (``LOG_LINEAR_DF`` only). It is
-    tagged ``EXTRAPOLATED``, so node-based risk does not report it as a listed contract.
+    tagged ``EXTRAPOLATED``, so node-based risk does not report it as a listed contract. ``bound``: the curve's bound
+    on ``|q|``; ``None`` for a scenario of a market curve.
     """
     if interpolation not in (CurveInterpolation.LINEAR_ZERO, CurveInterpolation.LOG_LINEAR_DF):
         raise ValidationError(f"a futures q curve interpolates LINEAR_ZERO or LOG_LINEAR_DF, got {interpolation!r}")
@@ -113,7 +130,7 @@ def futures_q_curve(
         }
         times.append(anchor_time)
         yields.append(anchor_q)
-    return DividendCurve(times=times, yields=yields, interpolation=interpolation, **metadata).carry_invariant(
+    return DividendCurve(times=times, yields=yields, interpolation=interpolation, bound=bound, **metadata).carry_invariant(
         rate_curve, futures_built=True)
 
 
@@ -124,6 +141,8 @@ class IndexFuturesCurve:
     quotes: Sequence[IndexFuturesQuote]
     mode: FuturesCarryRiskMode = FuturesCarryRiskMode.IMPLIED_FUTURES_CARRY
     interpolation: str = "linear_q"
+    #: the quotes :meth:`admitted` left out; ``None`` until it has decided
+    dropped_quotes: Optional[Tuple[DroppedFuturesQuote, ...]] = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         # snapshot the quotes: a frozen curve must not be mutable through the
@@ -133,7 +152,7 @@ class IndexFuturesCurve:
             raise ValidationError("underlying must be non-empty")
         if self.spot <= 0.0:
             raise ValidationError("spot must be positive")
-        if len(self.quotes) < 2:
+        if len(self.quotes) < 2 and not (self.quotes and self.dropped_quotes):
             raise ValidationError(
                 "at least 2 futures quotes are required "
                 "(the term carry curve needs >= 2 nodes; single-tenor "
@@ -161,6 +180,16 @@ class IndexFuturesCurve:
                 return quote
         raise ValidationError(f"unknown futures contract: {contract!r}")
 
+    def admitted(self, rate_curve: RateCurve) -> "IndexFuturesCurve":
+        """This curve on the quotes whose implied dividend yield under ``rate_curve`` is within 100 %, the others
+        recorded in ``dropped_quotes``. Decided once: the result, and every bump of it, keeps its quotes. One
+        quote may be left (a flat dividend yield); none raises ``ValidationError``."""
+        if self.dropped_quotes is not None:
+            return self
+        kept, dropped = split_futures_quotes(self.quotes, spot=self.spot, rate_curve=rate_curve)
+        require_some_left(kept, dropped)
+        return replace(self, quotes=kept, dropped_quotes=dropped)
+
     def implied_yields(self, rate_curve: RateCurve) -> list:
         """q(T_i) = r(T_i) - ln(F_i / S) / T_i for each quote, in order."""
         return [
@@ -181,10 +210,18 @@ class IndexFuturesCurve:
         by default bitwise the pre-0.19.0 q curve under ``rate_curve``; the forwards are held under any other rate.
 
         ``interpolation`` (this argument, not the ``interpolation`` field) and ``tail_anchor``: see
-        :func:`futures_q_curve`."""
+        :func:`futures_q_curve`. Quotes beyond 100 % are left out first (:meth:`admitted`); one quote left gives
+        its flat yield."""
+        curve = self.admitted(rate_curve)
+        # quotes decided before this call: a scenario of a market curve, whose bump may pass the bound
+        bound = 1.0 if self.dropped_quotes is None else None
+        if len(curve.quotes) == 1 and tail_anchor is None:
+            (only,) = curve.quotes
+            return futures_quote_carry(
+                spot=curve.spot, maturity=only.maturity, price=only.price, rate_curve=rate_curve, bound=bound)
         return futures_q_curve(
-            [q.maturity for q in self.quotes], self.implied_yields(rate_curve), rate_curve,
-            interpolation=interpolation, tail_anchor=tail_anchor,
+            [q.maturity for q in curve.quotes], curve.implied_yields(rate_curve), rate_curve,
+            interpolation=interpolation, tail_anchor=tail_anchor, bound=bound,
         )
 
     def bump_contract(self, contract: str, price_bump: float) -> "IndexFuturesCurve":

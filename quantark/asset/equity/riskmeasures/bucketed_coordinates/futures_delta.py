@@ -87,6 +87,8 @@ def _central_points(
         )
 
     bump_engine = calc._resolve_bump_engine(product, pricing_env, engine)
+    # quotes beyond 100 % implied yield have no node and no bucket; the bumps below keep that decision
+    futures_curve = futures_curve.admitted(pricing_env.rate_curve)
     base_env = deepcopy(pricing_env)
     base_env.div_yield = futures_curve.to_dividend_yield_curve(
         pricing_env.rate_curve
@@ -184,6 +186,8 @@ def calculate_futures_delta_buckets(
         raise ValidationError("price_bump must be positive")
 
     engine = calc._resolve_bump_engine(product, pricing_env, engine)
+    # quotes beyond 100 % implied yield have no node and no bucket; the bumps below keep that decision
+    futures_curve = futures_curve.admitted(pricing_env.rate_curve)
     base_env = deepcopy(pricing_env)
     base_env.div_yield = futures_curve.to_dividend_yield_curve(
         pricing_env.rate_curve

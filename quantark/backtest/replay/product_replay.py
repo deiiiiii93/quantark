@@ -32,12 +32,13 @@ from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.engine.event_stats import EventStatistics, StatisticsRefused
 from quantark.asset.equity.engine.quad.engine_switch import is_quad_v2_refusal, quad_v2_refusal_hint
 from quantark.asset.equity.lifecycle import DCNLifecycleState, ValuationPoint, tracker_for
-from quantark.asset.equity.market import IndexFuturesQuote
+from quantark.asset.equity.market import IndexFuturesQuote, split_futures_quotes
 from quantark.param import FlatRateCurve, FlatVolSurface, SpotQuote
 from quantark.param.carry import CarryCurve, FlatDividendYield
 from quantark.priceenv import CurveQuotingBasis, PricingEnvironment
 from quantark.priceenv.clock_validation import is_clock_wrapped
 from quantark.util.calendar import BusinessDayConvention, DayCountConvention
+from quantark.param.carry.futures_quotes import require_some_left
 from quantark.util.exceptions import PricingError, ValidationError
 from quantark.util.fixings import freeze_missing_fixings
 from quantark.util.numerical import is_close, is_zero, same_instant
@@ -304,6 +305,7 @@ class ProductReplay:
         # call; it must not read this attribute off another replay, because a
         # shared environment is built through the first replay alone.
         self.last_carry_context: Optional[CarryCurveContext] = None
+        self._day_quotes: Optional[tuple] = None
 
         # date_resolver captures self; do not replace self.market_data
         # post-construction or the resolver will keep using the old one.
@@ -486,7 +488,7 @@ class ProductReplay:
             )
         pricing_q = self.pricing_dividend_yield(implied_q)
         vol_surface, div_yield = self._vol_and_dividend(date, market, pricing_q)
-        rate_curve = FlatRateCurve(rate=market["rate"])
+        rate_curve = self._rate_curve(market)
         if self._dividend_source() in ("futures_curve", "surface_forwards"):
             try:
                 div_yield = self._term_dividend(date, market, rate_curve)
@@ -520,6 +522,41 @@ class ProductReplay:
     def uses_term_dividend_source(self) -> bool:
         return self._dividend_source() in ("futures_curve", "surface_forwards")
 
+    @staticmethod
+    def _rate_curve(market: dict[str, float]) -> FlatRateCurve:
+        return FlatRateCurve(rate=market["rate"])
+
+    def curve_quotes(self, date: pd.Timestamp, market: dict[str, float]) -> tuple:
+        """``(quotes, dropped)`` of the day's futures curve; both empty for another dividend source.
+
+        ``quotes``: the contracts with at least ``futures_curve_min_tenor_days`` to expiry whose implied dividend
+        yield is within 100 %; ``dropped``: the recorded others.  Decided once a day, before any roll or price.
+        """
+        if self._dividend_source() != "futures_curve":
+            return (), ()
+        key = (pd.Timestamp(date), float(market["spot"]), float(market["rate"]))
+        if self._day_quotes is not None and self._day_quotes[0] == key:
+            return self._day_quotes[1]
+        min_days = int(getattr(self.engine_config, "futures_curve_min_tenor_days", 7))
+        if min_days < 1:
+            raise ValidationError("futures_curve_min_tenor_days must be at least 1")
+        chain = self.market_data.get_futures_slice(date)
+        days = (pd.to_datetime(chain["expiry_date"]) - date).dt.days
+        chain = chain[days >= min_days].sort_values(["expiry_date", "contract"])
+        quotes = [
+            IndexFuturesQuote(
+                contract=str(row["contract"]),
+                maturity=(pd.Timestamp(row["expiry_date"]) - date).days / 365.0,
+                price=float(row["futures_price"]),
+                multiplier=float(row["multiplier"]),
+                expiry_date=pd.Timestamp(row["expiry_date"]).to_pydatetime(),
+            )
+            for _, row in chain.iterrows()
+        ]
+        split = split_futures_quotes(quotes, spot=float(market["spot"]), rate_curve=self._rate_curve(market))
+        self._day_quotes = (key, split)
+        return split
+
     def _term_dividend(self, date: pd.Timestamp, market: dict[str, float], rate_curve):
         """The day's term-structured dividend object for ``dividend_source``.
 
@@ -543,27 +580,14 @@ class ProductReplay:
         """
         source = self._dividend_source()
         if source == "futures_curve":
-            min_days = int(getattr(self.engine_config, "futures_curve_min_tenor_days", 7))
-            if min_days < 1:
-                raise ValidationError("futures_curve_min_tenor_days must be at least 1")
-            chain = self.market_data.get_futures_slice(date)
-            days = (pd.to_datetime(chain["expiry_date"]) - date).dt.days
-            chain = chain[days >= min_days].sort_values(["expiry_date", "contract"])
-            quotes = [
-                IndexFuturesQuote(
-                    contract=str(row["contract"]),
-                    maturity=(pd.Timestamp(row["expiry_date"]) - date).days / 365.0,
-                    price=float(row["futures_price"]),
-                    multiplier=float(row["multiplier"]),
-                    expiry_date=pd.Timestamp(row["expiry_date"]).to_pydatetime(),
-                )
-                for _, row in chain.iterrows()
-            ]
-            if not quotes:
+            quotes, dropped = self.curve_quotes(date, market)
+            if not quotes and not dropped:
+                min_days = int(getattr(self.engine_config, "futures_curve_min_tenor_days", 7))
                 raise ValidationError(
                     f"dividend_source='futures_curve' found no contract with at "
                     f"least {min_days} days to expiry on {date.date()}"
                 )
+            require_some_left(quotes, dropped)
             extrapolation = getattr(
                 self.engine_config, "futures_curve_extrapolation", "flat_q"
             )
@@ -577,6 +601,7 @@ class ProductReplay:
                     extrapolation=extrapolation,
                     underlying=self.underlying or "index",
                     valuation_date=date,
+                    dropped_quotes=dropped,
                 )
                 anchor_days = getattr(self.engine_config, "futures_curve_tail_anchor_days", None)
                 if anchor_days is not None:
@@ -595,6 +620,7 @@ class ProductReplay:
                 extrapolation=extrapolation,
                 underlying=self.underlying or "index",
                 artifact=artifact,
+                drop_out_of_range=False,
             )
         if source == "surface_forwards":
             artifact = self._surface_artifact(date, "surface_forwards")

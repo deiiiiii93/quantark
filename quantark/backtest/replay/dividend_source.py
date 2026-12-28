@@ -11,8 +11,9 @@ import math
 from typing import Any, Optional, Sequence, Tuple
 
 from quantark.asset.equity.market import IndexFuturesCurve, IndexFuturesQuote
-from quantark.asset.equity.market.index_futures_curve import futures_q_curve
+from quantark.asset.equity.market.index_futures_curve import futures_q_curve, split_futures_quotes
 from quantark.param.carry import CarryCurve, futures_quote_carry
+from quantark.param.carry.futures_quotes import require_some_left
 from quantark.param.curve.interpolation import CurveInterpolation
 from quantark.util.exceptions import ValidationError
 
@@ -59,6 +60,7 @@ def term_dividend_yield(
     underlying: str = "index",
     artifact: Optional[Any] = None,
     tail_anchor: Optional[Tuple[float, float]] = None,
+    drop_out_of_range: bool = True,
 ):
     """Carry object for the ``futures_curve`` source from eligible quotes (params redesign 0.19.0: carry input --
     the q curves built at ``rate_curve`` are held as ``carry_invariant(rate_curve, futures_built=True)``, bitwise
@@ -83,6 +85,10 @@ def term_dividend_yield(
     is a ``(time, zero_q)`` pillar beyond the last quote that a scenario does
     not move.  Anchored at these quotes' own last zero q it changes nothing;
     on bumped quotes the bump of the last zero q fades to zero at the anchor.
+
+    ``drop_out_of_range``: quotes whose implied dividend yield is beyond 100 % are left out first, with a warning
+    (``split_futures_quotes``).  ``False`` for quotes that were already decided: a scenario keeps its quotes, and
+    its bump may pass the bound.
     """
     if extrapolation not in EXTRAPOLATIONS:
         raise ValidationError(
@@ -92,6 +98,12 @@ def term_dividend_yield(
         require_anchorable(extrapolation)
     if not quotes:
         raise ValidationError("term_dividend_yield needs at least one eligible futures quote")
+    if drop_out_of_range:
+        quotes, dropped = split_futures_quotes(quotes, spot=float(spot), rate_curve=rate_curve)
+        require_some_left(quotes, dropped)
+    else:
+        dropped = ()
+    bound = 1.0 if drop_out_of_range else None
     if extrapolation in SURFACE_EXTRAPOLATIONS:
         if artifact is None:
             raise ValidationError(f"{extrapolation!r} requires an artifact with implied_q_pillars")
@@ -106,12 +118,13 @@ def term_dividend_yield(
         )
     if len(quotes) == 1 and tail_anchor is not None:
         return futures_q_curve([quotes[0].maturity], [_implied_q(quotes[0], float(spot), rate_curve)], rate_curve,
-                               interpolation=CurveInterpolation.LOG_LINEAR_DF, tail_anchor=tail_anchor)
+                               interpolation=CurveInterpolation.LOG_LINEAR_DF, tail_anchor=tail_anchor, bound=bound)
     if len(quotes) == 1:
         # the one-node limit of these conventions: the flat q at that node, held as carry at the build rate
         q = quotes[0]
-        return futures_quote_carry(spot=spot, maturity=q.maturity, price=q.price, rate_curve=rate_curve)
-    curve = IndexFuturesCurve(underlying=underlying or "index", spot=float(spot), quotes=list(quotes))
+        return futures_quote_carry(spot=spot, maturity=q.maturity, price=q.price, rate_curve=rate_curve, bound=bound)
+    curve = IndexFuturesCurve(underlying=underlying or "index", spot=float(spot), quotes=list(quotes),
+                              dropped_quotes=dropped)
     if extrapolation == "flat_forward_carry":
         return CarryCurve.from_index_futures(curve, rate_curve)
     if extrapolation == "flat_q_log_linear":

@@ -50,8 +50,9 @@ import math
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
-from quantark.asset.equity.market import IndexFuturesQuote
+from quantark.asset.equity.market import IndexFuturesQuote, split_futures_quotes
 from quantark.backtest.replay.dividend_source import require_anchorable, tail_anchor_at, term_dividend_yield
+from quantark.param.carry.futures_quotes import DroppedFuturesQuote, require_some_left
 from quantark.util.exceptions import ValidationError
 
 #: The conventions whose Jacobian the bucket policies are derived for.
@@ -73,6 +74,10 @@ class CarryCurveContext:
 
     ``tail_anchor`` is ``(time, zero_q)``, held by every scenario; set it
     with :meth:`anchored`.
+
+    ``dropped_quotes`` records the quotes left out because their implied
+    dividend yield is beyond 100 %.  ``None`` lets the constructor decide; every
+    scenario inherits the decision, so a bump never moves a quote in or out.
     """
 
     quotes: Tuple[IndexFuturesQuote, ...]
@@ -82,6 +87,7 @@ class CarryCurveContext:
     underlying: str
     valuation_date: Any
     tail_anchor: Optional[Tuple[float, float]] = None
+    dropped_quotes: Optional[Tuple[DroppedFuturesQuote, ...]] = None
 
     def __post_init__(self) -> None:
         quotes = tuple(self.quotes)
@@ -119,6 +125,11 @@ class CarryCurveContext:
             raise ValidationError("underlying must be a non-empty identifier")
         if not hasattr(self.rate_curve, "get_rate"):
             raise ValidationError("rate_curve must expose get_rate")
+        if self.dropped_quotes is None:
+            kept, dropped = split_futures_quotes(quotes, spot=self.spot, rate_curve=self.rate_curve)
+            require_some_left(kept, dropped)
+            object.__setattr__(self, "quotes", kept)
+            object.__setattr__(self, "dropped_quotes", dropped)
 
     # -- coordinates ----------------------------------------------------
 
@@ -173,6 +184,7 @@ class CarryCurveContext:
             extrapolation=self.extrapolation,
             underlying=self.underlying,
             tail_anchor=self.tail_anchor,
+            drop_out_of_range=False,
         )
 
     def implied_yield(self, contract: str) -> float:

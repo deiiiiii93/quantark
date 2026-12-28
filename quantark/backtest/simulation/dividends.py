@@ -6,7 +6,8 @@ from typing import List, Tuple
 
 import numpy as np
 
-from quantark.asset.equity.market import IndexFuturesQuote
+from quantark.asset.equity.market import IndexFuturesQuote, split_futures_quotes
+from quantark.param.carry.futures_quotes import require_some_left
 from quantark.backtest.replay.config import AutocallableEngineConfig
 from quantark.backtest.replay.dividend_source import tail_anchor_at, term_dividend_yield
 from quantark.backtest.replay.market import derive_implied_dividend_yield
@@ -86,6 +87,8 @@ def dividend_yield_for_day(
                 f"{min_days} days to expiry on {chain.date.date()}"
             )
         rate_curve = FlatRateCurve(rate=float(rate))
+        quotes, dropped = split_futures_quotes(quotes, spot=float(spot), rate_curve=rate_curve)
+        require_some_left(quotes, dropped)
         anchor_days = engine_config.futures_curve_tail_anchor_days
         return term_dividend_yield(
             quotes,
@@ -96,5 +99,6 @@ def dividend_yield_for_day(
             artifact=CurveTailPillars(tenors=curve_tenors, carry=curve_carry),
             tail_anchor=None if anchor_days is None else tail_anchor_at(
                 quotes, spot=float(spot), rate_curve=rate_curve, horizon=anchor_days / 365.0),
+            drop_out_of_range=False,
         )
     raise ValidationError(f"dividend_source {source!r} is not available on a simulated path")

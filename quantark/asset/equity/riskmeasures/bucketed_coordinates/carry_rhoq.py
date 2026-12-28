@@ -117,6 +117,9 @@ def _futures_central_points(
             "mode (it supplies no carry curve for repricing the option)"
         )
 
+    if resolved_mode is FuturesCarryRiskMode.IMPLIED_FUTURES_CARRY:
+        # quotes beyond 100 % implied yield have no node and no bucket
+        futures_curve = futures_curve.admitted(pricing_env.rate_curve)
     maturity = product.get_maturity(pricing_env)
     last_index = len(futures_curve.quotes) - 1
 
@@ -365,6 +368,9 @@ def calculate_futures_rhoq_buckets(
     if div_bump <= 0.0:
         raise ValidationError("div_bump must be positive")
 
+    if resolved_mode is FuturesCarryRiskMode.IMPLIED_FUTURES_CARRY:
+        # quotes beyond 100 % implied yield have no node and no bucket
+        futures_curve = futures_curve.admitted(pricing_env.rate_curve)
     maturity = product.get_maturity(pricing_env)
     last_index = len(futures_curve.quotes) - 1
 

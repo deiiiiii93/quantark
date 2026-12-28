@@ -194,6 +194,9 @@ class DividendCurve(Carry):
     node_roles: Optional[tuple] = None
     last_observable_tenor: Optional[float] = None
     q_shift: float = 0.0
+    #: symmetric sanity bound on the pillar yields, as ``FlatDividendYield.bound``; ``None`` for a scenario of a market
+    #: curve, whose bump may pass it
+    bound: Optional[float] = field(default=1.0, repr=False, compare=False)
     _kernel: Optional[TermInterpolator] = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -207,8 +210,8 @@ class DividendCurve(Carry):
             raise ValidationError("times must be strictly increasing.")
         if any(not math.isfinite(y) for y in self.yields):
             raise ValidationError("dividend yields must be finite.")
-        if any(abs(y) > 1.0 for y in self.yields):
-            raise ValidationError("dividend yield magnitude must be <= 1.0.")
+        if self.bound is not None and any(abs(y) > self.bound for y in self.yields):
+            raise ValidationError(f"dividend yield magnitude must be <= {float(self.bound)}.")
         if not isinstance(self.interpolation, CurveInterpolation):
             raise ValidationError(f"interpolation must be a CurveInterpolation, got {self.interpolation!r}")
         if self.interpolation is CurveInterpolation.MONOTONE_CONVEX:
@@ -375,13 +378,14 @@ def is_flat_dividend_yield(div) -> bool:
     return isinstance(div, FlatDividendYield)
 
 
-def futures_quote_carry(*, spot: float, maturity: float, price: float, rate_curve) -> Carry:
+def futures_quote_carry(*, spot: float, maturity: float, price: float, rate_curve,
+                        bound: Optional[float] = 1.0) -> Carry:
     """The carry of ONE futures quote: the flat dividend yield ``q = r(T) - ln(F / S) / T`` at the quote's maturity
     ``T`` under ``rate_curve``, held as ``.carry_invariant(rate_curve, futures_built=True)`` -- the one-node limit of
     the futures builders (``IndexFuturesCurve.to_dividend_yield_curve`` / ``CarryCurve.from_index_futures``).
 
     Under ``rate_curve`` its dividend view is that flat q (bitwise ``q + 0.0``); under any other rate the forward
-    is held (owner ruling 10). The flat q takes ``FlatDividendYield``'s default bound (``|q| <= 1``).
+    is held (owner ruling 10). ``bound`` is ``FlatDividendYield``'s (``|q| <= 1``; ``None`` for a scenario).
     """
     q = float(rate_curve.get_rate(maturity)) - math.log(price / float(spot)) / maturity
-    return FlatDividendYield(q).carry_invariant(rate_curve, futures_built=True)
+    return FlatDividendYield(q, bound=bound).carry_invariant(rate_curve, futures_built=True)
