@@ -8,8 +8,12 @@ not mutated.
 """
 from __future__ import annotations
 
+import math
+from typing import Sequence
+
 import numpy as np
 
+from quantark.param.rrf.rate_curve import RateCurve, validated_knot_tenors
 from quantark.util.exceptions import ValidationError
 
 _PILLAR_MATCH_ATOL = 1e-12  # pillar lookup is exact-by-construction
@@ -47,3 +51,39 @@ def key_rate_bumped_zero_curve(curve, pillar_tenor: float, bump: float):
         node_roles=getattr(curve, "node_roles", None),
         last_observable_tenor=getattr(curve, "last_observable_tenor", None),
     )
+
+
+class KeyRateShiftedCurve(RateCurve):
+    """``base`` with the zero rates around one key tenor moved: ``z(t) = z_base(t) + shift * w(t)``.
+
+    ``w`` is the triangle of ``key_tenor`` among ``key_tenors``: 1 at the key tenor, falling linearly to 0 at its two
+    neighbours, and held at 1 before the first and after the last key tenor. At every ``t`` the triangles of all key
+    tenors add up to 1, so the shifts of a whole ladder add up to the parallel shift.
+
+    The key tenors need not be nodes of ``base``, and ``base`` may be any rate curve (flat, pillar, rolled or on a
+    trading clock; ``t`` is read on that curve's own axis). ``key_rate_bumped_zero_curve`` moves a pillar of a pillar
+    curve instead, and keeps the curve's class. This one exists to price a bumped scenario, and offers no pillars.
+    """
+
+    def __init__(self, base: RateCurve, key_tenors: Sequence[float], key_tenor: float, shift: float):
+        ladder = validated_knot_tenors(key_tenors)
+        if float(key_tenor) not in ladder:
+            raise ValidationError(f"key tenor {key_tenor} is not one of {ladder}")
+        if not math.isfinite(shift):
+            raise ValidationError(f"shift must be finite, got {shift}")
+        self.base = base
+        self.key_tenors = tuple(ladder)
+        self.key_tenor = float(key_tenor)
+        self.shift = float(shift)
+        self._weights = [1.0 if tenor == self.key_tenor else 0.0 for tenor in ladder]
+
+    def zero_shift_at(self, time_to_maturity: float) -> float:
+        """The move of the zero rate at ``time_to_maturity``."""
+        return self.shift * float(np.interp(float(time_to_maturity), self.key_tenors, self._weights))
+
+    def get_rate(self, time_to_maturity: float) -> float:
+        return self.base.get_rate(time_to_maturity) + self.zero_shift_at(time_to_maturity)
+
+    def get_discount_factor(self, time_to_maturity: float) -> float:
+        return self.base.get_discount_factor(time_to_maturity) * math.exp(
+            -self.zero_shift_at(time_to_maturity) * time_to_maturity)

@@ -165,20 +165,62 @@ def test_irs_convexity_on_term_curve_is_parallel_shift():
     assert engine.convexity(swap) == pytest.approx(expected, rel=1e-9)
 
 
-def test_irs_key_rate_durations_on_term_curve_are_the_parallel_value():
-    """The documented approximation bumps ALL rates; on a term curve that is
-    the parallel shift for every tenor, not a flattening at r(tenor)."""
+def _parallel_duration(engine, swap):
+    """-(dP/dr) / |P| in years: ``dv01()`` is the derivative per unit of rate."""
+    return engine.dv01(swap) / abs(engine.price(swap, VD))
+
+
+@pytest.mark.parametrize("make_curve", [_curve, lambda: FlatRateCurve(0.04)], ids=["term", "flat"])
+def test_irs_key_rate_durations_add_up_to_the_parallel_duration(make_curve):
+    """Before, every tenor carried the full parallel duration, so the default ladder added up to 11 times the risk."""
     from quantark.asset.rate.engine.irs_discount_engine import IRSDiscountEngine
 
     swap = _irs()
+    engine = IRSDiscountEngine(_env(make_curve()))
+    base = engine.price(swap, VD)
+    krds = engine.key_rate_durations(swap)
+    assert sum(krds.values()) == pytest.approx(_parallel_duration(engine, swap), rel=1e-6)
+    # a five-year swap (it ends 1,827 days out, a touch over 5 x 365): the risk sits at five years, none from ten on
+    assert max(krds, key=lambda t: abs(krds[t])) == 5.0
+    assert all(krds[t] == 0.0 for t in (10.0, 15.0, 20.0, 30.0))
+    assert engine.price(swap, VD) == base                                    # the curves are restored
+
+
+def test_irs_key_rate_duration_is_the_pillar_bump_where_the_ladder_is_the_curves_own():
+    """On a linear zero curve the triangle of a pillar is that pillar's own bump: an independent route to the number."""
+    from quantark.asset.rate.engine.irs_discount_engine import IRSDiscountEngine
+
+    swap = _irs()
+    tenors = [t for t, _ in STEEP]
     engine = IRSDiscountEngine(_env())
     npv = abs(engine.price(swap, VD))
-    up = IRSDiscountEngine(_shifted_env(BP)).price(swap, VD)
-    down = IRSDiscountEngine(_shifted_env(-BP)).price(swap, VD)
-    expected = (down - up) / (2 * BP * npv)
-    krds = engine.key_rate_durations(swap, key_tenors=[1.0, 5.0])
-    assert krds[1.0] == pytest.approx(expected, rel=1e-12)
-    assert krds[5.0] == pytest.approx(expected, rel=1e-12)
+    krds = engine.key_rate_durations(swap, key_tenors=tenors)
+    for t in tenors:
+        up, down = (IRSDiscountEngine(_env(_curve().pillar_bumped(t, s))).price(swap, VD) for s in (BP, -BP))
+        assert krds[t] == pytest.approx((down - up) / (2 * BP * npv), rel=1e-7, abs=1e-9)
+
+
+def test_irs_key_rate_durations_move_both_curves_of_a_dual_curve_engine():
+    from quantark.asset.rate.engine.irs_discount_engine import IRSDiscountEngine
+
+    disc, proj = _curve(), FlatRateCurve(0.055)
+    engine = IRSDiscountEngine(_env(disc), projection_curve=proj)
+    swap = _irs()
+    assert sum(engine.key_rate_durations(swap).values()) == pytest.approx(_parallel_duration(engine, swap), rel=1e-6)
+    assert engine.pricing_env.rate_curve is disc and engine.projection_curve is proj
+
+
+def test_irs_key_rate_durations_keep_the_callers_tenors_and_refuse_bad_ones():
+    from quantark.asset.rate.engine.irs_discount_engine import IRSDiscountEngine
+    from quantark.util.exceptions import ValidationError
+
+    swap, engine = _irs(), IRSDiscountEngine(_env())
+    assert list(engine.key_rate_durations(swap, key_tenors=[5, 1.0])) == [5, 1.0]
+    alone = engine.key_rate_durations(swap, key_tenors=[2.0])[2.0]            # one tenor carries the whole curve
+    assert alone == pytest.approx(_parallel_duration(engine, swap), rel=1e-6)
+    for bad in ([], [1.0, 1.0], [0.0, 1.0]):
+        with pytest.raises(ValidationError):
+            engine.key_rate_durations(swap, key_tenors=bad)
 
 
 # --- bond option greeks -----------------------------------------------------

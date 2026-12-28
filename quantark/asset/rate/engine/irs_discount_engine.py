@@ -21,6 +21,8 @@ from quantark.asset.rate.product.irs import (
 from quantark.asset.bond.schedule.cashflow import CashFlow, FloatingCashFlow
 from quantark.priceenv import PricingEnvironment
 from quantark.param.rrf import RateCurve
+from quantark.param.rrf.key_rate import KeyRateShiftedCurve
+from quantark.param.rrf.rate_curve import validated_knot_tenors
 from quantark.util.exceptions import ValidationError, MarketDataError
 
 
@@ -658,31 +660,28 @@ class IRSDiscountEngine:
         """
         Calculate key rate durations (bucket sensitivities).
 
-        Key rate durations measure the sensitivity to specific points
-        on the yield curve.
+        Each key tenor moves the zero rates around it by a triangle: the full bump at the tenor, falling linearly to
+        zero at the neighbouring key tenors, held flat before the first and after the last one. The discount and the
+        projection curve move together. The durations therefore add up to the parallel duration ``-(dP/dr) / |P|`` in
+        years (to the bump's second order), whatever the key tenors and whatever nodes the curves have.
 
         Args:
             swap: Swap to calculate KRDs for
             valuation_date: Valuation date
-            key_tenors: List of tenors (in years) to calculate KRDs for
+            key_tenors: Tenors in years, positive and distinct, in any order.
                        Default: [0.25, 0.5, 1, 2, 3, 5, 7, 10, 15, 20, 30]
             bump_size: Size of rate bump
 
         Returns:
-            Dictionary mapping tenor to KRD value
+            Dictionary mapping tenor to KRD value, in the order given. All zero when the swap is worth nothing.
         """
         if valuation_date is None:
             valuation_date = self.pricing_env.valuation_date
 
         if key_tenors is None:
             key_tenors = [0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 7.0, 10.0, 15.0, 20.0, 30.0]
-
-        # APPROXIMATION (unchanged contract): "bump all rates" is a PARALLEL
-        # shift of both curves, so every key tenor carries the same value; the
-        # old code flattened the curve at r(tenor), which on a term curve
-        # measured a reshaping, not a rate move.
-        # TODO: a real per-pillar KRD needs key_rate_bumped_zero_curve on a
-        # pillar curve (see riskmeasures/bucketed_coordinates/rate_keyrate.py).
+        if len(validated_knot_tenors(key_tenors)) != len(key_tenors):
+            raise ValidationError(f"key tenors must be distinct, got {list(key_tenors)}")
 
         npv = abs(self.price(swap, valuation_date))
         if npv < 1e-10:
@@ -691,22 +690,19 @@ class IRSDiscountEngine:
         original_curve = self.pricing_env.rate_curve
         original_projection = self.projection_curve
 
-        self.pricing_env.rate_curve = original_curve.parallel_shifted(bump_size)
-        self.projection_curve = original_projection.parallel_shifted(bump_size)
-        npv_up = self.price(swap, valuation_date)
+        def bumped_npv(tenor: float, shift: float) -> float:
+            self.pricing_env.rate_curve = KeyRateShiftedCurve(original_curve, key_tenors, tenor, shift)
+            self.projection_curve = KeyRateShiftedCurve(original_projection, key_tenors, tenor, shift)
+            return self.price(swap, valuation_date)
 
-        self.pricing_env.rate_curve = original_curve.parallel_shifted(-bump_size)
-        self.projection_curve = original_projection.parallel_shifted(-bump_size)
-        npv_down = self.price(swap, valuation_date)
-
-        # Restore
-        self.pricing_env.rate_curve = original_curve
-        self.projection_curve = original_projection
-
-        krd = (npv_down - npv_up) / (2 * bump_size * npv)
-        krds = {tenor: krd for tenor in key_tenors}
-
-        return krds
+        try:
+            return {
+                tenor: (bumped_npv(tenor, -bump_size) - bumped_npv(tenor, bump_size)) / (2 * bump_size * npv)
+                for tenor in key_tenors
+            }
+        finally:
+            self.pricing_env.rate_curve = original_curve
+            self.projection_curve = original_projection
 
     def weighted_average_life(
         self,
