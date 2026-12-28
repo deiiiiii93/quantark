@@ -26,11 +26,11 @@ from quantark.param.extrapolation import VolExtrapolation
 from quantark.param.vol.vol_surface import VolFamilyOperations, _apply_iv, _validated_iv_fields
 from quantark.util.exceptions import NumericalError, ValidationError
 
-from .svi_fit import SVISliceFit
+from .svi_calendar import CALENDAR_TOL
+from .svi_fit import DENSE_Y, SVISliceFit
 
-CALENDAR_TOL = -1e-8          # min allowed w(y,T2)-w(y,T1) (spec WP4.2)
 _W_FLOOR = 1e-12
-_CHECK_Y = np.arange(-1.5, 1.5 + 1e-12, 0.01)
+_CHECK_Y = DENSE_Y
 _DEFAULT_N_STRIKES = 31
 _DEFAULT_N_MATURITIES = 9
 
@@ -83,16 +83,25 @@ class SVIVolSurface(VolFamilyOperations):
                         **kwargs) -> "SVIVolSurface":
         """Fit one raw-SVI slice per cleaned expiry (spec WP4.2). The
         discount curve is not needed here: cleaning already priced D/F into
-        the (y, iv) coordinates."""
+        the (y, iv) coordinates.
+
+        When adjacent slices cross on the calendar check's grid, they are refitted so that they do not
+        (:func:`~quantark.param.vol.svi.svi_calendar.tie_expiries`); slices that do not cross stay as fitted.
+
+        Raises:
+            NumericalError: tying the expiries would cost a slice more than 0.1 vol point of fit."""
+        from .svi_calendar import tie_expiries
         from .svi_fit import fit_svi_slice
 
-        fits = []
+        fits, slices = [], []
         for expiry_t in sorted(cleaned.slices):
             quotes = cleaned.slices[expiry_t]
             y = np.array([q.log_moneyness for q in quotes])
             w = np.array([q.iv * q.iv * expiry_t for q in quotes])
             weights = np.array([q.weight for q in quotes])
             fits.append(fit_svi_slice(y, w, weights, expiry_t))
+            slices.append((y, w, weights))
+        fits = tie_expiries(slices, fits)
         spot = float(spot)
 
         def forward(t: float) -> float:

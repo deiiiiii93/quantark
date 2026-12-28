@@ -93,15 +93,19 @@ class SVISliceFit:
     rmse: float
     n_quotes: int
     refit_applied: bool
+    calendar_refit: bool = False    # refitted against a neighbouring expiry (svi_calendar)
 
     def to_dict(self) -> dict:
-        return {
+        out = {
             "params": self.params.to_dict(),
             "expiry_t": self.expiry_t,
             "rmse": self.rmse,
             "n_quotes": self.n_quotes,
             "refit_applied": self.refit_applied,
         }
+        if self.calendar_refit:
+            out["calendar_refit"] = True
+        return out
 
 
 def _model_and_jacobian(x: np.ndarray, y: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
@@ -430,15 +434,19 @@ def _slide(s: _Slice, start: np.ndarray) -> np.ndarray:
     return x
 
 
-def _constrained_polish(s: _Slice, start: np.ndarray) -> Optional[Tuple[np.ndarray, float]]:
+def _constrained_polish(
+    s: _Slice, start: np.ndarray, neighbour: Optional[Tuple[float, np.ndarray]] = None, tolerance: float = 0.0,
+) -> Optional[Tuple[np.ndarray, float]]:
     """Least squares under the exact constraints, ``None`` when no admissible point is reached.
 
     ``g >= 0`` is imposed on every tenth point of the dense grid, then also at the grid points where the solution
-    still breaks it, until it holds on the whole grid."""
+    still breaks it, until it holds on the whole grid. ``neighbour = (side, w)`` imposes ``side * (model - w) >= 0``
+    the same way (``side`` +1: stay above the total variances ``w`` on ``DENSE_Y``, -1: below), met to ``tolerance``."""
     units = np.array([s.level, s.level / s.span, 1.0, s.span, s.span])
     lower, upper = s.lower / units, s.upper / units
     x = np.clip(start, s.lower, s.upper)
     points = DENSE_Y[::10]
+    touching = np.arange(0, DENSE_Y.size, 10) if neighbour is not None else None
     # SLSQP's stopping test is absolute: the objective in units of its starting value, or a flat valley stops it early
     unit = max(s.objective(x), _EXACT_FIT)
 
@@ -450,15 +458,24 @@ def _constrained_polish(s: _Slice, start: np.ndarray) -> Optional[Tuple[np.ndarr
         a, b, rho, _, sigma = u * units
         g, _ = _butterfly_and_jacobian(u * units, points)
         floor = (a + b * sigma * np.sqrt(1.0 - rho * rho)) / s.level
-        return np.concatenate([g, [floor, LEE_WING_BOUND - b * (1.0 + rho), LEE_WING_BOUND - b * (1.0 - rho)]])
+        own = np.concatenate([g, [floor, LEE_WING_BOUND - b * (1.0 + rho), LEE_WING_BOUND - b * (1.0 - rho)]])
+        if neighbour is None:
+            return own
+        side, level = neighbour
+        model, _ = _model_and_jacobian(u * units, DENSE_Y[touching])
+        return np.concatenate([own, side * (model - level[touching]) / s.level])
 
     def constraints_jacobian(u):
         _, b, rho, _, sigma = u * units
         _, by_g = _butterfly_and_jacobian(u * units, points)
         k = np.sqrt(1.0 - rho * rho)
         by_floor = np.array([1.0, sigma * k, -b * sigma * rho / k, 0.0, b * k]) / s.level
-        return np.vstack([by_g, by_floor, [0.0, -(1.0 + rho), -b, 0.0, 0.0],
-                          [0.0, -(1.0 - rho), b, 0.0, 0.0]]) * units
+        own = np.vstack([by_g, by_floor, [0.0, -(1.0 + rho), -b, 0.0, 0.0],
+                         [0.0, -(1.0 - rho), b, 0.0, 0.0]]) * units
+        if neighbour is None:
+            return own
+        _, by_model = _model_and_jacobian(u * units, DENSE_Y[touching])
+        return np.vstack([own, neighbour[0] * by_model / s.level * units])
 
     for _ in range(12):
         with np.errstate(all="ignore"):
@@ -473,12 +490,19 @@ def _constrained_polish(s: _Slice, start: np.ndarray) -> Optional[Tuple[np.ndarr
             g = SVIParams(*x).g(DENSE_Y)
         if not np.all(np.isfinite(g)):
             return None
-        if _admissible(x):
+        gap = None if neighbour is None else neighbour[0] * (SVIParams(*x).total_variance(DENSE_Y) - neighbour[1])
+        if _admissible(x) and (gap is None or float(gap.min()) >= -tolerance):
             return x, s.objective(x)
-        padded = np.pad(g, 1, constant_values=np.inf)
-        worst = (g < 0.0) & (g <= padded[:-2]) & (g <= padded[2:])
-        points = np.union1d(points, DENSE_Y[worst])
+        points = np.union1d(points, DENSE_Y[_negative_minima(g)])
+        if gap is not None:
+            touching = np.union1d(touching, np.flatnonzero(_negative_minima(gap)))
     return None
+
+
+def _negative_minima(values: np.ndarray) -> np.ndarray:
+    """Where ``values`` has a local minimum below zero."""
+    padded = np.pad(values, 1, constant_values=np.inf)
+    return (values < 0.0) & (values <= padded[:-2]) & (values <= padded[2:])
 
 
 def fit_svi_slice(y, w, weights, expiry_t: float) -> SVISliceFit:
