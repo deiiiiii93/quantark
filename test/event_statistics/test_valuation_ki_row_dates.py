@@ -35,6 +35,7 @@ from quantark.asset.equity.engine.pde import (
     PhoenixPDESolver,
     SnowballPDESolver,
 )
+from quantark.asset.equity.engine.quad import DCNQuadEngineV2
 from quantark.asset.equity.engine.quad import KOResetSnowballQuadEngineV2, PhoenixQuadEngineV2, SnowballQuadEngineV2
 from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
 from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
@@ -140,6 +141,7 @@ DCN_ENGINES = {
                                             num_workers=1), False),
     "pde": (lambda: DCNPDEEngine(PDEParams(accuracy="fast")), False),
     "lv_pde": (lambda: LocalVolDCNPDEEngine(params=PDEParams(accuracy="fast")), True),
+    "quad_v2": (DCNQuadEngineV2, False),
     "heston_adi": (lambda: HestonDCNPDESolver(DCN_HESTON, n_x=61, n_v=21), False),
 }
 

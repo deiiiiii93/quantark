@@ -86,6 +86,7 @@ from .quad import (
     PhoenixQuadEngineV2,
     KOResetSnowballQuadEngineV2,
     KITerminationSnowballQuadEngineV2,
+    DCNQuadEngineV2,
 )
 
 __all__ = [
@@ -171,4 +172,5 @@ __all__ = [
     "PhoenixQuadEngineV2",
     "KOResetSnowballQuadEngineV2",
     "KITerminationSnowballQuadEngineV2",
+    "DCNQuadEngineV2",
 ]

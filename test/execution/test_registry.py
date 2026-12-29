@@ -77,6 +77,7 @@ def test_default_registry_covers_engine_family_roots():
         "quantark.asset.equity.engine.quad.v2.engine.PhoenixQuadEngineV2",
         "quantark.asset.equity.engine.quad.v2.engine.KOResetSnowballQuadEngineV2",
         "quantark.asset.equity.engine.quad.v2.engine.KITerminationSnowballQuadEngineV2",
+        "quantark.asset.equity.engine.quad.v2.dcn.DCNQuadEngineV2",
         "quantark.asset.equity.engine.mc.sabr_mc_engine.SABRMCEngine",
         "quantark.asset.fx.engine.base_fx_engine.BaseFxEngine",
         "quantark.asset.credit.engine.base_credit_engine.BaseCreditEngine",

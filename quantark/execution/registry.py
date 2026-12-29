@@ -113,6 +113,10 @@ def build_default_registry() -> AdapterRegistry:
             f"quantark.asset.equity.engine.quad.v2.engine.{name}",
             _quad_v2_adapter, exact=True,
         )
+    registry.register(
+        "quantark.asset.equity.engine.quad.v2.dcn.DCNQuadEngineV2",
+        _quad_v2_adapter, exact=True,
+    )
     # Specialized exact-class adapter (lazy factory import at resolve time —
     # this module keeps zero static asset-code dependencies).
     # exact=True (code-gate finding 2026-07-16): the adapter clones the

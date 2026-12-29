@@ -37,6 +37,7 @@ from quantark.asset.equity.lifecycle.dcn import DCNLifecycleTracker
 from quantark.asset.equity.param import MCParams, PDEParams
 from quantark.asset.equity.product.option.dcn_option import DCNOption
 from quantark.backtest.replay import AutocallableEngineConfig
+from quantark.asset.equity.engine.quad import DCNQuadEngineV2
 from quantark.util.enum.engine_enums import EngineType
 from quantark.util.exceptions import ValidationError
 from quantark.volmodels.heston import HestonParams
@@ -383,12 +384,9 @@ def test_loss_leg_settles_in_every_run(consumer):
 def test_replay_builds_mc_and_pde_dcn_engines_and_runs():
     from quantark.backtest.replay.engine_factory import create_pricing_engine
 
-    # an MC run's surface engine defaults to QUAD, which a DCN does not have: name it (no silent swap)
     config = AutocallableEngineConfig(pricing_engine_type=EngineType.MONTE_CARLO,
                                       surface_engine_type=EngineType.MONTE_CARLO,
                                       mc_params=MCParams(num_paths=1024, seed=5, use_qmc=True))
-    with pytest.raises(ValidationError, match="Quad"):
-        replay_run(AutocallableEngineConfig(pricing_engine_type=EngineType.MONTE_CARLO))
     engine = create_pricing_engine(booked_dcn(), config)
     assert type(engine) is DCNMCEngine and engine.num_paths == 1024 and engine.seed == 5 and engine.use_sobol
     pde = create_pricing_engine(booked_dcn(), AutocallableEngineConfig(pricing_engine_type=EngineType.PDE))
@@ -396,6 +394,26 @@ def test_replay_builds_mc_and_pde_dcn_engines_and_runs():
     results = replay_run(config, days=sse_days(BOOKED, datetime(2023, 4, 7)))
     actions = results.actions_df() if callable(results.actions_df) else results.actions_df
     assert list(actions["action_type"]) == ["COUPON"]
+
+
+def test_replay_prices_a_dcn_on_quad_v2_and_refuses_quad_v1():
+    """QUADRATURE is QUAD V2, as is an MC run's default surface engine; V1 has no DCN engine and is never swapped in."""
+    from quantark.backtest.replay.engine_factory import create_pricing_engine, create_surface_engine
+
+    quad = AutocallableEngineConfig(pricing_engine_type=EngineType.QUADRATURE)
+    assert type(create_pricing_engine(booked_dcn(), quad)) is DCNQuadEngineV2
+    assert type(create_surface_engine(booked_dcn(), AutocallableEngineConfig(
+        pricing_engine_type=EngineType.MONTE_CARLO))) is DCNQuadEngineV2
+    days = sse_days(BOOKED, datetime(2023, 4, 7))
+    runs = [replay_run(config, days=days) for config in
+            (quad, AutocallableEngineConfig(pricing_engine_type=EngineType.PDE))]
+    actions, states = zip(*[(run.actions_df() if callable(run.actions_df) else run.actions_df,
+                             run.states_df() if callable(run.states_df) else run.states_df) for run in runs])
+    assert list(actions[0]["action_type"]) == list(actions[1]["action_type"]) == ["COUPON"]
+    notional = booked_dcn().notional
+    np.testing.assert_allclose(states[0]["product_mtm"], states[1]["product_mtm"], rtol=0, atol=1e-4 * notional)
+    with pytest.raises(ValidationError, match="QUAD V1 has no DCN engine"):
+        replay_run(AutocallableEngineConfig(pricing_engine_type=EngineType.QUADRATURE, quad_engine="v1"), days=days)
 
 
 @pytest.mark.parametrize("vol_model, solver, cls", [

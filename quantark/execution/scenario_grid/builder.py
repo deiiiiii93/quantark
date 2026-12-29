@@ -91,6 +91,7 @@ _BSM_DESK_ENGINES = frozenset({
     "PDEEngine", "EuropeanPDESolver", "AmericanPDESolver", "BarrierPDESolver", "OneTouchPDESolver",
     "SnowballPDESolver", "PhoenixPDESolver", "KOResetSnowballPDESolver", "DCNPDEEngine",
     "KITerminationSnowballQuadEngine", "KITerminationSnowballQuadEngineV2", "KITerminationSnowballPDESolver",
+    "DCNQuadEngineV2",
 })
 
 

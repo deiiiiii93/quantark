@@ -184,14 +184,16 @@ def create_autocallable_engine(
             # V2 has no European engine: QUAD V1 European from quad_params under either switch (D3)
             selected_method = method if method is not None else config.method
             return EuropeanQuadEngine(params=quad_params, method=selected_method)
-        if not isinstance(product, (PhoenixOption, SnowballOption)):
+        if not isinstance(product, (PhoenixOption, SnowballOption, DCNOption)):
             raise ValidationError(f"Unsupported Quad product type: {type(product).__name__}")
         # checked here, where the engine is built, so a config mutated after construction is checked too (D2)
         check_quad_engine_params(config.quad_engine, config.quad_params, config.quad_v2_params,
                                  owner="AutocallableEngineConfig")
         if config.quad_engine == "v2":
-            # Snowball / Phoenix / KO-reset on their own QUAD V2 engine, default QuadV2Params() (D3)
+            # Snowball / Phoenix / KO-reset / DCN on their own QUAD V2 engine, default QuadV2Params() (D3)
             return create_quad_v2_engine(product, config.quad_v2_params)
+        if isinstance(product, DCNOption):
+            raise ValidationError("QUAD V1 has no DCN engine; price a DCN with quad_engine='v2'")
         if isinstance(product, PhoenixOption):
             return PhoenixQuadEngine(params=quad_params)
         if isinstance(product, KnockOutResetSnowballOption):

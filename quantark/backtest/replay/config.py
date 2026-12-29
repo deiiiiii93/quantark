@@ -223,7 +223,8 @@ class AutocallableEngineConfig:
     surface engine of an MC run --, event stats, the dashboard snapshots and
     the simulation pricers): ``"v2"`` (default) builds QUAD V2 per product
     (``SnowballQuadEngineV2`` / ``PhoenixQuadEngineV2`` /
-    ``KOResetSnowballQuadEngineV2``) from ``quad_v2_params`` (default
+    ``KOResetSnowballQuadEngineV2`` / ``DCNQuadEngineV2``; V1 has no DCN
+    engine) from ``quad_v2_params`` (default
     ``QuadV2Params()``); ``"v1"`` builds QUAD V1 from ``quad_params``.
     ``quad_params`` also configures European QUAD (``EuropeanQuadEngine``; V2
     has no European engine) under either switch. Building an autocallable

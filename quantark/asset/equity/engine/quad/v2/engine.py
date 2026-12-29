@@ -162,13 +162,29 @@ class AutocallableQuadEngineV2(BaseEngine):
         batch.store(key, context)
         return context
 
-    def _compile(self, product, pricing_env, components, event_phase, lifecycle_state, fold=None):
-        if event_phase not in {"before", "after"}:
-            raise ValidationError("event_phase must be before or after")
+    # -- what a product family may define for itself (``dcn.DCNQuadEngineV2``) --
+    def _check_product(self, product):
         if self.product_type is not None and type(product) is not self.product_type:
             raise ValidationError(
                 f"{type(self).__name__} requires {self.product_type.__name__}"
             )
+
+    def _reference_strike(self, product):
+        """The strike the (strike-independent) volatility is sampled at."""
+        return product.strike
+
+    def _is_terminated(self, product, pricing_env, lifecycle_state):
+        """A knocked-out or matured lifecycle state: only receivables are left."""
+        return terminal_lifecycle_pv(lifecycle_state, pricing_env) is not None
+
+    def _decided_cash(self, product, pricing_env, lifecycle_state, event_phase, fold=None):
+        """The PV of cash decided before the recursion and added to its price: the pending receivables."""
+        return pending_receivable_pv(lifecycle_state, pricing_env)
+
+    def _compile(self, product, pricing_env, components, event_phase, lifecycle_state, fold=None):
+        if event_phase not in {"before", "after"}:
+            raise ValidationError("event_phase must be before or after")
+        self._check_product(product)
         validate_settlement_capability(self, product, lifecycle_state)
         if terminal_lifecycle_pv(lifecycle_state, pricing_env) is not None:
             if fold is not None and not fold.is_empty:
@@ -228,7 +244,8 @@ class AutocallableQuadEngineV2(BaseEngine):
         return None if fold is None or fold.is_empty else fold
 
     @staticmethod
-    def _validate_market(product, env, contract):
+    def _validate_market(product, env, contract, strike=None):
+        strike = product.strike if strike is None else strike
         # the surface declares it (spec C6): strike-independent and deterministic in time
         from quantark.param.capabilities import deterministic_variance
 
@@ -239,7 +256,7 @@ class AutocallableQuadEngineV2(BaseEngine):
                 "QUAD V2 requires a declared deterministic volatility term structure; smile/local-vol models are unsupported"
             )
         for t in {e.time for e in contract.events if e.time > 0}:
-            vols = [env.get_vol(product.strike * f, t) for f in (0.9, 1.0, 1.1)]
+            vols = [env.get_vol(strike * f, t) for f in (0.9, 1.0, 1.1)]
             if not all(map(isfinite, vols)) or min(vols) < 0:
                 raise ValidationError("QUAD V2 requires finite nonnegative volatility")
             if max(vols) - min(vols) > 1e-12 * max(1.0, max(vols)):
@@ -265,9 +282,10 @@ class AutocallableQuadEngineV2(BaseEngine):
         contract = self._compile(
             product, pricing_env, components, event_phase, lifecycle_state, fold=fold
         )
-        self._validate_market(product, pricing_env, contract)
-        pending = pending_receivable_pv(lifecycle_state, pricing_env)
-        moments = interval_moments(pricing_env, product.strike, [event.time for event in contract.events])
+        strike = self._reference_strike(product)
+        self._validate_market(product, pricing_env, contract, strike)
+        pending = self._decided_cash(product, pricing_env, lifecycle_state, event_phase, fold)
+        moments = interval_moments(pricing_env, strike, [event.time for event in contract.events])
         if "ko_probability:all" in contract.channels and any(is_zero(v) for v in moments[1][1:]):
             contract = compile_contract(product, pricing_env, self.params, components=components,
                                         event_phase=event_phase, lifecycle_state=lifecycle_state, fold=fold,
@@ -280,7 +298,7 @@ class AutocallableQuadEngineV2(BaseEngine):
             if levels is None:
                 width = self.spot_width()
                 levels = [spot * (1 - width), spot * (1 + width)]
-            return prepare_compiled(contract, pricing_env, product.strike, self.params, levels,
+            return prepare_compiled(contract, pricing_env, strike, self.params, levels,
                                     pending_pv=pending, local_intervals=local_intervals, moments=moments)
 
         batch = getattr(self, "_batch", None)
@@ -458,7 +476,7 @@ class AutocallableQuadEngineV2(BaseEngine):
         (pending receivables included). A terminated lifecycle state returns its receivables alone, or ``None``
         when nothing is left unpaid (spec AC17).
         """
-        if terminal_lifecycle_pv(lifecycle_state, pricing_env) is not None:
+        if self._is_terminated(product, pricing_env, lifecycle_state):
             return self._terminated_statistics(product, pricing_env, lifecycle_state, event_phase)
         context = self._context(
             product,
@@ -497,7 +515,7 @@ class AutocallableQuadEngineV2(BaseEngine):
         spots = [float(s) for s in np.asarray(spot_levels, dtype=float).reshape(-1)]
         if not spots:
             return []
-        if terminal_lifecycle_pv(lifecycle_state, pricing_env) is not None:
+        if self._is_terminated(product, pricing_env, lifecycle_state):
             stats = self._terminated_statistics(product, pricing_env, lifecycle_state, event_phase)
             return [stats for _ in spots]
         cached = self._prepared
@@ -563,8 +581,7 @@ class AutocallableQuadEngineV2(BaseEngine):
         from .statistics import terminated_statistics
 
         validate_settlement_capability(self, product, lifecycle_state)
-        if self.product_type is not None and type(product) is not self.product_type:
-            raise ValidationError(f"{type(self).__name__} requires {self.product_type.__name__}")
+        self._check_product(product)
         knocked_in = bool(getattr(lifecycle_state, "knocked_in",
                                   getattr(product, "_otc_lifecycle_knocked_in", False)))
         pv = self.price(product, pricing_env, lifecycle_state=lifecycle_state, event_phase=event_phase)

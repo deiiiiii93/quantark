@@ -438,6 +438,9 @@ KI date. Receivable rows carry the decision time and the payment time on the sam
 - Memory Phoenix `initial_coupon_arrears` are paid (since 0.11.0). With a lifecycle tracker count
   as well, the count carries the debt; a non-zero product amount beside it must state the same debt,
   else `ValidationError`.
+- DCN (`DCNQuadEngineV2`): every outcome and the per-date knock-in table come from the forward pass, in the layout of
+  the DCN PDE and MC statistics. A row observed on the valuation date is decided at the spot before the recursion.
+  A zero-variance interval after the valuation raises `AdjointUnavailable`.
 
 ### QUAD V1
 

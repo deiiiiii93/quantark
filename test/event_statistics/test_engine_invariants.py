@@ -63,6 +63,7 @@ from quantark.asset.equity.engine.pde import (
     PhoenixPDESolver,
     SnowballPDESolver,
 )
+from quantark.asset.equity.engine.quad import DCNQuadEngineV2
 from quantark.asset.equity.engine.quad import KOResetSnowballQuadEngineV2, PhoenixQuadEngineV2, SnowballQuadEngineV2
 from quantark.asset.equity.engine.quad.v1.ko_reset import KOResetSnowballQuadEngine
 from quantark.asset.equity.engine.quad.v1.phoenix import PhoenixQuadEngine
@@ -176,6 +177,7 @@ ENGINES: Dict[str, Engine] = {
     "quad_v2_snowball": Engine(SnowballQuadEngineV2, "snowball", "flat", "quad_v2"),
     "quad_v2_phoenix": Engine(PhoenixQuadEngineV2, "phoenix", "flat", "quad_v2"),
     "quad_v2_ko_reset": Engine(KOResetSnowballQuadEngineV2, "ko_reset", "flat", "quad_v2"),
+    "quad_v2_dcn": Engine(DCNQuadEngineV2, "dcn", "dcn_flat", "quad_v2"),
     "quad_v1_snowball": Engine(lambda: SnowballQuadEngine(QuadParams()), "snowball", "flat", "quad_v1"),
     "quad_v1_phoenix": Engine(lambda: PhoenixQuadEngine(QuadParams()), "phoenix", "flat", "quad_v1"),
     "quad_v1_ko_reset": Engine(lambda: KOResetSnowballQuadEngine(QuadParams()), "ko_reset", "flat", "quad_v1"),

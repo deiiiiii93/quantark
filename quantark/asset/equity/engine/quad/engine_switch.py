@@ -16,6 +16,7 @@ from typing import Any, Iterator, Literal, Optional
 
 from quantark.asset.equity.param import QuadParams
 from quantark.asset.equity.param.quad_v2_params import QuadV2Params
+from quantark.asset.equity.product.option.dcn_option import DCNOption
 from quantark.asset.equity.product.option.ko_reset_snowball_option import KnockOutResetSnowballOption
 from quantark.asset.equity.product.option.phoenix_option import PhoenixOption
 from quantark.asset.equity.product.option.snowball_option import SnowballOption
@@ -25,6 +26,7 @@ from quantark.asset.equity.product.option.ki_termination_snowball_option import 
 
 from .v2 import (
     AutocallableQuadEngineV2,
+    DCNQuadEngineV2,
     KITerminationSnowballQuadEngineV2,
     KOResetSnowballQuadEngineV2,
     PhoenixQuadEngineV2,
@@ -39,12 +41,16 @@ QUAD_V1_SWITCH_HINT = (
     "QUAD V2 raised this; if the contract is outside V2's coverage, set quad_engine='v1' to price it with QUAD V1"
 )
 
+#: the same for a DCN, which QUAD V1 has no engine for
+NO_V1_DCN_HINT = "QUAD V2 raised this; QUAD V1 has no DCN engine, price the contract with the DCN PDE or MC engine"
+
 #: QUAD V2 engine per autocallable product type (exact type: the V2 engines refuse a subclass)
 _V2_ENGINES = {
     SnowballOption: SnowballQuadEngineV2,
     PhoenixOption: PhoenixQuadEngineV2,
     KnockOutResetSnowballOption: KOResetSnowballQuadEngineV2,
     KnockInTerminationSnowballOption: KITerminationSnowballQuadEngineV2,
+    DCNOption: DCNQuadEngineV2,
 }
 
 
@@ -90,7 +96,7 @@ def check_quad_engine_params(
 
 
 def create_quad_v2_engine(product: Any, quad_v2_params: Optional[QuadV2Params]) -> AutocallableQuadEngineV2:
-    """The QUAD V2 engine of ``product``'s exact type (Snowball, Phoenix, KO-reset, knock-in termination), default
+    """The QUAD V2 engine of ``product``'s exact type (Snowball, Phoenix, KO-reset, knock-in termination, DCN), default
     ``QuadV2Params()``."""
     return create_quad_v2_engine_for_type(type(product), quad_v2_params)
 
@@ -101,7 +107,7 @@ def create_quad_v2_engine_for_type(product_type: type, quad_v2_params: Optional[
     if cls is None:
         raise ValidationError(
             f"QUAD V2 has no engine for {product_type.__name__} (it covers SnowballOption, PhoenixOption, "
-            "KnockOutResetSnowballOption and KnockInTerminationSnowballOption by exact type); set quad_engine='v1' "
+            "KnockOutResetSnowballOption, KnockInTerminationSnowballOption and DCNOption by exact type); set quad_engine='v1' "
             "to price it with QUAD V1"
         )
     return cls(params=quad_v2_params if quad_v2_params is not None else QuadV2Params())
@@ -129,6 +135,7 @@ def quad_v2_refusal_hint(engine: Any) -> Iterator[None]:
     except (ValidationError, NotImplementedError) as exc:
         if is_quad_v2_refusal(exc):
             raise
-        hinted = ValidationError(f"{exc} [{QUAD_V1_SWITCH_HINT}]")
+        hint = NO_V1_DCN_HINT if isinstance(engine, DCNQuadEngineV2) else QUAD_V1_SWITCH_HINT
+        hinted = ValidationError(f"{exc} [{hint}]")
         hinted.quad_v2_refusal = True
         raise hinted from exc

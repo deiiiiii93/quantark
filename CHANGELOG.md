@@ -7,6 +7,16 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **`DCNQuadEngineV2`: a quadrature engine for the DCN.** Price, Greeks, event statistics, folded cash legs and
+  lifecycle states under flat and term-structure volatility. It equals the contract's exact recursion to 1e-8 bp of
+  notional, where the DCN PDE is within about 0.4 bp. A row observed on the valuation date is decided at the spot
+  first, as the DCN PDE does. The V2 switch (`create_quad_v2_engine`), the replay's `EngineType.QUADRATURE`,
+  `PricingSession` and the scenario grid accept it; a DCN under `quad_engine="v1"` is refused, V1 has no DCN engine.
+- Tests that price one contract as a DCN and as a Phoenix through both engine families: QUAD, PDE and Monte Carlo under
+  flat volatility, PDE and Monte Carlo under local volatility and Heston.
+
 ### Changed
 
 - **Local-vol PDE prices of loss-capped notes move, by up to 0.76 per 100 on the stored index surfaces tested.** Before
