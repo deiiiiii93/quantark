@@ -144,6 +144,10 @@ D9_CAUSES: Dict[str, str] = {
          "with the interpolation (``_interpolated_survival``), which must reproduce the bank under every other cause; "
          "``test_held_survival_is_the_leg_from_probabilities`` pins the new values themselves and "
          "``test_held_survival_moves_only_the_dcn_accruals`` their class",
+    "z": "local-vol PDE grid reach (CHANGELOG [Unreleased]): the 1D local-vol PDE's auto grid extends to 3.5 local-vol "
+         "standard deviations from the spot; the vol quote alone sized it before. Checked by recomputing every local-vol "
+         "1D PDE record with the check off (``_without_local_vol_reach``), which must reproduce the bank under every "
+         "other cause; ``test_local_vol_reach_moves_are_bounded`` measures the moves themselves",
 }
 
 
@@ -1765,9 +1769,27 @@ def _interpolated_survival():
 
 
 @contextmanager
+def _without_local_vol_reach(case_id: str):
+    """Cause (z): local-vol 1D PDE records are recomputed on the grid the vol quote alone sizes (the reach is the spot
+    itself, which every grid holds)."""
+    if case_id not in LOCAL_VOL_PDE_CASES:
+        yield
+        return
+    from quantark.asset.equity.engine.pde import local_vol_surface
+
+    saved = local_vol_surface.local_vol_reach
+    local_vol_surface.local_vol_reach = lambda surface, spot, tau, drift: (spot, spot)
+    try:
+        yield
+    finally:
+        local_vol_surface.local_vol_reach = saved
+
+
+@contextmanager
 def _as_banked(case_id: str):
-    """The rules the bank predates and whose moves are pinned by tests of their own: causes (s), (t), (w), (x), (y)."""
-    with _without_exact_first_step(case_id), _interpolated_survival():
+    """The rules the bank predates and whose moves are pinned by tests of their own: causes (s), (t), (w), (x), (y),
+    (z)."""
+    with _without_exact_first_step(case_id), _interpolated_survival(), _without_local_vol_reach(case_id):
         yield
 
 
@@ -2113,6 +2135,22 @@ def _record_reproduces_or_moves_by_its_cause(record_id):
         move.check(live, record["outcome"], record)
         return
     assert_reproduced(live, record["outcome"], record)
+
+
+LOCAL_VOL_PDE_CASES = sorted(cid for cid in (BANKED or {}).get("cases", {})
+                             if str(BANKED["cases"][cid]["engine"]).startswith("pde_lv"))
+
+
+@pytest.mark.parametrize("case_id", LOCAL_VOL_PDE_CASES or ["<none>"])
+def test_local_vol_reach_moves_are_bounded(case_id):
+    """Cause (z), measured: the wider grid moves these fast-grid prices by at most 1e-5 relative (3.4e-6 on the
+    Phoenix; the DCN's grid already reaches that far)."""
+    engine, product, env = _case(case_id).fresh()
+    live = engine.price(product, env)
+    with _without_local_vol_reach(case_id):
+        engine, product, env = _case(case_id).fresh()
+        before = engine.price(product, env)
+    assert abs(live - before) <= 1e-5 * abs(before), (live, before)
 
 
 QUAD_V1_CASES = sorted(cid for cid in (BANKED or {}).get("cases", {})

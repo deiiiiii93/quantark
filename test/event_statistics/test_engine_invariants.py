@@ -452,19 +452,21 @@ def test_no_knock_in_after_a_certain_knock_out(engine_name):
 def test_the_ac9_knock_in_on_a_grid_is_far_edge_mass_that_vanishes():
     """The grid's AC9 knock-in is the mass on the truncated domain's far knock-in-side edge before the certain
     knock-out, not a knock-in after it: it equals 1 - Σ P(KO) and falls exponentially with the domain (local-vol PDE:
-    num_std 4 / 6 / 8 -> 1.07e-5 / 4.9e-9 / 2.6e-13 measured) and with the ADI mesh (64x12x48 -> 128x24x96:
+    lower edge 43.4 / 28.7 / 18.9 -> 1.07e-5 / 4.9e-9 / 2.6e-13 measured; the auto grid reaches 20.7: 3.0e-12) and with the ADI mesh (64x12x48 -> 128x24x96:
     2.1e-10 -> 4.8e-13 measured)."""
     from quantark.asset.equity.engine.pde.grid.config import GridConfig
 
     product, env = _knock_out_first("snowball", 1.0), routes.grid_env()
     by_width = []
-    for width in (4.0, 6.0, 8.0):
-        params = PDEParams(grid=GridConfig(num_std=width, points=int(100 * width)))
+    # the edges the vol quote alone gives at num_std 4 / 6 / 8, set explicitly: the auto grid's reach check widens them
+    for lower, upper, points in ((43.44684, 230.16632, 400), (28.66103, 348.90587, 600), (18.90711, 528.90149, 800)):
+        params = PDEParams(grid=GridConfig(bounds=(lower, upper), points=points))
         stats = LocalVolSnowballPDESolver(params=params).calculate_event_stats(product, env)
         assert stats.knock_in.probability == pytest.approx(1.0 - float(np.sum(stats.observations.probability)),
                                                            abs=1e-9)
         by_width.append(stats.knock_in.probability)
     assert by_width[0] > 1e3 * by_width[1] > 1e6 * by_width[2]
+    assert LocalVolSnowballPDESolver().calculate_event_stats(product, env).knock_in.probability < 1e-10
     by_mesh = [HestonSnowballPDESolver(HP, **mesh).calculate_event_stats(product, routes.flat_env()).knock_in
                .probability for mesh in (ADI_MESH, dict(n_x=128, n_v=24, n_t=96))]
     assert by_mesh[0] > 100.0 * by_mesh[1]

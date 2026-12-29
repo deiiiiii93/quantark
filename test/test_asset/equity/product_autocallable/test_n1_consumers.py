@@ -121,9 +121,10 @@ def test_local_vol_n1_pde_greeks_run_on_the_surface():
 
 def test_local_vol_plain_snowball_pde_is_unchanged():
     product, env = _plain("1y_flat_s85")
-    # computed before the N1 solver existed (2026-12-11, PDEParams(), skewed surface above)
+    # computed before the N1 solver existed (2026-12-11, PDEParams(), skewed surface above), then moved from
+    # 88.88732908022597 by the grid-reach check (2026-12-29; 88.8872 on a 1900-node, 6-deviation grid)
     assert LocalVolSnowballPDESolver(params=PDEParams()).price(product, _skew(env)) == pytest.approx(
-        88.88732908022597, rel=0, abs=1e-9)
+        88.89032423609669, rel=0, abs=1e-9)
 
 
 def test_replay_day_engines_hand_the_product_to_the_vol_model_factory(monkeypatch):
