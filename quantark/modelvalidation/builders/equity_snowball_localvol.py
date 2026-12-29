@@ -92,6 +92,8 @@ _PRODUCT_KEYS = (
     "maturity",
     "ki_monitoring",
     "ko_stepdown",
+    "protection_type",
+    "protection_rate",
 )
 
 #: One profile coarser than each target, for the refinement ladder.
@@ -266,7 +268,7 @@ def resolve_product_spec(
         "maturity": float(product["maturity"]),
         "contract_multiplier": REFERENCE_SPOT / s0,
     }
-    for key in ("ko_rate", "rebate_rate", "ki_monitoring", "ko_stepdown"):
+    for key in ("ko_rate", "rebate_rate", "ki_monitoring", "ko_stepdown", "protection_type", "protection_rate"):
         if key in product:
             spec[key] = product[key]
     return build_snowball_product_spec(spec)

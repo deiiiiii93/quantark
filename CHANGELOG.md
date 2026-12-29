@@ -16,6 +16,10 @@ During 0.x the public API may still change between minor versions.
   was built from. A two-year Snowball with a 70 % loss cap read -17.95 against -17.19 on a wide grid. Uncapped Snowballs
   move by up to about 0.003. Barriers and explicit `GridConfig.bounds` still win; explicit bounds that stop short log a
   warning. Monte Carlo has no grid and is unchanged.
+  Frozen grids (bump contexts, prepared sessions) are sized the same way. The local-vol snowball certification study
+  gains three two-year cases on an SVI-fitted surface, two of them loss-capped: without the check the first is 0.83
+  hedge contracts off in pv, against a bound of 0.5. Its product builder accepts `protection_type` and
+  `protection_rate`.
 
 ### Removed
 

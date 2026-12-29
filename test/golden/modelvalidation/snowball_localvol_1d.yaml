@@ -35,12 +35,14 @@
 # risks a false REJECTED rather than a merely conservative pass.
 #
 # Scope: this certifies the surface machinery -- the Dupire read on the PDE
-# (S,t) mesh and the barrier-local sigma_loc(B) continuous-KI treatment. It does
-# NOT cover the flat-BSM product variants (parachute, airbag, protection_*,
-# reverse, call_rebate, disable_ko_after_ki, ...), which exercise payoff code
-# inherited from SnowballPDESolver and already certified under flat BSM. Nor
-# does it cover surfaces other than the two named, or maturities beyond 1.0
-# years, where this surface is majority-extrapolated. A certificate covers only
+# (S,t) mesh, the barrier-local sigma_loc(B) continuous-KI treatment and, on the
+# SVI cases, how far the grid reaches when the local vol keeps rising in the
+# wings (a loss cap's kink sits there). It does NOT cover the other flat-BSM
+# product variants (parachute, airbag, reverse, call_rebate,
+# disable_ko_after_ki, ...), which exercise payoff code inherited from
+# SnowballPDESolver and already certified under flat BSM. Nor does it cover
+# surfaces other than those named; beyond 1.0 years only the SVI cases do, and
+# they are majority-extrapolated in time. A certificate covers only
 # the configurations its YAML names.
 #
 # Offline study (hours, not minutes). Run it with:
@@ -172,3 +174,25 @@ cases:
   - {name: calm_near_expiry,
      environment: {surface: example/modelvalidation/data/iv_surface_20231115.json},
      product: {months: 3, maturity: 0.25}}
+
+  # ---- 2023-11-15 fitted with SVI: wings that keep rising ----------------
+  # The two surfaces above are flat beyond their last listed strike, so the grid
+  # the vol quote sizes reaches far enough and a loss cap changes nothing there
+  # (0.008 at most). Fitted with SVI, the same settlements leave the 2-year grid
+  # short of the cap's kink (30% of the strike): before the grid-reach check the
+  # first case was 0.83 off in pv, outside the 0.5 bound, and the second 0.46.
+  # The surface is data/make_svi_surface.py applied to iv_surface_20231115.json.
+  - {name: calm_svi_loss_cap,
+     environment: {surface: example/modelvalidation/data/iv_surface_20231115_svi.json,
+                   spot_moneyness: 0.8},
+     product: {months: 24, maturity: 2.0, ki_monitoring: european,
+               protection_type: partial, protection_rate: 0.7}}
+  - {name: calm_svi_loss_cap_near_ki,
+     environment: {surface: example/modelvalidation/data/iv_surface_20231115_svi.json,
+                   spot_moneyness: 0.86},
+     product: {months: 24, maturity: 2.0,
+               protection_type: partial, protection_rate: 0.7}}
+  # The same note without a cap: the wider grid must not cost accuracy.
+  - {name: calm_svi_two_year,
+     environment: {surface: example/modelvalidation/data/iv_surface_20231115_svi.json},
+     product: {months: 24, maturity: 2.0}}

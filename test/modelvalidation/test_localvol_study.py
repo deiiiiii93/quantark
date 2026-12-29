@@ -217,6 +217,7 @@ EXPECTED_CASES = [
     "calm_ordinary", "calm_inside_listed_grid", "calm_near_ko",
     "calm_near_ki", "calm_discrete_ki", "calm_european_ki",
     "calm_stepdown_ko", "calm_near_expiry",
+    "calm_svi_loss_cap", "calm_svi_loss_cap_near_ki", "calm_svi_two_year",
 ]
 
 
@@ -225,7 +226,7 @@ def study():
     return load_study(STUDY_PATH)
 
 
-def test_study_loads_with_all_sixteen_cases(study):
+def test_study_loads_with_all_nineteen_cases(study):
     assert study.name == "snowball-localvol-1d"
     assert [case.name for case in study.cases] == EXPECTED_CASES
     assert tuple(c.name() for c in study.candidates) == (
@@ -258,6 +259,18 @@ def test_moneyness_resolves_against_each_surfaces_own_spot():
     assert calm["initial_price"] == pytest.approx(CALM_S0, abs=1e-3)
     assert calm["ko_barrier"] == pytest.approx(1.03 * CALM_S0, abs=1e-3)
     assert calm["ki_barrier"] == pytest.approx(0.85 * CALM_S0, abs=1e-3)
+
+
+def test_the_svi_loss_cap_case_rejects_a_grid_sized_on_the_vol_quote_alone(study, monkeypatch):
+    """The case is there to catch a truncated grid: with the grid-reach check off, pv moves past the cell bound."""
+    from quantark.asset.equity.engine.pde import local_vol_surface
+
+    case = next(c for c in study.cases if c.name == "calm_svi_loss_cap")
+    pde = study.candidates[0]
+    checked = pde.evaluate_target(case).values["pv"]
+    monkeypatch.setattr(local_vol_surface, "local_vol_reach", lambda surface, spot, tau, drift: (spot, spot))
+    truncated = pde.evaluate_target(case).values["pv"]
+    assert abs(study.scale.to_economic("pv", truncated - checked)) > 1.5 * study.bounds.cell
 
 
 @pytest.mark.slow
