@@ -264,7 +264,9 @@ def request_geometry(solver, product, env, request, *, lifecycle_state=None):
         return None
     tau = float(product.get_maturity(env))
     adapter.check_route(solver.params)
-    with market_scope(solver, env, market_fingerprints(env)):
+    # the scope ``prepare`` marches in: a local-vol grid is sized on its surface, so a layout bound here (bump
+    # contexts, sessions) is the one the price binds
+    with market_scope(solver, env, market_fingerprints(env)), adapter.scope(product, env):
         _, market, grid_request = _geometry(adapter, solver, product, env, request, tau)
     return grid_request, market
 

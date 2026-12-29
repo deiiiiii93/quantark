@@ -12,17 +12,22 @@ from datetime import datetime
 import numpy as np
 import pytest
 
-from quantark.asset.equity.engine.pde import LocalVolSnowballPDESolver
+from quantark.asset.equity.engine.pde import (
+    LocalVolAmericanPDESolver,
+    LocalVolBarrierPDESolver,
+    LocalVolSnowballPDESolver,
+)
 from quantark.asset.equity.engine.pde.grid import GridConfig
 from quantark.asset.equity.engine.pde.local_vol_pde_solver import LocalVolPDESolver
 from quantark.asset.equity.engine.pde.local_vol_surface import LOCAL_VOL_REACH_STD, local_vol_reach
 from quantark.asset.equity.param import PDEParams
-from quantark.asset.equity.product.option import EuropeanVanillaOption
+from quantark.asset.equity.product.option import AmericanOption, BarrierOption, EuropeanVanillaOption
 from quantark.asset.equity.product.option.snowball_helpers import create_standard_snowball
-from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, SpotQuote
+from quantark.param import FlatDividendYield, FlatRateCurve, FlatVolSurface, GridVolSurface, SpotQuote
 from quantark.priceenv import PricingEnvironment
-from quantark.util.enum import OptionType
+from quantark.util.enum import BarrierType, ObservationType, OptionType
 from quantark.util.enum.option_enums import ProtectionType
+from quantark.util.exceptions import PricingError
 from quantark.volmodels.localvol import LocalVolSurface
 
 STRIKES = np.array([40.0, 60.0, 80.0, 100.0, 120.0, 160.0])
@@ -35,6 +40,12 @@ def _env(vol: float, spot: float = 80.0) -> PricingEnvironment:
         spot_quote=SpotQuote(spot=spot), vol_surface=FlatVolSurface(volatility=vol),
         rate_curve=FlatRateCurve(rate=0.02), div_yield=FlatDividendYield(div_yield=0.04),
         valuation_date=datetime(2024, 1, 1))
+
+
+def _surface_env(surface) -> PricingEnvironment:
+    base = _env(0.2, spot=100.0)
+    return PricingEnvironment(spot_quote=base.spot_quote, vol_surface=surface, rate_curve=base.rate_curve,
+                              div_yield=base.div_yield, valuation_date=base.valuation_date)
 
 
 def _capped(cap: float = 0.6):
@@ -98,3 +109,38 @@ def test_bumped_greeks_reuse_the_base_grid():
     wide = LocalVolSnowballPDESolver(params=PDEParams(grid=GridConfig(num_std=14.0, points=1200)),
                                      local_vol_surface=SKEW).calculate_greeks(_capped(), _env(0.30))
     assert greeks["delta"] == pytest.approx(wide["delta"], abs=2e-3)
+
+
+STEEP = GridVolSurface(list(STRIKES), [0.1, 0.5, 1.0, 2.0],
+                       np.tile([0.62, 0.46, 0.32, 0.22, 0.17, 0.14], (4, 1)))
+
+
+def _touch_out():
+    return BarrierOption(strike=100.0, option_type=OptionType.PUT, barrier=125.0, barrier_type=BarrierType.UP_OUT,
+                         maturity=1.0, observation_type=ObservationType.DISCRETE,
+                         observation_dates=[0.25, 0.5, 0.75, 1.0])
+
+
+@pytest.mark.parametrize("solver_class, product", [
+    (LocalVolPDESolver, lambda: EuropeanVanillaOption(strike=100.0, maturity=1.0, option_type=OptionType.PUT)),
+    (LocalVolAmericanPDESolver, lambda: AmericanOption(strike=100.0, maturity=1.0, option_type=OptionType.PUT)),
+    (LocalVolBarrierPDESolver, _touch_out),
+    (LocalVolSnowballPDESolver, _capped),
+], ids=["european", "american", "barrier", "snowball"])
+def test_the_grid_frozen_for_greeks_is_the_grid_the_price_binds(solver_class, product):
+    """A bump context binds its layout outside the price's own call, where no surface is built yet. It must still be
+    sized on the surface built from the environment, or base and bumped prices sit on different grids (1e-4 on a
+    one-year European before ``request_geometry`` entered the surface scope)."""
+    product = product()
+    env = _surface_env(STEEP)
+    solver = solver_class()
+    context = solver.create_bump_context(product, env)
+    assert context._frozen_base_layout.request.reach_prices
+    assert context.price(product, env) == solver.price(product, env)
+
+
+def test_a_grid_request_without_the_surface_is_refused():
+    solver, option = LocalVolPDESolver(), EuropeanVanillaOption(strike=100.0, maturity=1.0, option_type=OptionType.PUT)
+    env = _surface_env(STEEP)
+    with pytest.raises(PricingError, match="needs the local-vol surface"):
+        solver.grid_request(option, solver.market_snapshot(option, env), 1.0)

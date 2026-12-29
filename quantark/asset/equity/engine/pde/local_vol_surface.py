@@ -106,6 +106,9 @@ class LocalVolSurfaceMixin:
         vol quote alone sizes the envelope, and it can be far below the local vol away from the strike."""
         request = super().grid_request(product, market, tau, *args, **kwargs)
         surface = self._active_lv_surface if self._active_lv_surface is not None else self._prebuilt
+        if surface is None:
+            raise PricingError(f"{type(self).__name__}: a grid request needs the local-vol surface; build it around "
+                               "the call (_with_surface)")
         if not isinstance(surface, LocalVolSurface):
             return request                      # no Dupire surface: ``domain_vol`` sizes the grid (representative_vol)
         return replace(request, reach_prices=local_vol_reach(
