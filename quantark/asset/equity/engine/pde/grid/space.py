@@ -249,6 +249,8 @@ def _auto_bounds(
         xp = np.log(p)
         x_lo = min(x_lo, xp - margin)
         x_hi = max(x_hi, xp + margin)
+    for p in request.reach_prices:
+        x_lo, x_hi = min(x_lo, float(np.log(p))), max(x_hi, float(np.log(p)))
 
     # Expert per-side overrides (validated against hard bounds in the binder),
     # then product hard bounds (the domain edge — highest precedence). The
@@ -256,6 +258,11 @@ def _auto_bounds(
     # reaches the domain edge (a barrier boundary is exact by contract).
     cfg_lo, cfg_hi = config.bounds
     lo_exact = hi_exact = None
+    for p in request.reach_prices:
+        if (cfg_lo is not None and p < cfg_lo) or (cfg_hi is not None and p > cfg_hi):
+            logger.warning(
+                "spatial grid: explicit bounds %s stop short of %.6g, which the model's own diffusion can reach; "
+                "prices that depend on that region are truncated", config.bounds, p)
     if cfg_lo is not None:
         x_lo, lo_exact = np.log(cfg_lo), float(cfg_lo)
     if cfg_hi is not None:

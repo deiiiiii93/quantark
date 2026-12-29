@@ -115,6 +115,10 @@ class GridRequest:
             nothing, so a route whose barriers are reachable binds the mesh it
             bound before the field existed. Omitted from value identities while
             empty.
+        reach_prices: prices the auto-bounds extend to when they fall short: how far the model's own diffusion can
+            carry the spot (the local-vol routes; the vol quote alone sizes the envelope). It only widens a grid
+            being built: a frozen layout is not checked against it, explicit ``GridConfig.bounds`` and hard bounds
+            win. Omitted from value identities while empty.
         min_points: spatial resolution requested for a preset grid, capped by max_points.
         min_steps_per_day: time resolution requested on the density basis within max_steps.
     """
@@ -129,6 +133,7 @@ class GridRequest:
     refinement: TimeRefinement = field(default=TimeRefinement(), kw_only=True)
     day_count: int = field(kw_only=True)
     enclosed_prices: Tuple[float, ...] = field(default=(), kw_only=True, metadata={"identity": "omit_if_default"})
+    reach_prices: Tuple[float, ...] = field(default=(), kw_only=True, metadata={"identity": "omit_if_default"})
     min_points: int = field(default=0, kw_only=True, metadata={"identity": "omit_if_default"})
     min_steps_per_day: int = field(default=0, kw_only=True, metadata={"identity": "omit_if_default"})
 
@@ -139,7 +144,7 @@ class GridRequest:
                 _require_positive_int(name, getattr(self, name))
         if self.tau <= 0.0:
             raise ValidationError(f"tau must be positive, got {self.tau}")
-        for name in ("bound_anchors", "critical_prices", "enclosed_prices"):
+        for name in ("bound_anchors", "critical_prices", "enclosed_prices", "reach_prices"):
             vals = tuple(float(p) for p in getattr(self, name))
             if any(p <= 0.0 for p in vals):
                 raise ValidationError(f"{name} must be positive, got {vals}")
