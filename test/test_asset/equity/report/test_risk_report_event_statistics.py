@@ -4,7 +4,7 @@
   the producer flags in ``unavailable`` is shown as "unavailable (<reason>)" (NaN / null in the dashboard
   payload), never as the flagged number;
 * "P(KI before any KO)" is ``knock_in.probability`` and "P(matured knocked in)" is ``ki_settlement.probability``;
-* an engine without statistics falls back to the path analyzer, which reports the same type.
+* an engine without statistics: the report says so and shows no probability.
 """
 from __future__ import annotations
 
@@ -141,13 +141,22 @@ def test_report_shows_available_statistics(tmp_path, monkeypatch):
     assert "Unavailable statistics" not in content
 
 
-def test_an_engine_without_statistics_falls_back_to_the_path_analyzer(tmp_path, monkeypatch):
-    stats = _stats()
-    monkeypatch.setattr(report.AutocallablePathAnalyzer, "analyze_snowball_risk_neutral",
-                        lambda self, product, pricing_env: stats)
+def test_an_engine_without_statistics_is_reported_as_such(tmp_path, monkeypatch):
     content = _report_text(tmp_path, monkeypatch, _NoStatsEngine())
-    assert "statistics: hand_built" in content
-    assert "P(KI before any KO): 0.050000" in content
+    assert content.count("No event statistics: `_NoStatsEngine` reports none for this note") == 3
+    assert "P(KI before any KO)" not in content and "P(KO before maturity)" not in content
+
+
+def test_the_report_replays_historical_shocks_with_its_engine(tmp_path, monkeypatch):
+    """The stub engine prices 1 % of spot, so a spot move of m pays (m - 1) on a price of 1."""
+    monkeypatch.setattr(report, "_select_snowball_pricing_engine", lambda **kwargs: (_StatsEngine(_stats()), "stub"))
+    result = report.generate_snowball_risk_report(
+        product=_product(), pricing_env=_env(), output_dir=tmp_path, grid_spec=GRID, engine_preference=["stub"],
+        historical_spot=[100.0, 110.0, 99.0], historical_q=[0.01, 0.01, 0.02])
+    assert "Historical Shock PnL (1-step)" in result.report_path.read_text()
+    dist = report.AutocallablePathAnalyzer().historical_shock_pnl(
+        1.0, lambda spot_mult, q_shift: spot_mult, spot_series=[100.0, 110.0, 99.0], q_series=[0.01, 0.01, 0.02])
+    np.testing.assert_allclose(dist.pnl, [0.10, -0.10], atol=1e-12)
 
 
 def _with_errors(stats, errors=None, reason=None):

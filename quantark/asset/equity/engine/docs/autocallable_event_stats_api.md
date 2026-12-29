@@ -322,8 +322,8 @@ every native route the two names are equal (`provenance.surrogate` is False): th
 engine class names, `"quad_v1"`, `"flat_vol_1d"` / `"local_vol_1d"` (PDE 1D), `"heston_adi_2d"` /
 `"slv_adi_2d"` (ADI). They differ only on an explicit approximation: the ADI
 `statistics="flat_vol_surrogate"` route (`"flat_vol_1d"` beside the 2D price model). (QUAD V1's
-opt-in `("quad_v1_forward_density", "quad_v1")` route was removed in 0.13.0.) The path analyzer reports
-`("path_analyzer_mc", "SnowballMCEngine")`; fold structures `("fold_structure", "fold_structure")`.
+opt-in `("quad_v1_forward_density", "quad_v1")` route was removed in 0.13.0.) Fold structures report
+`("fold_structure", "fold_structure")`.
 
 ## `EventDistribution` and cash legs
 
@@ -456,13 +456,6 @@ KI date. Receivable rows carry the decision time and the payment time on the sam
   finite-grid numbers, provenance `("quad_v1_forward_density", "quad_v1")`) and the
   `QuadParams.event_stats_mode` field were removed in 0.13.0; passing the field raises `TypeError`
   (`ValidationError` through `QuadParams.from_config` / a config file).
-
-### Path analyzer (`AutocallablePathAnalyzer.analyze_snowball_risk_neutral`)
-
-Returns `EventStatistics` (family `"snowball"`) from its own simulated paths, with `pv` from
-`SnowballMCEngine.price()`. One path set is one batch: `standard_errors` is undefined. With a
-continuous KI the analyzer knows only the monitoring step, so `ki_table` and
-`knock_in.expected_time` are unavailable with that reason.
 
 ## Continuous KI: shared native 1D controls
 

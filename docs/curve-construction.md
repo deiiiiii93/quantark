@@ -271,8 +271,6 @@ shortcut and were reconciled to the exact formulas.
   already ended returns 0.0 (it used to return a number from the old
   shortcut); `price` is unaffected (`is_expired` returns 0 first). The
   swaption par-rate numerator (`notional·(DF_start − DF_end)`) is untouched.
-- `FloatingRateBond` discount-margin pricing still reads `get_rate(0.25)` as
-  its reference-rate heuristic (pre-existing; not a projection).
 - A term index reset in arrears is projected without convexity adjustment;
   the omitted term is roughly `F²σ²Tτ/(1 + Fτ)`: sub-bp short-dated, several
   bp on long-dated in-arrears legs.

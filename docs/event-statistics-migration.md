@@ -20,7 +20,7 @@ Notation: `obs = stats.observations`, `ko = obs.is_ko_obs`, `pre = (np.array(obs
 | `PhoenixEventStats` | `EventStatistics` (`product_family="phoenix"`, `coupons` filled) |
 | `KOResetEventStats` | `EventStatistics` (`product_family="ko_reset"`, `observations.schedule` tags; REBASED adds `post_ki_offsets` and `termination`) |
 | `DCNEventStats` | `EventStatistics` (`product_family="dcn"`, `coupons` filled) |
-| `RiskNeutralSnowballEventStats` (path analyzer) | `EventStatistics`; `AutocallablePathAnalyzer.analyze_snowball_risk_neutral` returns it |
+| `RiskNeutralSnowballEventStats` (path analyzer) | `EventStatistics` from an engine's `calculate_event_stats`; the path analyzer's own method was removed after 0.21.0 |
 | `EventDistribution.from_autocallable_stats(stats)` | `EventDistribution.from_statistics(stats)` |
 | `EventDistribution.from_dcn_stats(stats)` | `EventDistribution.from_statistics(stats)` |
 | `EventDistribution._from_ko_reset` (private) | removed; `from_statistics` handles KO-reset ABSOLUTE and REBASED |
@@ -347,10 +347,6 @@ A statistic listed in `unavailable` is recorded as NaN, never as a stand-in.
 
 ## 10. Known limitations in 0.11.0
 
-- DCN statistics stay on the DCN's own ACT/365F axis, like DCN `price()`. Under `BUSINESS_DAYS` or
-  `ACT_360` environments both are mis-discounted; the fix moves prices and is left to a separate
-  release. DCN receivable rows mix axes until then (decision on the DCN axis, payment on the
-  environment axis).
 - REBASED KO-reset statistics exist on MC only.
 - Local-vol MC `estimator="one_step_survival"` has no statistics.
 - `PricingSession` `EVENT_STATS` is refused for `DCNPDEEngine` and `LocalVolDCNPDEEngine`.
@@ -370,22 +366,25 @@ A statistic listed in `unavailable` is recorded as NaN, never as a stand-in.
 - Local-vol MC default stepping is biased on skewed surfaces; references use
   `max_sde_step_days=1`.
 - A protection floor whose kink lies just beyond the PDE grid edge is invisible to the knocked-in
-  edge row, closed-form or payoff-read; on skewed local vol at maximum losses of about 50–78% the
-  default-grid price keeps up to about 0.14 of domain-width dependence (2-year monthly Snowball).
-  Pre-existing; a wider domain removes it.
-- PDE 1D and QUAD V1/V2 depend on the product `maturity` for a carried-knock-in ABSOLUTE contract
-  whose second schedule ends before it; MC does not. On a valid note (both schedules monthly to 6
-  months, KI 80, spot 90) the grid engines give 94.43 with maturity 1.0 and 95.06 with maturity 0.5;
-  MC gives 95.07 either way. Tracker copies end with their second schedule and agree across engines.
+  edge row, closed-form or payoff-read. The grid is sized on the environment's vol quote, so this needs a
+  quote well below the local vol. Re-measured on 0.21.0 (2-year monthly Snowball, 2024-02-08 local vol,
+  maximum losses of 50–78%, spot at 80% and 100%), the domain-width dependence per 100 is below 3e-4 with the
+  matching implied surface as the quote, up to 0.044 with a flat 20% quote and up to 0.29 with a flat 15%
+  one. A matching quote or a wider domain (`GridConfig(num_std=8)`) removes it.
 - D29's determination-time rule: a COMPLETE_PERIOD funding leg ending on a settlement date after the
   determination pays nothing on the matured mass. Opt in to `AccrualLeg(survival_until=SurvivalAnchor.PAYMENT)` (D32) where the
   trade accrues to the payment date.
-- `AutocallablePathAnalyzer` prices a KO-reset Snowball with Snowball semantics (one KO schedule,
-  no reset at knock-in) and labels its statistics family `snowball`. It does not refuse the product;
-  use an engine for KO-reset statistics.
 - Model-validation certificates: the intraday study's `implementation_fingerprint`s moved with this
   release (they were already stale at 0.5.5). The certified numbers are unchanged, but the next amend
   of those certificates must re-run their references.
+
+Fixed or removed since:
+
+- DCN times, prices and statistics are on the pricing environment's axis (0.14.0).
+- A knocked-in KO-reset whose second schedule ends before the exercise date is a live put to the exercise date on
+  every engine (owner ruling 2026-11-27). MC used to read that put at schedule 2's last fixing.
+- `AutocallablePathAnalyzer.analyze_snowball_risk_neutral`, which treated a KO-reset as a plain Snowball, is removed
+  (after 0.21.0). Use `engine.calculate_event_stats(...)`.
 
 ## 11. Tracked study outputs still on the old definitions
 

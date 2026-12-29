@@ -3,7 +3,7 @@ Autocallable risk profile report (Snowball-first).
 
 Generates:
 - PV/Greeks surfaces with a focus on dividend/basis risk
-- risk-neutral event probabilities and cashflow attribution (MC analyzer)
+- risk-neutral event probabilities and cashflow attribution (the pricing engine's statistics)
 - historical replay and parametric shock PnL distributions (spot/q shocks applied to today)
 """
 
@@ -566,6 +566,41 @@ def _render_conditional_cashflow_table(
             "ed_ko_cf": expected_cf,
             "conditional_ed_ko_cf": conditional_cf,
         }
+    )
+
+
+def _no_event_statistics_text(engine: BaseEngine) -> str:
+    return (
+        f"No event statistics: `{type(engine).__name__}` reports none for this note "
+        "(for example an expired note, or one with no knock-out observation left)."
+    )
+
+
+def _lifecycle_context(stats: EventStatistics, *, post_ki: bool) -> str:
+    prob_ko_total = float(np.sum(stats.require("observations.probability")))
+    if post_ki:
+        return (
+            "Post-KI state (spot beyond KI barrier). Focus on Delta/Gamma and recovery risk.\n"
+            f"- Recovery probability (proxy: KO before maturity): {prob_ko_total:.6f}"
+        )
+    return (
+        "Pre-KI state. Focus on KO vs KI probabilities.\n"
+        f"- P(KO before maturity): {prob_ko_total:.6f}\n"
+        f"- P(KI before any KO): {_statistic_text(stats, 'knock_in.probability')}\n"
+        f"- P(matured knocked in): {_statistic_text(stats, 'ki_settlement.probability')}"
+    )
+
+
+def _event_block(stats: EventStatistics) -> str:
+    # pv is read directly: it is the engine's price() (never listed in unavailable)
+    return (
+        f"- PV (event statistics; statistics: {stats.provenance.statistics_model}): {stats.pv:.6f}\n"
+        f"{_standard_error_text(stats)}"
+        f"- P(KI before any KO): {_statistic_text(stats, 'knock_in.probability')}\n"
+        f"- P(matured knocked in): {_statistic_text(stats, 'ki_settlement.probability')}\n"
+        f"- PV reconciliation error (PV - sum(expected discounted cashflows)): {_reconciliation_text(stats)}\n"
+        f"{_unavailable_text(stats)}\n"
+        f"{_df_to_markdown(_render_event_stats_table(stats))}"
     )
 
 
@@ -1584,7 +1619,6 @@ def generate_snowball_risk_report(
     quad_v2_params: Optional[QuadV2Params] = None,
     pde_params: Optional[PDEParams] = None,
     mc_params: Optional[MCParams] = None,
-    analyzer_mc_params: Optional[MCParams] = None,
     historical_spot: Optional[Sequence[float]] = None,
     historical_q: Optional[Sequence[float]] = None,
     skew_smile_shock: Optional[SkewSmileShock] = None,
@@ -1934,55 +1968,28 @@ def generate_snowball_risk_report(
     # Bucketed Greeks
     bucketed_df = _compute_bucketed_greeks(product, pricing_env, engine)
 
-    # Risk-neutral event stats / cashflow attribution: the engine's statistics (read as
-    # EventStatistics), else the MC path analyzer's (the same type).
+    # Risk-neutral event stats / cashflow attribution: the engine's own statistics
     with quad_v2_refusal_hint(engine):
         produced = engine.calculate_event_stats(product, pricing_env)
-    analyzer: Optional[AutocallablePathAnalyzer] = None
-    if produced is not None:
-        event_stats = checked_event_statistics(produced)
+    event_stats = None if produced is None else checked_event_statistics(produced)
+    if event_stats is None:
+        lifecycle_context = event_block = conditional_md = _no_event_statistics_text(engine)
     else:
-        if analyzer_mc_params is None:
-            analyzer_mc_params = MCParams(num_paths=20000, time_steps=252)
-        analyzer = AutocallablePathAnalyzer(
-            mc_params=analyzer_mc_params, q_bump=grid_spec.q_bump_for_rho
+        lifecycle_context = _lifecycle_context(
+            event_stats, post_ki=_is_post_ki_state(base_spot, ki_level, product.is_reverse)
         )
-        event_stats = analyzer.analyze_snowball_risk_neutral(product, pricing_env)
-    event_df = _render_event_stats_table(event_stats)
-
-    prob_ki_text = _statistic_text(event_stats, "knock_in.probability")
-    prob_ki_settle_text = _statistic_text(event_stats, "ki_settlement.probability")
-    prob_ko_total = float(np.sum(event_stats.require("observations.probability")))
-    conditional_df = _render_conditional_cashflow_table(
-        event_stats.require("observations.times"),
-        event_stats.require("observations.probability"),
-        _ko_cash(event_stats),
-    )
-
-    post_ki = _is_post_ki_state(base_spot, ki_level, product.is_reverse)
-    if post_ki:
-        lifecycle_context = (
-            "Post-KI state (spot beyond KI barrier). Focus on Delta/Gamma and recovery risk.\n"
-            f"- Recovery probability (proxy: KO before maturity): {prob_ko_total:.6f}"
-        )
-    else:
-        lifecycle_context = (
-            "Pre-KI state. Focus on KO vs KI probabilities.\n"
-            f"- P(KO before maturity): {prob_ko_total:.6f}\n"
-            f"- P(KI before any KO): {prob_ki_text}\n"
-            f"- P(matured knocked in): {prob_ki_settle_text}"
+        event_block = _event_block(event_stats)
+        conditional_md = _df_to_markdown(
+            _render_conditional_cashflow_table(
+                event_stats.require("observations.times"),
+                event_stats.require("observations.probability"),
+                _ko_cash(event_stats),
+            )
         )
 
     # Historical replay (optional): apply shocks to today's state (no roll-down)
     hist_section = ""
     if historical_spot is not None and historical_q is not None:
-        if analyzer is None:
-            if analyzer_mc_params is None:
-                analyzer_mc_params = MCParams(num_paths=20000, time_steps=252)
-            analyzer = AutocallablePathAnalyzer(
-                mc_params=analyzer_mc_params, q_bump=grid_spec.q_bump_for_rho
-            )
-
         def price_from_shock(spot_mult: float, q_shift: float) -> float:
             div_yield = _shifted_div(base_div_yield, q_shift)
             shocked_env = _clone_env(
@@ -1991,7 +1998,7 @@ def generate_snowball_risk_report(
             with quad_v2_refusal_hint(engine):
                 return float(engine.price(product, shocked_env))
 
-        dist = analyzer.historical_shock_pnl(
+        dist = AutocallablePathAnalyzer().historical_shock_pnl(
             base_price=base_pv,
             price_fn=price_from_shock,
             spot_series=historical_spot,
@@ -2097,7 +2104,6 @@ def generate_snowball_risk_report(
 
     # Markdown report
     report_md = output_dir / "risk_report.md"
-    event_table_md = _df_to_markdown(event_df)
 
     stress_passed = (
         (stress_df["pnl"] > -0.5 * base_pv).all() if not stress_df.empty else True
@@ -2110,7 +2116,6 @@ def generate_snowball_risk_report(
     ladder_md = _df_to_markdown(ladder_df)
     stress_md = _df_to_markdown(stress_df)
     bucketed_md = _df_to_markdown(bucketed_df)
-    conditional_md = _df_to_markdown(conditional_df)
     if skew_smile_shock is None or (
         skew_smile_shock.skew == 0.0 and skew_smile_shock.smile == 0.0
     ):
@@ -2129,16 +2134,6 @@ def generate_snowball_risk_report(
         f"- PV: {base_pv:.6f}; Delta: {base_delta:.6f}; Gamma: {base_gamma:.6f}; "
         f"Vega: {base_vega:.6f}; Theta: {theta_line}\n"
         f"{barrier_watch}"
-    )
-    # pv is read directly: it is the engine's price() (never listed in unavailable)
-    event_block = (
-        f"- PV (event statistics; statistics: {event_stats.provenance.statistics_model}): {event_stats.pv:.6f}\n"
-        f"{_standard_error_text(event_stats)}"
-        f"- P(KI before any KO): {prob_ki_text}\n"
-        f"- P(matured knocked in): {prob_ki_settle_text}\n"
-        f"- PV reconciliation error (PV - sum(expected discounted cashflows)): {_reconciliation_text(event_stats)}\n"
-        f"{_unavailable_text(event_stats)}\n"
-        f"{event_table_md}"
     )
     surface_mode = "point-greeks" if greeks_calculator is not None else "finite-difference"
     content = f"""# Autocallable Risk Profile Report (Snowball)
@@ -2250,8 +2245,6 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         default="v2",
         help="QUAD family for the 'quad' engine: v2 (default) or v1 (QUAD V1, QuadParams(grid_points=301)).",
     )
-    p.add_argument("--paths", type=int, default=20000, help="MC paths for event stats.")
-    p.add_argument("--steps", type=int, default=252, help="MC time steps for event stats.")
     p.add_argument("--fast", action="store_true", help="Use smaller grids for quicker runs.")
     p.add_argument("--spot-nodes", type=int, default=None, help="Override spot grid nodes.")
     p.add_argument("--q-nodes", type=int, default=None, help="Override dividend grid nodes.")
@@ -2298,7 +2291,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.vol_nodes is not None:
         grid = replace(grid, vol_nodes=int(args.vol_nodes))
 
-    analyzer_params = MCParams(num_paths=int(args.paths), time_steps=int(args.steps))
     generate_snowball_risk_report(
         product=product,
         pricing_env=env,
@@ -2306,7 +2298,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         grid_spec=grid,
         engine_preference=[e.strip() for e in str(args.engine).split(",") if e.strip()],
         quad_engine=args.quad_engine,
-        analyzer_mc_params=analyzer_params,
         historical_spot=hist_spot,
         historical_q=hist_q,
         skew_smile_shock=skew_smile,
