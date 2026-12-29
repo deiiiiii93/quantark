@@ -67,7 +67,7 @@ def test_reach_brackets_the_spot_wherever_it_sits_on_the_strike_grid(spot):
 
 @pytest.mark.parametrize("vol", [0.10, 0.15, 0.22, 0.60])
 def test_a_loss_capped_note_does_not_depend_on_the_vol_quote(vol):
-    """The quote only sizes the grid. Before the check, 0.10 to 0.22 truncated the price by up to about one per 100."""
+    """The quote only sizes the grid. Before the check, 0.10, 0.15 and 0.22 were 3.2, 1.1 and 0.13 per 100 too low."""
     wide = _price(0.40, GridConfig(num_std=9.0, points=1200))
     assert _price(vol) == pytest.approx(wide, abs=3e-3)
 

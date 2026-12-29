@@ -365,12 +365,6 @@ A statistic listed in `unavailable` is recorded as NaN, never as a stand-in.
   Recorded deviation.
 - Local-vol MC default stepping is biased on skewed surfaces; references use
   `max_sde_step_days=1`.
-- A protection floor whose kink lies just beyond the PDE grid edge is invisible to the knocked-in
-  edge row, closed-form or payoff-read. The grid is sized on the environment's vol quote, so this needs a
-  quote well below the local vol. Re-measured on 0.21.0 (2-year monthly Snowball, 2024-02-08 local vol,
-  maximum losses of 50–78%, spot at 80% and 100%), the domain-width dependence per 100 is below 3e-4 with the
-  matching implied surface as the quote, up to 0.044 with a flat 20% quote and up to 0.29 with a flat 15%
-  one. A matching quote or a wider domain (`GridConfig(num_std=8)`) removes it.
 - D29's determination-time rule: a COMPLETE_PERIOD funding leg ending on a settlement date after the
   determination pays nothing on the matured mass. Opt in to `AccrualLeg(survival_until=SurvivalAnchor.PAYMENT)` (D32) where the
   trade accrues to the payment date.
@@ -380,6 +374,8 @@ A statistic listed in `unavailable` is recorded as NaN, never as a stand-in.
 
 Fixed or removed since:
 
+- A protection floor whose kink lies beyond the local-vol PDE grid is no longer cut off: the grid reaches 3.5 local-vol
+  standard deviations from the spot whatever the vol quote (after 0.21.0).
 - DCN times, prices and statistics are on the pricing environment's axis (0.14.0).
 - A knocked-in KO-reset whose second schedule ends before the exercise date is a live put to the exercise date on
   every engine (owner ruling 2026-11-27). MC used to read that put at schedule 2's last fixing.

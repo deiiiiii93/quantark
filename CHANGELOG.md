@@ -7,6 +7,16 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Changed
+
+- **Local-vol PDE prices of loss-capped notes move, by up to 0.76 per 100 on the stored index surfaces tested.** Before
+  pricing, every 1D local-vol PDE now checks that its grid reaches 3.5 local-vol standard deviations from the spot on
+  each side, and extends it where it falls short. The grid was sized on the vol quote at the strike alone, so it could
+  end before the kink of a loss cap: with a quote below the local vol, but also with the implied surface the local vol
+  was built from. A two-year Snowball with a 70 % loss cap read -17.95 against -17.19 on a wide grid. Uncapped Snowballs
+  move by up to about 0.003. Barriers and explicit `GridConfig.bounds` still win; explicit bounds that stop short log a
+  warning. Monte Carlo has no grid and is unchanged.
+
 ### Removed
 
 - **`AutocallablePathAnalyzer.analyze_snowball_risk_neutral`** (breaking). It priced a KO-reset note as a plain Snowball
