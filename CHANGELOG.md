@@ -7,14 +7,15 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-29
+
 ### Changed
 
-- **The DV01 of the rates engines is now per basis point, 10,000 times smaller than before.** `dv01()` of
+- **Breaking: the DV01 of the rates engines is now per basis point, 10,000 times smaller than before.** `dv01()` of
   `IRSDiscountEngine` (and `bpv()`), `FRAEngine`, `CapFloorEngine` and `SwaptionEngine`, and the `dv01` / `bpv` of their
   results, returned the value change per 100 % of rate, against their own description and the bond engines. Code that
   multiplied them by 1e-4 must stop. The sign is unchanged: positive when the trade gains as rates fall. `bump_size`
   sets only the bump the number is measured with.
-
 - **Default local-vol prices move, most of all at short expiries.** `build_dupire_local_vol` now uses the fact that total
   variance is zero at time zero. Its first maturity took a one-sided slope through the first three maturities, which
   could find a falling variance on a surface that has none: it refused about 1 in 10 of the stored index surfaces
@@ -43,7 +44,6 @@ During 0.x the public API may still change between minor versions.
   value**, one over the coupon: 22.2 years for the 4.5 % leg of a five-year swap. They are now each leg's own rate
   sensitivity over its value, in years and without a notional exchange, as the leg values are. That swap's fixed leg is
   about 2.5 years; the floating leg's is negative, because its coupons grow with rates.
-
 - **`IRSDiscountEngine.key_rate_durations` returned the whole parallel duration at every tenor**, so the default ladder
   added up to 11 times the swap's risk. Each key tenor now moves the zero rates around it by a triangle (new
   `quantark.param.rrf.key_rate.KeyRateShiftedCurve`), on any rate curve, and the durations add up to the parallel
