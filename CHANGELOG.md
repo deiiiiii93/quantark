@@ -9,16 +9,18 @@ During 0.x the public API may still change between minor versions.
 
 ### Changed
 
-- **Local-vol Monte Carlo prices of Snowballs and Phoenixes observed less often than weekly move, by up to 0.4 per
-  100.** `LocalVolSnowballMCEngine` and `LocalVolPhoenixMCEngine` crossed each observation interval in one Euler step,
-  which freezes the local vol at the interval's start. Against the local-vol PDE, one-year notes on stored index
-  surfaces were off by up to 0.22 per 100 with monthly observations and 0.41 with quarterly ones. Intervals longer than
-  8 business days now take daily steps, which leaves simulation noise. Daily and weekly schedules keep their prices bit
+- **Local-vol and Heston-SLV Monte Carlo prices of Snowballs and Phoenixes observed less often than weekly move, by up
+  to 0.4 per 100.** `LocalVolSnowballMCEngine`, `LocalVolPhoenixMCEngine`, `HestonSLVSnowballMCEngine`,
+  `HestonSLVPhoenixMCEngine` and the two SLV-QE engines crossed each observation interval in one step, which freezes the
+  local vol at the interval's start. Against the local-vol PDE, one-year notes on stored index surfaces were off by up
+  to 0.22 per 100 with monthly observations and 0.41 with quarterly ones; two SLV test cases moved by up to 0.34.
+  Intervals longer than 8 business days now take daily steps, which leaves simulation noise. Daily and weekly schedules keep their prices bit
   for bit, holidays included. The new default is `max_sde_step_days="auto"`; `None` is the old behaviour, and an
   explicit `substeps_per_interval` above 1 takes precedence. These notes run slower, about as long as a note observed
-  daily.
-- The two engines take `max_sde_step_days` with quasi-random sampling and the one-step-survival estimator too. The
-  Heston and Heston-SLV engines are unchanged: one step per interval by default, a cap with pseudo-random sampling only.
+  daily, and need that note's memory.
+- These engines take `max_sde_step_days` with every sampling method, with the one-step-survival estimator and with the
+  SLV-QE conditioning options. An injected `rqmc_qe_draw_provider` keeps its own steps. The pure Heston engines are
+  unchanged: one step per interval by default, a cap with pseudo-random sampling only.
 
 ## [0.21.1] - 2026-12-30
 

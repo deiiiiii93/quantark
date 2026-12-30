@@ -58,10 +58,10 @@ engine = LocalVolSnowballMCEngine(params, local_vol_surface=lv,
   about 6–8× on two-week trades, about 16× on one-year trades (steps scale with the nodes).
 - `max_sde_step_days` (LV / Heston / SLV snowball and phoenix) splits only the contractual
   intervals longer than the cap: a one-month contract observed only at maturity moves from
-  +105 bp (one Euler step) to −2 bp at a one-day cap. The local-vol engines default to
+  +105 bp (one Euler step) to −2 bp at a one-day cap. The local-vol and SLV engines default to
   `"auto"` (after 0.21.1): daily steps across intervals longer than 8 business days, every
   other interval whole; they take a cap with every method and estimator, and `None` turns it
-  off. Heston and SLV default to `None` and take a cap on PSEUDO only.
+  off. Heston defaults to `None` and takes a cap on PSEUDO only.
   `richardson_pair_price` refuses an explicit cap: its legs' step sizes are the pair's own.
 - `ki_bridge_nodes_per_day` keeps its default of 1. Evidence and the rejected alternatives (barrier-local
   bridge variance, front-loaded grids): `docs/research/mc_ki_bridge_refinement/README.md`.

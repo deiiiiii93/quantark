@@ -75,7 +75,7 @@ points at one step, 0.85 moneyness) and 62× (one step) to 2.5× (128 steps) slo
 
 ## 5. What shipped
 
-This section describes 2026-10-30. After 0.21.1 the local-vol engines default to `max_sde_step_days="auto"` (daily steps
+This section describes 2026-10-30. After 0.21.1 the local-vol and SLV engines default to `max_sde_step_days="auto"` (daily steps
 across intervals longer than 8 business days) and take a cap with every method and estimator.
 
 - `ki_bridge_nodes_per_day: int = 1` on `SnowballMCEngine` and `PhoenixMCEngine` (every subclass;

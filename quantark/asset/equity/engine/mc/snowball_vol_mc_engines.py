@@ -56,7 +56,7 @@ def _validate_substeps_per_interval(substeps) -> int:
     return int(substeps)
 
 
-#: ``max_sde_step_days`` setting of the local-vol engines: long intervals only, see ``_SubstepRefinementMixin``
+#: ``max_sde_step_days`` setting of the local-vol and SLV engines: long intervals only, see ``_SubstepRefinementMixin``
 AUTO_STEP_CAP = "auto"
 #: business days: the longest contractual interval ``AUTO_STEP_CAP`` leaves in one step. Above the longest exchange
 #: closure on a calendar clock (11 calendar days, 7.6 business days), so daily and weekly schedules are never split.
@@ -253,11 +253,11 @@ class _SubstepRefinementMixin:
     ceil(dt_i / cap))`` equal steps, so a grid with few contractual nodes (a
     knock-in observed only at maturity) is no longer integrated in one Euler
     step. Intervals the cap does not split keep the uniform path, bit for bit.
-    The local-vol engines take a cap with every method and estimator. The
-    Heston and SLV engines take one on PSEUDO only: their quasi-random
+    The local-vol and SLV engines take a cap with every method and estimator.
+    The Heston engines take one on PSEUDO only: their quasi-random
     conditioning assumes a uniform factor and refuses a cap.
 
-    ``max_sde_step_days="auto"`` (the local-vol engines' default) splits
+    ``max_sde_step_days="auto"`` (the local-vol and SLV engines' default) splits
     intervals longer than 8 business days into steps of at most one, and
     leaves the others whole: daily and weekly schedules keep their numbers
     bit for bit. One Euler step across a month or a quarter freezes the local
@@ -275,7 +275,14 @@ class _SubstepRefinementMixin:
 
     def _validate_step_cap_combination(self) -> None:
         """Refuse a step cap on the routes that assume a uniform substep factor."""
-        if self.max_sde_step_days is None or self._step_cap_on_every_route:
+        if self.max_sde_step_days in (None, AUTO_STEP_CAP):
+            return
+        if self._step_cap_on_every_route:
+            if getattr(self, "rqmc_qe_draw_provider", None) is not None:
+                raise ValidationError(
+                    "max_sde_step_days does not support rqmc_qe_draw_provider: "
+                    "its draw block fixes the step grid"
+                )
             return
         if getattr(self, "method", MonteCarloMethod.PSEUDO) != MonteCarloMethod.PSEUDO:
             raise ValidationError(
@@ -321,7 +328,8 @@ class _SubstepRefinementMixin:
         self._validate_step_cap_combination()
         env, _ = self._term_ctx
         if self.max_sde_step_days == AUTO_STEP_CAP:
-            if self.substeps_per_interval > 1:
+            # an explicit factor or an injected draw block fixes the step grid
+            if self.substeps_per_interval > 1 or getattr(self, "rqmc_qe_draw_provider", None) is not None:
                 return None
             days = dt * float(env.bus_days_in_year)
             counts = np.where(
@@ -1692,7 +1700,13 @@ class QESnowballMCEngine(HestonSnowballMCEngine):
 
 
 class HestonSLVSnowballMCEngine(_VolModelSnowballMCBase):
-    """Snowball MC under Heston-SLV using a precomputed or on-the-fly leverage surface."""
+    """Snowball MC under Heston-SLV using a precomputed or on-the-fly leverage surface.
+
+    ``max_sde_step_days="auto"`` (default) takes daily steps across intervals
+    longer than 8 business days, see ``_SubstepRefinementMixin``.
+    """
+
+    _step_cap_on_every_route = True
 
     def _rqmc_streams_per_step(self) -> int:
         return 2  # correlated spot/variance normal pair
@@ -1707,6 +1721,7 @@ class HestonSLVSnowballMCEngine(_VolModelSnowballMCBase):
         num_bins: int = 20,
         bin_method: BinMethod = BinMethod.EQUAL_WEIGHTED,
         leverage_clip=DEFAULT_LEVERAGE_CLIP,
+        max_sde_step_days: Optional[float | str] = AUTO_STEP_CAP,
         **kwargs,
     ):
         if not isinstance(model_params, HestonParams):
@@ -1717,7 +1732,7 @@ class HestonSLVSnowballMCEngine(_VolModelSnowballMCBase):
             raise ValidationError("leverage_surface must be a LeverageSurface")
         if eta < 0:
             raise ValidationError("eta must be non-negative")
-        super().__init__(params=params, **kwargs)
+        super().__init__(params=params, max_sde_step_days=max_sde_step_days, **kwargs)
         if (
             (
                 self.rqmc_frozen_leverage_conditional_control
@@ -1771,7 +1786,9 @@ class HestonSLVSnowballMCEngine(_VolModelSnowballMCBase):
             raise ValidationError(
                 "spot-factor conditioning is implemented only for QE/QE-M engines"
             )
+        n_contract = len(dt_array)
         dt_array = self._refined_dt_array(dt_array)
+        node_by_step = self._node_by_step(len(dt_array), n_contract)
         term = self._term_inputs(T, dt_array)
         env, _ = self._term_ctx
         lv = self._build_surface(env)
@@ -1794,7 +1811,7 @@ class HestonSLVSnowballMCEngine(_VolModelSnowballMCBase):
                     int(self.params.seed), n_eff, 2 * len(dt_array), batch_id
                 )
                 qmc_z = qmc_z.reshape(n_eff, 2, len(dt_array))
-            nodes = np.empty((n_eff, len(dt_array) + 1), dtype=float)
+            nodes = np.empty((n_eff, n_contract + 1), dtype=float)
             h2 = self._new_step_log_variance(n_eff, len(dt_array))
             log_s = np.full(n_eff, np.log(max(float(S), 1e-12)), dtype=float)
             var = np.full(n_eff, max(float(p.v0), 0.0), dtype=float)
@@ -1843,10 +1860,11 @@ class HestonSLVSnowballMCEngine(_VolModelSnowballMCBase):
                     + p.kappa * (p.theta - v_plus) * dt
                     + sigma_eff * sqrt_v * d_w_v
                 )
-                nodes[:, i + 1] = np.exp(log_s)
+                if node_by_step[i]:
+                    nodes[:, node_by_step[i]] = np.exp(log_s)
                 t += float(dt)
             self._record_step_log_variance(h2)
-            return nodes
+            return (nodes, {"_paths_are_contractual": True}) if len(dt_array) != n_contract else nodes
 
         return self._make_path_generator(simulate, n_eff, batch_id)
 
@@ -1883,7 +1901,9 @@ class HestonSLVQESnowballMCEngine(HestonSLVSnowballMCEngine):
         batch_id: Optional[int] = None,
         num_paths: Optional[int] = None,
     ):
+        n_contract = len(dt_array)
         dt_array = self._refined_dt_array(dt_array)
+        node_by_step = self._node_by_step(len(dt_array), n_contract)
         term = self._term_inputs(T, dt_array)
         env, _ = self._term_ctx
         lv = self._build_surface(env)
@@ -1970,7 +1990,7 @@ class HestonSLVQESnowballMCEngine(HestonSLVSnowballMCEngine):
                     residual_z = residual_base[:, None, :]
                 conditioning = residual_z, spot_loadings
                 conditional_outer_group_size = bridge_strata
-                contractual_steps = len(dt_array) // self.substeps_per_interval
+                contractual_steps = n_contract
                 control_base_paths = np.empty(
                     (
                         n_eff * conditional_outer_group_size,
@@ -2045,7 +2065,7 @@ class HestonSLVQESnowballMCEngine(HestonSLVSnowballMCEngine):
                     z_ind = apply_brownian_bridge(
                         z_ind, np.cumsum(dt_array)
                     ) / np.sqrt(dt_array)[None, :]
-                nodes = np.empty((n_eff, len(dt_array) + 1), dtype=float)
+                nodes = np.empty((n_eff, n_contract + 1), dtype=float)
                 h2 = self._new_step_log_variance(n_eff, len(dt_array))
                 log_s = np.full(
                     n_eff, np.log(max(float(S), 1e-12)), dtype=float
@@ -2291,10 +2311,12 @@ class HestonSLVQESnowballMCEngine(HestonSLVSnowballMCEngine):
                             )
                         )
                 var = v_np
-                if conditioning is None:
-                    nodes[:, i + 1] = np.exp(log_s)
-                elif (i + 1) % self.substeps_per_interval == 0:
-                    contractual_index = (i + 1) // self.substeps_per_interval
+                contractual_index = node_by_step[i]
+                if not contractual_index:
+                    pass                        # between two contractual nodes
+                elif conditioning is None:
+                    nodes[:, contractual_index] = np.exp(log_s)
+                else:
                     control_base_paths[:, contractual_index] = np.exp(
                         control_log_base
                     ).reshape(-1)
@@ -2318,7 +2340,7 @@ class HestonSLVQESnowballMCEngine(HestonSLVSnowballMCEngine):
                 t += float(dt)
             self._record_step_log_variance(h2)
             if conditioning is None:
-                return nodes
+                return (nodes, {"_paths_are_contractual": True}) if len(dt_array) != n_contract else nodes
             if control_only:
                 return nodes, {
                     "affine_spot_factor": "standard_normal",

@@ -251,20 +251,17 @@ def test_step_cap_refuses_quasi_methods_under_stochastic_vol(method):
     dict(rqmc_heston_conditional_control=True, rqmc_spot_antithetic=True),
 ])
 def test_step_cap_refuses_rqmc_conditioning_flags(flags):
-    """CP1: on PSEUDO, the SLV-QE bridge-stratified route returned fine-grid paths marked contractual
-    under a cap -- a silent wrong price. Every conditioning flag refuses a cap at construction."""
-    strikes = np.array(list(100.0 * np.exp(np.linspace(-0.8, 0.8, 11))))
-    lev = LeverageSurface(time_grid=np.linspace(0.0, 1.0, 4), strike_grid=strikes,
-                          leverage_grid=np.ones((4, strikes.size)))
-    for make in (lambda **kw: HestonSnowballMCEngine(HESTON, MCParams(use_antithetic=False), **kw),
-                 lambda **kw: HestonSLVQESnowballMCEngine(HESTON, params=MCParams(use_antithetic=False),
-                                                          leverage_surface=lev, **kw)):
-        try:
-            make(**flags)
-        except ValidationError:
-            continue                      # the flag set alone is invalid on this engine
-        with pytest.raises(ValidationError, match="max_sde_step_days"):
-            make(**flags, max_sde_step_days=1)
+    """The Heston engine's conditioning routes index their contractual nodes by a uniform factor. The SLV-QE
+    engine's read the split itself (test_local_vol_mc_auto_steps)."""
+    def make(**kw):
+        return HestonSnowballMCEngine(HESTON, MCParams(use_antithetic=False), **kw)
+
+    try:
+        make(**flags)
+    except ValidationError:
+        return                            # the flag set alone is invalid on this engine
+    with pytest.raises(ValidationError, match="max_sde_step_days"):
+        make(**flags, max_sde_step_days=1)
 
 
 def test_step_cap_refused_at_price_time_when_the_method_changed():

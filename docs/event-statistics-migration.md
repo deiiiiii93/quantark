@@ -372,9 +372,8 @@ A statistic listed in `unavailable` is recorded as NaN, never as a stand-in.
 
 Fixed or removed since:
 
-- Local-vol Snowball and Phoenix Monte Carlo no longer cross a month or a quarter in one step: intervals longer than 8
-  business days take daily steps by default (after 0.21.1). Heston-SLV Monte Carlo still takes one step per interval;
-  set `max_sde_step_days=1` there.
+- Local-vol and Heston-SLV Snowball and Phoenix Monte Carlo no longer cross a month or a quarter in one step: intervals
+  longer than 8 business days take daily steps by default (after 0.21.1).
 - A protection floor whose kink lies beyond the local-vol PDE grid is no longer cut off: the grid reaches 3.5 local-vol
   standard deviations from the spot whatever the vol quote (after 0.21.0).
 - DCN times, prices and statistics are on the pricing environment's axis (0.14.0).

@@ -467,7 +467,13 @@ class QEPhoenixMCEngine(HestonPhoenixMCEngine):
 
 
 class HestonSLVPhoenixMCEngine(_VolModelPhoenixMCBase):
-    """Phoenix MC under Heston-SLV using a precomputed or on-the-fly leverage surface."""
+    """Phoenix MC under Heston-SLV using a precomputed or on-the-fly leverage surface.
+
+    ``max_sde_step_days="auto"`` (default) takes daily steps across intervals
+    longer than 8 business days, see ``_SubstepRefinementMixin``.
+    """
+
+    _step_cap_on_every_route = True
 
     def _rqmc_streams_per_step(self) -> int:
         return 2  # correlated spot/variance normal pair
@@ -482,6 +488,7 @@ class HestonSLVPhoenixMCEngine(_VolModelPhoenixMCBase):
         num_bins: int = 20,
         bin_method: BinMethod = BinMethod.EQUAL_WEIGHTED,
         leverage_clip=DEFAULT_LEVERAGE_CLIP,
+        max_sde_step_days: Optional[float | str] = AUTO_STEP_CAP,
         **kwargs,
     ):
         if not isinstance(model_params, HestonParams):
@@ -492,7 +499,7 @@ class HestonSLVPhoenixMCEngine(_VolModelPhoenixMCBase):
             raise ValidationError("leverage_surface must be a LeverageSurface")
         if eta < 0:
             raise ValidationError("eta must be non-negative")
-        super().__init__(params=params, **kwargs)
+        super().__init__(params=params, max_sde_step_days=max_sde_step_days, **kwargs)
         self.model_params = model_params
         self._prebuilt = local_vol_surface
         self.leverage_surface = leverage_surface
@@ -527,7 +534,9 @@ class HestonSLVPhoenixMCEngine(_VolModelPhoenixMCBase):
         batch_id: Optional[int] = None,
         num_paths: Optional[int] = None,
     ):
+        n_contract = len(dt_array)
         dt_array = self._refined_dt_array(dt_array)
+        node_by_step = self._node_by_step(len(dt_array), n_contract)
         term = self._term_inputs(T, dt_array)
         env, _ = self._term_ctx
         lv = self._build_surface(env)
@@ -550,7 +559,7 @@ class HestonSLVPhoenixMCEngine(_VolModelPhoenixMCBase):
                     int(self.params.seed), n_eff, 2 * len(dt_array), batch_id
                 )
                 qmc_z = qmc_z.reshape(n_eff, 2, len(dt_array))
-            nodes = np.empty((n_eff, len(dt_array) + 1), dtype=float)
+            nodes = np.empty((n_eff, n_contract + 1), dtype=float)
             h2 = self._new_step_log_variance(n_eff, len(dt_array))
             log_s = np.full(n_eff, np.log(max(float(S), 1e-12)), dtype=float)
             var = np.full(n_eff, max(float(p.v0), 0.0), dtype=float)
@@ -599,10 +608,11 @@ class HestonSLVPhoenixMCEngine(_VolModelPhoenixMCBase):
                     + p.kappa * (p.theta - v_plus) * dt
                     + sigma_eff * sqrt_v * d_w_v
                 )
-                nodes[:, i + 1] = np.exp(log_s)
+                if node_by_step[i]:
+                    nodes[:, node_by_step[i]] = np.exp(log_s)
                 t += float(dt)
             self._record_step_log_variance(h2)
-            return nodes
+            return (nodes, {"_paths_are_contractual": True}) if len(dt_array) != n_contract else nodes
 
         return self._make_path_generator(simulate, n_eff, batch_id)
 
@@ -634,7 +644,9 @@ class HestonSLVQEPhoenixMCEngine(HestonSLVPhoenixMCEngine):
         batch_id: Optional[int] = None,
         num_paths: Optional[int] = None,
     ):
+        n_contract = len(dt_array)
         dt_array = self._refined_dt_array(dt_array)
+        node_by_step = self._node_by_step(len(dt_array), n_contract)
         term = self._term_inputs(T, dt_array)
         env, _ = self._term_ctx
         lv = self._build_surface(env)
@@ -684,7 +696,7 @@ class HestonSLVQEPhoenixMCEngine(HestonSLVPhoenixMCEngine):
 
         def simulate(batch_id=None, seed=None):
             z_var, z_ind, u_var = _draws(batch_id=batch_id, seed=seed)
-            nodes = np.empty((n_eff, len(dt_array) + 1), dtype=float)
+            nodes = np.empty((n_eff, n_contract + 1), dtype=float)
             h2 = self._new_step_log_variance(n_eff, len(dt_array))
             log_s = np.full(n_eff, np.log(max(float(S), 1e-12)), dtype=float)
             var = np.full(n_eff, max(float(p.v0), 0.0), dtype=float)
@@ -813,9 +825,10 @@ class HestonSLVQEPhoenixMCEngine(HestonSLVPhoenixMCEngine):
                         * z_ind[:, i]
                     )
                 var = v_np
-                nodes[:, i + 1] = np.exp(log_s)
+                if node_by_step[i]:
+                    nodes[:, node_by_step[i]] = np.exp(log_s)
                 t += float(dt)
             self._record_step_log_variance(h2)
-            return nodes
+            return (nodes, {"_paths_are_contractual": True}) if len(dt_array) != n_contract else nodes
 
         return self._make_path_generator(simulate, n_eff, batch_id)
