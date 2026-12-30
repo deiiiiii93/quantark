@@ -21,6 +21,13 @@ During 0.x the public API may still change between minor versions.
   knock-in-termination and DCN route now returns the engine's `EventStatistics` and `next_ko_probability`. Five minutes
   before a close the PDE is within about 0.001 of the closed form, Monte Carlo within its sampling error.
 
+- **Cash legs fold into knock-in-termination snowballs and into KO-resets with a separate reset trigger.** Both
+  `FoldMode.TOTAL` and `FoldMode.DRILLDOWN` work on QUAD V1, QUAD V2, the 1D PDE solvers (local vol included) and Monte
+  Carlo, and equal the event route leg by leg; the Heston and SLV PDEs fold the knock-in-termination snowball too. `FoldOverlay` has a new field `ki_terminations`, the cash per knock-in
+  record that ends the note, bound by `bind_ki_terminations`. A knock-in-termination snowball used to fold `TOTAL` only,
+  through the event route; a reset trigger was refused in both modes. Folding this note with an engine that prices it as
+  a plain Snowball (`SnowballPDESolver`, `SnowballQuadEngine`) now raises `ValidationError`.
+
 ### Changed
 
 - **Local-vol and Heston-SLV Monte Carlo prices of Snowballs and Phoenixes observed less often than weekly move, by up

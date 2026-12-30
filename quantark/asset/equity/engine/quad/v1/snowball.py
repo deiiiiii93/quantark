@@ -399,6 +399,10 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             for (_, rec), amount in zip(tagged_records, amounts)
         }
 
+    def _bind_ki_terminal(self, fold, terminal) -> float:
+        """The folded cash of the knocked-in maturity."""
+        return fold.bind_terminal("ki", terminal.determination_time, terminal.payment_time)
+
     @staticmethod
     def _folded_amount(fold_ko: dict, record) -> float:
         """The bound amount of a record a short-circuit decided; one outside the bound set refuses."""
@@ -578,9 +582,7 @@ class SnowballQuadEngine(V1MarchMixin, V1SetupMixin, V1KernelMixin, BaseEngine):
             v_in_cash, v_out_cash = self._terminal_cash_surfaces(product, pricing_env, spot_values)
             if fold is not None:
                 terminal = payment_timings.terminal
-                v_in_cash = v_in_cash + fold.bind_terminal(
-                    "ki", terminal.determination_time, terminal.payment_time
-                )
+                v_in_cash = v_in_cash + self._bind_ki_terminal(fold, terminal)
                 v_out_cash = v_out_cash + fold.bind_terminal(
                     "no_ki", terminal.determination_time, terminal.payment_time
                 )

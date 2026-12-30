@@ -7,7 +7,6 @@ import sys
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -270,16 +269,14 @@ def test_mc_parallel_batches_price_the_termination():
 
 
 def test_mc_routes_without_a_termination_kernel_are_not_implemented():
-    """RQMC (direct and session spec) and cash-leg folding are not built for this product: refused loudly, never
-    priced as a plain snowball."""
+    """RQMC (direct and session spec) is not built for this product: refused loudly, never priced as a plain
+    snowball."""
     p, e = ki_termination(CONTRACT, MARKET), env(MARKET)
     rqmc = SnowballMCEngine(params=MCParams(seed=3, num_paths=1024), method=MonteCarloMethod.RANDOMIZED_QUASI)
     with pytest.raises(NotImplementedError):
         rqmc.price(p, e)
     with pytest.raises(NotImplementedError):
         rqmc.build_rqmc_session_spec(p, e)
-    with pytest.raises(NotImplementedError):
-        mc_engine(num_paths=256).price_folded(p, e, SimpleNamespace(is_empty=False))
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -453,11 +450,6 @@ def test_pde_facade_routes_the_termination_to_its_own_solver():
     the PDE facade dispatches the product to the termination solver."""
     p, e = ki_termination(CONTRACT, MARKET), env(MARKET)
     assert PDEEngine().price(p, e) == pde().price(p, e)
-
-
-def test_pde_cash_leg_folding_is_not_implemented():
-    with pytest.raises(NotImplementedError):
-        pde().price_folded(ki_termination(CONTRACT, MARKET), env(MARKET), SimpleNamespace(is_empty=False))
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -648,11 +640,8 @@ def test_quad_v1_plain_engine_is_not_refused():
 
 
 def test_quad_v1_routes_without_a_termination_are_not_implemented():
-    """Cash-leg folding, knock-in records sharing one instant, the BGK knock-in approximation and the stacked
-    statistics route are not built for this product: refused loudly, never priced as a plain snowball."""
+    """Knock-in records sharing one instant, the BGK knock-in approximation and the stacked statistics route are not built for this product: refused loudly, never priced as a plain snowball."""
     p, e = ki_termination(CONTRACT, MARKET), env(MARKET)
-    with pytest.raises(NotImplementedError):
-        quad_v1().price_folded(p, e, SimpleNamespace(is_empty=False))
     same_instant = _two_level(103.0, 75.0, (0.5, 1.0), (0.5, 0.5, 1.0))
     with pytest.raises(NotImplementedError):
         quad_v1().price(same_instant, flat_env(90.0))
@@ -889,11 +878,8 @@ def test_quad_v2_compiles_the_termination_whichever_v2_engine_is_called():
 
 
 def test_quad_v2_routes_without_a_termination_are_not_implemented():
-    """Cash-leg folding and knock-in records sharing one instant are not built for this product: refused loudly,
-    never priced as a plain snowball."""
-    p, e = ki_termination(CONTRACT, MARKET), env(MARKET)
-    with pytest.raises(NotImplementedError):
-        quad_v2().price_folded(p, e, SimpleNamespace(is_empty=False))
+    """Knock-in records sharing one instant are not built for this product: refused loudly, never priced as a plain
+    snowball."""
     same_instant = _two_level(103.0, 75.0, (0.5, 1.0), (0.5, 0.5, 1.0))
     with pytest.raises(NotImplementedError):
         quad_v2().price(same_instant, flat_env(90.0))

@@ -136,20 +136,22 @@ ALLOWLIST = {
         "N1 matched (subclass): tracker_for gives it AutocallableLifecycleTracker, whose knock-in loop terminates an "
         "N1 on a KI fixing (KO wins the tie) and books get_knock_in_settlement at the record's settlement",
     "quantark/cashleg/folding.py::_note_structure":
-        "N1 matched (subclass): its knock-out axis and maturity are the plain snowball's. The fold never gets here: "
-        "_event_structure asks _overlay_refusal first, which raises CapabilityError for N1. note_end_schedule does, and "
+        "N1 matched (subclass): its knock-out axis and maturity are the plain snowball's; the fold adds N1's "
+        "knock-in records itself (_ki_termination_structure). note_end_schedule reads this one, and "
         "its docstring leaves N1's knock-in ends to the caller (rfq.legs cuts margin interest at them)",
     "quantark/rfq/legs.py::is_autocallable":
         "N1 matched (subclass): it ends early too; margin_interest_leg adds its knock-in dates to the cuts and "
         "note_end_leg refuses an annual accrual on it",
     "quantark/intraday/capability.py::_rows#1":
-        "exact-type: N1 has its own entry (KITerminationSnowballPDESolver, discrete); this row is the plain snowball's",
+        "N1 has its own entry in the tuple: the products whose routes return the engine's event statistics",
     "quantark/intraday/capability.py::_rows#2":
-        "exact-type: N1 has its own entry (SnowballMCEngine, discrete); this row is the plain snowball's",
+        "exact-type: N1 has its own entry (KITerminationSnowballPDESolver, discrete); this row is the plain snowball's",
     "quantark/intraday/capability.py::_rows#3":
+        "exact-type: N1 has its own entry (SnowballMCEngine, discrete); this row is the plain snowball's",
+    "quantark/intraday/capability.py::_rows#4":
         "exact-type: N1 has its own entry (KITerminationSnowballQuadEngineV2, discrete); this row is the plain "
         "snowball's",
-    "quantark/intraday/capability.py::_rows#4":
+    "quantark/intraday/capability.py::_rows#5":
         "exact-type: the plain snowball's QUAD V2 continuous row; N1 monitors discretely only (the product refuses "
         "continuous knock-in), so it has no continuous row",
     "quantark/intraday/engines/base.py::decides_at_valuation":

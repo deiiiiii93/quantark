@@ -61,17 +61,28 @@ class KITerminationSnowballPDESolver(SnowballPDESolver):
     def _event_stats_product_type(self) -> type:
         return KnockInTerminationSnowballOption
 
-    # --- operations this solver does not build ------------------------------------------------------------------
+    # --- cash-leg folding ------------------------------------------------------------------------------------------
 
-    def price_folded(self, product, pricing_env, overlay, *, lifecycle_state=None) -> float:
-        """An empty overlay is ``price()``; folding cash legs onto a termination is not implemented."""
-        if not overlay.is_empty:
-            # TODO(owner): bind folded cash to a knock-in termination record (no such overlay event yet; spec
-            # 2026-12-10 A14 folds N1 TOTAL through the cash-leg layer, never in the march).
-            raise NotImplementedError(
-                "cash-leg folding onto a KnockInTerminationSnowballOption is not implemented on the PDE engine"
-            )
-        return super().price_folded(product, pricing_env, overlay, lifecycle_state=lifecycle_state)
+    def _bind_fold_ki(self, product, pricing_env, fold):
+        """The folded cash of each knock-in record, by its observation time; no knocked-in maturity."""
+        records = [] if not product.has_ki_barrier else self._filter_observations_by_tau(
+            self._get_cached_ki_settlements(pricing_env, product), float(product.get_maturity(pricing_env)))
+        amounts = fold.bind_ki_terminations(
+            [(float(rec.observation_time), float(rec.settlement_time)) for rec in records])
+        return 0.0, {float(rec.observation_time): float(amount) for rec, amount in zip(records, amounts)}
+
+    def _folded_termination_cash(self, product, pricing_env, decision, fold) -> float:
+        """The folded cash of a termination decided at valuation, discounted from the record's settlement."""
+        _, amounts = self._bind_fold_ki(product, pricing_env, fold)
+        record = decision.ki_record
+        amount = next(v for t, v in amounts.items() if same_instant(t, float(record.observation_time)))
+        settlement_time = record.settlement_time
+        if settlement_time is not None and settlement_time > 0.0:
+            return amount * float(pricing_env.get_discount_factor(settlement_time))
+        return amount
+
+    def _folded_ki_amount(self, record) -> float:
+        return 0.0 if self._fold is None else self._fold.ki_records[float(record.observation_time)]
 
     def _validate_product(self, product) -> None:
         super()._validate_product(product)
@@ -222,7 +233,10 @@ class KITerminationSnowballPDESolver(SnowballPDESolver):
 
     def _termination_cash(self, product, pricing_env, s_vec, record) -> np.ndarray:
         """The seed of ``record``: ``g(S) DF(t_i -> settlement_i)`` on the nodes (a new array)."""
-        return self._settlement_on_grid(product, pricing_env, s_vec) * self._termination_unit(pricing_env, record)
+        cash = self._settlement_on_grid(product, pricing_env, s_vec)
+        if self._fold is not None:
+            cash = cash + self._folded_ki_amount(record)
+        return cash * self._termination_unit(pricing_env, record)
 
     def _seed_termination(self, v1, record, s_vec, product, pricing_env, breach=None) -> None:
         """Overwrite the target ``v1`` (a value column, or a statistics block through ``breach``) with ``record``'s
@@ -262,7 +276,7 @@ class KITerminationSnowballPDESolver(SnowballPDESolver):
         g = self._settlement_on_grid(product, pricing_env, s_vec)
         s0, s1 = float(s_vec[0]), float(s_vec[1])
         slope = (float(g[1]) - float(g[0])) / (s1 - s0)
-        intercept = float(g[0]) - slope * s0
+        intercept = float(g[0]) - slope * s0 + self._folded_ki_amount(record)
         t_n, settlement = float(record.observation_time), float(record.settlement_time)
         df_settle = self._df_between_times(pricing_env, now, settlement)
         forward = self._carry_df_between_times(pricing_env, now, t_n) * self._df_between_times(pricing_env, t_n,

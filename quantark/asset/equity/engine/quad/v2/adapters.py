@@ -154,7 +154,7 @@ def _reset_record_dates(product, env, config):
     }
 
 
-def _bind_fold(fold, reset, pre, post, terminal, maturity, pre_maturity, no_ki_payment=None):
+def _bind_fold(fold, reset, pre, post, terminal, maturity, pre_maturity, no_ki_payment=None, ki_terminations=None):
     """Add a fold overlay's KO cash to the records; return the per-branch terminal cash.
 
     Records are ``(observation_time, barrier, cash_at_settlement, payment_time)``.
@@ -162,6 +162,8 @@ def _bind_fold(fold, reset, pre, post, terminal, maturity, pre_maturity, no_ki_p
     overlay was built on. The alive branch of a KO-reset ends at its pre-maturity
     and settles after the same terminal delay as the knocked-in branch, or on the
     explicit settlement date when one governs (``no_ki_payment``, spec D33).
+    ``ki_terminations``: the ``(observation_time, settlement_time)`` knock-in records that end the note, whose cash is
+    returned by record under ``"terminations"`` in place of a knocked-in maturity.
     """
     schedules = (("pre", pre), ("post", post)) if reset else (("main", pre),)
     records = [(name, r[0], r[3]) for name, rows in schedules for r in rows]
@@ -176,8 +178,11 @@ def _bind_fold(fold, reset, pre, post, terminal, maturity, pre_maturity, no_ki_p
     branch_terminal = {
         "no_ki": float(fold.bind_terminal(
             "no_ki", pre_maturity, pre_maturity + delay if no_ki_payment is None else no_ki_payment)),
-        "ki": float(fold.bind_terminal("ki", maturity, terminal.payment_time)),
     }
+    if ki_terminations is None:
+        branch_terminal["ki"] = float(fold.bind_terminal("ki", maturity, terminal.payment_time))
+    else:
+        branch_terminal["terminations"] = fold.bind_ki_terminations(ki_terminations)
     return new_pre, new_post, branch_terminal
 
 
@@ -394,8 +399,9 @@ def compile_contract(
     payoff's breaks, declared on the knock-in side of every record's event) discounted from the record's settlement
     (``resolve_ki_settlements``). A knock-in record at the valuation instant is an event at t = 0 read on the known
     spot, the product's own rule there. Statistics add the aggregate channels ``ki_termination_cash`` /
-    ``ki_termination_probability``; the forward pass splits them per record (``statistics.py``). Cash-leg folding
-    and knock-in records sharing one instant raise ``NotImplementedError``.
+    ``ki_termination_probability``; the forward pass splits them per record (``statistics.py``). Folded cash
+    is bound per knock-in record (``fold.bind_ki_terminations``). Knock-in records sharing one instant raise
+    ``NotImplementedError``.
 
     A ``KnockOutResetSnowballOption`` with a separate reset trigger (``has_reset_trigger``, spec 2026-12-10 N4,
     D11/D12) compiles three note states: ``alive:0`` (pre-trigger, schedule 1), ``alive:triggered`` (schedule 2 in
@@ -430,24 +436,12 @@ def compile_contract(
     reset = isinstance(product, KnockOutResetSnowballOption)
     terminating = isinstance(product, KnockInTerminationSnowballOption)
     if terminating:
-        if fold is not None and not fold.is_empty:
-            # TODO(owner): bind folded cash to a knock-in termination record (no such overlay event yet; spec
-            # 2026-12-10 A14 folds N1 TOTAL through the cash-leg layer, never in the recursion).
-            raise NotImplementedError(
-                "cash-leg folding onto a KnockInTerminationSnowballOption is not implemented on QUAD V2"
-            )
         if getattr(lifecycle_state, "knocked_in", False):
             raise ValidationError(
                 "KnockInTerminationSnowballOption cannot be knocked in at valuation: its knock-in settles the note"
             )
     # KO-reset with a separate reset trigger (spec 2026-12-10 N4): a third state, triggered and not knocked in
     triggering = reset and product.has_reset_trigger
-    if triggering and fold is not None and not fold.is_empty:
-        # TODO(owner): bind folded cash to the triggered state's schedule-2 records and its post-trigger maturity (the
-        # overlay binds the two branches "no_ki" / "ki" only; spec 2026-12-10 A14 refuses the fold in the cash-leg layer).
-        raise NotImplementedError(
-            "cash-leg folding onto a KnockOutResetSnowballOption with a reset trigger is not implemented on QUAD V2"
-        )
     if reset and product.post_ko_mode is not PostKOScheduleMode.ABSOLUTE:
         raise NotImplementedError(
             "QUAD V2 supports absolute post-KI schedules; relative-to-hit resets need additional state"
@@ -563,7 +557,8 @@ def compile_contract(
         if instants:
             _refuse_fold_on_instants(ko_records, instants)
         pre, post, fold_terminal = _bind_fold(
-            fold, reset, pre, post, terminal, maturity, pre_maturity, governed_payment
+            fold, reset, pre, post, terminal, maturity, pre_maturity, governed_payment,
+            [(float(r.observation_time), float(r.settlement_time)) for r in ki_records] if terminating else None,
         )
     # a Snowball / Phoenix knock-out record's statistics key: ``pre:time`` (today's key), and per record of a shared
     # instant its position there (``#j``) so that every record has its own channels (D4); KO-reset keys stay by time
@@ -603,6 +598,11 @@ def compile_contract(
     # the terminating knock-in's settlement time per canonical instant (one record each)
     terminations = (
         {mapping[float(r.observation_time)]: float(r.settlement_time) for r in ki_records} if terminating else {}
+    )
+    # and the cash folded onto it
+    termination_cash = (
+        {mapping[float(r.observation_time)]: float(cash)
+         for r, cash in zip(ki_records, fold_terminal["terminations"])} if terminating and fold_terminal else {}
     )
     # the reset trigger's level per canonical instant of a knock-in record ahead (``resolve_reset_trigger_levels``: one
     # per ``resolve_ki_observations`` record, same order); a level equal to its record's knock-in level is no separate
@@ -851,6 +851,7 @@ def compile_contract(
                 tc, ta = product.get_knock_in_settlement(point_spots[x], pricing_env=env), 0.0
             else:
                 tc, ta = _affine_payoff(product, env, True, lo, hi, payoff=product.get_knock_in_settlement)
+            tc += termination_cash.get(t, 0.0)
             c = np.array(cash_vector(tc * unit, "terminal"))
             a = np.array(cash_vector(ta * unit, "terminal"))
             if statistics:

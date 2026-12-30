@@ -1147,12 +1147,12 @@ def test_rfq_quotes_the_reset_trigger_barrier():
                                 flat_env())
 
 # =====================================================================================================================
-# T13b — cash-leg folding (N1 TOTAL, DRILLDOWN refused; a triggered KO-reset refused with CapabilityError, A14)
+# T13b — cash-leg folding (both modes: test_cashleg/test_fold_knock_in_end_and_reset_trigger.py)
 # =====================================================================================================================
 from quantark.cashleg import (DeterministicLeg, FixedPayoffLeg, FoldMode, LegDirection,  # noqa: E402
                               PaymentTrigger)
 from quantark.cashleg.event_distribution import EventType  # noqa: E402
-from quantark.cashleg.folding import _event_structure, fold_cash_legs, folded_trade_value  # noqa: E402
+from quantark.cashleg.folding import _event_structure, folded_trade_value  # noqa: E402
 from quantark.execution.errors import CapabilityError  # noqa: E402
 
 
@@ -1177,29 +1177,6 @@ def test_n1_total_fold_is_the_engines_event_route(name):
     dist = result.event_distribution
     pay = np.asarray(dist.payment_times_for(EventType.MATURITY_WITH_KI))
     assert pay.size > 1 and np.unique(pay).size > 1
-
-
-def test_n1_drilldown_fold_is_refused_with_a_reason():
-    with pytest.raises(CapabilityError, match="DRILLDOWN.*folds TOTAL only"):
-        folded_trade_value(n1_engines()["quad_v1"], n1_reference(), reference_env(MARKET), _n1_legs(),
-                           quantity=1.0, unit_notional=100.0, mode=FoldMode.DRILLDOWN)
-
-
-def test_n1_has_no_overlay_structure():
-    with pytest.raises(CapabilityError, match="knock-in termination"):
-        _event_structure(n1_reference(), reference_env(MARKET))
-    with pytest.raises(CapabilityError, match="knock-in termination"):
-        fold_cash_legs(_n1_legs(), n1_reference(), reference_env(MARKET), quantity=1.0, unit_notional=100.0)
-
-
-@pytest.mark.parametrize("mode", [FoldMode.TOTAL, FoldMode.DRILLDOWN])
-@pytest.mark.parametrize("name", ["pde", "quad_v1", "quad_v2", "mc"])
-def test_ko_reset_with_a_trigger_refuses_both_fold_modes(mode, name):
-    with pytest.raises(CapabilityError, match="trigger"):
-        folded_trade_value(ko_reset_engines()[name], trigger_reference(), reference_env(MARKET), _n1_legs(),
-                           quantity=1.0, unit_notional=100.0, mode=mode)
-    with pytest.raises(CapabilityError, match="trigger"):
-        _event_structure(trigger_reference(), reference_env(MARKET))
 
 
 def test_untriggered_ko_reset_still_folds_total():

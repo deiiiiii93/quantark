@@ -59,6 +59,8 @@ class KITerminationSnowballAdapter(SnowballAdapter):
         if op is Operation.VALUE_SURFACE:
             refuse_value_surface(solver, "the product is terminated by its knock-in at valuation")
         value = solver._termination_value_now(decision, env)
+        if request.fold is not None:
+            value = value + solver._folded_termination_cash(product, env, decision, request.fold)
         if op is Operation.EVENT_STATS:
             solver._validate_product(product)
             return TerminalOutcome("terminated_at_valuation", self._terminated_statistics(product, env, request,

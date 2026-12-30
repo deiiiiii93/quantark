@@ -112,12 +112,6 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
 
     def _folded_solve(self, product, pricing_env, fold) -> float:
         """``price`` never auto-converges on this engine, so neither does the folded solve."""
-        if getattr(product, "has_reset_trigger", False):
-            # TODO(owner): bind folded cash to the triggered state (its schedule-2 knock-outs and its maturity at the
-            # first-schedule terminal); spec 2026-12-10 A14 refuses the fold in the cash-leg layer.
-            raise NotImplementedError(
-                "cash-leg folding onto a KnockOutResetSnowballOption with a reset trigger is not implemented on QUAD V1"
-            )
         return self._converging(lambda: self._price_once(product, pricing_env, fold=fold), None)
 
     def _auto_converges(self) -> bool:
@@ -232,7 +226,7 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             carried_knock_in = decision.knocked_in
         if has_trigger and not carried_knock_in:
             # the reset trigger's three states (a knocked-in note is the two-state march: the trigger is behind it)
-            return self._price_triggered(product, pricing_env, triggered_now=bool(decision.triggered), spot=spot,
+            return self._price_triggered(product, pricing_env, triggered_now=bool(decision.triggered), fold=fold, spot=spot,
                                          maturity=float(maturity))
 
         rate, div, vol = self._market_inputs(pricing_env, product, maturity, finite_div=False)
@@ -1099,7 +1093,8 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             return v_out, v_in, v_trig
         return diffuse
 
-    def _price_triggered(self, product, pricing_env, *, triggered_now: bool, spot: float, maturity: float) -> float:
+    def _price_triggered(self, product, pricing_env, *, triggered_now: bool, spot: float, maturity: float,
+                         fold=None) -> float:
         """``price`` of a contract with a reset trigger not knocked in at valuation: the three-state march (``v_out``,
         ``v_in``, ``v_trig``). ``triggered_now``: triggered at the valuation instant (carried, or decided on the known
         spot), so the price is read off ``v_trig``."""
@@ -1125,10 +1120,24 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         first_schedule = first_schedule_settlement(product, pricing_env, terminal)
         out_delay = first_schedule.delay_df if first_schedule.settlement_date_governs else terminal.delay_df
 
+        # folded cash: both schedules' records, the knocked-in maturity, and the end with schedule 1, triggered or not
+        fold_ko, fold_ki, fold_out, no_ki_payment = {}, 0.0, 0.0, None
+        if fold is not None:
+            self._refuse_fold_on_reset_instants(instants)
+            fold_ko = self._bind_fold_ko(
+                fold, [("pre", rec) for rec in self._fold_in_life(pre_ko_records, maturity)]
+                + [("post", rec) for rec in self._fold_in_life(post_ko_records, maturity)])
+            fold_ki = fold.bind_terminal("ki", terminal.determination_time, terminal.payment_time) * terminal.delay_df
+            no_ki_payment = (first_schedule.payment_time if first_schedule.settlement_date_governs
+                             else pre_maturity + (terminal.payment_time - terminal.determination_time))
+            fold_out = fold.bind_terminal("no_ki", pre_maturity, no_ki_payment) * (
+                pricing_env.get_discount_factor(no_ki_payment) / pricing_env.get_discount_factor(pre_maturity))
+
         def terminal_states(spot_values):
-            return (self._maturity_payoff_v0_cash(product, pricing_env, spot_values) * out_delay,
-                    self._maturity_payoff_v1_cash(product, pricing_env, spot_values) * terminal.delay_df,
-                    self._maturity_payoff_v0_triggered_cash(product, pricing_env, spot_values) * out_delay)
+            out = self._maturity_payoff_v0_cash(product, pricing_env, spot_values) * out_delay
+            knocked_in = self._maturity_payoff_v1_cash(product, pricing_env, spot_values) * terminal.delay_df
+            trig = self._maturity_payoff_v0_triggered_cash(product, pricing_env, spot_values) * out_delay
+            return (out, knocked_in, trig) if fold is None else (out + fold_out, knocked_in + fold_ki, trig + fold_out)
 
         seed_out, v_in, seed_trig = terminal_states(spot_grid)
         v_out, v_trig = np.zeros_like(seed_out), np.zeros_like(seed_trig)
@@ -1138,7 +1147,10 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
         width = self._resolve_event_smoothing_width(math_utils, product)
 
         def ko_cash(record):
-            return None if record is None else record.payoff * event_delay_by_record[id(record)]
+            if record is None:
+                return None
+            payoff = record.payoff if fold is None else record.payoff + fold_ko[id(record)]
+            return payoff * event_delay_by_record[id(record)]
 
         def observe(step_index, obs_time, state):
             nonlocal seeded, first
@@ -1207,6 +1219,8 @@ class KOResetSnowballQuadEngine(SnowballQuadEngine):
             timing = first_schedule_terminal_timing(product, pricing_env, determination_time=pre_maturity)
             redemption = (product.get_maturity_payoff_v0_triggered(spot, pricing_env) if triggered_now
                           else product.get_maturity_payoff_v0(spot, pricing_env=pricing_env))
+            if fold is not None:
+                redemption = float(redemption) + fold.bind_terminal("no_ki", pre_maturity, timing.payment_time)
             return float(redemption) * float(timing.payment_df)
 
         value_surface = v_trig if triggered_now else v_out

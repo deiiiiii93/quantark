@@ -45,12 +45,6 @@ class KOResetAdapter(SnowballAdapter):
                     "life and value surfaces of a KnockOutResetSnowballOption with a reset trigger are not "
                     "implemented on the PDE engine"
                 )
-            if request.fold is not None:
-                # TODO(owner): cash-leg folding onto the triggered surface (see KOResetSnowballPDESolver.price_folded)
-                raise NotImplementedError(
-                    "cash-leg folding onto a KnockOutResetSnowballOption with a reset trigger is not implemented on "
-                    "the PDE engine"
-                )
         super().validate(product, env, request, lifecycle_state)
 
     def solve_state(self, product, env, request):

@@ -24,7 +24,7 @@ import numpy as np
 from quantark.asset.equity.engine.pde.core.adapters.ko_reset import KOResetAdapter
 from quantark.asset.equity.engine.pde.core.statistics.rows import EdgeRow, RowTerm
 from quantark.asset.equity.engine.pde.grid.events import project_piecewise_event
-from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver
+from quantark.asset.equity.engine.pde.snowball_pde_solver import SnowballPDESolver, _with_cash
 from quantark.asset.equity.engine.settlement_support import (
     first_schedule_payment_time,
     first_schedule_settlement,
@@ -179,18 +179,6 @@ class KOResetSnowballPDESolver(SnowballPDESolver):
         self, pricing_env: PricingEnvironment, product: KnockOutResetSnowballOption
     ) -> List[ResolvedObservationRecord]:
         return self._get_cached_pre_ko_records(pricing_env, product)
-
-    def price_folded(self, product, pricing_env, overlay, *, lifecycle_state=None) -> float:
-        """An empty overlay is ``price()``; folding cash legs onto a contract with a reset trigger is not
-        implemented (its triggered surface has no overlay branch)."""
-        if getattr(product, "has_reset_trigger", False) and not overlay.is_empty:
-            # TODO(owner): bind folded cash to the triggered surface (its schedule-2 knock-outs and its maturity at the
-            # first-schedule terminal); spec 2026-12-10 A14 refuses the fold in the cash-leg layer.
-            raise NotImplementedError(
-                "cash-leg folding onto a KnockOutResetSnowballOption with a reset trigger is not implemented on the "
-                "PDE engine"
-            )
-        return super().price_folded(product, pricing_env, overlay, lifecycle_state=lifecycle_state)
 
     def _calculate_terminal_value(self, product, spot: float, pricing_env: PricingEnvironment) -> float:
         """Zero time to maturity. With a reset trigger, the instant decided by the trigger rules
@@ -533,7 +521,7 @@ class KOResetSnowballPDESolver(SnowballPDESolver):
 
     def _set_terminal_condition_vt(self, grid, x_vec, s_vec, product, pricing_env) -> None:
         """The triggered, never-knocked-in note at schedule 1's maturity: ``get_maturity_payoff_v0_triggered``, paid as
-        V0 is (``_set_terminal_condition_v0``'s delay factor). No folded cash: folding a trigger is refused."""
+        V0 is (``_set_terminal_condition_v0``'s delay factor), folded cash included."""
         tenor = product._resolve_pre_contract_tenor(pricing_env)
         payoffs = np.array(
             [product.get_maturity_payoff_v0_triggered(s, pricing_env, contract_tenor=tenor) for s in s_vec]
@@ -541,6 +529,8 @@ class KOResetSnowballPDESolver(SnowballPDESolver):
         settlement = self._first_schedule_settlement(product, pricing_env)
         delay_df = settlement.delay_df if settlement.settlement_date_governs else self._structured_terminal_delay_df
         grid[:, -1] = payoffs * delay_df
+        if self._fold is not None:
+            grid[:, -1] += self._fold.no_ki * self._fold.no_ki_df
 
     def _set_boundary_conditions_vt(self, grid, x_vec, s_vec, t_idx, tau, product, pricing_env) -> None:
         """The triggered surface's Dirichlet rows (``_boundary_rows_vt``), stashed for the statistics group."""
@@ -574,6 +564,8 @@ class KOResetSnowballPDESolver(SnowballPDESolver):
         if s_vec[-1] >= max_post:
             rec = self._next_post_ko_record_at_time(product, pricing_env, current_time, t_idx)
             payoff = float(rec.payoff or 0.0) if rec is not None else 0.0
+            if rec is not None and self._fold is not None:
+                payoff = payoff + self._fold_ko_cash(rec, ("trig",))
             unit = (self._cashflow_value_at_time(pricing_env=pricing_env, cashflow=1.0, current_time=current_time,
                                                  settlement_time=rec.settlement_time) if rec is not None else 0.0)
             ko_payoff = payoff * unit if rec is not None else 0.0
@@ -584,6 +576,8 @@ class KOResetSnowballPDESolver(SnowballPDESolver):
             if edge not in edges:
                 edges[edge] = self._v0_no_event_row(edge, tau, product, pricing_env, s_vec, principal, rebate,
                                                     df_to_maturity, call_rebate)
+                if self._fold is not None:
+                    edges[edge] = _with_cash(edges[edge], self._fold.no_ki * df_to_maturity)
         return self._knock_in_side_row(t_idx, tau, product, pricing_env, s_vec, edges["lower"], edges["upper"])
 
     def _next_post_ko_record_at_time(self, product, pricing_env, current_time: float, t_idx: int):

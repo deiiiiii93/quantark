@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -78,6 +78,9 @@ class FoldedEventCash:
 class FoldOverlay:
     """Cash legs folded onto an autocallable's knock-out records and maturity branches.
 
+    A note its knock-in ends (``KnockInTerminationSnowballOption``) has one entry per knock-in record in
+    ``ki_terminations`` instead of the knocked-in maturity branch.
+
     ``ko`` follows the event route's event order. ``constant_pv`` is absolute (not per
     unit) and is added outside the solve. Frozen and made of floats and strings, so it
     hashes into an engine's cache keys.
@@ -87,11 +90,12 @@ class FoldOverlay:
     maturity_no_ki: Optional[FoldedEventCash]
     maturity_ki: Optional[FoldedEventCash]
     constant_pv: float = 0.0
+    ki_terminations: Tuple[FoldedEventCash, ...] = ()
 
     @property
     def is_empty(self) -> bool:
         """No cash enters the solve: engines then price exactly as without an overlay."""
-        entries = list(self.ko) + [e for e in (self.maturity_no_ki, self.maturity_ki) if e]
+        entries = list(self.ko) + list(self.ki_terminations) + [e for e in (self.maturity_no_ki, self.maturity_ki) if e]
         return all(almost_equal(e.amount, 0.0, tol=0.0) for e in entries)
 
     def bind_ko(self, records: Sequence[Tuple[str, float, float]]) -> np.ndarray:
@@ -101,13 +105,22 @@ class FoldOverlay:
         record, or a payment time that differs raises ``ValidationError`` — cash is never
         dropped or misdiscounted silently.
         """
-        used = [False] * len(self.ko)
+        return self._bind(self.ko, records, "knock-out")
+
+    def bind_ki_terminations(self, records: Sequence[Tuple[float, float]]) -> np.ndarray:
+        """Amounts aligned to an engine's knock-in records ``(determination_time, payment_time)``, each of which ends
+        the note; one to one as ``bind_ko``."""
+        return self._bind(self.ki_terminations, [("ki", t, p) for t, p in records], "knock-in")
+
+    @staticmethod
+    def _bind(entries: Tuple[FoldedEventCash, ...], records, event: str) -> np.ndarray:
+        used = [False] * len(entries)
         amounts = np.zeros(len(records), dtype=float)
         for k, (schedule, determination, payment) in enumerate(records):
             match = next(
                 (
                     i
-                    for i, entry in enumerate(self.ko)
+                    for i, entry in enumerate(entries)
                     if not used[i]
                     and entry.schedule == schedule
                     and almost_equal(
@@ -118,18 +131,18 @@ class FoldOverlay:
             )
             if match is None:
                 raise ValidationError(
-                    f"engine knock-out record ({schedule}, t={float(determination)}) has no "
+                    f"engine {event} record ({schedule}, t={float(determination)}) has no "
                     "overlay entry, or its entry was bound twice"
                 )
-            entry = self.ko[match]
+            entry = entries[match]
             if not almost_equal(entry.payment_time, float(payment), tol=Tolerance.ZERO):
                 raise ValidationError(
-                    f"knock-out record ({schedule}, t={float(determination)}) settles at "
+                    f"{event} record ({schedule}, t={float(determination)}) settles at "
                     f"{float(payment)} but the folded cash assumed payment at {entry.payment_time}"
                 )
             used[match] = True
             amounts[k] = entry.amount
-        unbound = [entry for entry, u in zip(self.ko, used) if not u]
+        unbound = [entry for entry, u in zip(entries, used) if not u]
         if unbound:
             raise ValidationError(
                 f"overlay entry ({unbound[0].schedule}, t={unbound[0].determination_time}) "
@@ -144,6 +157,8 @@ class FoldOverlay:
         """
         if branch not in _BRANCHES:
             raise ValidationError(f"unknown maturity branch {branch!r}; expected one of {_BRANCHES}")
+        if branch == "ki" and self.ki_terminations:
+            raise ValidationError("the overlay ends the note at its knock-in records; it has no knocked-in maturity")
         entry = self.maturity_no_ki if branch == "no_ki" else self.maturity_ki
         if entry is None:
             return 0.0
@@ -210,21 +225,31 @@ class NoteEndSchedule:
 
 @dataclass(frozen=True)
 class _Structure:
-    """Event slots in the event route's order, and the distribution of given event weights."""
+    """Event slots in the event route's order, and the distribution of given event weights.
+
+    ``ki`` is the knocked-in maturity, or -- ``ki_ends_note`` -- one slot per knock-in record that ends the note, whose
+    ``distribution`` then takes ``p_ki`` as an array.
+    """
 
     ko: Tuple[NoteEnd, ...]
     no_ki: NoteEnd
-    ki: Optional[NoteEnd]
-    distribution: Callable[[np.ndarray, float, float], EventDistribution]
+    ki: Union[NoteEnd, Tuple[NoteEnd, ...], None]
+    distribution: Callable[[np.ndarray, float, Union[float, np.ndarray]], EventDistribution]
+    ki_ends_note: bool = False
 
-    def weights(self) -> List[Tuple[np.ndarray, float, float]]:
-        """``(p_ko, p_no_ki, p_ki)`` of every basis distribution, KO records first."""
+    def weights(self) -> List[Tuple[np.ndarray, float, Union[float, np.ndarray]]]:
+        """``(p_ko, p_no_ki, p_ki)`` of every basis distribution: KO records, the anchor, then the knock-in slots."""
         n = len(self.ko)
         bases = []
         for i in range(n):
             p = np.zeros(n)
             p[i] = 1.0
             bases.append((p, 0.0, 0.0))
+        if self.ki_ends_note:
+            unit = np.eye(len(self.ki))
+            none = np.zeros(len(self.ki))
+            return ([(p, no_ki, none) for p, no_ki, _ in bases] + [(np.zeros(n), 1.0, none)]
+                    + [(np.zeros(n), 0.0, row) for row in unit])
         bases.append((np.zeros(n), 1.0, 0.0))
         if self.ki is not None:
             bases.append((np.zeros(n), 0.0, 1.0))
@@ -280,6 +305,7 @@ def _structure_statistics(
     payment_dates=None,
     coupon_payments=None,
     coupon_payment_dates=None,
+    termination=None,
 ):
     """Solve-free ``EventStatistics`` of given event weights on a product's event axis (zero cash).
 
@@ -325,6 +351,7 @@ def _structure_statistics(
     final_time = float(times[-1]) if n else maturity_row.time
     return EventStatistics(
         product_family=family, pv=0.0, observations=observations, coupons=coupons, maturity=maturity_row,
+        termination=termination,
         ki_settlement=ki_row,
         knock_in=KnockInStatistics(probability=None, probability_no_ko=ki_row.probability, expected_time=None,
                                    expected_loss=None),
@@ -374,6 +401,44 @@ def _autocallable_structure(product, pricing_env) -> _Structure:
         ki=terminal_slot,
         distribution=distribution,
     )
+
+
+def _ki_termination_structure(product, pricing_env) -> _Structure:
+    """A knock-in-termination snowball: the snowball's knock-outs and never-knocked-in maturity, and one slot per
+    knock-in record, each ending the note at its own settlement."""
+    from quantark.asset.equity.engine.event_stats import TerminationDistribution, ki_termination_observation_survival
+
+    plain = _autocallable_structure(product, pricing_env)
+    tau = float(product.get_maturity(pricing_env))
+    records = _in_life(product.resolve_ki_settlements(pricing_env) if product.has_ki_barrier else [], tau)
+    if is_non_positive(tau, tol=0.0):
+        return plain
+    slots = tuple(NoteEnd("ki", float(rec.observation_time), _settlement(rec)) for rec in records)
+    ki_times = np.array([slot.determination_time for slot in slots], dtype=float)
+    ki_pays = np.array([slot.payment_time for slot in slots], dtype=float)
+    ko_times = np.array([slot.determination_time for slot in plain.ko], dtype=float)
+    ko_pays = np.array([slot.payment_time for slot in plain.ko], dtype=float)
+    ends = plain.no_ki
+    last = slots[-1] if slots else ends
+
+    def distribution(p_ko, p_no_ki, p_ki):
+        p_ko, p_ki = np.asarray(p_ko, dtype=float), np.asarray(p_ki, dtype=float)
+        knocked_out = np.array([float(np.sum(p_ko[ko_times <= t + Tolerance.ZERO])) for t in ki_times], dtype=float)
+        zeros = np.zeros(ki_times.size)
+        termination = TerminationDistribution(
+            times=ki_times, payment_times=ki_pays, event=("ki_settlement",) * ki_times.size, probability=p_ki,
+            discounted_cash=zeros, cash_to_pay=zeros, survival_times=ki_times,
+            survival=1.0 - knocked_out - np.cumsum(p_ki))
+        stats = _structure_statistics(
+            family="ki_termination", times=ko_times, payments=ko_pays, p_ko=p_ko,
+            survival=ki_termination_observation_survival(ko_times, p_ko, ki_times, p_ki),
+            maturity=dict(time=ends.determination_time, payment_time=ends.payment_time),
+            ki_settlement=dict(time=last.determination_time, payment_time=last.payment_time),
+            p_no_ki=p_no_ki, p_ki=float(np.sum(p_ki)), termination=termination,
+        )
+        return EventDistribution.from_statistics(stats)
+
+    return _Structure(ko=plain.ko, no_ki=ends, ki=slots, distribution=distribution, ki_ends_note=True)
 
 
 def _ko_reset_structure(product, pricing_env) -> _Structure:
@@ -488,12 +553,11 @@ def _dcn_structure(product, pricing_env) -> _Structure:
 
 
 def _event_structure(product, pricing_env) -> _Structure:
-    """The fold's event structure: ``_note_structure`` of a product whose events can carry an overlay."""
+    """The fold's event structure: ``_note_structure``, with the knock-in records of a note they end."""
     from quantark.execution.errors import CapabilityError
 
-    refusal = _overlay_refusal(product)
-    if refusal is not None:
-        raise CapabilityError(refusal)
+    if _terminates_at_knock_in(product):
+        return _ki_termination_structure(product, pricing_env)
     structure = _note_structure(product, pricing_env)
     if structure is None:
         raise CapabilityError(f"cash legs cannot be folded into a {type(product).__name__}")
@@ -544,22 +608,6 @@ def _terminates_at_knock_in(product) -> bool:
     )
 
     return isinstance(product, KnockInTerminationSnowballOption)
-
-
-def _overlay_refusal(product) -> Optional[str]:
-    """Why ``product``'s events cannot carry a fold overlay, or ``None`` (spec 2026-12-10 A14).
-
-    A KO-reset with a separate reset trigger: its maturity branches split on the trigger state as well (the
-    post-trigger rebate), which the overlay's two maturity branches cannot express. A knock-in-termination snowball:
-    its knock-in pays per record, an event the overlay has no slot for (its TOTAL is valued on the engine's event
-    route by ``folded_trade_value``)."""
-    if getattr(product, "has_reset_trigger", False):
-        return (f"cash legs cannot be folded into a {type(product).__name__} with a reset trigger: the overlay has "
-                "no post-trigger maturity branch; price the legs on the event route")
-    if _terminates_at_knock_in(product):
-        return (f"cash legs cannot be folded into a {type(product).__name__}'s events: a knock-in termination pays "
-                "per knock-in record, an event the fold overlay has no slot for")
-    return None
 
 
 # --- folding --------------------------------------------------------------------------------
@@ -613,6 +661,9 @@ def fold_cash_legs(
         structure.no_ki.payment_time,
         0.0,
     )
+    if structure.ki_ends_note:
+        ends = tuple(cash(slot, diffs[anchor + 1 + i]) for i, slot in enumerate(structure.ki))
+        return FoldOverlay(ko=ko, maturity_no_ki=no_ki, maturity_ki=None, constant_pv=constant, ki_terminations=ends)
     ki = None if structure.ki is None else cash(structure.ki, diffs[anchor + 1])
     return FoldOverlay(ko=ko, maturity_no_ki=no_ki, maturity_ki=ki, constant_pv=constant)
 
@@ -622,7 +673,8 @@ def _check_affine(leg, structure, values, anchor, pricing_env, unit_notional) ->
     n = len(structure.ko)
     m = len(values)
     w = 1.0 / m
-    mixed = structure.distribution(np.full(n, w), w, w if structure.ki is not None else 0.0)
+    p_ki = np.full(len(structure.ki), w) if structure.ki_ends_note else w if structure.ki is not None else 0.0
+    mixed = structure.distribution(np.full(n, w), w, p_ki)
     predicted = float(values[anchor] + w * np.sum(values - values[anchor]))
     actual = float(leg.value(mixed, pricing_env, unit_notional))
     scale = max(1.0, float(np.max(np.abs(values))))
@@ -671,8 +723,6 @@ def folded_trade_value(
         raise ValidationError(f"mode must be a FoldMode, got {mode!r}")
     from quantark.execution.errors import CapabilityError
 
-    if getattr(product, "has_reset_trigger", False):
-        raise CapabilityError(f"FoldMode.{mode.name} refused: {_overlay_refusal(product)}")
     if not getattr(engine, "supports_cash_leg_folding", False):
         raise CapabilityError(
             f"{type(engine).__name__} does not fold cash legs into its solve; "
@@ -685,9 +735,6 @@ def folded_trade_value(
             raise CapabilityError(f"FoldMode.DRILLDOWN refused on {type(engine).__name__}: {reason}")
     kwargs = {} if lifecycle_state is None else {"lifecycle_state": lifecycle_state}
     quantity = float(quantity)
-    if _terminates_at_knock_in(product):
-        return _ki_termination_total(engine, product, pricing_env, legs, quantity=quantity,
-                                     unit_notional=unit_notional, mode=mode, kwargs=kwargs)
     overlay = fold_cash_legs(
         legs, product, pricing_env, quantity=quantity, unit_notional=unit_notional
     )
@@ -708,26 +755,3 @@ def folded_trade_value(
             alone = float(engine.price_folded(product, pricing_env, own, **kwargs))
             per_leg[leg.leg_id] = quantity * (alone - npv) + own.constant_pv
     return FoldedTradeValue(total=total, npv=npv, per_leg=per_leg)
-
-
-def _ki_termination_total(engine, product, pricing_env, legs, *, quantity, unit_notional, mode, kwargs):
-    """A knock-in-termination snowball's folded TOTAL (spec 2026-12-10 A14): what a fold reproduces, exactly --
-    ``quantity · npv + Σ leg PV`` of the engine's own event route (``price_with_events``: the npv and the event
-    weights of one solve, the knock-in settlements per record). The engines do not fold into their march (a
-    knock-in termination has no overlay slot, ``_overlay_refusal``); the cash-leg layer values the TOTAL here.
-    DRILLDOWN is refused: its per-leg folded solves have nothing to fold into."""
-    from quantark.cashleg.leg_valuator import value_leg
-    from quantark.execution.errors import CapabilityError
-
-    if mode is FoldMode.DRILLDOWN:
-        raise CapabilityError(
-            f"FoldMode.DRILLDOWN refused on {type(engine).__name__}: a {type(product).__name__} folds TOTAL only "
-            "(its knock-in termination has no fold overlay slot for the per-leg solves); use FoldMode.TOTAL or "
-            "price the legs on the event route"
-        )
-    ensure_foldable(legs)
-    if almost_equal(quantity, 0.0, tol=0.0):
-        raise ValidationError("a position with quantity 0 has no product unit to fold its cash legs onto")
-    result = engine.price_with_events(product, pricing_env, **kwargs)
-    legs_pv = sum(value_leg(leg, result.event_distribution, pricing_env, unit_notional) for leg in legs)
-    return FoldedTradeValue(total=quantity * float(result.npv) + float(legs_pv))

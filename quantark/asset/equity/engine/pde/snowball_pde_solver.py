@@ -15,7 +15,7 @@ For detailed design, see: asset/equity/engine/docs/snowball_pde_engine.md
 import copy
 from bisect import bisect_left
 from collections import OrderedDict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from time import perf_counter
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Sequence, Set, Tuple, TypeVar
 
@@ -99,6 +99,8 @@ class _BoundFold:
     ki: float
     no_ki_df: float
     ki_df: float
+    #: cash by observation time of the knock-in records that end the note (``KITerminationSnowballPDESolver``)
+    ki_records: Dict[float, float] = field(default_factory=dict)
 
     def ko_amount(self, schedule: str, observation_time: float) -> float:
         """The folded cash of one record; a record the overlay was not bound to raises (fail closed)."""
@@ -634,14 +636,20 @@ class SnowballPDESolver(BasePDESolver):
                 raise ValidationError(f"two knock-out records share {key}: their folded cash is ambiguous")
             ko[key] = float(amount)
         no_ki_det, no_ki_pay, no_ki_df = self._fold_no_ki_timing(product, pricing_env)
-        timing = self._terminal_timing(product, pricing_env)
+        ki, ki_records = self._bind_fold_ki(product, pricing_env, fold)
         return _BoundFold(
             ko=ko,
             no_ki=float(fold.bind_terminal("no_ki", no_ki_det, no_ki_pay)),
-            ki=float(fold.bind_terminal("ki", float(timing.determination_time), float(timing.payment_time))),
+            ki=ki,
             no_ki_df=float(no_ki_df),
             ki_df=float(self._terminal_delay_df(product, pricing_env)),
+            ki_records=ki_records,
         )
+
+    def _bind_fold_ki(self, product, pricing_env, fold):
+        """``(cash of the knocked-in maturity, cash per knock-in record that ends the note)``."""
+        timing = self._terminal_timing(product, pricing_env)
+        return float(fold.bind_terminal("ki", float(timing.determination_time), float(timing.payment_time))), {}
 
     def _fold_shared_instants(self, product, tagged):
         """``(records, effective records)`` per env instant holding two or more of the fold's knock-out records
@@ -649,9 +657,9 @@ class SnowballPDESolver(BasePDESolver):
         return self._shared_ko_instants(product, [rec for _, rec in tagged])
 
     def _fold_ko_cash(self, record, surfaces) -> float:
-        """The folded cash of ``record`` fired on ``surfaces`` (the knocked-in surface alone fires the
-        knocked-in schedule)."""
-        schedule = self._fold_ki_schedule if tuple(surfaces) == ("ki",) else self._fold_alive_schedule
+        """The folded cash of ``record`` fired on ``surfaces`` (the knocked-in surface alone, and the triggered one
+        of a reset trigger, fire the knocked-in schedule)."""
+        schedule = self._fold_ki_schedule if tuple(surfaces) in (("ki",), ("trig",)) else self._fold_alive_schedule
         return self._fold.ko_amount(schedule, record.observation_time)
 
     def _folded_knock_out_cash(self, product, pricing_env, decision, fold) -> float:

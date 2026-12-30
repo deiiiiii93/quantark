@@ -24,7 +24,7 @@ record's termination, ``dual . seed_i`` its discounted cash, its sum over ``DF(t
 snowball's first knock-in mass at the record (``statistics.knock_in_table``), so the per-record termination table and
 the knock-in table are one set of numbers. ``pv`` is ``price()``.
 
-Not implemented (``NotImplementedError``, TODO(owner)): knock-in records sharing one env instant, cash-leg folding,
+Not implemented (``NotImplementedError``, TODO(owner)): knock-in records sharing one env instant,
 the BGK knock-in approximation, the stacked statistics route. Continuous knock-in monitoring is refused by the
 product.
 """
@@ -60,7 +60,7 @@ from quantark.priceenv.term_sampling import make_df_fn
 from quantark.util.enum import ObservationType, ProtectionType
 from quantark.util.enum.engine_enums import KnockInMonitoringMode
 from quantark.util.exceptions import PricingError, ValidationError
-from quantark.util.numerical import Tolerance, validate_positive
+from quantark.util.numerical import Tolerance, same_instant, validate_positive
 
 __all__ = ["KITerminationSnowballQuadEngine"]
 
@@ -84,17 +84,27 @@ class KITerminationSnowballQuadEngine(SnowballQuadEngine):
         caches["_settlement_memo"] = {}
         return caches
 
-    # --- routes this engine does not build ---------------------------------------------------------------------
+    # --- cash-leg folding --------------------------------------------------------------------------------------
 
-    def price_folded(self, product, pricing_env, overlay, *, lifecycle_state=None) -> float:
-        """An empty overlay is ``price()``; folding cash legs onto a termination is not implemented."""
-        if _terminates(product) and not overlay.is_empty:
-            # TODO(owner): bind folded cash to a knock-in termination record (no such overlay event yet; spec
-            # 2026-12-10 A14 folds N1 TOTAL through the cash-leg layer, never in the march).
-            raise NotImplementedError(
-                "cash-leg folding onto a KnockInTerminationSnowballOption is not implemented on the QUAD V1 engine"
-            )
-        return super().price_folded(product, pricing_env, overlay, lifecycle_state=lifecycle_state)
+    #: the folded cash per knock-in record of a running folded solve, by observation time; empty on every other call
+    _fold_ki: Dict[float, float] = {}
+
+    def _bound_ki(self, product, pricing_env, fold) -> Dict[float, float]:
+        if fold is None or not product.has_ki_barrier:
+            return {}
+        records = self._fold_in_life(product.resolve_ki_settlements(pricing_env), product.get_maturity(pricing_env))
+        amounts = fold.bind_ki_terminations([(float(r.observation_time), float(r.settlement_time)) for r in records])
+        return {float(r.observation_time): float(a) for r, a in zip(records, amounts)}
+
+    def _folded_ki(self, record) -> float:
+        if not self._fold_ki:
+            return 0.0
+        t = float(record.observation_time)
+        return next(v for key, v in self._fold_ki.items() if same_instant(key, t))
+
+    def _bind_ki_terminal(self, fold, terminal) -> float:
+        """No knocked-in maturity: the note ends at its knock-in records (``_bound_ki``)."""
+        return 0.0 if fold.ki_terminations else super()._bind_ki_terminal(fold, terminal)
 
     def _validate_product(self, product) -> None:
         super()._validate_product(product)
@@ -170,11 +180,6 @@ class KITerminationSnowballQuadEngine(SnowballQuadEngine):
     def _price_once(self, product, pricing_env, *, fold=None) -> float:
         if not _terminates(product):
             return super()._price_once(product, pricing_env, fold=fold)
-        if fold is not None:
-            # TODO(owner): see ``price_folded``.
-            raise NotImplementedError(
-                "cash-leg folding onto a KnockInTerminationSnowballOption is not implemented on the QUAD V1 engine"
-            )
         if pricing_env is None:
             raise PricingError("PricingEnvironment is required for KITerminationSnowballQuadEngine.")
         self._validate_product(product)
@@ -187,13 +192,24 @@ class KITerminationSnowballQuadEngine(SnowballQuadEngine):
         if maturity <= 0.0:
             if getattr(self, "record_backward_grids", False):
                 self._backward_grids = {}
+            self._refuse_expired_fold(fold)
             return self._expired_value(product, pricing_env)
         decision = self._valuation_termination(product, pricing_env)
         if decision is not None:
             if getattr(self, "record_backward_grids", False):
                 self._backward_grids = {}
-            return self._termination_value_now(decision, pricing_env)
-        return super()._price_once(product, pricing_env)
+            value = self._termination_value_now(decision, pricing_env)
+            if fold is not None:
+                bound = self._bound_ki(product, pricing_env, fold)
+                record = decision.ki_record
+                cash = next(v for t, v in bound.items() if same_instant(t, float(record.observation_time)))
+                value += cash * self._termination_unit(pricing_env, record)
+            return value
+        self._fold_ki = self._bound_ki(product, pricing_env, fold)
+        try:
+            return super()._price_once(product, pricing_env, fold=fold)
+        finally:
+            self._fold_ki = {}
 
     @staticmethod
     def _expired_value(product, pricing_env) -> float:
@@ -258,9 +274,12 @@ class KITerminationSnowballQuadEngine(SnowballQuadEngine):
             inside = np.nextafter(barrier, np.inf if product.is_reverse else 0.0)
             if ((inside > product.strike if product.is_reverse else inside < product.strike)
                     and product.get_knock_in_settlement_delta(inside, pricing_env) == 0.0):
-                cash = product.get_knock_in_settlement(barrier, pricing_env)
+                cash = product.get_knock_in_settlement(barrier, pricing_env) + self._folded_ki(record)
                 return np.full_like(spot_values, cash * discount, dtype=float)
-        return self._settlement_on(product, pricing_env, spot_values) * discount
+        cash = self._settlement_on(product, pricing_env, spot_values)
+        if self._fold_ki:
+            cash = cash + self._folded_ki(record)
+        return cash * discount
 
     def _seed_knocked_in(self, product, pricing_env, spot_values, ki_record, v_in):
         if ki_record is None or not _terminates(product):

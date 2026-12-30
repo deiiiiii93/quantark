@@ -593,7 +593,6 @@ def test_mc_event_statistics_on_parallel_batches():
 
 # =====================================================================================================================
 # PDE engine (T9: AC4 PDE parts, A5, A16) -- the third surface: triggered, not knocked in, on schedule 2
-from types import SimpleNamespace  # noqa: E402
 
 from autocall_path_reference import check_grid  # noqa: E402
 
@@ -708,11 +707,6 @@ def test_pde_knock_in_records_sharing_an_instant_are_not_implemented():
         payoff_config=PayoffConfig(rebate_rate=0.05, include_principal=False), reset_trigger_barrier=85.0)
     with pytest.raises(NotImplementedError):
         KOResetSnowballPDESolver().price(p, flat_env(90.0))
-
-
-def test_pde_cash_leg_folding_of_a_trigger_is_not_implemented():
-    with pytest.raises(NotImplementedError):
-        pde().price_folded(conditional(), env(MARKET), SimpleNamespace(is_empty=False))
 
 
 def test_pde_value_and_life_surfaces_of_a_trigger_are_not_implemented():
@@ -977,11 +971,6 @@ def test_quad_v1_nodal_events_price_the_trigger():
     assert stats.pv == value and abs(stats.probability_residual) <= 1e-9
 
 
-def test_quad_v1_cash_leg_folding_of_a_trigger_is_not_implemented():
-    with pytest.raises(NotImplementedError):
-        quad().price_folded(conditional(), env(MARKET), SimpleNamespace(is_empty=False))
-
-
 def test_quad_v1_recorded_backward_grids_of_a_trigger_are_not_implemented():
     """The exposure layer's recorded surfaces hold two states; the triggered third is not recorded (an open item)."""
     engine = quad()
@@ -1223,11 +1212,6 @@ def test_quad_v2_same_instant_knock_out_pairs_keep_the_ko_reset_refusal():
     for product in (p, twin):
         with pytest.raises(ValidationError, match="share a canonical time"):
             quad_v2().price(product, e)
-
-
-def test_quad_v2_cash_leg_folding_of_a_trigger_is_not_implemented():
-    with pytest.raises(NotImplementedError):
-        quad_v2().price_folded(conditional(), env(MARKET), SimpleNamespace(is_empty=False))
 
 
 def test_quad_v2_close_to_quad_v1_and_the_pde():

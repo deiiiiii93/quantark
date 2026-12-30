@@ -143,12 +143,6 @@ class _FoldedPayoffMixin:
         """
         if overlay.is_empty:
             return self.price(product, pricing_env, lifecycle_state=lifecycle_state)
-        if isinstance(product, KnockInTerminationSnowballOption):
-            # TODO(owner): fold cash legs onto a knock-in termination (the overlay has no knock-in-termination
-            # event to bind to; spec 2026-12-10 A14 folds N1 TOTAL through the cash-leg layer).
-            raise NotImplementedError(
-                "cash-leg folding onto a KnockInTerminationSnowballOption is not implemented on the MC engine"
-            )
         if (
             isinstance(product, KnockOutResetSnowballOption)
             and product.post_ko_mode != PostKOScheduleMode.ABSOLUTE
@@ -2058,11 +2052,6 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
         Returns ``(payoffs, settlement_times, stats)`` as ``_compute_payoffs``; ``v1_*`` in ``stats`` count the
         terminated paths.
         """
-        if self._fold is not None:
-            # TODO(owner): bind folded cash to a knock-in termination record (no such overlay event yet).
-            raise NotImplementedError(
-                "cash-leg folding onto a KnockInTerminationSnowballOption is not implemented on the MC engine"
-            )
         num_paths = len(paths)
         ko_profile = product.get_ko_observation_profile(pricing_env)
         ko_barriers = np.array(ko_profile["barriers"])
@@ -2098,6 +2087,15 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
         is_term = ki_triggered & ~is_ko
         is_v0 = ~is_ko & ~is_term
 
+        # Folded cash legs (price_folded only), bound to the records and the maturity paid below
+        fold_ki, fold_no_ki = np.zeros(len(ki_records)), 0.0
+        if self._fold is not None:
+            ko_payoffs_schedule = ko_payoffs_schedule + self._fold.bind_ko(
+                [("main", float(t), float(p)) for t, p in zip(ko_times, ko_profile["settlement_times"])])
+            fold_ki = self._fold.bind_ki_terminations(list(zip(ki_row_times, ki_payment_times)))
+            fold_no_ki = self._fold.bind_terminal(
+                "no_ki", float(timings.terminal.determination_time), float(timings.terminal.payment_time))
+
         payoffs = np.zeros(num_paths)
         settlement_times = np.full(num_paths, float(timings.terminal.payment_time))
         if is_ko.any():
@@ -2113,10 +2111,14 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
                 [product.get_knock_in_settlement(spot, pricing_env) for spot in ki_spots]
             )
             settlement_times[is_term] = ki_payment_times[rows]
+            if self._fold is not None:
+                payoffs[is_term] += fold_ki[rows]
         if is_v0.any():
             payoffs[is_v0] = np.array(
                 [product.get_maturity_payoff_v0(spot, pricing_env) for spot in paths[is_v0, -1]]
             )
+            if self._fold is not None:
+                payoffs[is_v0] += fold_no_ki
 
         ko_count, v0_count, term_count = int(is_ko.sum()), int(is_v0.sum()), int(is_term.sum())
         stats = {

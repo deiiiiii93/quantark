@@ -98,11 +98,18 @@ def price_folded_2d(solver, product, pricing_env, overlay, lifecycle_state=None)
     if T <= 0.0 or is_zero(T):
         solver._refuse_expired_fold()
     decision = solver._valuation_decision(product, pricing_env)
+    terminating = isinstance(product, KnockInTerminationSnowballOption)
+    # a note its knock-in ends: its own family binds the cash of the knock-in records, as it seeds the march
+    family = KITerminationSnowballPDESolver(solver.params) if terminating else solver
     if decision.knocked_out:
         return float(solver._get_immediate_ko_payoff(product, pricing_env)) + float(
-            solver._folded_knock_out_cash(product, pricing_env, decision, overlay)
+            family._folded_knock_out_cash(product, pricing_env, decision, overlay)
         )
-    solver._fold = solver._bind_fold(product, pricing_env, overlay)
+    if terminating and decision.terminated_at_knock_in:
+        return float(solver.price(product, pricing_env)) + float(
+            family._folded_termination_cash(product, pricing_env, decision, overlay)
+        )
+    solver._fold = family._bind_fold(product, pricing_env, overlay)
     try:
         return float(solver.price(product, pricing_env))
     finally:
