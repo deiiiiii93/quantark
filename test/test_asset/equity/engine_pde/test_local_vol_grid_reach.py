@@ -61,16 +61,16 @@ def _price(vol: float, grid: GridConfig = None, product=None) -> float:
 
 def test_reach_on_a_flat_surface_is_the_lognormal_distance():
     flat = LocalVolSurface(strike_grid=np.array([50.0, 200.0]), time_grid=np.array([0.0]), lv_grid=np.full((1, 2), 0.3))
-    lo, hi = local_vol_reach(flat, 100.0, 1.44, 0.0)
+    lo, hi = local_vol_reach(flat, 100.0, 1.44, 0.0, LOCAL_VOL_REACH_STD)
     h = LOCAL_VOL_REACH_STD * 0.3 * 1.2
     np.testing.assert_allclose([lo, hi], [100.0 * np.exp(-h), 100.0 * np.exp(h)], rtol=1e-12)
-    lo_q, hi_q = local_vol_reach(flat, 100.0, 1.44, -0.05)                # a falling forward moves only the lower edge
+    lo_q, hi_q = local_vol_reach(flat, 100.0, 1.44, -0.05, LOCAL_VOL_REACH_STD)                # a falling forward moves only the lower edge
     assert lo_q == pytest.approx(lo * np.exp(-0.05 * 1.44), rel=1e-12) and hi_q == pytest.approx(hi, rel=1e-12)
 
 
 @pytest.mark.parametrize("spot", [20.0, 80.0, 500.0])
 def test_reach_brackets_the_spot_wherever_it_sits_on_the_strike_grid(spot):
-    lo, hi = local_vol_reach(SKEW, spot, 1.0, 0.0)
+    lo, hi = local_vol_reach(SKEW, spot, 1.0, 0.0, LOCAL_VOL_REACH_STD)
     assert 0.0 < lo < spot < hi and np.isfinite(hi)
     if spot == 20.0:                                                      # below every strike: the first vol carries on
         assert lo == pytest.approx(20.0 * np.exp(-LOCAL_VOL_REACH_STD * 0.70), rel=1e-12)

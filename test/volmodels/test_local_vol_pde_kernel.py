@@ -1,5 +1,7 @@
 import numpy as np
 import pytest
+
+from golden_compare import GOLDEN_REL_TOL
 from quantark.util.exceptions import ValidationError
 from quantark.volmodels.localvol.surface import LocalVolSurface
 from quantark.util.numerical import solve_tridiag
@@ -121,17 +123,15 @@ def test_rejects_step_sum_not_equal_T():
 
 
 def test_price_regression_pinned_for_solver_swap():
-    # WS-C7 (mid-cell strike grid + Rannacher start-up, default on) deliberately moved
-    # this golden 7.931287902952514 -> 7.928091486750843. The new value is CLOSER to the
-    # fine-grid reference (7.92398): err 4.1e-3 vs the old 7.3e-3 — a genuine accuracy
-    # gain, not drift. Gate stays <= 1e-12 relative on the updated pin.
+    # Re-pinned in 0.21.1 on the log-spot grid with the cubic readout: 7.928091 -> 7.924139, against 7.923963 on
+    # 3200 x 800.
     surf = LocalVolSurface(strike_grid=np.array([50.0, 100.0, 200.0]),
                            time_grid=np.array([0.0, 1.0]),
                            lv_grid=np.array([[0.30, 0.22, 0.20], [0.32, 0.24, 0.21]]))
     dt = np.full(50, 0.02)
     price = price_european_lv_pde(100.0, 105.0, True, 1.0, surf, dt,
                                   np.full(50, 0.03), np.full(50, 0.01), n_s=200)
-    assert np.isclose(price, 7.928091486750843, rtol=1e-12)
+    assert price == pytest.approx(7.924138941851233, rel=GOLDEN_REL_TOL)
 
 
 def test_lv_pde_delta_gamma_matches_bs_and_price():

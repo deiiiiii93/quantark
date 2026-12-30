@@ -193,7 +193,9 @@ knock-in's vanilla part is `LocalVolPDESolver` on that surface
   gamma` from the grid, composed for a knock-in.
 - The kernel's vanilla half stays in `volmodels/localvol/pde_kernel.py` for
   `FxLocalVolPDESolver`; its barrier half (`price_barrier_lv_pde`) left the library and
-  is the test tree's independent oracle (`test/pde_routes/lv_barrier_kernel.py`).
+  is the test tree's independent oracle (`test/pde_routes/lv_barrier_kernel.py`). Since
+  0.21.1 its grid is evenly spaced in log spot over six local-vol standard deviations
+  (`european_lv_range`), and price, delta and gamma come off one cubic spline.
 
 **DCN.** `DCNAdapter` marches two surfaces, `alive` (never knocked in) and `ki` (knocked
 in), as one banded group. The contract comes from `build_dcn_grid_context(product)`.

@@ -1,19 +1,42 @@
 """Crank-Nicolson PDE pricer for European options under a LocalVolSurface.
 
 Backward PDE: V_t + 0.5 sigma(S,t)^2 S^2 V_SS + (r(t) - carry(t)) S V_S - r(t) V = 0.
-Uniform S-grid in [0, Smax], LAPACK banded tri-diagonal solve, local vol at the temporal
-midpoint of each step. Rates/carry are PER-STEP forwards (no flat terminal rate);
+The grid is evenly spaced in ln S and reaches a set number of local-vol standard deviations from
+the spot; with an explicit upper bound it is evenly spaced in S on [0, Smax]. LAPACK banded
+tri-diagonal solve, local vol at the temporal midpoint of each step. Rates/carry are PER-STEP forwards (no flat terminal rate);
 boundary values use cumulative remaining discount factors so the term structure is
 honored. Deterministic; never invokes Monte Carlo.
 """
 
 from __future__ import annotations
 
+from typing import Optional, Tuple
+
 import numpy as np
+from scipy.interpolate import CubicSpline
 
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import safe_exp, solve_tridiag
+from quantark.volmodels.localvol.reach import local_vol_reach
 from quantark.volmodels.localvol.surface import LocalVolSurface
+
+#: Local-vol standard deviations the default grid covers beyond the spot, and beyond the strike when that is further.
+EUROPEAN_REACH_STD = 6.0
+
+
+def european_lv_range(lv_surface: LocalVolSurface, s0: float, strike: float, T: float,
+                      drift: float) -> Tuple[float, float]:
+    """The (low, high) prices of the default grid of a European vanilla; ``drift`` is the average r - carry."""
+    around_spot = local_vol_reach(lv_surface, s0, T, drift, EUROPEAN_REACH_STD)
+    # one standard deviation past the strike: beyond it the boundary value is exact to the option's own (tiny) value
+    around_strike = local_vol_reach(lv_surface, strike, T, drift, 1.0)
+    return min(around_spot[0], around_strike[0]), max(around_spot[1], around_strike[1])
+
+
+def _read_off(s_grid: np.ndarray, v: np.ndarray, s0: float) -> Tuple[float, float, float]:
+    """(price, delta, gamma) at ``s0`` from a cubic spline through the solved price curve."""
+    curve = CubicSpline(s_grid, v)
+    return float(curve(s0)), float(curve(s0, 1)), float(curve(s0, 2))
 
 
 def _solve_lv_pde(
@@ -26,10 +49,11 @@ def _solve_lv_pde(
     r_fwd: np.ndarray,
     carry_fwd: np.ndarray,
     n_s: int = 300,
-    s_max_mult: float = 4.0,
+    s_max_mult: Optional[float] = None,
     s_max: float = 0.0,
     theta: float = 0.5,
     rannacher: bool = True,
+    s_range: Optional[Tuple[float, float]] = None,
 ):
     """Solve the local-vol Crank-Nicolson PDE; return ``(s_grid, v)`` (price curve vs S).
 
@@ -38,13 +62,14 @@ def _solve_lv_pde(
         lv_surface: positive LocalVolSurface.
         step_dt, r_fwd, carry_fwd: equal-length per-step arrays; sum(step_dt) should be T.
         n_s: number of spatial grid points (>= 4 -> >= 2 interior nodes).
-        s_max_mult: upper-bound multiplier for the S grid (used when s_max <= 0).
-        s_max: absolute upper bound for the S grid (overrides s_max_mult when > 0).
+        s_max_mult: None (default) = the ln S grid over ``european_lv_range``. A multiplier asks for the grid evenly
+            spaced in S on [0, s_max_mult * max(s0, strike)].
+        s_max: absolute upper bound of that evenly spaced S grid (overrides s_max_mult when > 0).
+        s_range: (low, high) prices of the ln S grid, to hold it fixed across bumps; overrides s_max and s_max_mult.
         theta: scheme parameter (0.5 = Crank-Nicolson).
         rannacher: replace the first (terminal) step with two fully-implicit half-steps to
             damp the payoff kink (default on, matches the Heston/SLV ADI convention). The
-            S-grid spacing is also adjusted so the strike falls mid-cell (kink-averaging);
-            both alter node placement / first-step semantics — LV goldens move deliberately.
+            strike also always falls mid-cell (kink-averaging).
     """
     dt = np.asarray(step_dt, dtype=float)
     rf = np.asarray(r_fwd, dtype=float)
@@ -64,27 +89,38 @@ def _solve_lv_pde(
         raise ValidationError("n_s must be >= 4 (>= 2 interior nodes)")
     if not 0.0 <= theta <= 1.0:
         raise ValidationError("theta must be in [0, 1]")
-    if s_max_mult <= 0:
+    if s_max_mult is not None and s_max_mult <= 0:
         raise ValidationError("s_max_mult must be positive")
 
     N = int(n_s)
-    smax = float(s_max) if s_max > 0 else s_max_mult * max(s0, strike)
-    if smax <= s0:
-        raise ValidationError("s_max must exceed spot")
-    # Strike mid-cell (kink-averaging): adjust the SPACING so K sits halfway between two
-    # nodes while s_grid[0] stays exactly at S=0 and s_grid[-1] stays the upper boundary.
-    # Deliberate golden move (WS-C7). (Never shift the whole grid off S=0.)
-    # GROW-ONLY: pick the largest cell index j whose midpoint hosts K with ds >= ds_nom, so
-    # the recomputed smax can only grow past the original domain-covering bound, never shrink
-    # below s0 (which would reject valid deep-ITM contracts — Codex code-review [high]).
-    ds_nom = smax / (N - 1)
-    j_cell = int(np.floor(strike / ds_nom - 0.5))         # largest j with strike/(j+0.5) >= ds_nom
-    if j_cell >= 0:
-        smax = (strike / (j_cell + 0.5)) * (N - 1)        # ds >= ds_nom => smax grows, never shrinks
-    # else: strike sits in the first half-cell (already off-node); keep the original grid.
-    s_grid = np.linspace(0.0, smax, N)                    # s_grid[0] == 0 preserved
-    ds = smax / (N - 1)
+    if s_range is not None or (s_max <= 0 and s_max_mult is None):
+        lo, hi = s_range if s_range is not None else european_lv_range(
+            lv_surface, s0, strike, T, float(np.dot(rf - cf, dt)) / float(T))
+        if not 0.0 < lo < min(s0, strike) or not hi > max(s0, strike):
+            raise ValidationError("s_range must be positive and contain the spot and the strike")
+        # Even spacing in ln S. The whole grid slides down by less than a cell so the strike is mid-cell.
+        x_lo, h = float(np.log(lo)), float(np.log(hi / lo)) / (N - 2)
+        cells = (float(np.log(strike)) - x_lo) / h
+        s_grid = np.exp(x_lo - ((0.5 - cells) % 1.0) * h + h * np.arange(N))
+        log_grid = True
+    else:
+        # Explicit upper bound: even spacing in S on [0, s_max].
+        smax = float(s_max) if s_max > 0 else s_max_mult * max(s0, strike)
+        if smax <= s0:
+            raise ValidationError("s_max must exceed spot")
+        # Strike mid-cell (kink-averaging): adjust the SPACING so K sits halfway between two nodes while s_grid[0]
+        # stays exactly at S=0. GROW-ONLY: the largest cell index j whose midpoint hosts K with h >= h_nom, so the
+        # recomputed smax never shrinks below the requested bound (which would reject valid deep-ITM contracts).
+        h_nom = smax / (N - 1)
+        j_cell = int(np.floor(strike / h_nom - 0.5))
+        if j_cell >= 0:
+            smax = (strike / (j_cell + 0.5)) * (N - 1)
+        # else: strike sits in the first half-cell (already off-node); keep the original grid.
+        s_grid = np.linspace(0.0, smax, N)
+        h = smax / (N - 1)
+        log_grid = False
     s_int = s_grid[1:-1]
+    s_lo, s_hi = float(s_grid[0]), float(s_grid[-1])
 
     # node times t_0=0 .. t_M=T and cumulative remaining discount factors to T
     node_t = np.concatenate([[0.0], np.cumsum(dt)])
@@ -98,8 +134,8 @@ def _solve_lv_pde(
 
     def bndry_from_df(dfr, dfc):
         if is_call:
-            return 0.0, smax * float(dfc) - strike * float(dfr)
-        return strike * float(dfr), 0.0
+            return 0.0, s_hi * float(dfc) - strike * float(dfr)
+        return strike * float(dfr) - s_lo * float(dfc), 0.0
 
     def boundaries(node_index):
         return bndry_from_df(df_r[node_index], df_c[node_index])
@@ -108,8 +144,12 @@ def _solve_lv_pde(
                       left_curr, right_curr, r_m, carry_m):
         """One theta-step of size dt_sub (theta_loc=1 -> implicit Euler, 0.5 -> CN)."""
         sigma = np.asarray(lv_surface.local_vol(s_int, t_mid), dtype=float)
-        alpha = 0.5 * sigma * sigma * s_int * s_int / (ds * ds)
-        beta = (r_m - carry_m) * s_int / (2.0 * ds)
+        if log_grid:
+            alpha = 0.5 * sigma * sigma / (h * h)
+            beta = (r_m - carry_m - 0.5 * sigma * sigma) / (2.0 * h)
+        else:
+            alpha = 0.5 * sigma * sigma * s_int * s_int / (h * h)
+            beta = (r_m - carry_m) * s_int / (2.0 * h)
         A = alpha - beta            # coeff for V_{j-1}
         B = -2.0 * alpha - r_m      # coeff for V_j
         C = alpha + beta            # coeff for V_{j+1}
@@ -135,15 +175,15 @@ def _solve_lv_pde(
         if rannacher and m == M - 1:
             # two fully-implicit half-steps for the first (terminal) step; exact
             # intermediate discount factors at the T - dt/2 half-node.
-            h = 0.5 * dt_m
-            dfr_h = df_r[m + 1] * float(np.sqrt(step_df_r[m]))   # discount to T at T - h
+            dt_h = 0.5 * dt_m
+            dfr_h = df_r[m + 1] * float(np.sqrt(step_df_r[m]))   # discount to T at T - dt_h
             dfc_h = df_c[m + 1] * float(np.sqrt(step_df_c[m]))
             l_hi, r_hi = boundaries(m + 1)
             l_mid, r_mid = bndry_from_df(dfr_h, dfc_h)
             l_lo, r_lo = boundaries(m)
-            v = theta_substep(v, h, 1.0, node_t[m + 1] - 0.5 * h,
+            v = theta_substep(v, dt_h, 1.0, node_t[m + 1] - 0.5 * dt_h,
                               l_hi, r_hi, l_mid, r_mid, r_m, carry_m)
-            v = theta_substep(v, h, 1.0, node_t[m + 1] - 1.5 * h,
+            v = theta_substep(v, dt_h, 1.0, node_t[m + 1] - 1.5 * dt_h,
                               l_mid, r_mid, l_lo, r_lo, r_m, carry_m)
         else:
             l_next, r_next = boundaries(m + 1)
@@ -157,34 +197,29 @@ def _solve_lv_pde(
 def price_european_lv_pde(
     s0: float, strike: float, is_call: bool, T: float, lv_surface: LocalVolSurface,
     step_dt: np.ndarray, r_fwd: np.ndarray, carry_fwd: np.ndarray, n_s: int = 300,
-    s_max_mult: float = 4.0, s_max: float = 0.0, theta: float = 0.5,
-    rannacher: bool = True,
+    s_max_mult: Optional[float] = None, s_max: float = 0.0, theta: float = 0.5,
+    rannacher: bool = True, s_range: Optional[Tuple[float, float]] = None,
 ) -> float:
     """Price a European vanilla under local volatility via Crank-Nicolson.
 
     See ``_solve_lv_pde`` for argument semantics.
     """
     s_grid, v = _solve_lv_pde(s0, strike, is_call, T, lv_surface, step_dt, r_fwd, carry_fwd,
-                              n_s, s_max_mult, s_max, theta, rannacher)
-    return float(np.interp(s0, s_grid, v))
+                              n_s, s_max_mult, s_max, theta, rannacher, s_range)
+    return _read_off(s_grid, v, s0)[0]
 
 
 def price_delta_gamma_european_lv_pde(
     s0: float, strike: float, is_call: bool, T: float, lv_surface: LocalVolSurface,
     step_dt: np.ndarray, r_fwd: np.ndarray, carry_fwd: np.ndarray, n_s: int = 300,
-    s_max_mult: float = 4.0, s_max: float = 0.0, theta: float = 0.5,
-    rannacher: bool = True,
+    s_max_mult: Optional[float] = None, s_max: float = 0.0, theta: float = 0.5,
+    rannacher: bool = True, s_range: Optional[Tuple[float, float]] = None,
 ) -> "tuple[float, float, float]":
     """(price, spot-delta, spot-gamma) from a single LV Crank-Nicolson solve.
 
-    Delta/gamma are spatial derivatives of the solved price curve on the S-grid
-    (``np.gradient``, edge_order=2), mirroring the ADI readers — not FD re-bumps of the
-    interpolated price (which would give meaningless curvature). The price read-off shares
-    the exact ``_solve_lv_pde`` curve used by ``price_european_lv_pde``.
+    All three come from one cubic spline through the solved price curve, not from re-solves at bumped spots; the
+    price is ``price_european_lv_pde``'s.
     """
     s_grid, v = _solve_lv_pde(s0, strike, is_call, T, lv_surface, step_dt, r_fwd, carry_fwd,
-                              n_s, s_max_mult, s_max, theta, rannacher)
-    price = float(np.interp(s0, s_grid, v))
-    dVdS = np.gradient(v, s_grid, edge_order=2)
-    d2VdS2 = np.gradient(dVdS, s_grid, edge_order=2)
-    return price, float(np.interp(s0, s_grid, dVdS)), float(np.interp(s0, s_grid, d2VdS2))
+                              n_s, s_max_mult, s_max, theta, rannacher, s_range)
+    return _read_off(s_grid, v, s0)

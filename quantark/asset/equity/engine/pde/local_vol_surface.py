@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import replace
-from typing import Optional, Tuple
+from typing import Optional
 
 import numpy as np
 
@@ -14,7 +14,7 @@ from quantark.asset.equity.engine.pde.core.samples import _validated_local_vol_r
 from quantark.param import GridVolSurface
 from quantark.priceenv import PricingEnvironment
 from quantark.util.exceptions import PricingError
-from quantark.volmodels.localvol import LocalVolSurface, build_dupire_local_vol
+from quantark.volmodels.localvol import LocalVolSurface, build_dupire_local_vol, local_vol_reach
 from quantark.param.vol.vol_surface import require_unadjusted_model_surface
 
 
@@ -22,33 +22,6 @@ from quantark.param.vol.vol_surface import require_unadjusted_model_surface
 #: Snowballs (the payoff kink far from the spot): the truncation error is below 5e-4 per 100 from 3.5 on, up to 0.01
 #: at 3 and up to 0.17 at 2.
 LOCAL_VOL_REACH_STD = 3.5
-#: nodes of the distance integral on each side
-_REACH_NODES = 201
-
-
-def local_vol_reach(surface: LocalVolSurface, spot: float, tau: float, drift: float,
-                    num_std: float = LOCAL_VOL_REACH_STD) -> Tuple[float, float]:
-    """The prices ``num_std`` local-vol standard deviations below and above ``spot`` over ``tau`` years.
-
-    The distance from ln S to x is |integral of dx / sigma(x)| / sqrt(tau), sigma^2 the time average of the local
-    variance over [0, tau]. ``drift`` (r - q) moves the edge it points at further out. Beyond the strike grid the
-    surface is flat, so the last vol carries on.
-    """
-    x0, k = np.log(spot), np.log(surface.strike_grid)
-    target = num_std * np.sqrt(tau)
-
-    def edge(sign: int, x_end: float) -> float:
-        span = max(sign * (x_end - x0), 0.0)                     # 0: the spot is already past the surface's last strike
-        y = np.linspace(0.0, span, _REACH_NODES) if span > 0.0 else np.zeros(1)
-        slowness = 1.0 / np.sqrt(np.asarray(surface.time_avg_var(np.exp(x0 + sign * y), 0.0, tau), dtype=float))
-        run = np.concatenate(([0.0], np.cumsum(0.5 * np.diff(y) * (slowness[1:] + slowness[:-1]))))
-        if target <= run[-1]:
-            far = float(np.interp(target, run, y))
-        else:
-            far = float(y[-1] + (target - run[-1]) / slowness[-1])
-        return x0 + sign * (far + max(sign * drift * tau, 0.0))
-
-    return float(np.exp(edge(-1, float(k[0])))), float(np.exp(edge(1, float(k[-1]))))
 
 
 class LocalVolSurfaceMixin:
@@ -112,7 +85,7 @@ class LocalVolSurfaceMixin:
         if not isinstance(surface, LocalVolSurface):
             return request                      # no Dupire surface: ``domain_vol`` sizes the grid (representative_vol)
         return replace(request, reach_prices=local_vol_reach(
-            surface, market.spot, request.tau, market.r_ref - market.q_ref))
+            surface, market.spot, request.tau, market.r_ref - market.q_ref, LOCAL_VOL_REACH_STD))
 
     def _constructor_kwargs(self) -> dict:
         return {**super()._constructor_kwargs(), "local_vol_surface": self._prebuilt}

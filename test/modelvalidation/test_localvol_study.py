@@ -268,7 +268,7 @@ def test_the_svi_loss_cap_case_rejects_a_grid_sized_on_the_vol_quote_alone(study
     case = next(c for c in study.cases if c.name == "calm_svi_loss_cap")
     pde = study.candidates[0]
     checked = pde.evaluate_target(case).values["pv"]
-    monkeypatch.setattr(local_vol_surface, "local_vol_reach", lambda surface, spot, tau, drift: (spot, spot))
+    monkeypatch.setattr(local_vol_surface, "local_vol_reach", lambda surface, spot, tau, drift, num_std: (spot, spot))
     truncated = pde.evaluate_target(case).values["pv"]
     assert abs(study.scale.to_economic("pv", truncated - checked)) > 1.5 * study.bounds.cell
 

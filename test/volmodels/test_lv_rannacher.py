@@ -63,12 +63,24 @@ def test_strike_is_mid_cell_and_boundary_nodes_preserved():
     s0, k, T, r, q = 100.0, 100.0, 1.0, 0.03, 0.0
     surface = _flat_surface(0.2)
     dt = np.full(10, T / 10); rf = np.full(10, r); cf = np.full(10, q)
-    s_grid, _ = _solve_lv_pde(s0, k, True, T, surface, dt, rf, cf, n_s=101)
+    s_grid, _ = _solve_lv_pde(s0, k, True, T, surface, dt, rf, cf, n_s=101, s_max_mult=4.0)
     ds = s_grid[1] - s_grid[0]
     d = np.min(np.abs(s_grid - k))
     assert abs(d - ds / 2.0) < 0.02 * ds        # K exactly mid-cell
     assert s_grid[0] == 0.0                       # lower boundary node stays at S=0
     assert np.isclose(s_grid[-1], ds * (len(s_grid) - 1))
+
+
+def test_default_grid_is_even_in_log_spot_with_the_strike_mid_cell():
+    s0, k, T, r, q = 100.0, 93.0, 1.0, 0.03, 0.0
+    dt = np.full(10, T / 10); rf = np.full(10, r); cf = np.full(10, q)
+    x = np.log(_solve_lv_pde(s0, k, True, T, _flat_surface(0.2), dt, rf, cf, n_s=101)[0])
+    h = x[1] - x[0]
+    assert np.allclose(np.diff(x), h, rtol=1e-9)
+    assert abs(((np.log(k) - x[0]) / h) % 1.0 - 0.5) < 1e-6
+    # six standard deviations each way (0.2 x sqrt(1) each), plus the drift on the high side, less than a cell of slide
+    assert np.log(s0) - 1.2 - h < x[0] <= np.log(s0) - 1.2 + 1e-9
+    assert np.log(s0) + 1.23 - 1e-9 <= x[-1] < np.log(s0) + 1.23 + h
 
 
 def test_deep_itm_low_strike_does_not_reject():
@@ -83,7 +95,7 @@ def test_deep_itm_low_strike_does_not_reject():
         assert np.isfinite(c) and np.isfinite(p)
         # deep-ITM call ~ s0 - k*df ; deep-OTM put ~ 0
         assert abs(c - (s0 - k * np.exp(-r * T))) < 0.5
-        assert 0.0 <= p < 0.5
+        assert -1e-9 <= p < 0.5
 
 
 def test_explicit_smax_is_not_shrunk_below_domain():

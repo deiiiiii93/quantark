@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import timedelta
-from typing import Callable, Dict
+from typing import Callable, Dict, Optional
 
 from quantark.util.calendar import calculate_year_fraction
 from quantark.util.numerical import is_zero
@@ -49,18 +49,9 @@ def fx_numeric_theta(
     return (future - base) * dt_env / (eff * theta_days)
 
 
-def fx_local_vol_model_greeks(
-    price_with_surface: Callable,
-    product,
-    fx_env,
-    lv_surface,
-    spot_bump: float = Tolerance.BUMP_SPOT,
-    rate_bump: float = Tolerance.BUMP_RATE,
-    theta_days: int = 1,
-) -> Dict[str, float]:
+def _bumped_spot_greeks(price_with_surface: Callable, product, fx_env, lv_surface, spot_bump: float) -> Dict[str, float]:
     base = price_with_surface(product, fx_env, lv_surface)
     greeks: Dict[str, float] = {"price": base}
-
     spot = fx_env.effective_spot()
     env_up = deepcopy(fx_env)
     env_up.spot_quote.spot = fx_env.spot_quote.spot * (1.0 + spot_bump)
@@ -70,6 +61,26 @@ def fx_local_vol_model_greeks(
     price_dn = price_with_surface(product, env_dn, lv_surface)
     greeks["delta"] = (price_up - price_dn) / (2.0 * spot * spot_bump)
     greeks["gamma"] = (price_up - 2.0 * base + price_dn) / (spot * spot_bump) ** 2
+    return greeks
+
+
+def fx_local_vol_model_greeks(
+    price_with_surface: Callable,
+    product,
+    fx_env,
+    lv_surface,
+    spot_bump: float = Tolerance.BUMP_SPOT,
+    rate_bump: float = Tolerance.BUMP_RATE,
+    theta_days: int = 1,
+    spot_greeks: Optional[Callable] = None,
+) -> Dict[str, float]:
+    """``spot_greeks``, when given, returns (price, delta, gamma) from one solve in place of the spot bumps."""
+    if spot_greeks is not None:
+        base, delta, gamma = spot_greeks(product, fx_env, lv_surface)
+        greeks: Dict[str, float] = {"price": base, "delta": delta, "gamma": gamma}
+    else:
+        greeks = _bumped_spot_greeks(price_with_surface, product, fx_env, lv_surface, spot_bump)
+        base = greeks["price"]
 
     # Repository convention: rho reported per 1% rate move (dV/dr / 100).
     env_du = deepcopy(fx_env)

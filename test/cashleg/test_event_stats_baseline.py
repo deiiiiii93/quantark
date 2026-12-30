@@ -1778,7 +1778,7 @@ def _without_local_vol_reach(case_id: str):
     from quantark.asset.equity.engine.pde import local_vol_surface
 
     saved = local_vol_surface.local_vol_reach
-    local_vol_surface.local_vol_reach = lambda surface, spot, tau, drift: (spot, spot)
+    local_vol_surface.local_vol_reach = lambda surface, spot, tau, drift, num_std: (spot, spot)
     try:
         yield
     finally:
