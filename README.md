@@ -54,6 +54,11 @@ Both give about −2.41 per 100 of notional. The value leaves out the principal,
 More runnable demos, from vanilla options to FX books and VaR, are in [`example/`](https://github.com/deiiiiii93/quantark/blob/main/example/README.md), and worked
 studies in [`example/case_studies/`](https://github.com/deiiiiii93/quantark/blob/main/example/case_studies/README.md).
 
+The engine must match the product. `KnockInTerminationSnowballOption`, a snowball that ends when it knocks in, has its
+own engines: `KITerminationSnowballPDESolver`, `KITerminationSnowballQuadEngine` and `KITerminationSnowballQuadEngineV2`.
+`SnowballPDESolver` and `SnowballQuadEngine` accept it but price it as an ordinary snowball, which is wrong. `PDEEngine`
+picks the right PDE solver for each product.
+
 ## What it covers
 
 | Area | Coverage |
