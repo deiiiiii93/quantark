@@ -175,6 +175,18 @@ alone, developed enough to establish stable Heston parameters or a well-
 calibrated production SLV model.** Executable option-specific history remains
 the promotion gate.
 
+### Which of these results to trust (checked 2026-12-30, not rerun)
+
+- **Not reliable: the SLV PDE resolution probe** (`pde_resolution_probe` in `cfets_usdcny_slv_latest.json`). It shows
+  implied vols of 7.4, 6.4 and 5.9 % against a 2.55 % market and puts that down to slow convergence. It was a pricing
+  error, fixed in 0.21.1: with the calibrated Heston parameters and unit leverage the old PDE gave 7.5 to 10.3 % on
+  those grids, and the fixed one 2.6 %, like the closed form.
+- **Outdated, conclusion unchanged: the Dupire errors** 0.1729 / 0.2132 vol points. The same inputs now give
+  0.1220 / 0.1347, mostly from the 0.21.0 local-vol surface fix.
+- **Not affected:** the Heston calibrations (closed-form pricing).
+- **Not checked:** the SLV errors 0.2347 / 0.3122. They come from Monte Carlo, not the faulty PDE, but on a leverage
+  surface built from the old local-vol surface.
+
 ## Tests
 
 ```bash

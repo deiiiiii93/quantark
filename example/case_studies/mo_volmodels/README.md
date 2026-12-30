@@ -8,6 +8,26 @@ self-contained HTML lecture and an evidence-led calibration explainer.
 The models are European index options — no early exercise — which is exactly the clean setting
 Dupire / Heston / SLV assume.
 
+## Which saved `latest` results to trust (checked 2026-12-30, not rerun)
+
+Several saved files predate fixes to the local-vol surface build (0.21.0) and to the Heston, SLV and FX vanilla PDEs
+(0.21.1). Each stage below was replayed on the same saved inputs; the files themselves were left as they were.
+
+| Saved result | Verdict | Saved | Replayed |
+|---|---|---|---|
+| `mo_reprice_localvol` (stage 03), error against raw quotes | **not reliable** | 4.73 vol points | 1.87 |
+| `mo_reprice_slv` (stage 05), error against raw quotes | **not reliable** | 4.85 vol points | 1.82 |
+| `mo_hedging` (stage 09), Local Vol | **not reliable** | gamma 0 on the whole path, price 429, P&L -81 | gamma 0.00032, 456, -111 |
+| `mo_hedging`, SLV | **not reliable** | price 435, P&L -100 | 454, -106 |
+| `mo_hedging`, Heston | **not reliable** | price 436, P&L -115 | 426, -105 |
+| `mo_barrier` (stage 07), Local Vol and SLV | **not reliable** | 23.0 and 26.1 | 20.7 to 21.2 and 23.5 to 23.8 |
+| `mo_barrier`, Heston and BSM | holds within simulation error | 23.0 to 23.2 and 19.7 to 19.9 | 23.2 to 23.4 and 19.5 to 19.9 |
+| `mo_hedging`, BSM | holds; delta differs by up to 0.015 on the path | price 441, P&L -125 | 441, -126 |
+| `mo_calib_heston` (stage 04) | not affected: closed-form pricing | | |
+| `mo_snowball` (stage 08), Local Vol and SLV | not checked; built on the same old local-vol surface | | |
+
+`comparison_summary_latest.csv`, the lecture and the calibration explainer repeat these numbers.
+
 ## The interpreter split (important)
 
 Two Python environments are involved and **no single interpreter has both** libraries:
@@ -251,7 +271,7 @@ prove global identification.
   process, but the latest Heston fit still misses raw quotes by 2.22 vol points. A Feller ratio near
   one is a numerical diagnostic, not proof of a good calibration.
 - **Which model for which product.** Local-vol and SLV repricing misses raw quotes by roughly
-  4.73 and 4.85 vol points. Their barrier, Snowball, and hedging examples remain useful model-risk
+  1.87 and 1.82 vol points (the saved files say 4.73 and 4.85, see the reliability table above). Their barrier, Snowball, and hedging examples remain useful model-risk
   demonstrations; the saved public snapshot does not qualify their dynamics for production.
 
 ## Tests
