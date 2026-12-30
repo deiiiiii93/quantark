@@ -10,6 +10,8 @@ from datetime import datetime
 import numpy as np
 import pytest
 
+from golden_compare import GOLDEN_REL_TOL
+
 from quantark.asset.equity.engine.pde import AmericanPDESolver, GridConfig, LocalVolPDESolver
 from quantark.asset.equity.param import PDEParams
 from quantark.asset.equity.product.option import AmericanOption, EuropeanVanillaOption
@@ -235,7 +237,7 @@ def test_a_smile_solve_is_freed_by_reference_counting():
         _american(OptionType.PUT), env))
     # recorded on arm64 with the kept matrices' price (d772ce19), then moved by the Dupire first row (2026-12-28) and by the
     # grid-reach check (2026-12-29: 7.8435886 before, 7.8435176 on a 1900-node, 6-deviation grid)
-    assert price == pytest.approx(7.843478131855743, rel=1e-12)
+    assert price == pytest.approx(7.843478131855743, rel=GOLDEN_REL_TOL)
     assert held < HELD_AFTER_SOLVE_MB, held
     assert len(american._STEP_MATRICES) == 0                 # the coefficients went, and their entry with them
 

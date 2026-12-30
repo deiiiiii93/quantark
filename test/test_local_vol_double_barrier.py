@@ -20,6 +20,8 @@ from datetime import datetime, timedelta
 
 import numpy as np
 import pytest
+
+from golden_compare import GOLDEN_REL_TOL
 from scipy.signal import fftconvolve
 from scipy.special import ndtr
 
@@ -471,5 +473,5 @@ def test_a_barrier_solve_on_a_smile_is_freed_by_reference_counting():
         gc.enable()
     # recorded on arm64 with the kept matrices' price (d772ce19), then moved by the Dupire first row (2026-12-28)
     # and by the grid-reach check (2026-12-29: 2.6985734 before, 2.6988510 on a 1900-node, 6-deviation grid)
-    assert price == pytest.approx(2.699192637710034, rel=1e-12)
+    assert price == pytest.approx(2.699192637710034, rel=GOLDEN_REL_TOL)
     assert held < 5.0, held
