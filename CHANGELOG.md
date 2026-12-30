@@ -7,6 +7,8 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-30
+
 ### Added
 
 - **`DCNQuadEngineV2`: a quadrature engine for the DCN.** Price, Greeks, event statistics, folded cash legs and
@@ -55,13 +57,13 @@ During 0.x the public API may still change between minor versions.
 
 ### Removed
 
-- **`AutocallablePathAnalyzer.analyze_snowball_risk_neutral`** (breaking). It priced a KO-reset note as a plain Snowball
-  without saying so: on a two-year note its cash flows added up to 88.97 against a price of about 91.2. Use
+- **Breaking: `AutocallablePathAnalyzer.analyze_snowball_risk_neutral` is gone.** It priced a KO-reset note as a plain
+  Snowball without saying so: on a two-year note its cash flows added up to 88.97 against a price of about 91.2. Use
   `engine.calculate_event_stats(...)`, which every autocallable engine has. The class keeps `historical_shock_pnl` and
   takes no constructor arguments any more.
-- The risk report's fallback on that method, with `generate_snowball_risk_report(analyzer_mc_params=...)` and the
-  `--paths` / `--steps` options that only fed it. When the engine has no statistics (an expired note, for example) the
-  report now says so.
+- **Breaking: the risk report's fallback on that method is gone**, with
+  `generate_snowball_risk_report(analyzer_mc_params=...)` and the `--paths` / `--steps` options that only fed it. When
+  the engine has no statistics (an expired note, for example) the report now says so.
 
 ## [0.21.0] - 2026-12-29
 
