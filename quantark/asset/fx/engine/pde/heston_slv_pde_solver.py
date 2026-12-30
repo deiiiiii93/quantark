@@ -12,6 +12,7 @@ from quantark.asset.fx.product.base_fx_product import BaseFxProduct
 from quantark.priceenv import FxPricingEnvironment
 from quantark.util.enum.engine_enums import ADIScheme, EngineType
 from quantark.util.exceptions import PricingError, ValidationError
+from quantark.volmodels.adi_core import HeldGridMixin
 from quantark.volmodels.heston import HestonParams
 from quantark.volmodels.slv import LeverageSurface
 from quantark.volmodels.slv.slv_pde_kernel import (
@@ -19,7 +20,7 @@ from quantark.volmodels.slv.slv_pde_kernel import (
 )
 
 
-class FxHestonSLVPDESolver(BaseFxEngine):
+class FxHestonSLVPDESolver(HeldGridMixin, BaseFxEngine):
     """Deterministic backward SLV ADI FX pricing (carry = foreign rate). Consumes a
     precomputed LeverageSurface; GK sizing; v1 restrictions; greeks delta/gamma/theta/
     rho_dom/rho_for (no vega)."""
@@ -56,7 +57,7 @@ class FxHestonSLVPDESolver(BaseFxEngine):
             is_call=product.is_call(), T=T, params=self.model_params,
             lev_surface=self.leverage_surface, r=float(fx_env.get_domestic_rate(T)),
             carry=float(fx_env.get_foreign_rate(T)), eta=self.eta,
-            n_x=self.n_x, n_v=self.n_v, n_t=self.n_t, scheme=self.scheme,
+            n_x=self.n_x, n_v=self.n_v, n_t=self.n_t, scheme=self.scheme, grid_maturity=self._grid_maturity,
         )
 
     def _price(self, product, fx_env):
@@ -93,13 +94,14 @@ class FxHestonSLVPDESolver(BaseFxEngine):
         env_fu = deepcopy(fx_env); env_fu.foreign_curve = fx_env.foreign_curve.adjusted(rb)
         env_fd = deepcopy(fx_env); env_fd.foreign_curve = fx_env.foreign_curve.adjusted(-rb)
         g["rho_for"] = (self._price(product, env_fu) - self._price(product, env_fd)) / (2.0 * rb) / 100.0
-        maturity_attr = getattr(product, "maturity", None)
-        if maturity_attr is not None and maturity_attr > 0:
-            g["theta"] = fx_numeric_theta(
-                self._price, product, fx_env, base, self.params.theta_days)
-        else:
-            from datetime import timedelta
-            env_fut = deepcopy(fx_env)
-            env_fut.valuation_date = fx_env.valuation_date + timedelta(days=self.params.theta_days)
-            g["theta"] = (self._price(product, env_fut) - base) / self.params.theta_days
+        with self._hold_grid(T):
+            maturity_attr = getattr(product, "maturity", None)
+            if maturity_attr is not None and maturity_attr > 0:
+                g["theta"] = fx_numeric_theta(
+                    self._price, product, fx_env, base, self.params.theta_days)
+            else:
+                from datetime import timedelta
+                env_fut = deepcopy(fx_env)
+                env_fut.valuation_date = fx_env.valuation_date + timedelta(days=self.params.theta_days)
+                g["theta"] = (self._price(product, env_fut) - base) / self.params.theta_days
         return g

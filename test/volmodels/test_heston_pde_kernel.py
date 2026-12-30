@@ -1,5 +1,7 @@
 import numpy as np
 import pytest
+
+from golden_compare import GOLDEN_REL_TOL
 from quantark.util.enum.engine_enums import ADIScheme
 from quantark.util.exceptions import ValidationError
 from quantark.volmodels.heston import HestonParams, heston_call_price
@@ -79,39 +81,48 @@ def test_grid_greeks_gamma_matches_analytic():
     assert gamma == pytest.approx(ana_gamma, abs=4e-3)  # positive, right magnitude
 
 
-# --- WS-B2: pinned regressions for the batched-tridiagonal swap (bit-identity gate) ---
+# --- pinned regressions ---
 
 _REG_PARAMS = HestonParams(v0=0.04, kappa=1.5, theta=0.04, sigma=0.5, rho=-0.7)
 
 
-@pytest.mark.parametrize("scheme,is_call,pinned", [
-    (ADIScheme.CRAIG_SNEYD, True, 8.882379432432987),
-    (ADIScheme.CRAIG_SNEYD, False, 6.9082903890508),
-    (ADIScheme.DOUGLAS, True, 8.884504985480513),
+@pytest.mark.parametrize("scheme,is_call,pinned,closed_form", [
+    (ADIScheme.CRAIG_SNEYD, True, 8.109150248385145, 8.113489032330662),
+    (ADIScheme.CRAIG_SNEYD, False, 6.149408972868386, 6.153059012264677),
+    (ADIScheme.DOUGLAS, True, 8.111274997917395, 8.113489032330662),
 ])
-def test_adi_price_regression_pinned_for_batch_swap(scheme, is_call, pinned):
-    # Regression anchor for the current scheme. WS-C1 (2026-07-05) deliberately moved these
-    # values: the Craig-Sneyd corrector fix (base Y0, not Y2) + implicit -rU restore
-    # 2nd-order-in-time; prices moved within discretization tolerance.
+def test_adi_price_regression_pinned(scheme, is_call, pinned, closed_form):
+    # Re-pinned in 0.21.1 with the accurate default grid. The old pins (8.882, 6.908, 8.885) were 0.77 off the
+    # closed form, so each pin now stands next to it.
     p = price_european_heston_pde(100.0, 100.0, is_call, 1.0, _REG_PARAMS, 0.03, 0.01,
                                   n_x=120, n_v=60, n_t=60, scheme=scheme)
-    assert np.isclose(p, pinned, rtol=1e-13)
+    assert p == pytest.approx(pinned, rel=GOLDEN_REL_TOL)
+    assert p == pytest.approx(closed_form, abs=5e-3)
 
 
 def test_heston_pde_cs_reference_values():
-    # Regression anchor via the unified HestonSLVADICore (dense CS, sparse Douglas,
-    # grid_spot delta/gamma). Values reflect the WS-C1 corrected-CS + implicit-rU scheme.
+    # Regression anchor via the unified HestonSLVADICore (dense CS, Douglas, grid_spot delta/gamma), re-pinned in
+    # 0.21.1; closed forms 8.83287 and 9.91923. ``use_sparse`` applies to the uniform grid only.
     from quantark.util.enum.engine_enums import ADIScheme
     from quantark.volmodels.heston.params import HestonParams
     from quantark.volmodels.heston.pde_kernel import (
         price_european_heston_pde, price_delta_gamma_heston_pde)
     P = HestonParams(v0=0.04, kappa=1.5, theta=0.05, sigma=0.4, rho=-0.6)
     a = price_european_heston_pde(100,100,True,1.0,P,0.03,0.01, n_x=80,n_v=48,n_t=40, scheme=ADIScheme.CRAIG_SNEYD)
-    b = price_european_heston_pde(100,110,False,0.7,P,0.05,0.0, n_x=80,n_v=48,n_t=40, scheme=ADIScheme.DOUGLAS, use_sparse=True)
+    b = price_european_heston_pde(100,110,False,0.7,P,0.05,0.0, n_x=80,n_v=48,n_t=40, scheme=ADIScheme.DOUGLAS)
     c = price_delta_gamma_heston_pde(100,100,True,1.0,P,0.03,0.01, n_x=80,n_v=48,n_t=40, grid_spot=100.0)
-    PINS = (9.19048150136939, 10.189989602224074,
-            (9.174386304782422, 0.6232661496627931, 0.018848069046049663))
-    assert abs(a - PINS[0]) <= 1e-12 * max(1.0, abs(PINS[0]))
-    assert abs(b - PINS[1]) <= 1e-12 * max(1.0, abs(PINS[1]))
+    PINS = (8.828440289032653, 9.918502148412767,
+            (8.828440289032653, 0.6412065622124041, 0.01919123259587529))
+    assert abs(a - PINS[0]) <= GOLDEN_REL_TOL * max(1.0, abs(PINS[0]))
+    assert abs(b - PINS[1]) <= GOLDEN_REL_TOL * max(1.0, abs(PINS[1]))
     for got, ref in zip(c, PINS[2]):
-        assert abs(got - ref) <= 1e-12 * max(1.0, abs(ref))
+        assert abs(got - ref) <= GOLDEN_REL_TOL * max(1.0, abs(ref))
+
+
+def test_sparse_and_dense_solves_agree_on_the_uniform_grid():
+    from quantark.volmodels.heston.pde_kernel import price_european_heston_pde
+    params = HestonParams(v0=0.04, kappa=1.5, theta=0.05, sigma=0.4, rho=-0.6)
+    common = dict(n_x=80, n_v=48, n_t=40, scheme=ADIScheme.DOUGLAS, grid_style="uniform", v0_boundary="neumann")
+    dense = price_european_heston_pde(100, 110, False, 0.7, params, 0.05, 0.0, **common)
+    sparse = price_european_heston_pde(100, 110, False, 0.7, params, 0.05, 0.0, use_sparse=True, **common)
+    assert sparse == pytest.approx(dense, rel=1e-9)

@@ -13,9 +13,9 @@ def _feller_violated():
     return HestonParams(kappa=0.5, theta=0.04, sigma=0.9, rho=-0.5, v0=0.04)
 
 
-def test_default_is_neumann():
+def test_default_is_the_degenerate_equation():
     import inspect
-    assert inspect.signature(price_european_heston_pde).parameters["v0_boundary"].default == "neumann"
+    assert inspect.signature(price_european_heston_pde).parameters["v0_boundary"].default == "degenerate_pde"
 
 
 def test_degenerate_boundary_reduces_feller_violated_error():

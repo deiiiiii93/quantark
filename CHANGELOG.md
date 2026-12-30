@@ -32,6 +32,26 @@ During 0.x the public API may still change between minor versions.
   `protection_rate`.
   Certificate `snowball-localvol-1d/2026-12-29`: ADMITTED on all 19 cases, largest error 0.061; it retires
   `2026-12-28`.
+- **Heston and Heston-SLV PDE prices of vanillas and single barriers move, by several units per 100 of spot in the worst
+  cases.** `HestonPDESolver`, `HestonSLVPDESolver`, `HestonBarrierPDESolver`, `HestonSLVBarrierPDESolver` and the FX
+  twins `FxHestonPDESolver` and `FxHestonSLVPDESolver` solved on an evenly spaced variance axis, with a cell or two
+  below v0 at ordinary vols, and with a Neumann row at zero variance. A one-year at-the-money call at 10 % vol and 0.3
+  vol-of-vol came out at 4.66 against 3.52 in closed form. They now use a variance axis dense near zero and the
+  degenerate equation at zero variance, as the vol-model autocallable solvers already did. Over 48 parameter and tenor
+  sets the largest vanilla error falls from 9.33 to 0.03; a 10 %-vol up-and-out call goes from 0.69 low to 0.003.
+  With discrete observations, the node on the barrier now keeps only the surviving half of its cell; kept whole, it
+  moved the barrier out by half a cell at every date.
+  The run time is unchanged. The four kernels take `variance_grid_mode` and `grid_maturity`;
+  `grid_style="uniform", v0_boundary="neumann"` is the old grid, and the only one `use_sparse` applies to.
+- **Theta of those four vanilla solvers.** The one-day re-solve ran on a different grid and was read off differently from
+  the base price; five-year theta had the wrong sign. Both now share one grid and one cubic readout, and
+  `calculate_greeks()["price"]` equals `price()`.
+- **`FxLocalVolPDESolver` prices and Greeks move.** Its grid was spaced 1 % of spot and read off by a straight line, so
+  gamma was usually zero and a one-week price at 6 % vol was off by up to 0.067 per 100. The kernel
+  (`price_european_lv_pde`) now spaces its grid evenly in log spot over six local-vol standard deviations and reads
+  price, delta and gamma off one cubic spline: within 0.002 of Garman-Kohlhagen on a flat surface. `s_max` or
+  `s_max_mult` still ask for the grid evenly spaced in S; `s_range` holds the new one fixed. `spot_bump` no longer
+  affects this solver.
 
 ### Removed
 

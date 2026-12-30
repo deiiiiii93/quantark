@@ -11,13 +11,13 @@ start-up; dense Thomas solves (S-tridiagonals rebuilt each step since L depends 
 
 from __future__ import annotations
 
-from typing import Tuple
+from typing import Optional, Tuple
 
 import numpy as np
 
 from quantark.util.enum.engine_enums import ADIScheme
 from quantark.util.exceptions import NumericalError, ValidationError
-from quantark.volmodels.adi_core import HestonSLVADICore
+from quantark.volmodels.adi_core import ACCURATE_GRID, HestonSLVADICore
 from quantark.volmodels.heston.params import HestonParams
 from quantark.volmodels.slv.leverage import LeverageSurface
 
@@ -27,8 +27,10 @@ def price_european_slv_pde(
     lev_surface: LeverageSurface, r: float, carry: float, eta: float = 1.0,
     n_x: int = 200, n_v: int = 100, n_t: int = 100,
     scheme: ADIScheme = ADIScheme.CRAIG_SNEYD, theta: float = 0.5, rannacher: bool = True,
-    v0_boundary: str = "neumann",
-    grid_style: str = "uniform",
+    v0_boundary: str = "degenerate_pde",
+    grid_style: str = "concentrated",
+    variance_grid_mode: str = "auto",
+    grid_maturity: Optional[float] = None,
 ) -> float:
     """Price a European vanilla under Heston SLV via backward ADI (given a LeverageSurface)."""
     if s0 <= 0 or strike <= 0 or T <= 0:
@@ -44,11 +46,12 @@ def price_european_slv_pde(
     if eta < 0:
         raise ValidationError("eta must be non-negative")
     solver = HestonSLVADICore(s0, strike, T, r, carry, params, n_x, n_v, n_t,
-                              leverage=lev_surface, eta=eta, v0_boundary=v0_boundary, grid_style=grid_style)
+                              leverage=lev_surface, eta=eta, v0_boundary=v0_boundary, grid_style=grid_style,
+                              variance_grid_mode=variance_grid_mode, grid_maturity=grid_maturity)
     if not (solver.S_grid[0] <= s0 <= solver.S_grid[-1]):
         raise ValidationError("s0 falls outside the PDE grid")
     U = solver.solve(is_call, scheme, theta, rannacher)
-    price = solver.interpolate(U, float(np.log(s0)), params.v0)
+    price = solver.price_delta_gamma(U, s0)[0]
     if not np.isfinite(price):
         raise NumericalError("SLV PDE produced a non-finite price")
     return price
@@ -59,8 +62,10 @@ def price_delta_gamma_slv_pde(
     lev_surface: LeverageSurface, r: float, carry: float, eta: float = 1.0,
     n_x: int = 200, n_v: int = 100, n_t: int = 100,
     scheme: ADIScheme = ADIScheme.CRAIG_SNEYD, theta: float = 0.5, rannacher: bool = True,
-    v0_boundary: str = "neumann",
-    grid_style: str = "uniform",
+    v0_boundary: str = "degenerate_pde",
+    grid_style: str = "concentrated",
+    variance_grid_mode: str = "auto",
+    grid_maturity: Optional[float] = None,
 ) -> Tuple[float, float, float]:
     """(price, spot-delta, spot-gamma) from a single backward SLV PDE solve."""
     if s0 <= 0 or strike <= 0 or T <= 0:
@@ -76,7 +81,8 @@ def price_delta_gamma_slv_pde(
     if eta < 0:
         raise ValidationError("eta must be non-negative")
     solver = HestonSLVADICore(s0, strike, T, r, carry, params, n_x, n_v, n_t,
-                              leverage=lev_surface, eta=eta, v0_boundary=v0_boundary, grid_style=grid_style)
+                              leverage=lev_surface, eta=eta, v0_boundary=v0_boundary, grid_style=grid_style,
+                              variance_grid_mode=variance_grid_mode, grid_maturity=grid_maturity)
     if not (solver.S_grid[0] <= s0 <= solver.S_grid[-1]):
         raise ValidationError("s0 falls outside the PDE grid")
     U = solver.solve(is_call, scheme, theta, rannacher)
@@ -143,26 +149,19 @@ def price_barrier_slv_pde(
             core = HestonSLVADICore(s0, strike, T, r, carry, params, n_x, n_v, n_t,
                                     leverage=lev_surface, eta=eta, barrier=float(barrier),
                                     barrier_is_up=bool(is_up), rebate=float(reb), pay_at_hit=bool(pay_at_hit),
-                                    market_context=market_context)
+                                    market_context=market_context, **ACCURATE_GRID)
             U = core.solve(is_call, scheme, theta, rannacher)
             return core.interpolate(U, x0, v0)
         core = HestonSLVADICore(s0, strike, T, r, carry, params, n_x, n_v, n_t, leverage=lev_surface,
-                                eta=eta, grid_style="concentrated", barrier_concentrate=float(barrier),
-                                market_context=market_context)
-        tol = 1e-9 * float(barrier)
-        # Discrete monitoring has a jump discontinuity at the barrier. The grid is pinned at the
-        # barrier for resolution, but forcing that pinned node to the KO value makes the following
-        # backward interval behave like a continuous absorbing boundary on coarse grids. Since
-        # S == barrier has zero probability under the diffusion, keep the pinned node as the
-        # surviving-side left/right limit and zero only nodes strictly beyond the barrier.
-        ko_rows = (core.S_grid > barrier + tol) if is_up else (core.S_grid < barrier - tol)
+                                eta=eta, barrier_concentrate=float(barrier),
+                                market_context=market_context, **ACCURATE_GRID)
+        knocked = core.share_beyond(float(barrier), bool(is_up))
 
         def hook(U, tau):
             if not _is_observation_tau(tau, dt_grid, obs_ks):
                 return U
-            U = np.array(U, dtype=float)
-            U[ko_rows, :] = float(reb) if pay_at_hit else float(reb) * core.df_to_maturity(tau)
-            return U
+            paid = float(reb) if pay_at_hit else float(reb) * core.df_to_maturity(tau)
+            return (1.0 - knocked) * U + knocked * paid
 
         U = core.solve(is_call, scheme, theta, rannacher, step_hook=hook)
         return core.interpolate(U, x0, v0)
@@ -183,19 +182,15 @@ def price_barrier_slv_pde(
         # NoTouch (survival) leg: full-domain KO injection with terminal payoff 1.
         core3 = HestonSLVADICore(s0, strike, T, r, carry, params, n_x, n_v, n_t,
                                  leverage=lev_surface, eta=eta,
-                                 grid_style=("concentrated" if not continuous else "uniform"),
-                                 barrier_concentrate=(float(barrier) if not continuous else 0.0),
-                                 market_context=market_context)
-        tol3 = 1e-9 * float(barrier)
-        ko_rows3 = (core3.S_grid > barrier + tol3) if is_up else (core3.S_grid < barrier - tol3)
+                                 barrier_concentrate=float(barrier),
+                                 market_context=market_context, **ACCURATE_GRID)
+        knocked3 = core3.share_beyond(float(barrier), bool(is_up))
         obs3 = None if continuous else obs_ks
 
         def hook_nt(U, tau):
             if not _is_observation_tau(tau, dt_grid, obs3):
                 return U
-            U = np.array(U, dtype=float)
-            U[ko_rows3, :] = 0.0
-            return U
+            return (1.0 - knocked3) * U
 
         ones = np.ones((core3.X_grid.size, core3.V_grid.size))
         Un = core3.solve(is_call, scheme, theta, rannacher, step_hook=hook_nt, terminal_override=ones)

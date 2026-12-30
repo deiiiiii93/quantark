@@ -22,6 +22,7 @@ from quantark.priceenv import PricingEnvironment
 from quantark.util.enum import OptionType
 from quantark.util.enum.engine_enums import ADIScheme, EngineType
 from quantark.util.exceptions import PricingError, ValidationError
+from quantark.volmodels.adi_core import HeldGridMixin
 from quantark.volmodels.heston import HestonParams
 from quantark.volmodels.slv import LeverageSurface
 from quantark.volmodels.slv.slv_pde_kernel import (
@@ -29,7 +30,7 @@ from quantark.volmodels.slv.slv_pde_kernel import (
 )
 
 
-class HestonSLVPDESolver(BaseEngine):
+class HestonSLVPDESolver(HeldGridMixin, BaseEngine):
     """Deterministic backward SLV ADI pricing for European vanillas.
 
     Consumes a precomputed LeverageSurface (e.g. from the MC-binning calibrator); never
@@ -73,7 +74,7 @@ class HestonSLVPDESolver(BaseEngine):
             is_call=product.option_type == OptionType.CALL, T=T, params=self.model_params,
             lev_surface=self.leverage_surface, r=float(env.get_rate(T)),
             carry=float(env.get_div_yield(T)), eta=self.eta, n_x=self.n_x, n_v=self.n_v,
-            n_t=self.n_t, scheme=self.scheme,
+            n_t=self.n_t, scheme=self.scheme, grid_maturity=self._grid_maturity,
         )
         return unit * float(getattr(product, "contract_multiplier", 1.0))
 
@@ -142,29 +143,30 @@ class HestonSLVPDESolver(BaseEngine):
             self.price(product, env_ru, lifecycle_state=lifecycle_state)
             - self.price(product, env_rd, lifecycle_state=lifecycle_state)
         ) / (2.0 * bump.rate_bump) / 100.0
-        maturity_attr = getattr(product, "maturity", None)
-        if maturity_attr is not None and maturity_attr > 0:
-            eff = min(bump.time_bump_days / 365.0, 0.5 * float(maturity_attr))
-            shifted = deepcopy(product)
-            shifted.maturity = float(maturity_attr) - eff
-            g["theta"] = (
-                self.price(
-                    shifted,
-                    pricing_env,
-                    lifecycle_state=lifecycle_state,
-                )
-                - base
-            ) / (eff * 365.0)
-        else:
-            from datetime import timedelta
-            env_fut = deepcopy(pricing_env)
-            env_fut.valuation_date = pricing_env.valuation_date + timedelta(days=bump.time_bump_days)
-            g["theta"] = (
-                self.price(
-                    product,
-                    env_fut,
-                    lifecycle_state=lifecycle_state,
-                )
-                - base
-            ) / bump.time_bump_days
+        with self._hold_grid(T):
+            maturity_attr = getattr(product, "maturity", None)
+            if maturity_attr is not None and maturity_attr > 0:
+                eff = min(bump.time_bump_days / 365.0, 0.5 * float(maturity_attr))
+                shifted = deepcopy(product)
+                shifted.maturity = float(maturity_attr) - eff
+                g["theta"] = (
+                    self.price(
+                        shifted,
+                        pricing_env,
+                        lifecycle_state=lifecycle_state,
+                    )
+                    - base
+                ) / (eff * 365.0)
+            else:
+                from datetime import timedelta
+                env_fut = deepcopy(pricing_env)
+                env_fut.valuation_date = pricing_env.valuation_date + timedelta(days=bump.time_bump_days)
+                g["theta"] = (
+                    self.price(
+                        product,
+                        env_fut,
+                        lifecycle_state=lifecycle_state,
+                    )
+                    - base
+                ) / bump.time_bump_days
         return g

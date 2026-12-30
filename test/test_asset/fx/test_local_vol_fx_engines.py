@@ -168,13 +168,15 @@ _ROUTES = {
     "heston": lambda env, opt: _heston_solver().calculate_greeks(opt, env)["theta"],
     "slv": lambda env, opt: _slv_solver().calculate_greeks(opt, env)["theta"],
 }
-# Full-precision values captured on the code BEFORE the I8 change (ACT_365 and CALENDAR_DAYS must reproduce them).
+# LV: the value from before the I8 change (ACT_365 and CALENDAR_DAYS must reproduce it). Heston and SLV: re-pinned in
+# 0.21.1, where the vanilla PDEs got their accurate grid and a held grid for theta; the Heston closed form is -154.754
+# (the old pins, +434.6 and +462.8, had the wrong sign).
 # Frozen on ARM64: compared with the cross-architecture golden tolerance (test/golden_compare.py); the bitwise
 # same-run invariants are the ACT_365 == CALENDAR_DAYS test and the live old-formula LV test below.
 _OLD_THETA = {
     "lv": float.fromhex("-0x1.8435e36bca800p+6"),
-    "heston": float.fromhex("0x1.b2a4bd3298500p+8"),
-    "slv": float.fromhex("0x1.ced6089f88c00p+8"),
+    "heston": float.fromhex("-0x1.357c94e8cda00p+7"),
+    "slv": float.fromhex("-0x1.3b57c50f3dc00p+7"),
 }
 
 

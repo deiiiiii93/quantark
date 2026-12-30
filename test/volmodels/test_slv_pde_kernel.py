@@ -1,5 +1,7 @@
 import numpy as np
 import pytest
+
+from golden_compare import GOLDEN_REL_TOL
 from quantark.param import GridVolSurface, FlatRateCurve
 from quantark.util.enum.engine_enums import ADIScheme, LeverageCalibrationMethod
 from quantark.util.exceptions import ValidationError, NumericalError
@@ -59,9 +61,7 @@ def test_slv_pde_validation():
         price_european_slv_pde(100.0, 100.0, True, 1.0, P, lev, 0.0, 0.0, scheme=ADIScheme.MCS)
 
 
-def test_slv_adi_price_regression_pinned_for_batch_swap():
-    # Captured from the pre-batching implementation (per-system Python Thomas), WS-B2.
-    # The batched sweep preserves per-system arithmetic order -> 1e-13 relative.
+def test_slv_adi_price_regression_pinned():
     params = HestonParams(v0=0.04, kappa=1.5, theta=0.04, sigma=0.5, rho=-0.7)
     lev = LeverageSurface(time_grid=np.array([0.0, 0.5, 1.0]),
                           strike_grid=np.array([60.0, 100.0, 160.0]),
@@ -70,16 +70,14 @@ def test_slv_adi_price_regression_pinned_for_batch_swap():
                                                   [1.2, 1.0, 0.95]]))
     p = price_european_slv_pde(100.0, 100.0, True, 1.0, params, lev, 0.03, 0.01,
                                n_x=120, n_v=60, n_t=60)
-    # WS-C1 (2026-07-05) moved this deliberately: corrected CS corrector (base Y0) +
-    # implicit -rU in the shared core -> 2nd-order-in-time; within discretization tolerance.
-    assert np.isclose(p, 9.020447862525588, rtol=1e-13)
+    # Re-pinned in 0.21.1 with the accurate default grid (was 9.0204); 400 x 200 x 200 gives 8.24690.
+    assert p == pytest.approx(8.242656407686102, rel=GOLDEN_REL_TOL)
+    assert p == pytest.approx(8.24690, abs=5e-3)
 
 
 def test_slv_pde_cs_reference_values():
-    # Regression anchor via the unified HestonSLVADICore. Values reflect the WS-C1
-    # corrected-CS + implicit-rU scheme and the 2026-08-03 monotone variance
-    # stencil.  Only the Douglas put activates the adaptive-upwind fallback on
-    # this grid; the other pins therefore remain at their centered-stencil values.
+    # Regression anchor via the unified HestonSLVADICore, re-pinned in 0.21.1; 400 x 200 x 200 gives 9.46149,
+    # 12.57304 and (9.46149, 0.61541, 0.017507).
     from quantark.volmodels.slv.slv_pde_kernel import price_delta_gamma_slv_pde
     Pp = HestonParams(v0=0.04, kappa=2.0, theta=0.04, sigma=0.3, rho=-0.5)
     K = np.array([60., 80., 100., 120., 160.]); Tg = np.array([0.0, 0.5, 1.0])
@@ -88,9 +86,9 @@ def test_slv_pde_cs_reference_values():
     a = price_european_slv_pde(100., 100., True, 1.0, Pp, lev, r=0.03, carry=0.01, eta=1.0, n_x=100, n_v=60, n_t=50, scheme=ADIScheme.CRAIG_SNEYD)
     b = price_european_slv_pde(100., 110., False, 0.8, Pp, lev, r=0.02, carry=0.0, eta=0.8, n_x=100, n_v=60, n_t=50, scheme=ADIScheme.DOUGLAS)
     c = price_delta_gamma_slv_pde(100., 100., True, 1.0, Pp, lev, r=0.03, carry=0.01, eta=1.0, n_x=100, n_v=60, n_t=50)
-    PINS = (9.52886663568638, 12.617957757194208,
-            (9.520861424030034, 0.6111282991616956, 0.01759853411161808))
-    assert abs(a - PINS[0]) <= 1e-12 * max(1.0, abs(PINS[0]))
-    assert abs(b - PINS[1]) <= 1e-12 * max(1.0, abs(PINS[1]))
+    PINS = (9.459718009746238, 12.567444245090142,
+            (9.459718009746238, 0.6153641056029722, 0.01753959835876522))
+    assert abs(a - PINS[0]) <= GOLDEN_REL_TOL * max(1.0, abs(PINS[0]))
+    assert abs(b - PINS[1]) <= GOLDEN_REL_TOL * max(1.0, abs(PINS[1]))
     for got, ref in zip(c, PINS[2]):
-        assert abs(got - ref) <= 1e-12 * max(1.0, abs(ref))
+        assert abs(got - ref) <= GOLDEN_REL_TOL * max(1.0, abs(ref))

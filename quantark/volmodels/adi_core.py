@@ -18,7 +18,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from contextlib import contextmanager
+
 import numpy as np
+from scipy.interpolate import CubicSpline
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
@@ -189,6 +192,26 @@ class _AdvectionStencil:
     bracket: np.ndarray
 
 
+#: The settings the vanilla and barrier kernels solve with. An evenly spaced variance axis puts only a cell or two below
+#: v0 at ordinary FX and index vols, and the Neumann row at v = 0 is wrong as soon as variance spends time near zero:
+#: together they overpriced a one-year at-the-money call by a third (10% vol, vol-of-vol 0.3).
+ACCURATE_GRID = {"grid_style": "concentrated", "v0_boundary": "degenerate_pde", "variance_grid_mode": "auto"}
+
+
+class HeldGridMixin:
+    """For the vanilla solvers' theta: re-solve a shorter maturity on the grid of the base one."""
+
+    _grid_maturity = None
+
+    @contextmanager
+    def _hold_grid(self, maturity: float):
+        self._grid_maturity = float(maturity)
+        try:
+            yield
+        finally:
+            self._grid_maturity = None
+
+
 class HestonSLVADICore:
     """Shared ADI core for the Heston and Heston-SLV backward PDEs.
 
@@ -228,6 +251,8 @@ class HestonSLVADICore:
             sinh grid: a caller whose events are dual-cell projections needs
             no node on a level, and the moved node leaves its two cells
             uneven (spacing ratios up to ~3, varying with ``n_x``).
+        grid_maturity: the maturity that sizes the grid (default ``T``). A theta re-solve passes the base maturity, so
+            both solves share one grid and their difference is time decay, not a change of grid.
     """
 
     def __init__(self, s0, strike, T, r, carry, params: HestonParams,
@@ -237,7 +262,7 @@ class HestonSLVADICore:
                  rebate=0.0, pay_at_hit=False, barrier_concentrate=0.0,
                  critical_spots=None, v_grid_power=0.0,
                  variance_grid_mode="legacy", v_drift_scheme="adaptive_upwind",
-                 x_nodes=None, pin_critical_levels=True):
+                 x_nodes=None, pin_critical_levels=True, grid_maturity=None):
         self.S0, self.K, self.T, self.r, self.q = s0, strike, T, r, carry
         self.kappa, self.theta, self.sigma, self.rho, self.v0 = (
             params.kappa, params.theta, params.sigma, params.rho, params.v0,
@@ -358,7 +383,8 @@ class HestonSLVADICore:
 
         # ---- grid (identical extent logic to both original kernels) ----
         var_eff = max(self.theta, self.v0, 0.25 * self.sig_eff2, 0.04)
-        x_width = 8.0 * np.sqrt(var_eff * max(T, 1e-12))
+        grid_T = float(T if grid_maturity is None else grid_maturity)
+        x_width = 8.0 * np.sqrt(var_eff * max(grid_T, 1e-12))
         grid_center = grid_spot if grid_spot is not None else s0
         x_center = float(np.log(max(grid_center, 1e-12)))
         self.x_min, self.x_max = x_center - x_width, x_center + x_width
@@ -449,7 +475,7 @@ class HestonSLVADICore:
                     ]
                     self.X_grid = _pin_grid_targets(self.X_grid, pin_targets)
             if self.sig_eff > 0.0:
-                t_probe = np.array([0.25 * T, 0.5 * T, T])
+                t_probe = np.array([0.25 * grid_T, 0.5 * grid_T, grid_T])
                 try:
                     _, q_hi = z_extents(params, float(eta), t_probe,
                                         cir_quantile=1e-5, v_floor=1e-8)
@@ -474,7 +500,7 @@ class HestonSLVADICore:
                     v0=self.v0,
                     kappa=self.kappa,
                     sigma=self.sig_eff,
-                    maturity=self.T,
+                    maturity=grid_T,
                     points=n_v,
                 )
             else:
@@ -1354,22 +1380,27 @@ class HestonSLVADICore:
             + (1 - t) * u * U[i0, j1] + t * u * U[i1, j1]
         )
 
-    def price_delta_gamma(self, U, s0):
-        """Price and SPOT delta/gamma from the solved surface.
+    def share_beyond(self, barrier: float, is_up: bool) -> np.ndarray:
+        """The share of each S node's cell (in log spot, midpoint to midpoint) beyond ``barrier``, as a column.
 
-        Gamma comes from spatial derivatives of the PDE solution on the S-grid (not from
-        re-bumping bilinearly-interpolated prices, which has meaningless curvature).
+        A discrete knock-out blends each node by it. The node on the barrier stands for a cell half of which has
+        knocked out: keeping it whole, or zeroing it, moves the barrier by half a cell at every observation.
+        """
+        X = self.X_grid
+        edges = np.concatenate(([X[0]], 0.5 * (X[1:] + X[:-1]), [X[-1]]))
+        above = np.clip((edges[1:] - np.log(barrier)) / np.diff(edges), 0.0, 1.0)
+        return (above if is_up else 1.0 - above)[:, None]
+
+    def price_delta_gamma(self, U, s0):
+        """Price and SPOT delta/gamma at (``s0``, v0) of a smooth (vanilla) solution.
+
+        All three come from one cubic spline in S, after a linear blend of the two variance rows around v0. The
+        vanilla kernels read their price here too, so a price and the Greeks' base price are the same number.
         """
         V = self.V_grid
         v_val = min(max(self.v0, V[0]), V[-1])
         j0 = max(min(int(np.searchsorted(V, v_val, side="right") - 1), len(V) - 2), 0)
         j1 = j0 + 1
         w = 0.0 if V[j1] == V[j0] else (v_val - V[j0]) / (V[j1] - V[j0])
-        v_curve = (1.0 - w) * U[:, j0] + w * U[:, j1]   # price vs S at v0
-        S = self.S_grid
-        price = float(np.interp(s0, S, v_curve))
-        dVdS = np.gradient(v_curve, S, edge_order=2)
-        d2VdS2 = np.gradient(dVdS, S, edge_order=2)
-        delta = float(np.interp(s0, S, dVdS))
-        gamma = float(np.interp(s0, S, d2VdS2))
-        return price, delta, gamma
+        curve = CubicSpline(self.S_grid, (1.0 - w) * U[:, j0] + w * U[:, j1])   # price vs S at v0
+        return float(curve(s0)), float(curve(s0, 1)), float(curve(s0, 2))

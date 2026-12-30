@@ -47,18 +47,15 @@ def test_uniform_grid_coeffs_reduce_to_scalar_form():
     assert np.allclose(wm2, 1.0 / h ** 2) and np.allclose(w02, -2.0 / h ** 2) and np.allclose(wp2, 1.0 / h ** 2)
 
 
-def test_grid_style_default_is_uniform():
+def test_defaults_are_the_shared_accurate_settings():
     import inspect
-    assert inspect.signature(price_european_heston_pde).parameters["grid_style"].default == "uniform"
-
-
-def test_uniform_path_bit_identical_when_grid_style_uniform():
-    s0, k, T, r, q = 100.0, 100.0, 1.0, 0.03, 0.0
-    params = HestonParams(kappa=2.0, theta=0.04, sigma=0.5, rho=-0.7, v0=0.04)
-    p_a = price_european_heston_pde(s0, k, True, T, params, r, q, n_x=120, n_v=60, n_t=50)
-    p_b = price_european_heston_pde(s0, k, True, T, params, r, q, n_x=120, n_v=60, n_t=50,
-                                    grid_style="uniform")
-    assert p_a == p_b  # exact
+    from quantark.volmodels.adi_core import ACCURATE_GRID
+    from quantark.volmodels.heston.pde_kernel import price_delta_gamma_heston_pde
+    from quantark.volmodels.slv.slv_pde_kernel import price_delta_gamma_slv_pde, price_european_slv_pde
+    for fn in (price_european_heston_pde, price_delta_gamma_heston_pde, price_european_slv_pde,
+               price_delta_gamma_slv_pde):
+        parameters = inspect.signature(fn).parameters
+        assert {name: parameters[name].default for name in ACCURATE_GRID} == ACCURATE_GRID
 
 
 def test_concentrated_grid_equal_node_error_reduction():
@@ -79,9 +76,8 @@ def test_concentrated_grid_equal_node_error_reduction():
 
 def test_concentrated_grid_short_dated_meets_target_reduction():
     # WS-C2 acceptance regime: SHORT-dated, where the sharp payoff kink dominates the
-    # error and node concentration at the strike delivers the spec's >=4x node/error
-    # reduction (measured ~4.06x at T=0.1, n_x=80, n_v=40). This is where concentration
-    # is designed to pay off; the default stays uniform because the win is regime-specific.
+    # error and node concentration at the strike pays off most. Measured 2.47x at T=0.1, n_x=80,
+    # n_v=40 (4.06x before 0.21.1, when a straight-line readout added to the uniform grid's error).
     s0, k, T, r, q = 100.0, 100.0, 0.1, 0.03, 0.0
     params = HestonParams(kappa=2.0, theta=0.04, sigma=0.5, rho=-0.7, v0=0.04)
     ref = heston_call_price(s0, k, T, params, r, q)
@@ -90,7 +86,7 @@ def test_concentrated_grid_short_dated_meets_target_reduction():
                                           grid_style="uniform", **common) - ref)
     e_con = abs(price_european_heston_pde(s0, k, True, T, params, r, q,
                                           grid_style="concentrated", **common) - ref)
-    assert e_uni / e_con >= 3.0  # target >=4x; assert a robust >=3x margin
+    assert e_uni / e_con >= 2.0
 
 
 def test_concentrated_tridiag_rows_match_uniform_on_a_uniform_grid():
