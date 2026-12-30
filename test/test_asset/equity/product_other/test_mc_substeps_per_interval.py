@@ -215,7 +215,8 @@ class TestFineGridEquivalence:
         sub_engine = build(params, substeps_per_interval=self.SUB)
         nodes_sub = _generated_nodes(sub_engine, env, dt)
 
-        ref_engine = build(params)
+        # one step per handed-in interval: the "auto" default would split these long ones into days
+        ref_engine = build(params, max_sde_step_days=None)
         fine_dt = np.repeat(dt / self.SUB, self.SUB)
         nodes_fine = _generated_nodes(ref_engine, env, fine_dt)
 

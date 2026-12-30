@@ -121,9 +121,11 @@ def test_step_cap_removes_the_single_step_bias(surface):
     env, spot, surfaces = _fixture()
     lv, product = surfaces[surface], _ref().case_b(spot)
     reference = LocalVolSnowballPDESolver(_ref().pde_params(), local_vol_surface=lv).price(product, env)
+    one_step, _ = _lv_mc_bp(lv, product, env, reference, _ref().SEEDS_A, max_sde_step_days=None)
     default, _ = _lv_mc_bp(lv, product, env, reference, _ref().SEEDS_A)
     one_day, _ = _lv_mc_bp(lv, product, env, reference, _ref().SEEDS_A, max_sde_step_days=1)
     tenth, _ = _lv_mc_bp(lv, product, env, reference, _ref().SEEDS_A, max_sde_step_days=0.1)
-    assert abs(default) > 20.0, default
+    assert abs(one_step) > 20.0, one_step
+    assert default == one_day               # the "auto" default is the one-day cap on this long interval
     assert abs(one_day) <= 5.0, one_day
     assert abs(tenth) <= BAR_BP, tenth

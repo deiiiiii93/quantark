@@ -336,7 +336,8 @@ def _autocall(kind, model, n, a):
         ("phoenix", "lv"): m.LocalVolPhoenixMCEngine,
         ("phoenix", "heston"): m.HestonPhoenixMCEngine,
     }[(kind, model)]
-    kw = {"model_params": _heston()} if model == "heston" else {}
+    # the pins are one-step-per-interval prices: the "auto" step default postdates them
+    kw = {"model_params": _heston()} if model == "heston" else {"max_sde_step_days": None} if model == "lv" else {}
     e = engine_cls(params=_mc(n, a, steps=12), **kw)
     product = _snowball_product() if kind == "snowball" else _phoenix_product()
     p = e.price(product, _grid_env())
@@ -415,11 +416,12 @@ def _ko_reset(model, n, a):
     from quantark.asset.equity.engine import mc as m
 
     params = _mc(n, a, steps=12)
+    one_step = {"max_sde_step_days": None}
     e = {
         "base": lambda: m.SnowballMCEngine(params=params),
-        "lv": lambda: m.LocalVolSnowballMCEngine(params=params),
+        "lv": lambda: m.LocalVolSnowballMCEngine(params=params, **one_step),
         "heston": lambda: m.HestonSnowballMCEngine(HESTON, params=params),
-        "slv": lambda: m.HestonSLVSnowballMCEngine(HESTON, params=params, leverage_surface=SLV_LEVERAGE),
+        "slv": lambda: m.HestonSLVSnowballMCEngine(HESTON, params=params, leverage_surface=SLV_LEVERAGE, **one_step),
     }[model]()
     p = e.price(ko_reset("dated", 0), env(100.0, 0, grid=True))
     return p, float(e.get_last_result().std_error)
@@ -430,13 +432,14 @@ def _autocall_more(kind, model, n, a):
     from quantark.asset.equity.engine import mc as m
 
     params = _mc(n, a, steps=12)
+    one_step = {"max_sde_step_days": None}
     names = {
         ("snowball", "qe"): lambda: m.QESnowballMCEngine(HESTON, params=params),
-        ("snowball", "slv"): lambda: m.HestonSLVSnowballMCEngine(HESTON, params=params, leverage_surface=SLV_LEVERAGE),
-        ("snowball", "slv_qe"): lambda: m.HestonSLVQESnowballMCEngine(HESTON, params=params, leverage_surface=SLV_LEVERAGE),
+        ("snowball", "slv"): lambda: m.HestonSLVSnowballMCEngine(HESTON, params=params, leverage_surface=SLV_LEVERAGE, **one_step),
+        ("snowball", "slv_qe"): lambda: m.HestonSLVQESnowballMCEngine(HESTON, params=params, leverage_surface=SLV_LEVERAGE, **one_step),
         ("phoenix", "qe"): lambda: m.QEPhoenixMCEngine(HESTON, params=params),
-        ("phoenix", "slv"): lambda: m.HestonSLVPhoenixMCEngine(HESTON, params=params, leverage_surface=SLV_LEVERAGE),
-        ("phoenix", "slv_qe"): lambda: m.HestonSLVQEPhoenixMCEngine(HESTON, params=params, leverage_surface=SLV_LEVERAGE),
+        ("phoenix", "slv"): lambda: m.HestonSLVPhoenixMCEngine(HESTON, params=params, leverage_surface=SLV_LEVERAGE, **one_step),
+        ("phoenix", "slv_qe"): lambda: m.HestonSLVQEPhoenixMCEngine(HESTON, params=params, leverage_surface=SLV_LEVERAGE, **one_step),
     }
     e = names[(kind, model)]()
     product = _snowball_product() if kind == "snowball" else _phoenix_product()

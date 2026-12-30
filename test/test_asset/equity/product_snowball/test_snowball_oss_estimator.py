@@ -198,6 +198,6 @@ def test_local_vol_direct_call_uses_n1_values_and_statistics():
 
 def test_oss_plain_snowball_with_discrete_knock_in_is_unchanged():
     plain, _ = _n1_product()
-    # computed before the N1 refusal (2026-12-11, 20k paths, seed 5)
-    assert _engine("one_step_survival", num_paths=20_000, seed=5).price(plain, _env()) == pytest.approx(
+    # computed before the N1 refusal (2026-12-11, 20k paths, seed 5), one step per observation interval
+    assert _engine("one_step_survival", num_paths=20_000, seed=5, max_sde_step_days=None).price(plain, _env()) == pytest.approx(
         96.53730893822076, rel=0, abs=1e-9)
