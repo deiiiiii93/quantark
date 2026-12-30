@@ -57,7 +57,8 @@ def _rows() -> Tuple[IntradayCapability, ...]:
     from quantark.asset.equity.product.option.snowball_option import SnowballOption
     # Every priced route delivers desk-bump greeks: re-evaluations of the same route on bumped environments.
     price_only = frozenset({"price", "delta", "gamma", "vega", "rho", "dividend_rho", "theta"})
-    # QUAD V2 discrete autocallables also return the engine's EventStatistics of the twin (next-KO probability)
+    # autocallables also return the engine's EventStatistics of the twin (next-KO probability)
+    autocallables = (SnowballOption, PhoenixOption, KnockOutResetSnowballOption, KnockInTerminationSnowballOption)
     with_stats = price_only | {"event_statistics"}
     anywhere = frozenset({"any"})
     barrier_rows = []
@@ -87,9 +88,10 @@ def _rows() -> Tuple[IntradayCapability, ...]:
             (OneTouchOption, "one_touch_pde_solver.OneTouchPDESolver", ("discrete", "continuous", "terminal")),
             (EuropeanVanillaOption, "european_pde_solver.EuropeanPDESolver", ("terminal",)),
             (AmericanOption, "american_pde_solver.AmericanPDESolver", ("terminal",))):
-        pde_rows += [IntradayCapability(product, pde + path, mode, anywhere, price_only, "supported", pde_note) for mode in modes]
+        outputs = with_stats if product in autocallables else price_only
+        pde_rows += [IntradayCapability(product, pde + path, mode, anywhere, outputs, "supported", pde_note) for mode in modes]
     pde_rows.append(IntradayCapability(
-        DCNOption, pde + "dcn_pde_solver.DCNPDEEngine", "discrete", anywhere, price_only, "supported",
+        DCNOption, pde + "dcn_pde_solver.DCNPDEEngine", "discrete", anywhere, with_stats, "supported",
         pde_note + "; every schedule date fixes at its session close (or the contract's fixing time), placed on the "
         "intraday clock by explicit event times; a schedule date without a session on the session calendar is refused"))
     mc = "quantark.asset.equity.engine.mc."
@@ -101,7 +103,8 @@ def _rows() -> Tuple[IntradayCapability, ...]:
             (PhoenixOption, "phoenix_mc_engine.PhoenixMCEngine", ("discrete", "continuous")),
             (BarrierOption, "barrier_option_mc_engine.BarrierOptionMCEngine", ("discrete", "continuous", "terminal")),
             (CashOrNothingDigitalOption, "digital_option_mc_engine.DigitalOptionMCEngine", ("terminal",))):
-        mc_rows += [IntradayCapability(product, mc + path, mode, anywhere, price_only, "supported", mc_note) for mode in modes]
+        outputs = with_stats if product in autocallables else price_only
+        mc_rows += [IntradayCapability(product, mc + path, mode, anywhere, outputs, "supported", mc_note) for mode in modes]
     return tuple(barrier_rows) + tuple(pde_rows) + tuple(mc_rows) + (
         IntradayCapability(CashOrNothingDigitalOption, _ANALYTICAL + "digital_option_engine.DigitalOptionAnalyticalEngine",
                            "terminal", anywhere, price_only, "supported",

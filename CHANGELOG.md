@@ -16,6 +16,11 @@ During 0.x the public API may still change between minor versions.
   prices are unchanged and an `ArrearsConvexityWarning` says the adjustment is missing. In-advance and overnight legs
   read no vol.
 
+- **Intraday event statistics and the next knock-out probability on the PDE and Monte Carlo routes.**
+  `IntradayValuationRequest(event_statistics=True)` was delivered by QUAD V2 only. Every Snowball, Phoenix, KO-reset,
+  knock-in-termination and DCN route now returns the engine's `EventStatistics` and `next_ko_probability`. Five minutes
+  before a close the PDE is within about 0.001 of the closed form, Monte Carlo within its sampling error.
+
 ### Changed
 
 - **Local-vol and Heston-SLV Monte Carlo prices of Snowballs and Phoenixes observed less often than weekly move, by up

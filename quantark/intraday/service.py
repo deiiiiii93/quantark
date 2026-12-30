@@ -144,7 +144,7 @@ def value_intraday(engine, request: IntradayValuationRequest, *, session=None) -
             # the desk step above only locates the segment; the derivative's own stencil step is this one
             numerical["theta_point_step_s"] = theta.bump
     greeks = tuple(by_name[g] for g in request.greeks)
-    events = _event_statistics(ctx, engine, price, numerical, records) if request.event_statistics else None
+    events = _event_statistics(ctx, engine, outcome, price, numerical, records) if request.event_statistics else None
     return IntradayValuationResult(
         price=price, contingent_pv=outcome.contingent_pv, pending_receivable_pv=pending_pv,
         paid_cash=ctx.numerical.paid_cash, units="price_per_contract", valuation_timestamp=ctx.valuation_timestamp,
@@ -159,15 +159,16 @@ def value_intraday(engine, request: IntradayValuationRequest, *, session=None) -
         next_ko_event_id=None if events is None else events.next_ko_event_id)
 
 
-def _event_statistics(ctx, engine, price, numerical, records):
+def _event_statistics(ctx, engine, outcome, price, numerical, records):
     """The route's event statistics, last, after the price and every Greek (spec D4); their pv must be the price.
 
     Not re-dispatched through a ``PricingSession``: it is not a price. ``numerical["event_statistics"]`` states why
     the table or the probability is absent.
     """
-    events = route_for(ctx, engine).event_statistics(ctx, engine)
+    events = route_for(ctx, engine).event_statistics(ctx, engine, priced=outcome)
     if events.statistics is not None:
         pv = float(events.statistics.pv)
+        price = price if events.receivables_included else outcome.contingent_pv
         if not is_close(pv, price, rel_tol=_PARITY_TOL, abs_tol=_PARITY_TOL):
             raise DeterminismViolation(f"event statistics pv {pv!r} != intraday price {price!r}")
         records.append("event_statistics:direct")

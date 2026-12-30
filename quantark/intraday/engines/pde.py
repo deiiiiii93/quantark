@@ -18,12 +18,15 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from quantark.intraday.engines.base import (TERMINATED_POINT_GREEKS, EnginePriceOutcome, PointGreeks, decided_at_valuation,
-                                            decided_point_greeks, decided_price_outcome, decides_at_valuation,
+from quantark.intraday.engines.base import (TERMINATED_POINT_GREEKS, EnginePriceOutcome, IntradayEventStatistics,
+                                            PointGreeks, decided_at_valuation, decided_point_greeks,
+                                            decided_price_outcome, decides_at_valuation, engine_event_statistics,
                                             point_greeks_from_estimates)
 from quantark.intraday.resolution import (COEFFICIENT_BYTES_PER_CELL, INTRADAY_PDE_MAX_GRID_BYTES, INTRADAY_PDE_MAX_POINTS,
                                           INTRADAY_PDE_MAX_STEPS, UNDER_RESOLVED, diffusion_layer, pde_resolution,
                                           time_resolved)
+
+from quantark.util.numerical import Tolerance
 
 
 def _solved_plan(solver, twin, env):
@@ -322,6 +325,18 @@ class PDERoute:
                                                note="decided at the valuation instant without a grid")
         note = "" if resolution == "resolved" else str(outcome.numerical.get("resolution_reason") or resolution)
         return point_greeks_from_estimates(delta, gamma, "grid_stencil", note=note)
+
+    def event_statistics(self, ctx, engine, priced: "EnginePriceOutcome | None" = None) -> IntradayEventStatistics:
+        """The solver's ``EventStatistics`` on the grid the route priced on (refined or not), and the next KO's row.
+
+        A KO probability is as accurate as the price's grid: ``numerical["resolution"]`` says whether that grid
+        covers the diffusion layer at the next fixing.
+        """
+        def solve():
+            solver = deepcopy((priced if priced is not None else self.price(ctx, engine)).engine_used)
+            return solver.calculate_event_stats(ctx.numerical.product, ctx.pricing_env)
+
+        return engine_event_statistics(ctx, engine, solve, receivables_included=False, decided_tol=Tolerance.ZERO)
 
     @staticmethod
     def _method(solver, twin) -> str:

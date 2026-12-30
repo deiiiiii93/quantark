@@ -13,8 +13,9 @@ from copy import deepcopy
 from math import isfinite
 
 from quantark.execution.errors import CapabilityError
-from quantark.intraday.engines.base import (TERMINATED_POINT_GREEKS, EnginePriceOutcome, PointGreeks, decided_at_valuation,
-                                            decided_point_greeks, decided_price_outcome, decides_at_valuation,
+from quantark.intraday.engines.base import (TERMINATED_POINT_GREEKS, EnginePriceOutcome, IntradayEventStatistics,
+                                            PointGreeks, decided_at_valuation, decided_point_greeks,
+                                            decided_price_outcome, decides_at_valuation, engine_event_statistics,
                                             point_greeks_from_estimates)
 
 
@@ -65,6 +66,14 @@ class MCRoute:
             "resolution": "sampling_uncertainty_reported",
         }
         return EnginePriceOutcome(pv, method, numerical, {}, engine_used=solver)
+
+    def event_statistics(self, ctx, engine, priced: "EnginePriceOutcome | None" = None) -> IntradayEventStatistics:
+        """The engine's ``EventStatistics`` on the price's own paths, and the next KO's row: a frequency over
+        ``numerical["n_paths"]`` paths, with sampling error sqrt(p(1 - p)/n) on independent ones."""
+        def solve():
+            return deepcopy(engine).calculate_event_stats(ctx.numerical.product, ctx.pricing_env)
+
+        return engine_event_statistics(ctx, engine, solve, receivables_included=False)
 
     def point_greeks(self, ctx, engine, priced: "EnginePriceOutcome | None" = None) -> PointGreeks:
         """Paired RQMC: the engine's session spec at spot*(1-h), spot, spot*(1+h) on identical scramble batches.

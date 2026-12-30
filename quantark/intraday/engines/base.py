@@ -5,6 +5,11 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Mapping, Optional, Protocol, Tuple
 
+import numpy as np
+
+from quantark.util.exceptions import PricingError
+from quantark.util.numerical import Tolerance, is_close
+
 
 @dataclass(frozen=True)
 class EnginePriceOutcome:
@@ -309,6 +314,8 @@ class IntradayEventStatistics:
     next_ko_probability: Optional[float]
     next_ko_event_id: Optional[str]
     reason: str = ""
+    #: whether the table's ``pv`` holds the pending receivables (an engine priced with the lifecycle state)
+    receivables_included: bool = True
 
 
 def ko_regime_in_force(ctx, *, at_instant: bool = False) -> str:
@@ -351,6 +358,60 @@ def decided_knock_out(ctx) -> bool:
     return bool(decision.knocked_out)
 
 
+#: Table row times and timeline taus are the same float-time axis (the twin's); rows match their event to this.
+_ROW_TIME_TOL = Tolerance.ZERO
+_TERMINATED = "terminated: the lifecycle state is not alive; no event is left to decide"
+_DECIDED = ("decided at the valuation instant: every remaining event is at this instant and is decided on the spot; "
+            "the route calls no engine")
+_NO_KO_LEFT = "no KO event of the schedule in force is left"
+
+
+def engine_event_statistics(ctx, engine, solve, *, receivables_included: bool = True,
+                            decided_tol: float = 0.0) -> IntradayEventStatistics:
+    """``solve()``'s ``EventStatistics`` of the twin and P(KO at the next open KO event | the state now).
+
+    The probability is the observation table's row (rows summed where a dated schedule repeats the instant). A KO
+    event at the valuation instant under ``before`` is decided on the spot, exactly 0 or 1: the table must agree with
+    the product's own decision to ``decided_tol`` (a grid's table keeps traces near 1e-100 there). ``solve`` is not called for a terminated claim or one decided at the instant.
+    """
+    num = ctx.numerical
+    if num.terminated:
+        return IntradayEventStatistics(None, None, None, _TERMINATED)
+    if decided_at_valuation(ctx):
+        events = next_ko_events(ctx, ko_regime_in_force(ctx, at_instant=True))
+        if not events or num.event_taus[events[0].event_id] != 0.0:
+            return IntradayEventStatistics(None, None, None, f"{_DECIDED}; {_NO_KO_LEFT}")
+        return IntradayEventStatistics(None, 1.0 if decided_knock_out(ctx) else 0.0, events[0].event_id, _DECIDED)
+    stats = solve()
+    if stats is None:
+        raise PricingError(f"{type(engine).__name__} returned no event statistics for an alive claim")
+    at_instant = any(t == 0.0 for t in num.event_taus.values())
+    events = next_ko_events(ctx, ko_regime_in_force(ctx, at_instant=at_instant))
+    if not events:
+        return IntradayEventStatistics(stats, None, None, _NO_KO_LEFT, receivables_included)
+    tau = float(num.event_taus[events[0].event_id])
+    probability = _row_probability(stats.observations, tau, events[0].regime)
+    if tau == 0.0:
+        decided = 1.0 if decided_knock_out(ctx) else 0.0
+        if abs(probability - decided) > decided_tol:
+            raise PricingError(f"{events[0].event_id} at the valuation instant: the table gives {probability!r}, "
+                               f"the product's decision on the spot {decided!r}")
+        probability = decided
+    return IntradayEventStatistics(stats, probability, events[0].event_id, "", receivables_included)
+
+
+def _row_probability(table, tau: float, regime: str) -> float:
+    """P(KO at ``tau``): the KO rows of the table at that time (and schedule tag), summed."""
+    times = np.asarray(table.times, dtype=float)
+    rows = np.asarray(table.is_ko_obs, dtype=bool) & np.array(
+        [is_close(t, tau, rel_tol=0.0, abs_tol=_ROW_TIME_TOL) for t in times], dtype=bool)
+    if table.schedule is not None:
+        rows &= np.array([tag == regime for tag in table.schedule], dtype=bool)
+    if not rows.any():
+        raise PricingError(f"no KO row at twin time {tau!r} (schedule {regime or 'single'!r}) in the event statistics")
+    return float(np.sum(np.asarray(table.probability, dtype=float)[rows]))
+
+
 class IntradayEngineRoute(Protocol):
     def price(self, ctx, engine) -> EnginePriceOutcome: ...
 
@@ -358,4 +419,4 @@ class IntradayEngineRoute(Protocol):
 class IntradayEventStatisticsRoute(IntradayEngineRoute, Protocol):
     """A route whose capability rows list ``"event_statistics"``; the capability check refuses the output elsewhere."""
 
-    def event_statistics(self, ctx, engine) -> IntradayEventStatistics: ...
+    def event_statistics(self, ctx, engine, priced: "EnginePriceOutcome | None" = None) -> IntradayEventStatistics: ...

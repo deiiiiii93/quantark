@@ -201,8 +201,20 @@ reset trigger has fired, or once a knock-in or a trigger is decided at the valua
 | no KO event of the schedule in force left | engine table | `None` |
 | terminated | `None` | `None` |
 
-`numerical["event_statistics"]` states why a value is `None`. Only the QUAD V2 discrete routes deliver the output;
-any other route raises `CapabilityError` naming it (capability matrix, outputs column); so does `spot_curve`, which carries no statistics per spot.
+`numerical["event_statistics"]` states why a value is `None`. The Snowball, Phoenix, KO-reset, knock-in-termination and
+DCN routes of QUAD V2, PDE and Monte Carlo deliver the output wherever they price (capability matrix, outputs column).
+Every other route raises `CapabilityError` naming it; so does `spot_curve`, which carries no statistics per spot.
+
+Five minutes before a daily close, against the closed form:
+
+| Route | Accuracy of `next_ko_probability` |
+|---|---|
+| QUAD V2 | 1e-10 |
+| PDE | about 0.001 on a `resolved` grid; it is read on the grid the price was refined to |
+| Monte Carlo | the sampling error of a frequency on the price's own paths, `sqrt(p(1 - p)/n)` for pseudo-random draws |
+
+On the PDE and Monte Carlo routes the table's `pv` is `contingent_pv`: these engines take no lifecycle state, and the
+service adds the pending receivables.
 
 ## Batches, curves and books
 
