@@ -7,6 +7,19 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Changed
+
+- **Local-vol Monte Carlo prices of Snowballs and Phoenixes observed less often than weekly move, by up to 0.4 per
+  100.** `LocalVolSnowballMCEngine` and `LocalVolPhoenixMCEngine` crossed each observation interval in one Euler step,
+  which freezes the local vol at the interval's start. Against the local-vol PDE, one-year notes on stored index
+  surfaces were off by up to 0.22 per 100 with monthly observations and 0.41 with quarterly ones. Intervals longer than
+  8 business days now take daily steps, which leaves simulation noise. Daily and weekly schedules keep their prices bit
+  for bit, holidays included. The new default is `max_sde_step_days="auto"`; `None` is the old behaviour, and an
+  explicit `substeps_per_interval` above 1 takes precedence. These notes run slower, about as long as a note observed
+  daily.
+- The two engines take `max_sde_step_days` with quasi-random sampling and the one-step-survival estimator too. The
+  Heston and Heston-SLV engines are unchanged: one step per interval by default, a cap with pseudo-random sampling only.
+
 ## [0.21.1] - 2026-12-30
 
 ### Added

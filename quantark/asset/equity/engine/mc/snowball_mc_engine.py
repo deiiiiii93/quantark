@@ -703,12 +703,16 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
         with this factor while path nodes stay contractual."""
         return 1
 
+    def _rqmc_sde_steps(self, contractual_time_steps: int) -> int:
+        """SDE steps of one path, the draws' time dimension."""
+        return int(contractual_time_steps) * self._rqmc_substep_factor()
+
+    def _rqmc_substep_key(self):
+        """How the SDE steps divide the contractual grid, for the randomization key."""
+        return self._rqmc_substep_factor()
+
     def _rqmc_dimension(self, contractual_time_steps: int) -> int:
-        return (
-            self._rqmc_streams_per_step()
-            * int(contractual_time_steps)
-            * self._rqmc_substep_factor()
-        )
+        return self._rqmc_streams_per_step() * self._rqmc_sde_steps(contractual_time_steps)
 
     def _rqmc_randomization_key(self, contractual_time_steps: int):
         return (
@@ -716,7 +720,7 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
             int(self.params.seed),
             self._rqmc_scheme_label(),
             int(contractual_time_steps),
-            self._rqmc_substep_factor(),
+            self._rqmc_substep_key(),
         )
 
     def _rqmc_scheme_label(self) -> str:
@@ -3362,17 +3366,13 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
             scheme=self._rqmc_scheme_label() + "#ko-reset",
             finalize=finalize,
             product=product,
-            dimension=(
-                self._rqmc_streams_per_step()
-                * int(grid["dt_array"].size)
-                * self._rqmc_substep_factor()
-            ),
+            dimension=self._rqmc_streams_per_step() * self._rqmc_sde_steps(grid["dt_array"].size),
             randomization_key=(
                 "scrambled_sobol",
                 int(self.params.seed),
                 self._rqmc_scheme_label() + "#ko-reset",
                 int(grid["dt_array"].size),
-                self._rqmc_substep_factor(),
+                self._rqmc_substep_key(),
             ),
         )
 

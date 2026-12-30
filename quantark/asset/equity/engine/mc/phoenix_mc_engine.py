@@ -278,6 +278,10 @@ class PhoenixMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine):
         with this factor while path nodes stay contractual."""
         return 1
 
+    def _rqmc_sde_steps(self, contractual_time_steps: int) -> int:
+        """SDE steps of one path, the draws' time dimension."""
+        return int(contractual_time_steps) * self._rqmc_substep_factor()
+
     def _rqmc_scheme_label(self) -> str:
         """Session plan scheme identifier: class plus model scheme, so two
         configurations with different draw pipelines never share a plan
@@ -1504,11 +1508,7 @@ class PhoenixMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine):
             scheme=self._rqmc_scheme_label(),
             finalize=finalize,
             product=product,
-            dimension=(
-                self._rqmc_streams_per_step()
-                * int(dt_array.size)
-                * self._rqmc_substep_factor()
-            ),
+            dimension=self._rqmc_streams_per_step() * self._rqmc_sde_steps(dt_array.size),
         )
 
     def _price_rqmc(

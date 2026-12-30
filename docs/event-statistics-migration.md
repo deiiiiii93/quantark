@@ -363,8 +363,6 @@ A statistic listed in `unavailable` is recorded as NaN, never as a stand-in.
   barrier below the grid, the knocked-in far-edge row counts edge-reaching mass as knocked in (LV
   PDE 1.07e-5 at width 4, 4.9e-9 at 6, 2.6e-13 at 8; ADI ≤ 5e-9). P(KI) = 1 − ΣP(KO) holds.
   Recorded deviation.
-- Local-vol MC default stepping is biased on skewed surfaces; references use
-  `max_sde_step_days=1`.
 - D29's determination-time rule: a COMPLETE_PERIOD funding leg ending on a settlement date after the
   determination pays nothing on the matured mass. Opt in to `AccrualLeg(survival_until=SurvivalAnchor.PAYMENT)` (D32) where the
   trade accrues to the payment date.
@@ -374,6 +372,9 @@ A statistic listed in `unavailable` is recorded as NaN, never as a stand-in.
 
 Fixed or removed since:
 
+- Local-vol Snowball and Phoenix Monte Carlo no longer cross a month or a quarter in one step: intervals longer than 8
+  business days take daily steps by default (after 0.21.1). Heston-SLV Monte Carlo still takes one step per interval;
+  set `max_sde_step_days=1` there.
 - A protection floor whose kink lies beyond the local-vol PDE grid is no longer cut off: the grid reaches 3.5 local-vol
   standard deviations from the spot whatever the vol quote (after 0.21.0).
 - DCN times, prices and statistics are on the pricing environment's axis (0.14.0).

@@ -56,10 +56,17 @@ def _validate_substeps_per_interval(substeps) -> int:
     return int(substeps)
 
 
-def _validate_max_sde_step_days(value) -> Optional[float]:
-    """None, or a finite positive number of business days (bool refused), returned as float."""
-    if value is None:
-        return None
+#: ``max_sde_step_days`` setting of the local-vol engines: long intervals only, see ``_SubstepRefinementMixin``
+AUTO_STEP_CAP = "auto"
+#: business days: the longest contractual interval ``AUTO_STEP_CAP`` leaves in one step. Above the longest exchange
+#: closure on a calendar clock (11 calendar days, 7.6 business days), so daily and weekly schedules are never split.
+_AUTO_CAP_LONGEST_WHOLE_INTERVAL = 8.0
+
+
+def _validate_max_sde_step_days(value) -> Optional[float | str]:
+    """None, ``"auto"``, or a finite positive number of business days (bool refused), returned as float."""
+    if value is None or (isinstance(value, str) and value == AUTO_STEP_CAP):
+        return value
     if (
         isinstance(value, bool)
         or not isinstance(value, (int, float, np.integer, np.floating))
@@ -67,7 +74,7 @@ def _validate_max_sde_step_days(value) -> Optional[float]:
         or float(value) <= 0.0
     ):
         raise ValidationError(
-            f"max_sde_step_days must be None or a finite positive number, got {value!r}"
+            f"max_sde_step_days must be None, {AUTO_STEP_CAP!r} or a finite positive number, got {value!r}"
         )
     return float(value)
 
@@ -246,19 +253,29 @@ class _SubstepRefinementMixin:
     ceil(dt_i / cap))`` equal steps, so a grid with few contractual nodes (a
     knock-in observed only at maturity) is no longer integrated in one Euler
     step. Intervals the cap does not split keep the uniform path, bit for bit.
-    Supported on PSEUDO with the plain estimator only: the quasi-random
-    methods, their conditioning and the one-step-survival estimator assume a
-    uniform factor and refuse a cap.
+    The local-vol engines take a cap with every method and estimator. The
+    Heston and SLV engines take one on PSEUDO only: their quasi-random
+    conditioning assumes a uniform factor and refuses a cap.
+
+    ``max_sde_step_days="auto"`` (the local-vol engines' default) splits
+    intervals longer than 8 business days into steps of at most one, and
+    leaves the others whole: daily and weekly schedules keep their numbers
+    bit for bit. One Euler step across a month or a quarter freezes the local
+    vol at the interval's start and mispriced notes by up to 0.4 per 100. An
+    explicit ``substeps_per_interval`` above 1 takes precedence over "auto";
+    None takes one step per interval whatever its length.
     """
 
     substeps_per_interval: int = 1
-    max_sde_step_days: Optional[float] = None
+    max_sde_step_days: Optional[float | str] = None
+    #: True on engines whose simulation and planning read ``_substep_counts`` on every method and estimator
+    _step_cap_on_every_route: bool = False
     # per-interval SDE step counts of the last refinement; None = uniform
     _substep_counts: Optional[np.ndarray] = None
 
     def _validate_step_cap_combination(self) -> None:
         """Refuse a step cap on the routes that assume a uniform substep factor."""
-        if self.max_sde_step_days is None:
+        if self.max_sde_step_days is None or self._step_cap_on_every_route:
             return
         if getattr(self, "method", MonteCarloMethod.PSEUDO) != MonteCarloMethod.PSEUDO:
             raise ValidationError(
@@ -303,10 +320,18 @@ class _SubstepRefinementMixin:
             return None
         self._validate_step_cap_combination()
         env, _ = self._term_ctx
-        cap = self.max_sde_step_days / float(env.bus_days_in_year)
-        counts = np.maximum(
-            self.substeps_per_interval, np.ceil(dt / cap - Tolerance.ZERO)
-        ).astype(int)
+        if self.max_sde_step_days == AUTO_STEP_CAP:
+            if self.substeps_per_interval > 1:
+                return None
+            days = dt * float(env.bus_days_in_year)
+            counts = np.where(
+                days > _AUTO_CAP_LONGEST_WHOLE_INTERVAL, np.ceil(days - Tolerance.ZERO), 1.0
+            ).astype(int)
+        else:
+            cap = self.max_sde_step_days / float(env.bus_days_in_year)
+            counts = np.maximum(
+                self.substeps_per_interval, np.ceil(dt / cap - Tolerance.ZERO)
+            ).astype(int)
         if np.all(counts == self.substeps_per_interval):
             return None
         return counts
@@ -330,6 +355,18 @@ class _SubstepRefinementMixin:
         if self._substep_counts is not None:
             return np.concatenate([[0], np.cumsum(self._substep_counts)])
         return slice(None, None, self.substeps_per_interval)
+
+    def _closing_steps(self, n_contract: int) -> np.ndarray:
+        """Fine SDE step that ends on each contractual node after t = 0."""
+        if self._substep_counts is not None:
+            return np.cumsum(self._substep_counts) - 1
+        return np.arange(1, n_contract + 1) * self.substeps_per_interval - 1
+
+    def _node_by_step(self, n_fine: int, n_contract: int) -> np.ndarray:
+        """Contractual column each fine step ends on, or 0 between two nodes."""
+        column = np.zeros(n_fine, dtype=int)
+        column[self._closing_steps(n_contract)] = np.arange(1, n_contract + 1)
+        return column
 
     def _make_path_generator(self, simulate, n_eff: int, batch_id):
         """Wrap ``simulate`` so recorded nodes stay contractual: with
@@ -360,12 +397,25 @@ class _SubstepRefinementMixin:
 
     def _rqmc_scheme_label(self) -> str:
         label = super()._rqmc_scheme_label()
-        if self.max_sde_step_days is not None:
+        # "auto" names itself where it split something; elsewhere the engine is the uncapped one
+        if self.max_sde_step_days is not None and (
+            self.max_sde_step_days != AUTO_STEP_CAP or self._substep_counts is not None
+        ):
             label = f"{label}+cap:{self.max_sde_step_days}"
         return label
 
     def _rqmc_substep_factor(self) -> int:
         return self.substeps_per_interval
+
+    def _rqmc_sde_steps(self, contractual_time_steps: int) -> int:
+        if self._substep_counts is not None:
+            return int(np.sum(self._substep_counts))
+        return super()._rqmc_sde_steps(contractual_time_steps)
+
+    def _rqmc_substep_key(self):
+        if self._substep_counts is not None:
+            return tuple(int(n) for n in self._substep_counts)
+        return self._rqmc_substep_factor()
 
     # --- continuous-KI bridge variance -------------------------------------
     #
@@ -761,7 +811,12 @@ class LocalVolSnowballMCEngine(_VolModelSnowballMCBase):
     variance; exact for time-only surfaces). The recorded step log-variance --
     and therefore the continuous-KI bridge -- always uses the same effective vol
     the step was drawn with.
+
+    ``max_sde_step_days="auto"`` (default) takes daily steps across intervals
+    longer than 8 business days, see ``_SubstepRefinementMixin``.
     """
+
+    _step_cap_on_every_route = True
 
     _TIME_SAMPLING_MODES = ("left", "mid", "integrated")
     _ESTIMATORS = ("plain", "one_step_survival")
@@ -772,9 +827,10 @@ class LocalVolSnowballMCEngine(_VolModelSnowballMCBase):
         local_vol_surface: Optional[LocalVolSurface] = None,
         lv_time_sampling: str = "left",
         estimator: str = "plain",
+        max_sde_step_days: Optional[float | str] = AUTO_STEP_CAP,
         **kwargs,
     ):
-        super().__init__(params=params, **kwargs)
+        super().__init__(params=params, max_sde_step_days=max_sde_step_days, **kwargs)
         self._prebuilt = local_vol_surface
         if lv_time_sampling not in self._TIME_SAMPLING_MODES:
             raise ValidationError(
@@ -920,6 +976,8 @@ class LocalVolSnowballMCEngine(_VolModelSnowballMCBase):
                 S, T, dt_array, n_contract, term, lv, n_eff, batch_id
             )
 
+        node_by_step = self._node_by_step(len(dt_array), n_contract)
+
         def simulate(batch_id=None, seed=None):
             rng = np.random.default_rng(self._batch_seed(batch_id, seed))
             z_all = (
@@ -927,7 +985,7 @@ class LocalVolSnowballMCEngine(_VolModelSnowballMCBase):
                 if self._uses_qmc()
                 else None
             )
-            nodes = np.empty((n_eff, len(dt_array) + 1), dtype=float)
+            nodes = np.empty((n_eff, n_contract + 1), dtype=float)
             h2 = self._new_step_log_variance(n_eff, len(dt_array))
             spot = np.full(n_eff, float(S), dtype=float)
             nodes[:, 0] = spot
@@ -958,10 +1016,11 @@ class LocalVolSnowballMCEngine(_VolModelSnowballMCBase):
                 spot = spot * np.exp(
                     (drift - 0.5 * vol * vol) * dt + vol * sqrt_dt[i] * z
                 )
-                nodes[:, i + 1] = spot
+                if node_by_step[i]:
+                    nodes[:, node_by_step[i]] = spot
                 t += float(dt)
             self._record_step_log_variance(h2)
-            return nodes
+            return (nodes, {"_paths_are_contractual": True}) if len(dt_array) != n_contract else nodes
 
         return self._make_path_generator(simulate, n_eff, batch_id)
 
@@ -997,13 +1056,10 @@ class LocalVolSnowballMCEngine(_VolModelSnowballMCBase):
             np.asarray(ko_profile["barriers"], dtype=float), (len(ko_indices),)
         ).copy()
         is_reverse = bool(product.is_reverse)
-        n_sub = max(int(self.substeps_per_interval), 1)
         n_fine = len(dt_array)
-        # Refined step i ends on fine node i+1; contractual node col c = (i+1)/n_sub.
-        # KO observation k sits at contractual node col ko_indices[k] + 1.
+        # KO observation k sits at the end of contractual interval ko_indices[k].
         ko_slot_by_step = np.full(n_fine, -1, dtype=int)
-        for k, col in enumerate(np.asarray(ko_indices, dtype=int) + 1):
-            ko_slot_by_step[int(col) * n_sub - 1] = k
+        ko_slot_by_step[self._closing_steps(n_contract)[np.asarray(ko_indices, dtype=int)]] = np.arange(len(ko_indices))
         n_ko = len(ko_indices)
         tiny = 1e-15
 

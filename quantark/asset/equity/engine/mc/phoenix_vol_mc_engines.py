@@ -8,6 +8,7 @@ import numpy as np
 
 from quantark.asset.equity.engine.mc.phoenix_mc_engine import PhoenixMCEngine
 from quantark.asset.equity.engine.mc.snowball_vol_mc_engines import (
+    AUTO_STEP_CAP,
     _ArrayPathGenerator,
     _QE_KMIN,
     _QMC_METHODS,
@@ -103,15 +104,22 @@ class _VolModelPhoenixMCBase(_SubstepRefinementMixin, PhoenixMCEngine):
 
 
 class LocalVolPhoenixMCEngine(_VolModelPhoenixMCBase):
-    """Phoenix MC under a Dupire local-volatility surface."""
+    """Phoenix MC under a Dupire local-volatility surface.
+
+    ``max_sde_step_days="auto"`` (default) takes daily steps across intervals
+    longer than 8 business days, see ``_SubstepRefinementMixin``.
+    """
+
+    _step_cap_on_every_route = True
 
     def __init__(
         self,
         params: Optional[MCParams] = None,
         local_vol_surface: Optional[LocalVolSurface] = None,
+        max_sde_step_days: Optional[float | str] = AUTO_STEP_CAP,
         **kwargs,
     ):
-        super().__init__(params=params, **kwargs)
+        super().__init__(params=params, max_sde_step_days=max_sde_step_days, **kwargs)
         self._prebuilt = local_vol_surface
 
     def _build_surface(self, env: PricingEnvironment) -> LocalVolSurface:
@@ -140,6 +148,7 @@ class LocalVolPhoenixMCEngine(_VolModelPhoenixMCBase):
         batch_id: Optional[int] = None,
         num_paths: Optional[int] = None,
     ):
+        n_contract = len(dt_array)
         dt_array = self._refined_dt_array(dt_array)
         term = self._term_inputs(T, dt_array)
         env, _ = self._term_ctx
@@ -153,6 +162,8 @@ class LocalVolPhoenixMCEngine(_VolModelPhoenixMCBase):
             else _effective_path_count(n_paths, use_antithetic)
         )
 
+        node_by_step = self._node_by_step(len(dt_array), n_contract)
+
         def simulate(batch_id=None, seed=None):
             rng = np.random.default_rng(self._batch_seed(batch_id, seed))
             z_all = (
@@ -160,7 +171,7 @@ class LocalVolPhoenixMCEngine(_VolModelPhoenixMCBase):
                 if self._uses_qmc()
                 else None
             )
-            nodes = np.empty((n_eff, len(dt_array) + 1), dtype=float)
+            nodes = np.empty((n_eff, n_contract + 1), dtype=float)
             h2 = self._new_step_log_variance(n_eff, len(dt_array))
             spot = np.full(n_eff, float(S), dtype=float)
             nodes[:, 0] = spot
@@ -179,10 +190,11 @@ class LocalVolPhoenixMCEngine(_VolModelPhoenixMCBase):
                 spot = spot * np.exp(
                     (drift - 0.5 * vol * vol) * dt + vol * sqrt_dt[i] * z
                 )
-                nodes[:, i + 1] = spot
+                if node_by_step[i]:
+                    nodes[:, node_by_step[i]] = spot
                 t += float(dt)
             self._record_step_log_variance(h2)
-            return nodes
+            return (nodes, {"_paths_are_contractual": True}) if len(dt_array) != n_contract else nodes
 
         return self._make_path_generator(simulate, n_eff, batch_id)
 

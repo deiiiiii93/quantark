@@ -20,6 +20,7 @@ import math
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from quantark.asset.equity.engine.mc.snowball_vol_mc_engines import AUTO_STEP_CAP
 from quantark.util.exceptions import ValidationError
 
 
@@ -84,6 +85,9 @@ def richardson_pair_price(
             f"{coarse_seed!r}: the combined std_error assumes independent draw "
             "streams. Give each substep factor its own seed in the factory."
         )
+    for engine in (coarse_engine, fine_engine):
+        if getattr(engine, "max_sde_step_days", None) == AUTO_STEP_CAP:
+            engine.max_sde_step_days = None      # the legs' step sizes are the pair's own
     if any(getattr(engine, "max_sde_step_days", None) is not None
            for engine in (coarse_engine, fine_engine)):
         raise ValidationError(

@@ -206,7 +206,9 @@ def test_defaults_match_base_prices():
         live[name] = float(make().price(prods[i], env))
     for name, (make, i) in module.engines(env, explicit=True).items():
         explicit[name] = float(make().price(prods[i], env))
-    assert_close(live, {k: float(v) for k, v in golden.items()})
+    assert_close(explicit, {k: float(v) for k, v in golden.items()})
+    # the one contract without daily nodes: the local-vol default takes daily steps across its quarters
+    assert live.pop("lv_snowball_discrete") != explicit.pop("lv_snowball_discrete")
     assert explicit == live
 
 
@@ -231,12 +233,12 @@ def test_step_cap_int_and_float_are_one_setting():
 
 
 @pytest.mark.parametrize("method", [MonteCarloMethod.QUASI, MonteCarloMethod.RANDOMIZED_QUASI])
-def test_step_cap_refuses_quasi_methods(method):
+def test_step_cap_refuses_quasi_methods_under_stochastic_vol(method):
     params = MCParams(use_antithetic=False)
     with pytest.raises(ValidationError, match="max_sde_step_days"):
-        LocalVolSnowballMCEngine(params, method=method, max_sde_step_days=1)
+        HestonSnowballMCEngine(HESTON, params, method=method, max_sde_step_days=1)
     with pytest.raises(ValidationError, match="max_sde_step_days"):
-        LocalVolPhoenixMCEngine(params, method=method, max_sde_step_days=1)
+        HestonPhoenixMCEngine(HESTON, params, method=method, max_sde_step_days=1)
 
 
 @pytest.mark.parametrize("flags", [
@@ -265,13 +267,8 @@ def test_step_cap_refuses_rqmc_conditioning_flags(flags):
             make(**flags, max_sde_step_days=1)
 
 
-def test_step_cap_refuses_one_step_survival():
-    with pytest.raises(ValidationError, match="max_sde_step_days"):
-        LocalVolSnowballMCEngine(MCParams(), estimator="one_step_survival", max_sde_step_days=1)
-
-
 def test_step_cap_refused_at_price_time_when_the_method_changed():
-    engine = LocalVolSnowballMCEngine(MCParams(use_antithetic=False), max_sde_step_days=1)
+    engine = HestonSnowballMCEngine(HESTON, MCParams(use_antithetic=False), max_sde_step_days=1)
     engine.method = MonteCarloMethod.QUASI
     with pytest.raises(ValidationError, match="max_sde_step_days"):
         engine.price(_short_products()["snowball"][1], _skew_env())
