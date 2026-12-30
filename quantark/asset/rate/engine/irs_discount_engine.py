@@ -20,9 +20,10 @@ from quantark.asset.rate.product.irs import (
 )
 from quantark.asset.bond.schedule.cashflow import CashFlow, FloatingCashFlow
 from quantark.priceenv import PricingEnvironment
-from quantark.param.rrf import RateCurve
+from quantark.param.rrf import ArrearsConvexity, RateCurve, RateVolType
 from quantark.param.rrf.key_rate import KeyRateShiftedCurve
 from quantark.param.rrf.rate_curve import validated_knot_tenors
+from quantark.param.vol import BlackImpliedVolSurface
 from quantark.util.exceptions import ValidationError, MarketDataError
 
 from .units import BASIS_POINT
@@ -111,6 +112,8 @@ class IRSDiscountEngine:
         self,
         pricing_env: PricingEnvironment,
         projection_curve: Optional[RateCurve] = None,
+        vol: Optional[Union[float, BlackImpliedVolSurface]] = None,
+        vol_type: RateVolType = RateVolType.LOGNORMAL,
     ):
         """
         Initialize IRS discount engine.
@@ -119,6 +122,10 @@ class IRSDiscountEngine:
             pricing_env: Pricing environment with discount curve
             projection_curve: Optional separate curve for forward rate projection
                              (if None, uses discount curve from pricing_env)
+            vol: rate vol (a number, or a surface read at the forward) for the convexity
+                 of term indices reset in arrears. Without it those legs are projected at
+                 the plain forward, with an ``ArrearsConvexityWarning``; no other leg reads it.
+            vol_type: lognormal (Black, as ``CapFloorEngine``) or normal
         """
         if pricing_env is None:
             raise ValidationError("Pricing environment is required")
@@ -128,6 +135,7 @@ class IRSDiscountEngine:
 
         self.pricing_env = pricing_env
         self.projection_curve = projection_curve or pricing_env.rate_curve
+        self.arrears = None if vol is None else ArrearsConvexity(vol, vol_type)
 
     # =========================================================================
     # Core Pricing Methods
@@ -162,7 +170,7 @@ class IRSDiscountEngine:
 
         if isinstance(swap, InterestRateSwap):
             # Update forward rates on floating leg
-            swap.update_forward_rates(self.projection_curve, valuation_date)
+            swap.update_forward_rates(self.projection_curve, valuation_date, self.arrears)
 
             receive_pv = self._leg_pv(swap.receive_leg, valuation_date)
             pay_pv = self._leg_pv(swap.pay_leg, valuation_date)
@@ -170,7 +178,7 @@ class IRSDiscountEngine:
 
         elif isinstance(swap, BasisSwap):
             # Update forward rates on both legs
-            swap.update_forward_rates(self.projection_curve, valuation_date)
+            swap.update_forward_rates(self.projection_curve, valuation_date, self.arrears)
 
             leg2_pv = self._leg_pv(swap.leg2, valuation_date)
             leg1_pv = self._leg_pv(swap.leg1, valuation_date)
@@ -267,7 +275,7 @@ class IRSDiscountEngine:
             valuation_date = self.pricing_env.valuation_date
 
         # Update forward rates
-        leg.update_forward_rates(self.projection_curve, valuation_date)
+        leg.update_forward_rates(self.projection_curve, valuation_date, self.arrears)
 
         return self._leg_pv(leg, valuation_date)
 
@@ -300,7 +308,7 @@ class IRSDiscountEngine:
             valuation_date = self.pricing_env.valuation_date
 
         # Update forward rates
-        swap.update_forward_rates(self.projection_curve, valuation_date)
+        swap.update_forward_rates(self.projection_curve, valuation_date, self.arrears)
 
         # Calculate PV of floating leg
         floating_pv = self.floating_leg_pv(swap.floating_leg, valuation_date)
@@ -336,7 +344,7 @@ class IRSDiscountEngine:
 
         if isinstance(swap, BasisSwap):
             # For basis swap: find spread on leg2 to zero NPV
-            swap.update_forward_rates(self.projection_curve, valuation_date)
+            swap.update_forward_rates(self.projection_curve, valuation_date, self.arrears)
 
             # PV of leg1 (without spread adjustment)
             leg1_pv = self.floating_leg_pv(swap.leg1, valuation_date)
@@ -348,7 +356,7 @@ class IRSDiscountEngine:
             original_spread = swap.leg2.spread
             swap.leg2.spread = 0.0
             swap.leg2._cached_schedule = swap.leg2._generate_schedule()
-            swap.leg2.update_forward_rates(self.projection_curve, valuation_date)
+            swap.leg2.update_forward_rates(self.projection_curve, valuation_date, self.arrears)
             leg2_base_pv = self.floating_leg_pv(swap.leg2, valuation_date)
 
             # Restore original spread
@@ -364,7 +372,7 @@ class IRSDiscountEngine:
 
         else:
             # For IRS: spread on floating leg to make it equal to fixed leg PV
-            swap.update_forward_rates(self.projection_curve, valuation_date)
+            swap.update_forward_rates(self.projection_curve, valuation_date, self.arrears)
 
             fixed_pv = self.fixed_leg_pv(swap.fixed_leg, valuation_date)
             floating_annuity = self._calculate_floating_annuity(
@@ -376,7 +384,7 @@ class IRSDiscountEngine:
             swap.floating_leg.spread = 0.0
             swap.floating_leg._cached_schedule = swap.floating_leg._generate_schedule()
             swap.floating_leg.update_forward_rates(
-                self.projection_curve, valuation_date
+                self.projection_curve, valuation_date, self.arrears
             )
             floating_base_pv = self.floating_leg_pv(swap.floating_leg, valuation_date)
 
@@ -782,7 +790,7 @@ class IRSDiscountEngine:
             settlement_date = valuation_date
 
         # Update forward rates
-        swap.update_forward_rates(self.projection_curve, valuation_date)
+        swap.update_forward_rates(self.projection_curve, valuation_date, self.arrears)
 
         # Calculate leg PVs
         receive_pv = self._leg_pv(swap.receive_leg, valuation_date)
@@ -856,7 +864,7 @@ class IRSDiscountEngine:
             valuation_date = self.pricing_env.valuation_date
 
         # Update forward rates
-        swap.update_forward_rates(self.projection_curve, valuation_date)
+        swap.update_forward_rates(self.projection_curve, valuation_date, self.arrears)
 
         # Calculate leg PVs
         leg1_pv = self.floating_leg_pv(swap.leg1, valuation_date)

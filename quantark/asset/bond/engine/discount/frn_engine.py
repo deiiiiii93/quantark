@@ -7,13 +7,14 @@ and risk metrics for floating rate bonds.
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Union
 import math
 
 from quantark.asset.bond.product.couponbond.frn import FloatingRateBond
 from quantark.asset.bond.schedule.cashflow import FloatingCashFlow
 from quantark.priceenv import PricingEnvironment
-from quantark.param.rrf import RateCurve
+from quantark.param.rrf import ArrearsConvexity, RateCurve, RateVolType
+from quantark.param.vol import BlackImpliedVolSurface
 from quantark.util.exceptions import ValidationError, MarketDataError
 
 
@@ -61,12 +62,21 @@ class FRNDiscountEngine:
     - Weighted average life
     """
 
-    def __init__(self, pricing_env: PricingEnvironment):
+    def __init__(
+        self,
+        pricing_env: PricingEnvironment,
+        vol: Optional[Union[float, BlackImpliedVolSurface]] = None,
+        vol_type: RateVolType = RateVolType.LOGNORMAL,
+    ):
         """
         Initialize FRN discount engine.
 
         Args:
             pricing_env: Pricing environment with rate curve
+            vol: rate vol (a number, or a surface read at the forward) for the convexity of a
+                 term index reset in arrears. Without it such a note is projected at the plain
+                 forward, with an ``ArrearsConvexityWarning``; no other note reads it.
+            vol_type: lognormal (Black) or normal
         """
         if pricing_env is None:
             raise ValidationError("Pricing environment is required")
@@ -75,6 +85,7 @@ class FRNDiscountEngine:
             raise MarketDataError("Rate curve is required for FRN pricing")
 
         self.pricing_env = pricing_env
+        self.arrears = None if vol is None else ArrearsConvexity(vol, vol_type)
 
     def price(
         self,
@@ -106,7 +117,7 @@ class FRNDiscountEngine:
             return 0.0
 
         # Update forward rates in the FRN
-        frn.update_forward_rates(self.pricing_env.rate_curve, valuation_date)
+        frn.update_forward_rates(self.pricing_env.rate_curve, valuation_date, self.arrears)
 
         # Get future floating cashflows
         floating_cfs = frn.get_floating_cashflows(settlement_date)
@@ -347,7 +358,7 @@ class FRNDiscountEngine:
             return 0.0
 
         # Update forward rates in the FRN
-        frn.update_forward_rates(self.pricing_env.rate_curve, valuation_date)
+        frn.update_forward_rates(self.pricing_env.rate_curve, valuation_date, self.arrears)
 
         # Determine the assumed index rate for projection
         if assumed_index_rate is None:
@@ -516,7 +527,7 @@ class FRNDiscountEngine:
             target_price = market_price
 
         # Update forward rates in the FRN
-        frn.update_forward_rates(self.pricing_env.rate_curve, valuation_date)
+        frn.update_forward_rates(self.pricing_env.rate_curve, valuation_date, self.arrears)
 
         # Determine the assumed index rate for projection
         if assumed_index_rate is None:

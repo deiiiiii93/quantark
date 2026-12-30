@@ -244,7 +244,14 @@ L = (P(t_a)/P(t_b) − 1) / dcf_w
 - `IN_ADVANCE` flows and every overnight (compounded) index: window = the
   accrual period `[t_s, t_e]`, `dcf_w` = the coupon's day-count fraction.
 - A term index reset `IN_ARREARS`: window = the index period
-  `[t_fix, t_fix + tenor]`, `dcf_w` = its axis length, no convexity adjustment.
+  `[t_fix, t_fix + tenor]`, `dcf_w` = its axis length. The coupon is paid near
+  the fixing, not at the index period's end, so its fair rate is above the
+  forward: `(F + δ·E[L²])/(1 + δF)` with `δ` = index period end − payment and
+  `E[L²]` = `F²·exp(σ²T)` (lognormal vol) or `F² + σ²T` (normal vol)
+  (`quantark.param.rrf.arrears`). `IRSDiscountEngine` and `FRNDiscountEngine`
+  apply it when given `vol` (a number or a surface; `vol_type` picks the kind).
+  Without a vol the leg is projected at the plain forward and warns
+  (`ArrearsConvexityWarning`).
 - A running period (`t_start < 0`): `L = (1/P(t_e) − 1)/(dcf·t_e/(t_e − t_s))`,
   the pro-rata spot rate in the leg's basis.
 - A still-payable coupon whose accrual has fully elapsed with no stored fixing
@@ -271,9 +278,6 @@ shortcut and were reconciled to the exact formulas.
   already ended returns 0.0 (it used to return a number from the old
   shortcut); `price` is unaffected (`is_expired` returns 0 first). The
   swaption par-rate numerator (`notional·(DF_start − DF_end)`) is untouched.
-- A term index reset in arrears is projected without convexity adjustment;
-  the omitted term is roughly `F²σ²Tτ/(1 + Fτ)`: sub-bp short-dated, several
-  bp on long-dated in-arrears legs.
 - SA-CVA as-of roll-down rolls the rate curve only: a term-structure dividend
   yield (incl. a `CarryCurve`) is read off the un-rolled
   base at the future date (pre-existing for the 0.18 interpolated rate curves).

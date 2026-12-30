@@ -7,6 +7,15 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **Convexity adjustment of term rates reset in arrears.** `IRSDiscountEngine` and `FRNDiscountEngine` take a rate `vol`
+  (a number or a vol surface) and `vol_type` (`RateVolType.LOGNORMAL`, as the cap engine, or `NORMAL` for forwards at
+  or below zero). An in-arrears coupon is paid near its fixing, not at the end of the index period, so its fair rate is
+  above the forward: about 0.4 / 1.9 / 4.3 bp at 1 / 5 / 10 years for a one-year index at 20 % vol. Without a vol
+  prices are unchanged and an `ArrearsConvexityWarning` says the adjustment is missing. In-advance and overnight legs
+  read no vol.
+
 ### Changed
 
 - **Local-vol and Heston-SLV Monte Carlo prices of Snowballs and Phoenixes observed less often than weekly move, by up

@@ -26,6 +26,7 @@ import math
 from datetime import datetime
 from typing import Optional
 
+from quantark.param.rrf.arrears import ArrearsConvexity
 from quantark.param.rrf.rate_curve import RateCurve
 from quantark.util.exceptions import ValidationError
 
@@ -87,13 +88,18 @@ def project_floating_rate(
     index_tenor_years: float,
     is_overnight: bool,
     in_arrears: bool,
+    payment_date: Optional[datetime] = None,
+    arrears: Optional[ArrearsConvexity] = None,
 ) -> float:
     """Projected simple rate for one floating coupon, per the window rule.
 
     In-advance resets and every overnight (compounded) index use the accrual
     window ``[accrual_start, accrual_end]`` with the coupon's own day-count
     fraction. A term index reset in arrears covers its own period
-    ``[fixing, fixing + tenor]`` (axis-length basis, no convexity adjustment).
+    ``[fixing, fixing + tenor]`` (axis-length basis). With ``arrears`` that rate
+    is adjusted for its payment on ``payment_date`` (default: the accrual end),
+    near the fixing instead of the index period's end; without it, it is the
+    plain forward.
     A window that is already running is handled by :func:`simple_forward_rate`'s
     ``t_start < 0`` branch. Callers decide what to do with coupons whose accrual
     has fully elapsed (``MarketDataError`` when still payable) before calling.
@@ -106,7 +112,11 @@ def project_floating_rate(
             day_count_fraction,
         )
     t_fix = act365f(valuation_date, fixing_date)
-    return simple_forward_rate(curve, t_fix, t_fix + float(index_tenor_years))
+    t_end = t_fix + float(index_tenor_years)
+    forward = simple_forward_rate(curve, t_fix, t_end)
+    if arrears is None:
+        return forward
+    return arrears.adjusted_rate(forward, t_fix, t_end, act365f(valuation_date, payment_date or accrual_end))
 
 
 def missing_fixing_message(

@@ -5,6 +5,7 @@ Implements floating rate bonds that pay coupons based on a reference rate
 index plus a spread, with support for various reset conventions.
 """
 
+import warnings
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import List, Optional, Tuple
@@ -14,6 +15,7 @@ from quantark.asset.bond.product.base_bond_product import BaseBondProduct
 from quantark.asset.bond.schedule.cashflow import CashFlow, FloatingCashFlow
 from quantark.param.index import RateIndex, IndexFixingStore
 from quantark.param.rrf import RateCurve
+from quantark.param.rrf.arrears import MISSING_ARREARS_VOL, ArrearsConvexity, ArrearsConvexityWarning
 from quantark.param.rrf.projection import missing_fixing_message, project_floating_rate
 from quantark.util.enum import ResetConvention
 from quantark.util.calendar import (
@@ -286,7 +288,7 @@ class FloatingRateBond(BaseBondProduct):
         return cashflows
 
     def update_forward_rates(
-        self, forward_curve: RateCurve, valuation_date: datetime
+        self, forward_curve: RateCurve, valuation_date: datetime, arrears: Optional[ArrearsConvexity] = None
     ) -> None:
         """
         Update projected cashflows with forward rates from a curve.
@@ -294,11 +296,14 @@ class FloatingRateBond(BaseBondProduct):
         Args:
             forward_curve: Rate curve for projecting forward rates
             valuation_date: Valuation date
+            arrears: rate vol for the convexity of a term index reset in arrears; without it such a leg is
+                projected at the plain forward and warns (``ArrearsConvexityWarning``)
         """
         if self._cached_schedule is None:
             self._cached_schedule = self._generate_schedule()
 
         in_arrears = self.reset_convention == ResetConvention.IN_ARREARS
+        unadjusted = False
         for cf in self._cached_schedule:
             if not cf.is_projected or cf.payment_date <= valuation_date:
                 continue  # fixed, or already paid: never priced
@@ -321,7 +326,12 @@ class FloatingRateBond(BaseBondProduct):
                 self.index.tenor_years,
                 self.index.is_overnight,
                 in_arrears,
+                payment_date=cf.payment_date,
+                arrears=arrears,
             )
+            unadjusted |= cf.fixing_date > valuation_date
+        if unadjusted and arrears is None and in_arrears and not self.index.is_overnight:
+            warnings.warn(MISSING_ARREARS_VOL.format(index=self.index.name), ArrearsConvexityWarning, stacklevel=2)
 
     def add_fixing(self, fixing_date: datetime, rate: float) -> None:
         """

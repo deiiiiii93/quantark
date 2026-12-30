@@ -15,6 +15,7 @@ The implementation follows market conventions and supports:
 - Business day adjustments
 """
 
+import warnings
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -30,6 +31,7 @@ from quantark.asset.bond.schedule.cashflow import (
 )
 from quantark.param.index import RateIndex, IndexFixingStore
 from quantark.param.rrf import RateCurve
+from quantark.param.rrf.arrears import MISSING_ARREARS_VOL, ArrearsConvexity, ArrearsConvexityWarning
 from quantark.param.rrf.projection import missing_fixing_message, project_floating_rate
 from quantark.util.calendar import (
     DayCountConvention,
@@ -637,7 +639,7 @@ class FloatingLeg(SwapLeg):
         return cashflows
 
     def update_forward_rates(
-        self, forward_curve: RateCurve, valuation_date: datetime
+        self, forward_curve: RateCurve, valuation_date: datetime, arrears: Optional[ArrearsConvexity] = None
     ) -> None:
         """
         Update projected cashflows with forward rates from a curve.
@@ -645,11 +647,14 @@ class FloatingLeg(SwapLeg):
         Args:
             forward_curve: Rate curve for projecting forward rates
             valuation_date: Valuation date
+            arrears: rate vol for the convexity of a term index reset in arrears; without it such a leg is
+                projected at the plain forward and warns (``ArrearsConvexityWarning``)
         """
         if self._cached_schedule is None:
             self._cached_schedule = self._generate_schedule()
 
         in_arrears = self.reset_convention == ResetConvention.IN_ARREARS
+        unadjusted = False
         for cf in self._cached_schedule:
             if not cf.is_projected or cf.payment_date <= valuation_date:
                 continue  # fixed, or already paid: never priced
@@ -670,7 +675,12 @@ class FloatingLeg(SwapLeg):
                 self.index.tenor_years,
                 self.index.is_overnight,
                 in_arrears,
+                payment_date=cf.payment_date,
+                arrears=arrears,
             )
+            unadjusted |= cf.fixing_date > valuation_date
+        if unadjusted and arrears is None and in_arrears and not self.index.is_overnight:
+            warnings.warn(MISSING_ARREARS_VOL.format(index=self.index.name), ArrearsConvexityWarning, stacklevel=2)
 
     def add_fixing(self, fixing_date: datetime, rate: float) -> None:
         """Add a historical fixing for the index."""
@@ -865,10 +875,10 @@ class InterestRateSwap:
         return valuation_date >= self.get_end_date()
 
     def update_forward_rates(
-        self, forward_curve: RateCurve, valuation_date: datetime
+        self, forward_curve: RateCurve, valuation_date: datetime, arrears: Optional[ArrearsConvexity] = None
     ) -> None:
-        """Update floating leg with forward rates."""
-        self.floating_leg.update_forward_rates(forward_curve, valuation_date)
+        """Update floating leg with forward rates (``arrears``: see ``FloatingLeg.update_forward_rates``)."""
+        self.floating_leg.update_forward_rates(forward_curve, valuation_date, arrears)
 
     def __repr__(self):
         direction_str = "Pay" if self.direction == SwapDirection.PAYER else "Receive"
@@ -956,11 +966,11 @@ class BasisSwap:
         return valuation_date >= self.get_end_date()
 
     def update_forward_rates(
-        self, forward_curve: RateCurve, valuation_date: datetime
+        self, forward_curve: RateCurve, valuation_date: datetime, arrears: Optional[ArrearsConvexity] = None
     ) -> None:
-        """Update both legs with forward rates."""
-        self.leg1.update_forward_rates(forward_curve, valuation_date)
-        self.leg2.update_forward_rates(forward_curve, valuation_date)
+        """Update both legs with forward rates (``arrears``: see ``FloatingLeg.update_forward_rates``)."""
+        self.leg1.update_forward_rates(forward_curve, valuation_date, arrears)
+        self.leg2.update_forward_rates(forward_curve, valuation_date, arrears)
 
     def __repr__(self):
         return (
