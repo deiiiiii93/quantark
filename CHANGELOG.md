@@ -7,6 +7,8 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-30
+
 ### Added
 
 - **Convexity adjustment of term rates reset in arrears.** `IRSDiscountEngine` and `FRNDiscountEngine` take a rate `vol`
@@ -23,8 +25,9 @@ During 0.x the public API may still change between minor versions.
 
 - **Cash legs fold into knock-in-termination snowballs and into KO-resets with a separate reset trigger.** Both
   `FoldMode.TOTAL` and `FoldMode.DRILLDOWN` work on QUAD V1, QUAD V2, the 1D PDE solvers (local vol included) and Monte
-  Carlo, and equal the event route leg by leg; the Heston and SLV PDEs fold the knock-in-termination snowball too. `FoldOverlay` has a new field `ki_terminations`, the cash per knock-in
-  record that ends the note, bound by `bind_ki_terminations`. A knock-in-termination snowball used to fold `TOTAL` only,
+  Carlo, and equal the event route leg by leg; the Heston and SLV PDEs fold the knock-in-termination snowball too.
+  `FoldOverlay` has a new field `ki_terminations`, the cash per knock-in record that ends the note, bound by
+  `bind_ki_terminations`. A knock-in-termination snowball used to fold `TOTAL` only,
   through the event route; a reset trigger was refused in both modes. Folding this note with an engine that prices it as
   a plain Snowball (`SnowballPDESolver`, `SnowballQuadEngine`) now raises `ValidationError`.
 
@@ -35,8 +38,8 @@ During 0.x the public API may still change between minor versions.
   `HestonSLVPhoenixMCEngine` and the two SLV-QE engines crossed each observation interval in one step, which freezes the
   local vol at the interval's start. Against the local-vol PDE, one-year notes on stored index surfaces were off by up
   to 0.22 per 100 with monthly observations and 0.41 with quarterly ones; two SLV test cases moved by up to 0.34.
-  Intervals longer than 8 business days now take daily steps, which leaves simulation noise. Daily and weekly schedules keep their prices bit
-  for bit, holidays included. The new default is `max_sde_step_days="auto"`; `None` is the old behaviour, and an
+  Intervals longer than 8 business days now take daily steps, which leaves simulation noise. Daily and weekly schedules
+  keep their prices bit for bit, holidays included. The new default is `max_sde_step_days="auto"`; `None` is the old behaviour, and an
   explicit `substeps_per_interval` above 1 takes precedence. These notes run slower, about as long as a note observed
   daily, and need that note's memory.
 - These engines take `max_sde_step_days` with every sampling method, with the one-step-survival estimator and with the
