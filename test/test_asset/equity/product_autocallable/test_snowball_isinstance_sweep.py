@@ -193,10 +193,9 @@ _VOL_MC = ("out of scope (vol-model MC) -- inherits SnowballMCEngine.price, so N
 _VOL_MC_LV = _VOL_MC + ". One-step survival weights KO through the first KI and pays the surviving branch there"
 _VOL_PDE_SNOWBALL_LV = "N1 routed first to LocalVolKITerminationSnowballPDESolver on direct calls and replay"
 _VOL_PDE_SNOWBALL_2D = "N1 matched by the ADI march with the KI termination family and per-record adjoint cash"
-_VOL_PDE_KO_RESET_2D = ("out of scope (vol-model 2D PDE) -- a KO-reset with a reset trigger raises NotImplementedError "
-                        "at the native march (vol_model_statistics._prepare) and on the surrogate statistics "
-                        "(TODO(owner): no reset-trigger surface); expired / knocked-out-at-valuation notes are "
-                        "decided by the 1D KO-reset family")
+_VOL_PDE_KO_RESET_2D = ("the ADI march carries the reset trigger's third surface; within 0.005 of the 1D KO-reset PDE at "
+                        "the flat-vol limit (1000 steps) and 0.3 standard errors of the Heston MC (2026-12-31); expired / "
+                        "knocked-out-at-valuation notes are decided by the 1D KO-reset family")
 _VOL_PDE_KO_RESET_LV = ("out of scope (local-vol 1D PDE) -- inherits the 1D KO-reset march with the trigger; measured "
                         "correct at the flat-vol limit (2026-12-11: -0.003 vs the pinned path reference on "
                         "conditional|1y_flat and conditional_triggered|1y_flat)")

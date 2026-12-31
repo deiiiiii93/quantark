@@ -67,6 +67,10 @@ class _VarianceClaimBreach:
         base = self.stats.breach.seed(np.zeros((block.shape[0], self.stats.n_cols)))
         return np.repeat(base[:, None, :], self.n_v, axis=1).reshape(block.shape)
 
+    def seed_triggered(self, block):
+        base = self.stats.breach.seed_triggered(np.zeros((block.shape[0], self.stats.n_cols)))
+        return np.repeat(base[:, None, :], self.n_v, axis=1).reshape(block.shape)
+
     def seed_termination(self, block, cash, record):
         base = np.zeros((block.shape[0], self.stats.n_cols))
         self.stats.breach.seed_termination(base, cash, record)
@@ -92,23 +96,7 @@ def _family(owner, product):
     return cls(params=owner.params) if isinstance(product, KnockOutResetSnowballOption) else owner
 
 
-def refuse_reset_trigger_2d(owner, product) -> None:
-    """A KO-reset with a separate reset trigger has a third (triggered) surface the native 2D ADI march does not
-    carry: its batched events run the two-surface stages only, so the triggered state is never marched."""
-    if getattr(product, "has_reset_trigger", False):
-        # TODO(owner): march the reset trigger's third surface (KOResetSnowballPDESolver._three_surface_events) on
-        # the native 2D ADI, every event column, not only t=0; until then the 2D route returned a number between
-        # the triggered and the untriggered contract (measured +1.05 on conditional|1y_flat, +2.62 on an already
-        # triggered note).
-        raise NotImplementedError(
-            f"TODO(owner): {type(owner).__name__} has no reset-trigger surface on the 2D ADI march; a "
-            "KnockOutResetSnowballOption with reset_trigger_barrier is not implemented on the Heston / SLV PDE "
-            "routes (use the 1D / local-vol KO-reset PDE, QUAD, or the vol-model MC engines)"
-        )
-
-
 def _prepare(owner, product, env, want_stats, streams, fold):
-    refuse_reset_trigger_2d(owner, product)
     family = _family(owner, product)
     family._validate_product(product)
     request = OutputRequest(Operation.PRICE, price=True, event_stats=want_stats, streams=streams,
@@ -215,14 +203,21 @@ def native_adi(owner, product, env, *, event_stats=False, streams=None, npv=None
             block[...] = block[:, 0:1, :]
     value_names = tuple(values)
 
+    # a KO-reset with a reset trigger marches a third surface: triggered, not knocked in, on the second schedule
+    trigger = "trig" in values
+    triggered = trigger and p.solve_state["triggered"] and not p.solve_state["knocked_in"]
+
     def active_claims():
         claims = list(values.items()) + list(blocks.items())
+        if triggered:
+            # a trigger is not undone: the untriggered state feeds nothing that is read
+            return [(name, A) for name, A in claims if name not in ("alive", "stats_v0")]
         if not p.solve_state['knocked_in']:
             return claims
         # A carried KI cannot return to the alive regime. Retain its scratch
         # state for the family hooks, but skip the unused ADI solves.
         return [(name, A) for name, A in claims
-                if name not in ('alive', 'w0', 'stats_v0') and not name.startswith('v0[')]
+                if name not in ('alive', 'trig', 'w0', 'stats_v0', 'stats_vt') and not name.startswith('v0[')]
 
     owner._last_native_adi_diagnostics = dict(
         requested_steps=int(owner.n_t), actual_steps=int(core.N_T),
@@ -289,6 +284,9 @@ def native_adi(owner, product, env, *, event_stats=False, streams=None, npv=None
             block = p.events.apply(j, {'alive': a, 'ki': b}, breach=breach)
             block = p.events.continuous(j, block)
             a[...], b[...] = block['alive'], block['ki']
+        elif trigger:
+            family._three_surface_events(a, b, target['stats_vt'].reshape(core.N_S, -1), core.S_grid, j,
+                core.N_T+1, float(p.layout.time.t[j]), product, env, breach=breach)
         else:
             family._two_surface_events(a, b, core.S_grid, j, core.N_T+1,
                 float(p.layout.time.t[j]), product, env, breach=breach)
@@ -320,14 +318,21 @@ def native_adi(owner, product, env, *, event_stats=False, streams=None, npv=None
                 block = p.events.continuous(j, block)
                 values['alive'][...], values['ki'][...] = block['alive'], block['ki']
             else:
-                seed = family._v0_seed_values
-                if seed is not None:
-                    family._v0_seed_values = seed[:, None]
+                # the staged seeds are one spot column each: the same on every variance node
+                seeds = {name: getattr(family, name, None) for name in ("_v0_seed_values", "_vt_seed_values")}
+                for name, seed in seeds.items():
+                    if seed is not None:
+                        setattr(family, name, seed[:, None])
                 try:
-                    family._two_surface_events(values['alive'], values['ki'], core.S_grid, j,
-                        core.N_T+1, float(p.layout.time.t[j]), product, env)
+                    at = (core.S_grid, j, core.N_T+1, float(p.layout.time.t[j]), product, env)
+                    if trigger:
+                        family._three_surface_events(values['alive'], values['ki'], values['trig'], *at)
+                    else:
+                        family._two_surface_events(values['alive'], values['ki'], *at)
                 finally:
-                    family._v0_seed_values = seed
+                    for name, seed in seeds.items():
+                        if seed is not None:
+                            setattr(family, name, seed)
             if stats is not None:
                 stats_events_batched(j, blocks)
                 log.append(ADIEvents(j=j, half=False))
@@ -400,7 +405,7 @@ def native_adi(owner, product, env, *, event_stats=False, streams=None, npv=None
 
     # The family stages supply the surface selection, including carried KI.
     def value_surface():
-        name = p.adapter._value_surface(1 if p.solve_state['knocked_in'] else 0)
+        name = "trig" if triggered else p.adapter._value_surface(1 if p.solve_state['knocked_in'] else 0)
         if "t0_pre_event" in captures[0]:
             sel = 1 if p.solve_state['knocked_in'] else 0
             return np.stack([c['t0_pre_event'][sel] for c in captures], axis=1)
@@ -429,7 +434,7 @@ def native_adi(owner, product, env, *, event_stats=False, streams=None, npv=None
     sel = 1 if stats.knocked_in_at_valuation else 0
     has_t0_pre = "stats_t0_pre" in captures[0]
     read_block = (np.stack([c["stats_t0_pre"][sel] for c in captures], axis=1) if has_t0_pre
-                  else blocks[stats.group.surfaces[sel]])
+                  else blocks["stats_vt" if triggered else stats.group.surfaces[sel]])
 
     def affine_events(entry):
         """The march's event stages at ``entry`` applied to zero blocks (the reconstruction's event sources)."""

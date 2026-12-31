@@ -4,9 +4,8 @@
   march); at a flat local-vol surface it is the BSM N1 PDE, on a skewed surface it agrees with the local-vol MC
   engine's N1 kernel.  The replay routes N1 to it under ``vol_model='localvol'``, ``solver='pde'``.
 * Heston / SLV 2D ADI: N1 is seeded with its knock-in termination on each variance slice and tends to the BSM N1
-  PDE at the flat-vol limit (it used to price as the plain snowball, +0.74 on 1y_flat_s85). There is no
-  reset-trigger surface on the native march, so a KO-reset with a reset trigger raises ``NotImplementedError`` on
-  every 2D entry point that would return a number (measured before: +1.05 / +2.62 off).
+  PDE at the flat-vol limit (it used to price as the plain snowball, +0.74 on 1y_flat_s85). A KO-reset with a reset
+  trigger marches its third surface there (``test_ko_reset_trigger_vol_pde.py``).
 
 The plain products' numbers are pinned at values computed before the change (same small grids, same machine).
 """
@@ -27,7 +26,6 @@ import autocall_reference_builders as B  # noqa: E402
 from quantark.asset.equity.engine.mc import LocalVolSnowballMCEngine  # noqa: E402
 from quantark.asset.equity.engine.pde import (  # noqa: E402
     HestonKOResetSnowballPDESolver,
-    HestonSLVKOResetSnowballPDESolver,
     HestonSLVSnowballPDESolver,
     HestonSnowballPDESolver,
     KITerminationSnowballPDESolver,
@@ -207,29 +205,12 @@ def test_heston_and_slv_adi_plain_snowball_is_unchanged():
         product, _flat(env)) == pytest.approx(88.67392489546296, rel=HESTON_ADI_PLATFORM_REL, abs=0)
 
 
-# --- Heston / SLV 2D ADI: a KO-reset with a reset trigger refused --------------------------------------------------
+# --- Heston / SLV 2D ADI: a KO-reset with a reset trigger ----------------------------------------------------------
+# (its prices, statistics and folded legs: test_ko_reset_trigger_vol_pde.py)
 
 def _ko_reset(cell="conditional", **overrides):
     c, m = CONTRACTS[cell], MARKETS["1y_flat"]
     return B.ko_reset_trigger(c, m, **overrides), B.env(m)
-
-
-@pytest.mark.parametrize("cell", ["conditional", "conditional_triggered"])
-@pytest.mark.parametrize("operation", ["price", "calculate_greeks", "calculate_event_stats"])
-def test_heston_and_slv_ko_reset_adi_refuse_a_reset_trigger(cell, operation):
-    product, env = _ko_reset(cell)
-    for solver, pricing_env in (
-            (HestonKOResetSnowballPDESolver(HESTON, **SMALL_ADI), env),
-            (HestonSLVKOResetSnowballPDESolver(HESTON, leverage_surface=_unit_leverage(), **SMALL_ADI), _flat(env))):
-        with pytest.raises(NotImplementedError, match="TODO\\(owner\\)"):
-            getattr(solver, operation)(product, pricing_env)
-
-
-def test_heston_ko_reset_adi_refuses_a_reset_trigger_on_the_surrogate_statistics():
-    product, env = _ko_reset()
-    solver = HestonKOResetSnowballPDESolver(HESTON, statistics="flat_vol_surrogate", **SMALL_ADI)
-    with pytest.raises(NotImplementedError, match="TODO\\(owner\\)"):
-        solver.calculate_event_stats(product, env, npv=97.0)
 
 
 def test_heston_ko_reset_adi_without_a_trigger_is_unchanged():
