@@ -384,6 +384,13 @@ class ProductReplay:
             product = product.with_fixings_recorded(self._run_fills)
         return product
 
+    def contract_before_events(self, date: pd.Timestamp, pricing_env: PricingEnvironment):
+        """The contract on ``date`` as if nothing had been decided since the last run date (the P&L explain's alive
+        contract), before ``date`` is observed. ``product_for_date`` for every product but a DCN, whose tracker
+        otherwise refuses to skip a schedule date the run did not visit."""
+        before = getattr(self._tracker, "contract_before_events", None)
+        return self.product_for_date(date, pricing_env) if before is None else before(date, pricing_env)
+
     # ------------------------------------------------------------------
     # Business-day clock (run 7, .ship/2026-11-26-replay-business-day-clock)
     # ------------------------------------------------------------------

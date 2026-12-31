@@ -394,7 +394,7 @@ class ReplayPnLExplainRecorder:
             return
         for replay, day_engine, qty in zip(engine._replays, engine._pricing_engines, engine._quantities):
             self._pending[self._pid(replay)] = {
-                "product_alive": replay.product_for_date(date, env), "engine_alive": day_engine,
+                "product_alive": replay.contract_before_events(date, env), "engine_alive": day_engine,
                 "state_ref": replay.lifecycle, "state_before": deepcopy(replay.lifecycle),
                 "quantity": float(qty),
             }

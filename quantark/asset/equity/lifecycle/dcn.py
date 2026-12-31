@@ -41,7 +41,7 @@ from .cashflows import RealizedCashflow
 from .events import LifecycleEvent, LifecycleEventType
 from .state import DCNLifecycleState
 
-__all__ = ["DCNLifecycleTracker", "refuse_dcn_pnl_explain"]
+__all__ = ["DCNLifecycleTracker"]
 
 
 def _day(value) -> datetime:
@@ -56,18 +56,6 @@ def _require_date_instant(instant) -> None:
         raise ValidationError(
             f"run instant {stamp} carries a time of day: a DCN's observations are dated closes with no fixing "
             "time, so a run holding a DCN must step on dates (signed W6 Q2(a), run fixings R8)"
-        )
-
-
-def refuse_dcn_pnl_explain(products, consumer: str) -> None:
-    """PnL explain of a run holding a DCN is not built (out of scope, R22): refused, never half-explained."""
-    from quantark.asset.equity.product.option.dcn_option import DCNOption
-
-    if any(isinstance(p, DCNOption) for p in products):
-        # TODO(dcn-explain): explain a DCN run (pre/post-close views, ledger receivables) in quantark.pnlexplain
-        raise ValidationError(
-            f"{consumer}: PnL explain does not support a DCNOption position yet (TODO(dcn-explain)); "
-            "run it with pnl_explain=None"
         )
 
 
@@ -233,6 +221,21 @@ class DCNLifecycleTracker:
         product = _rebuild(self.product, schedule=schedule, knocked_in_at_valuation=bool(knocked_in))
         check_dcn_ledger(product, d, state.ledger, alive=state.alive)
         return product
+
+    def contract_before_events(self, date, pricing_env=None) -> Any:
+        """The note on ``date`` as if nothing had been decided since the last run instant: the P&L explain's alive
+        contract, taken before ``observe(date)``.
+
+        A schedule date the run did not visit is dropped from it, so what ``observe`` then decides there (at the
+        previous instant's spot) is the event's. When that date is the final observation nothing is left ahead: the
+        note stands on its final observation, undecided. Otherwise ``product_for_pricing``'s pre-close copy."""
+        _require_date_instant(date)
+        d = _day(date)
+        state, final = self.lifecycle, self.final_observation_date
+        if d < self._booked.valuation_date or not state.alive or self._last is None:
+            return self.product_for_pricing(date, pricing_env)
+        schedule = dataclasses.replace(self._booked.spec, valuation_date=min(d, final)).build(self._booked.calendar)
+        return _rebuild(self.product, schedule=schedule, knocked_in_at_valuation=bool(state.knocked_in))
 
     def _require_decided_before(self, d: datetime) -> None:
         """A pre-close copy at ``d`` needs every run-time schedule date before ``d`` decided (CP5).

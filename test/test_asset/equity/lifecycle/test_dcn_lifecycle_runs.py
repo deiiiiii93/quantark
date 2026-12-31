@@ -542,19 +542,6 @@ def test_time_of_day_run_instants_are_refused():
     t.observe(pd.Timestamp("2023-03-27 00:00"), t.product, flat_env_on(BOOKED), 5500.0)   # midnight: a date
 
 
-@pytest.mark.parametrize("consumer", ["backtest", "replay"])
-def test_pnl_explain_of_a_dcn_run_is_refused(consumer):
-    from quantark.pnlexplain.config import PnLExplainConfig
-
-    with pytest.raises(ValidationError, match="dcn-explain"):
-        if consumer == "backtest":
-            backtest_run(_pde(), pnl_explain=PnLExplainConfig())
-        else:
-            replay_run(AutocallableEngineConfig(pricing_engine_type=EngineType.PDE,
-                                                pde_params=PDEParams(accuracy="fast")),
-                       pnl_explain=PnLExplainConfig())
-
-
 # --- CP5 round 2 -----------------------------------------------------------------------------------------------
 
 def test_gap_calendar_replay_with_a_term_dividend_source():

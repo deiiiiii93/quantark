@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any, FrozenSet, Optional
 
 from quantark.asset.equity.product.deltaone import Futures, SpotInstrument
+from quantark.asset.equity.product.option.dcn_option import DCNOption
 from quantark.pnlexplain.base import MARKET_FACTORS, Factor
 from quantark.pnlexplain.equity.fingerprints import MATURITY_FLOOR
 from quantark.util.exceptions import NumericalError, ValidationError
@@ -49,7 +50,10 @@ def _tenor(product: Any, env: Any) -> Optional[float]:
     explicitly and read as tenor 0. Every other ``ValidationError`` (a
     malformed product or environment) propagates: no invented expiry.
     """
-    expiry = getattr(product, "exercise_date", None)
+    if isinstance(product, DCNOption):                     # dated by its schedule: it ends at the final observation
+        expiry = product.schedule.monthly[-1].observation_date
+    else:
+        expiry = getattr(product, "exercise_date", None)
     if expiry is None:
         expiry = getattr(product, "maturity_date", None)
     if getattr(product, "maturity", None) is None and expiry is None:

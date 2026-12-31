@@ -36,6 +36,18 @@ def is_terminal(state: Any) -> bool:
     )
 
 
+def _pending_pv(state: Any, point: ValuationPoint, env: Any) -> float:
+    """The ledger's receivables at ``point``: a DCN's on the environment's axis, as its engines and the run book time
+    them (``dcn_pending_pv``); every other product's by the ledger."""
+    from quantark.asset.equity.lifecycle.state import DCNLifecycleState
+
+    if isinstance(state, DCNLifecycleState):
+        from quantark.asset.equity.engine.dcn_valuation import dcn_pending_pv
+
+        return float(dcn_pending_pv(state.ledger, point, env))
+    return float(state.ledger.pending_pv(point, env))
+
+
 @dataclass(frozen=True)
 class ValuationSnapshot:
     product: Any
@@ -110,6 +122,6 @@ def value(
         if ledger is None:
             raise ValidationError("lifecycle_state requires a cashflow ledger")
         if ledger.cashflows:
-            pending = float(ledger.pending_pv(point, env))
+            pending = _pending_pv(state, point, env)
             paid = float(ledger.paid_total(point))
     return ValueBreakdown(contingent_mtm=contingent, pending_receivable_pv=pending, paid_cash=paid)

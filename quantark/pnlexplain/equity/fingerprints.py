@@ -20,6 +20,7 @@ from typing import Any, Mapping, Optional, Tuple
 import numpy as np
 
 from quantark.asset.equity.lifecycle.cashflows import LifecycleCashflowLedger, ValuationPoint
+from quantark.asset.equity.product.option.dcn_option import DCNOption
 from quantark.util.calendar.business_calendar import Calendar
 from quantark.util.exceptions import ValidationError
 from quantark.util.numerical import is_close
@@ -418,6 +419,36 @@ def _float_maturity(value: Any, what: str) -> float:
     return m
 
 
+def _check_dcn_roll(product_t0: DCNOption, alive: Any, days: int, pricing_env_t1: Any) -> None:
+    """``check_contract_roll`` of a DCN, which ages by its schedule's valuation date: the same terms and the same
+    schedule spec, valued on t1's date, holding exactly t0's rows and daily knock-in dates still ahead there. The
+    dates of t1 itself may be kept (before its close) or all gone (after it). A booking whose valuation date is later
+    does not age before it; one past its final observation stands on that date."""
+    replaced = ValidationError("contract replacement is not a time step")
+    if not isinstance(alive, DCNOption):
+        raise replaced
+    a, b = product_t0.schedule, alive.schedule
+
+    def terms(product):
+        return [(name, _normalize(value)) for name, value in _public_fields(product) if name != "schedule"]
+
+    spec = dataclasses.replace(a.spec, valuation_date=b.spec.valuation_date)
+    if terms(product_t0) != terms(alive) or spec != b.spec or not calendars_equal(a.calendar, b.calendar):
+        raise replaced
+    expected = a.valuation_date
+    if days:
+        t1 = expected + timedelta(days=days) if pricing_env_t1 is None else pricing_env_t1.valuation_date
+        expected = min(max(expected, t1), a.monthly[-1].observation_date)
+    if b.valuation_date != expected:
+        raise ValidationError(f"the alive DCN must be valued on {expected:%Y-%m-%d} (its contract rolled by {days} "
+                              f"days), not on {b.valuation_date:%Y-%m-%d}")
+    for ahead in (lambda d: d >= expected, lambda d: d > expected):
+        if (b.monthly == tuple(m for m in a.monthly if ahead(m.observation_date))
+                and b.daily_ki_dates == tuple(d for d in a.daily_ki_dates if ahead(d))):
+            return
+    raise replaced
+
+
 def check_contract_roll(
     product_t0: Any,
     product_alive_t1: Any,
@@ -453,6 +484,8 @@ def check_contract_roll(
     ``pricing_env_t1`` is the t1 environment that says which records are strictly past there; without it no
     outcome may change. A changed t0-recorded outcome is still refused.
     """
+    if isinstance(product_t0, DCNOption):
+        return _check_dcn_roll(product_t0, product_alive_t1, int(calendar_days), pricing_env_t1)
     run_fixings_expected = None
     if participates(product_t0):
         days0 = int(calendar_days) == 0
@@ -506,9 +539,10 @@ def check_contract_roll(
 
 BOOKKEEPING_FIELDS = frozenset({
     "observed_ko_indices", "observed_ki_indices", "observed_coupon_indices", "observed_post_ko_indices",
-    "valuation_point", "pending_settlement_cashflow", "settled",
+    "observed_row_indices", "valuation_point", "pending_settlement_cashflow", "settled",
 })   # change without an event; pricing-neutral (spec §8).
 # ``observed_post_ko_indices`` is the KO-reset schedule-2 analogue of ``observed_ko_indices``.
+# ``observed_row_indices`` is the DCN's: a coupon row observed and missed pays nothing and is no event.
 # ``valuation_point`` is the tracker's last-observation clock stamp: the snapshot
 # carries its own valuation point, so the stamp is bookkeeping, not contract state.
 # ``pending_settlement_cashflow`` / ``settled`` mirror the ledger for the replay

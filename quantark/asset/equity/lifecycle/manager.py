@@ -377,7 +377,10 @@ class PortfolioLifecycleManager:
         for position_id, position in portfolio.positions.items():
             env = portfolio.pricing_environments[position.underlying]
             if position_id in self._autocallable:
-                out[position_id] = self._autocallable[position_id].product_for_pricing(date, env)
+                tracker = self._autocallable[position_id]
+                # a DCN: a schedule date the run did not visit is dropped here, decided by ``process_day``
+                before = getattr(tracker, "contract_before_events", tracker.product_for_pricing)
+                out[position_id] = before(date, env)
             elif position_id in self._barrier:
                 out[position_id] = self._barrier[position_id].product_for_pricing(date, env)
             else:

@@ -118,6 +118,21 @@ Schedule-free float contracts (vanilla, American, cash-or-nothing digital)
 are rolled daily by the shared lifecycle manager and take the ordinary roll
 check.
 
+### DCN positions
+
+A DCN has no float maturity to roll. It ages by its schedule's valuation date: the t1 contract is the t0 contract with
+the same terms and schedule spec, valued on t1, holding exactly the rows and daily knock-in dates still ahead. Anything
+else raises `ValidationError`, the unmoved t0 contract included. For the t1 snapshot pass the tracker's
+`product_for_pricing(date)` after `observe`; for the transition's alive contract pass `contract_before_events(date)`
+taken before it. The backtest and replay recorders do both.
+
+- **An observation on a run date** is decided by the engine at that close, so a coupon, knock-in or knock-out shows in
+  the market and `time` rows and the event row is about 0.
+- **An observation the run did not visit** (another market's holiday) is dropped from the alive contract. Its expected
+  value leaves through `time` and the cash decided at the previous close enters through the event row: a coupon of
+  10,000 can read as -8,000 of time and +10,000 of event on that day.
+- **A coupon row that pays nothing** is bookkeeping, not an event.
+
 ## Position and portfolio
 
 `explain_position(pos_t0, pos_t1, trades=...)` handles the §9 case table:
