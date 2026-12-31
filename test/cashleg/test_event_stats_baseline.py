@@ -61,7 +61,8 @@ D9_CAUSES: Dict[str, str] = {
          "one-maturity layout; probabilities unchanged)",
     "e": "KI stream on its own axis (AT_KI legs pay on KI dates, or stop raising)",
     "f": "MC statistics on price() paths (T3, D14)",
-    "g": "REBASED now supported",
+    "g": "REBASED now supported (the event route; since 2026-12-31 the folded route too, on the Monte Carlo engine that "
+         "prices the note, while a grid engine refuses the product itself)",
     "h": "engine or state newly producing native statistics (DCN PDE, terminated DCN/V2 states, "
          "QUAD V1 Phoenix KO-at-valuation coupon stream)",
     "i": "npv := price() where the marched stats pv differed by round-off (Heston ADI ~2 ULP)",
@@ -472,6 +473,26 @@ def _rebased_now_supported(live: dict, banked: dict, record: dict) -> None:
     assert live.get("value") == leg.value(dist, env, cases.UNIT), live
 
 
+def _rebased_now_folded(live: dict, banked: dict, record: dict) -> None:
+    """Cause (g), the folded route. Base refused every REBASED fold (``CapabilityError``). Now Monte Carlo's folded leg
+    is the leg on the distribution checked against the price's own paths; an AutocallableCashLeg booked on the
+    contract's dates refuses the candidate axis, as on the event route; an engine that does not price the note refuses
+    it with the error its ``price()`` raises."""
+    assert banked.get("raises") == "CapabilityError" and "REBASED" in banked["message"], banked
+    if record["leg"].startswith("autocallable_"):
+        assert live.get("raises") == "ValidationError" and "schedule" in live["message"], live
+        return
+    if not record["case"].startswith("mc_"):
+        price = live_outcome(RECORDS[f"{record['case']}__-__price"])
+        assert "raises" in price and live == price, (live, price)
+        return
+    dist, env = _rebased_distribution_on_the_same_paths(record)
+    expected = _leg(record).value(dist, env, cases.UNIT)
+    if record["route"] == "fold_total":                 # the note and the leg in one solve
+        expected += live_outcome(RECORDS[f"{record['case']}__-__price"])["value"]
+    assert abs(float(live["value"]) - expected) <= 1e-12 * float(record["scale"]), (live, expected)
+
+
 _T9_KI_AXIS = ("mc_snowball__snowball_cki", "mc_heston_snowball__snowball_cki", "mc_lv_snowball__snowball_cki",
                "mc_snowball__snowball_reverse", "mc_snowball__snowball_cki_ko_at_valuation",
                "mc_snowball__ko_reset_absolute", "mc_snowball__ko_reset_absolute_cki")
@@ -489,6 +510,17 @@ _T9_REBASED = ("mc_snowball__ko_reset_rebased__-__event_npv",) + tuple(
                 "fixed_at_maturity_no_ko", "fixed_at_maturity_with_ki", "fixed_at_maturity_any",
                 "autocallable_margin_nmp_both", "autocallable_backend_premium_no_ko",
                 "autocallable_rebate_with_ki", "autocallable_backend_interest_coupon")
+)
+
+#: every folded record of the REBASED note but the two legs no engine folds (AT_KI, the coupon stream)
+_REBASED_FOLDED = tuple(
+    f"{engine}__ko_reset_rebased__{leg}__{route}"
+    for engine in ("mc_snowball", "pde_ko_reset", "quad_v1_ko_reset", "quad_v2_ko_reset")
+    for leg in ("deterministic", "accrual_truncate_enter", "accrual_truncate_complete",
+                "accrual_truncate_at_maturity", "accrual_full_schedule", "fixed_at_ko", "fixed_at_maturity_no_ko",
+                "fixed_at_maturity_with_ki", "fixed_at_maturity_any", "autocallable_margin_nmp_both",
+                "autocallable_backend_premium_no_ko", "autocallable_rebate_with_ki")
+    for route in ("fold_total", "fold_drilldown")
 )
 
 # --- moves (T10: MC Phoenix and the vol-model Phoenix engines produce EventStatistics) -------------------------
@@ -1618,6 +1650,7 @@ EXPECTED_MOVES: Dict[str, MovedBy] = {
     **{f"{case}__fixed_at_ki__event": MovedBy("a", _knock_in_after_ko_removed) for case in _T9_KI_AFTER_KO},
     **{rid: MovedBy("d", _ko_reset_maturity_on_its_own_date) for rid in _T9_KO_RESET_MATURITY},
     **{rid: MovedBy("g", _rebased_now_supported) for rid in _T9_REBASED if rid not in _RUN9_PUT_AT_EXERCISE},
+    **{rid: MovedBy("g", _rebased_now_folded) for rid in _REBASED_FOLDED},
     # T10: MC Phoenix statistics
     **{f"{case}__fixed_at_ki__event": MovedBy("e", _knock_in_on_its_own_axis_before_any_ko) for case in _T10_KI_AXIS},
     # T11: MC DCN statistics

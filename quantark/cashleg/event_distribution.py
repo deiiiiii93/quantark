@@ -637,8 +637,11 @@ class EventDistribution:
         """The D29 survival nodes with the maturity-type mass determined before each node put back (the part
         ``survival_at`` holds between nodes). Computed once per distribution; the arithmetic is the per-read one it
         replaces, so every read is bit-identical (CP8 minor: it was rebuilt on every read, quadratic on REBASED)."""
-        settled_before = np.array([self._settled_before(float(u)) for u in self.survival_times])
-        return self.survival_probability + settled_before
+        # nodes with the same terminations behind them share one sum: a knock-in-dependent axis has many nodes, few ends
+        behind = np.searchsorted(np.sort(self.terminal_times), self.survival_times - Tolerance.ZERO, side="left")
+        first = {int(n): float(u) for n, u in zip(behind[::-1], self.survival_times[::-1])}
+        settled = {n: self._settled_before(u) for n, u in first.items()}
+        return self.survival_probability + np.array([settled[int(n)] for n in behind])
 
     def _settled_before(self, t: float) -> float:
         """Maturity-type mass determined strictly before ``t`` (beyond ``Tolerance.ZERO``)."""

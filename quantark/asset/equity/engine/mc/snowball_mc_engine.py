@@ -24,6 +24,7 @@ from quantark.montecarlo.std_error import sample_std_error
 from quantark.asset.equity.engine.base_engine import BaseEngine
 from quantark.asset.equity.engine.capabilities import SettlementSupport
 from quantark.asset.equity.engine.event_stats import EventStatistics
+from quantark.asset.equity.engine.ko_reset_rebased_axis import rebased_knock_out_axis
 from quantark.asset.equity.engine.settlement_support import (
     first_schedule_payment_time,
     first_schedule_terminal_timing,
@@ -143,11 +144,6 @@ class _FoldedPayoffMixin:
         """
         if overlay.is_empty:
             return self.price(product, pricing_env, lifecycle_state=lifecycle_state)
-        if (
-            isinstance(product, KnockOutResetSnowballOption)
-            and product.post_ko_mode != PostKOScheduleMode.ABSOLUTE
-        ):
-            self._refuse_rebased_fold()
         with self._folding(overlay):
             return self.price(product, pricing_env, lifecycle_state=lifecycle_state)
 
@@ -165,15 +161,6 @@ class _FoldedPayoffMixin:
                 "of folded and plain solves are refused on it"
             )
         return None
-
-    @staticmethod
-    def _refuse_rebased_fold():
-        from quantark.execution.errors import CapabilityError
-
-        raise CapabilityError(
-            "a REBASED KO-reset schedule settles at knock-in-dependent times; cash legs "
-            "cannot be folded onto it"
-        )
 
     def _refuse_expired_fold(self) -> None:
         """At zero time to maturity the event structure is trivial: folded cash has no event."""
@@ -2438,13 +2425,9 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
         settlement_times = np.zeros(num_paths, dtype=float)
 
         # Folded cash legs (price_folded only): bound to the records and branch settlements paid below
-        fold = None
+        fold = rebased_post_cash = None
         if self._fold is not None:
-            if post_mode != PostKOScheduleMode.ABSOLUTE:
-                self._refuse_rebased_fold()
-            fold = self._bound_fold(
-                [("pre", float(t), float(p)) for t, p in zip(pre_times, pre_settlement_times)]
-                + [("post", float(t), float(p)) for t, p in zip(post_times, post_settlement_times)],
+            terminals = (
                 (
                     float(pre_maturity),
                     float(first_schedule_terminal_timing(
@@ -2453,9 +2436,21 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
                 ),
                 (knocked_in_end, knocked_in_payment),
             )
-            n_pre = len(pre_times)
-            pre_payoffs = pre_payoffs + fold[0][:n_pre]
-            post_payoffs = post_payoffs + fold[0][n_pre:]
+            if post_mode == PostKOScheduleMode.ABSOLUTE:
+                fold = self._bound_fold(
+                    [("pre", float(t), float(p)) for t, p in zip(pre_times, pre_settlement_times)]
+                    + [("post", float(t), float(p)) for t, p in zip(post_times, post_settlement_times)],
+                    *terminals,
+                )
+                n_pre = len(pre_times)
+                pre_payoffs = pre_payoffs + fold[0][:n_pre]
+                post_payoffs = post_payoffs + fold[0][n_pre:]
+            else:
+                # schedule 2 starts at the knock-in: its cash is per (knock-in record, offset)
+                axis = rebased_knock_out_axis(product, pricing_env)
+                fold = self._bound_fold(axis.slots, *terminals)
+                pre_payoffs = pre_payoffs + fold[0][axis.pre_index]
+                rebased_post_cash = fold[0][axis.post_index] if fold[0].size else None
 
         if is_pre_ko.any():
             ko_idx = first_pre_idx[is_pre_ko]
@@ -2491,6 +2486,8 @@ class SnowballMCEngine(_FoldedPayoffMixin, EventStatsRecordingMixin, BaseEngine)
                     * accrual
                 )
                 payoffs[idx] = principal_component + coupon
+                if rebased_post_cash is not None:
+                    payoffs[idx] += rebased_post_cash[first_ki_idx[idx], local_idx]
                 if product.accrual_config.coupon_pay_type == CouponPayType.INSTANT:
                     determination_times = post_table[first_ki_idx[idx], local_idx]
                     settlement_times[idx] = self._resolve_payment_time_array(

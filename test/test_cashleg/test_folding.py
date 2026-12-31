@@ -160,15 +160,6 @@ def test_zero_quantity_cannot_fold():
         fold_cash_legs([_accrual()], product, env, quantity=0.0, unit_notional=100.0)
 
 
-def test_rebased_ko_reset_is_refused():
-    from copy import deepcopy
-    from quantark.util.enum import PostKOScheduleMode
-    rebased = deepcopy(make_ko_reset(KO_RESET))
-    rebased.post_ko_mode = PostKOScheduleMode.REBASED
-    with pytest.raises(CapabilityError, match="REBASED"):
-        fold_cash_legs([_accrual()], rebased, ko_reset_env(), quantity=1.0, unit_notional=100.0)
-
-
 # --- AC2: structure and the anchored decomposition, against the PDE event route -------------
 
 @pytest.mark.parametrize("quantity", [1.0, -3.0])

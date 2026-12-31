@@ -44,7 +44,7 @@ from quantark.execution.errors import CapabilityError
 from quantark.modelvalidation.builders.equity_ko_reset import make_ko_reset
 from quantark.montecarlo.conditional_snowball import conditional_standard_snowball_moments
 from quantark.util.calendar import CalendarType, create_calendar
-from quantark.util.enum import CouponPayType, PostKOScheduleMode
+from quantark.util.enum import CouponPayType
 from quantark.util.enum.engine_enums import MonteCarloMethod
 from quantark.util.exceptions import ValidationError
 
@@ -573,23 +573,6 @@ def test_an_expired_product_refuses_a_non_empty_overlay(engine_cls, build):
 
 
 # --- AC12 / fail closed -------------------------------------------------------------------------
-
-def _rebased(product):
-    product = deepcopy(product)
-    product.post_ko_mode = PostKOScheduleMode.REBASED
-    return product
-
-
-def test_a_rebased_ko_reset_refuses_folding():
-    _, product, env = _dated_ko_reset_case()
-    overlay = _hand_overlay(product, env, ko=1.0)
-    rebased = _rebased(product)
-    with pytest.raises(CapabilityError, match="REBASED"):
-        SnowballMCEngine(_params()).price_folded(rebased, env, overlay)
-    with pytest.raises(CapabilityError, match="REBASED"):
-        fold_cash_legs(_legs(_route(KOResetSnowballPDESolver(PDEParams()), product, env).event_distribution, env,
-                             splitting=True), rebased, env, quantity=1.0, unit_notional=100.0)
-
 
 @pytest.mark.parametrize("family", ["snowball", "phoenix", "lv_snowball", "heston_snowball"])
 def test_an_overlay_built_for_another_schedule_is_refused(family):

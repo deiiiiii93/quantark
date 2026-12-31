@@ -19,8 +19,8 @@ A knock-in already in force at the valuation is a past event (controller ruling 
 takes nothing from the distribution on a knocked-in note (an unpaid past knock-in payment is a receivable, valued
 where the producer emits one), while the statistics keep the carried knock-in as DESIGN §4.5's row at 0.
 
-The folded route refuses a REBASED note (DESIGN §4.11: its settlement is knock-in dependent); on the knocked-in
-note's ABSOLUTE copy every foldable leg folds and equals the same direct valuation.
+The folded route puts the legs' cash on the same axis inside the solve, on both states: every foldable leg equals
+the same direct valuation.
 """
 from __future__ import annotations
 
@@ -393,49 +393,63 @@ def test_a_rebased_leg_off_the_candidate_axis_refuses():
         booked.value(dist, env, cases.UNIT)
 
 
-@pytest.mark.parametrize("name", LEG_NAMES)
-def test_the_folded_route_refuses_a_rebased_note(name):
-    """DESIGN §4.11: folding a REBASED note stays refused (its settlement is knock-in dependent); a KI or coupon
-    leg is refused by the fold binder before that."""
-    engine, product, env = _engine(), _product("unknocked"), cases.flat_env()
-    leg = legs("unknocked")[name]
-    with pytest.raises(CapabilityError, match="REBASED|cannot be folded"):
-        folded_trade_value(engine, product, env, [leg], quantity=1.0, unit_notional=cases.UNIT, mode=FoldMode.TOTAL)
-
-
-#: on the knocked-in note's ABSOLUTE copy the fold binder takes every leg but a knock-in or coupon stream
+#: the fold binder takes every leg but one reading a knock-in or coupon stream, on both states
 _FOLDABLE = tuple(n for n in LEG_NAMES if n not in ("fixed_at_ki", *NO_COUPON_STREAM))
 
 
 @lru_cache(maxsize=None)
-def _knocked_in_drilldown():
-    engine, product, env = _engine(), _product("knocked_in"), cases.flat_env()
-    chosen = [legs("knocked_in")[n] for n in _FOLDABLE]
+def _drilldown(state: str):
+    engine, product, env = _engine(), _product(state), cases.flat_env()
+    chosen = [legs(state)[n] for n in _FOLDABLE]
     return folded_trade_value(engine, product, env, chosen, quantity=1.0, unit_notional=cases.UNIT,
                               mode=FoldMode.DRILLDOWN)
 
 
 @pytest.mark.parametrize("name", _FOLDABLE)
-def test_the_folded_route_on_the_knocked_in_note_equals_the_same_path_valuation(name):
+@pytest.mark.parametrize("state", STATES)
+def test_the_folded_route_equals_the_same_path_valuation(state, name):
     """Folded into the same Monte Carlo solve (same seed, same paths), each leg's DRILLDOWN value and its TOTAL fold
-    less the plain npv equal the direct valuation to round-off."""
-    leg = legs("knocked_in")[name]
-    expected = direct_value("knocked_in", name)
-    folded = _knocked_in_drilldown()
-    assert folded.npv == event_route("knocked_in")[2]
+    less the plain npv equal the direct valuation to round-off. Un-knocked, the second schedule's knock-out cash sits
+    on the candidate axis: every knock-in date + offset."""
+    leg = legs(state)[name]
+    expected = direct_value(state, name)
+    folded = _drilldown(state)
+    assert folded.npv == event_route(state)[2]
     assert abs(folded.per_leg[name] - expected) <= ROUND_OFF * _scale(leg), (name, folded.per_leg[name], expected)
-    engine, product, env = _engine(), _product("knocked_in"), cases.flat_env()
+    engine, product, env = _engine(), _product(state), cases.flat_env()
     total = folded_trade_value(engine, product, env, [leg], quantity=1.0, unit_notional=cases.UNIT,
                                mode=FoldMode.TOTAL).total
     assert abs((total - folded.npv) - expected) <= ROUND_OFF * _scale(leg), (name, total - folded.npv, expected)
 
 
 @pytest.mark.parametrize("name", ("fixed_at_ki", *NO_COUPON_STREAM))
-def test_the_fold_binder_refuses_knock_in_and_coupon_legs_on_the_knocked_in_note(name):
-    engine, product, env = _engine(), _product("knocked_in"), cases.flat_env()
+@pytest.mark.parametrize("state", STATES)
+def test_the_fold_binder_refuses_knock_in_and_coupon_legs(state, name):
+    engine, product, env = _engine(), _product(state), cases.flat_env()
     with pytest.raises(CapabilityError, match="cannot be folded"):
-        folded_trade_value(engine, product, env, [legs("knocked_in")[name]], quantity=1.0, unit_notional=cases.UNIT,
+        folded_trade_value(engine, product, env, [legs(state)[name]], quantity=1.0, unit_notional=cases.UNIT,
                            mode=FoldMode.TOTAL)
+
+
+def test_a_folded_leg_off_the_candidate_axis_refuses():
+    """As on the event route: a leg with no entry for a reachable knock-in date + offset has no value there."""
+    leg = legs("unknocked")["autocallable_rebate_with_ki"]
+    pre = np.array(_times(_product("unknocked").barrier_config.ko_observation_schedule))
+    booked = replace(leg, observation_schedule=tuple(pre), accrual_factors=tuple(np.linspace(0.3, 1.0, pre.size)),
+                     settlement_schedule=tuple(pre + 0.01))
+    with pytest.raises(ValidationError, match="schedule entry"):
+        folded_trade_value(_engine(), _product("unknocked"), cases.flat_env(), [booked], quantity=1.0,
+                           unit_notional=cases.UNIT, mode=FoldMode.TOTAL)
+
+
+def test_the_fold_axis_is_the_statistics_axis():
+    """The solve-free slots are the event route's knock-out rows: same times, same payments, same order."""
+    from quantark.cashleg.folding import _event_structure
+
+    _, dist, _, env = event_route("unknocked")
+    ko = _event_structure(_product("unknocked"), env).ko
+    np.testing.assert_array_equal([s.determination_time for s in ko], dist.stream_times[EventType.KO])
+    np.testing.assert_array_equal([s.payment_time for s in ko], dist.payment_times[EventType.KO])
 
 
 # --- one contract, two layouts (T23 follow-up: REBASED survival follows the ABSOLUTE layout) --------------------

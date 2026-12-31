@@ -16,7 +16,8 @@ then prices product and legs together.
 The basis distributions come from the event route's own conversion code
 (``EventDistribution.from_statistics``) fed a solve-free structural
 ``EventStatistics`` record on the product's event axis (the shared observation
-grid; DCN: ``dcn_fold_slots``), so the folded structure is the event route's,
+grid; DCN: ``dcn_fold_slots``; a KO-reset whose second schedule starts at the
+knock-in: ``rebased_knock_out_axis``), so the folded structure is the event route's,
 not a re-derivation.
 """
 
@@ -306,6 +307,7 @@ def _structure_statistics(
     coupon_payments=None,
     coupon_payment_dates=None,
     termination=None,
+    post_ki_offsets=None,
 ):
     """Solve-free ``EventStatistics`` of given event weights on a product's event axis (zero cash).
 
@@ -321,6 +323,7 @@ def _structure_statistics(
         ReceivablesTable,
         StatisticsProvenance,
         build_cash_ledger,
+        build_rebased_cash_ledger,
     )
 
     times = np.asarray(times, dtype=float)
@@ -352,12 +355,14 @@ def _structure_statistics(
     return EventStatistics(
         product_family=family, pv=0.0, observations=observations, coupons=coupons, maturity=maturity_row,
         termination=termination,
+        post_ki_offsets=post_ki_offsets,
         ki_settlement=ki_row,
         knock_in=KnockInStatistics(probability=None, probability_no_ko=ki_row.probability, expected_time=None,
                                    expected_loss=None),
         ki_table=None, receivables=receivables,
-        ledger=build_cash_ledger(observations=observations, coupons=coupons, maturity=maturity_row,
-                                 ki_settlement=ki_row, receivables=receivables),
+        ledger=(build_cash_ledger(observations=observations, coupons=coupons, maturity=maturity_row,
+                                  ki_settlement=ki_row, receivables=receivables) if post_ki_offsets is None
+                else build_rebased_cash_ledger(termination=termination, receivables=receivables)),
         expected_lifetime=float(np.sum(observations.probability * times)) + (float(p_no_ki) + float(p_ki)) * final_time,
         provenance=StatisticsProvenance(statistics_model="fold_structure", price_model="fold_structure"),
         unavailable=unavailable,
@@ -445,15 +450,10 @@ def _ko_reset_structure(product, pricing_env) -> _Structure:
     """KO-reset: both schedules on one axis (pre first at a tie) and the two maturity buckets."""
     from quantark.asset.equity.engine.settlement_support import (
         first_schedule_payment_time, first_schedule_settlement, resolve_terminal_timing)
-    from quantark.execution.errors import CapabilityError
     from quantark.util.enum import CouponPayType, PostKOScheduleMode
 
     if product.post_ko_mode == PostKOScheduleMode.REBASED:
-        # DESIGN §4.11: out of scope until a fold binder takes the absolute termination distribution
-        raise CapabilityError(
-            "a REBASED KO-reset settles at knock-in-dependent times; its cash legs cannot be folded "
-            "(no fold binder takes the absolute termination distribution); value them on the event route"
-        )
+        return _rebased_structure(product, pricing_env)
     tau = float(product.get_maturity(pricing_env))
     if is_non_positive(tau, tol=0.0):                   # the engines' expired outcome: trivial
         return _trivial_structure(product, pricing_env)
@@ -512,6 +512,62 @@ def _ko_reset_structure(product, pricing_env) -> _Structure:
         ki=NoteEnd("post", post_maturity, post_maturity + delay),
         distribution=distribution,
     )
+
+
+def _rebased_structure(product, pricing_env) -> _Structure:
+    """An un-knocked REBASED KO-reset: its second schedule starts at the knock-in, so its knock-outs sit on every date
+    a knock-in record can place one (``rebased_knock_out_axis``, the axis of the event route's statistics). Only Monte
+    Carlo prices such a note; its engine binds the slots to the same axis."""
+    from quantark.asset.equity.engine.event_stats import PostKIOffsetTable, TerminationDistribution
+    from quantark.asset.equity.engine.ko_reset_rebased_axis import rebased_knock_out_axis
+    from quantark.asset.equity.engine.settlement_support import (
+        first_schedule_terminal_timing, resolve_terminal_timing)
+
+    if is_non_positive(float(product.get_maturity(pricing_env)), tol=0.0):
+        return _trivial_structure(product, pricing_env)
+    axis = rebased_knock_out_axis(product, pricing_env)
+    pre_maturity = float(product.get_pre_maturity_time(pricing_env))
+    terminal = resolve_terminal_timing(product, pricing_env)
+    no_ki = NoteEnd("pre", pre_maturity, float(first_schedule_terminal_timing(
+        product, pricing_env, determination_time=pre_maturity).payment_time))
+    ki = NoteEnd("post", float(terminal.determination_time), float(terminal.payment_time))
+    slots = tuple(NoteEnd(schedule, t, p) for schedule, t, p in axis.slots)
+    is_pre = np.array([slot.schedule == "pre" for slot in slots], dtype=bool)
+
+    # the termination rows: the knock-outs, the never-knocked-in maturity, the knocked-in settlement, by time (at one
+    # time in that order), as the statistics list them
+    ends = (*slots, no_ki, ki)
+    events = np.array([*("ko_pre" if pre else "ko_post" for pre in is_pre), "maturity", "ki_settlement"], dtype=object)
+    rank = np.array([*(0 if pre else 1 for pre in is_pre), 2, 3])
+    times = np.array([end.determination_time for end in ends], dtype=float)
+    pays = np.array([end.payment_time for end in ends], dtype=float)
+    order = np.lexsort((pays, rank, times))
+    nodes, node_of = np.unique(times, return_inverse=True)
+    knocks_out = rank < 2
+    pre_times, pre_pays = times[:-2][is_pre], pays[:-2][is_pre]
+
+    def distribution(p_ko, p_no_ki, p_ki):
+        p = np.r_[np.asarray(p_ko, dtype=float), float(p_no_ki), float(p_ki)]
+        # a knock-out leaves at its own time; a maturity counts as alive at its time and is gone at every later one
+        left = np.bincount(node_of, weights=np.where(knocks_out, p, 0.0), minlength=nodes.size)
+        settled = np.bincount(node_of, weights=np.where(knocks_out, 0.0, p), minlength=nodes.size)
+        survival = 1.0 - np.cumsum(left) - np.r_[0.0, np.cumsum(settled)[:-1]]
+        zeros = np.zeros(times.size)
+        termination = TerminationDistribution(
+            times=times[order], payment_times=pays[order], event=tuple(events[order]), probability=p[order],
+            discounted_cash=zeros, cash_to_pay=zeros, survival_times=nodes, survival=survival)
+        p_pre = p[:-2][is_pre]
+        stats = _structure_statistics(
+            family="ko_reset", times=pre_times, payments=pre_pays, p_ko=p_pre, survival=1.0 - np.cumsum(p_pre),
+            schedule=("pre",) * pre_times.size, p_no_ki=p_no_ki, p_ki=p_ki, termination=termination,
+            maturity=dict(time=no_ki.determination_time, payment_time=no_ki.payment_time),
+            ki_settlement=dict(time=ki.determination_time, payment_time=ki.payment_time),
+            # the same knocked-in outcomes by offset from the knock-in: the conversion reads the termination rows
+            post_ki_offsets=PostKIOffsetTable(offsets=[0.0], kind=("ki_settlement",), probability=[float(p_ki)],
+                                              discounted_cash=[0.0], cash_to_pay=[0.0]))
+        return EventDistribution.from_statistics(stats)
+
+    return _Structure(ko=slots, no_ki=no_ki, ki=ki, distribution=distribution)
 
 
 def _dcn_structure(product, pricing_env) -> _Structure:
@@ -595,7 +651,11 @@ def note_end_schedule(product, pricing_env) -> NoteEndSchedule:
             depends on when the knock-in happens.
     """
     from quantark.execution.errors import CapabilityError
+    from quantark.util.enum import PostKOScheduleMode
 
+    if getattr(product, "post_ko_mode", None) == PostKOScheduleMode.REBASED:
+        raise CapabilityError("a REBASED KO-reset's second schedule depends on when the knock-in happens: it has no "
+                              "one schedule of ends")
     structure = _note_structure(product, pricing_env)
     if structure is None:
         raise CapabilityError(f"a {type(product).__name__} has no knock-out schedule that ends it")
