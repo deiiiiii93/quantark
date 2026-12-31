@@ -7,6 +7,8 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.21.3] - 2026-12-31
+
 ### Added
 
 - **KO-reset snowballs with a separate reset trigger on the Heston and Heston-SLV PDE.** `HestonKOResetSnowballPDESolver`
