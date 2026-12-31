@@ -7,6 +7,8 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+## [0.21.4] - 2026-12-31
+
 ### Added
 
 - **SA-CCR basis and volatility hedging sets** (d291 paragraphs 162-163 and 184; CRE52.46, 52.47 and 52.73); both were
