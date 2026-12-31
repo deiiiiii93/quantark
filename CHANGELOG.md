@@ -17,6 +17,19 @@ During 0.x the public API may still change between minor versions.
   `IR:USD:BASIS:SOFR-3M/SOFR-OIS`. FX has no basis transactions: a two-currency swap is a regular FX trade. Trades of one
   basis set that carry different supervisory factors are refused. Results without these trades are unchanged bit for bit.
 
+### Fixed
+
+- **SA-CVA exposure with a term-structure dividend.** With a flat rate curve the paths used one flat dividend yield (the
+  longest maturity's) while each node was repriced on the original curve, without a warning: on a three-year call with a
+  dividend falling from 10% to 2% the discounted exposure was up to 8.5% too low (now within 0.6%, the flat dividend's own
+  simulation error). With a term rate curve the engine refused the run. The paths now drift on the forward dividend and the
+  as-of environment rolls the dividend curve, so interest-rate delta runs on it too. The historical exposure engine
+  reprices on the same rolled curve.
+- **SA-CVA exposure of Snowball, KO-reset and Phoenix trades on a term-structure rate or dividend.** The paths used the flat
+  rate and yield at maturity while the value surfaces were priced on the curves. On a one-year Snowball the discounted
+  value drifted 0.9% from the price with either curve and 1.7% with both; now under 0.1%.
+- Trades on one underlying must share the whole dividend curve in SA-CVA; only the yield at the horizon was compared.
+
 ## [0.21.3] - 2026-12-31
 
 ### Added

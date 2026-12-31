@@ -14,6 +14,7 @@ from dataclasses import replace
 from datetime import timedelta
 
 from quantark.param import SpotQuote
+from quantark.param.carry.dividend import is_flat_dividend_yield
 from quantark.param.rrf.rate_curve import is_flat_rate_curve
 from quantark.util.calendar import DayCountConvention
 from quantark.util.exceptions import ValidationError
@@ -24,8 +25,9 @@ _DAY_DENOM = {DayCountConvention.CALENDAR_DAYS: 365.0, DayCountConvention.ACT_36
 def equity_asof_env(base_env, spot, t):
     """Clone ``base_env`` rolled forward to year-fraction ``t`` with ``spot``.
 
-    Keeps the (deterministic) rate/vol/dividend term structures; advances
-    ``valuation_date`` by ``round(t * 365)`` days so date-based products roll down.
+    Rate and dividend term structures are the FORWARD curves from ``t`` onward (``rolled``);
+    the vol surface is kept as it is. Advances ``valuation_date`` by ``round(t * 365)`` days so
+    date-based products roll down.
     """
     if base_env.spot_quote is None:
         raise ValidationError("base_env requires a spot_quote for equity roll-down")
@@ -49,4 +51,8 @@ def equity_asof_env(base_env, spot, t):
     curve = getattr(base_env, "rate_curve", None)
     if curve is not None and not is_flat_rate_curve(curve):
         out = replace(out, rate_curve=curve.rolled(float(t)))
+    # The dividend rolls by the same rule: q'(tau) tau = q(t + tau)(t + tau) - q(t) t.
+    div = getattr(base_env, "div_yield", None)
+    if div is not None and not is_flat_dividend_yield(div):
+        out = replace(out, div_yield=div.rolled(float(t)))
     return out

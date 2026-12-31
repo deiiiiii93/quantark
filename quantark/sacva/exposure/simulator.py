@@ -128,11 +128,12 @@ class MonteCarloExposureEngine(ExposureEngine):
         key = self._underlying_key(phoenix)
         env = phoenix.env
         horizon = float(times[-1])
+        step_rates, step_divs = self._step_forwards([key], {key: env}, times)
         paths = StatePathGenerator(
             keys=[key], spots=[float(env.spot)], vols=[spec.vol],
             rates=[float(env.get_rate(horizon))], divs=[float(env.get_div_yield(horizon))],
             corr=[[1.0]], grid_times=times, num_paths=self.config.num_paths,
-            seed=self.config.seed).generate()
+            seed=self.config.seed, step_rates=step_rates, step_divs=step_divs).generate()
         state = PhoenixStateMachine(
             coupon_barrier=spec.coupon_barrier, ko_barrier=spec.ko_barrier,
             direction=spec.direction, obs_idx=spec.obs_idx, num_obs=spec.num_obs,
@@ -193,11 +194,10 @@ class MonteCarloExposureEngine(ExposureEngine):
                                   event_times=[])
         times = grid.times
         self._check_market_consistency(priced, times)
-        # Term-structure-consistent drift: when any underlying's discount curve is not flat
-        # (ZeroCurve, clock-wrapped or rolled curves), the per-step drift is the exact integrated
-        # forward (rate-div) so the spot distribution at every node is exact (required for
-        # IR delta). Flat curves keep the scalar-drift path (byte-identical), so existing
-        # flat-curve exposure is unchanged.
+        # Term-structure-consistent drift: when any underlying's discount curve or dividend is not
+        # flat, the per-step drift is the exact integrated forward (rate-div), so the spot
+        # distribution at every node is exact (required for IR delta). Flat curves keep the
+        # scalar-drift path.
         step_rates, step_divs = self._step_forwards(keys, market_env, times)
         gen = StatePathGenerator(keys=keys, spots=spots, vols=vols, rates=rates,
                                  divs=divs, corr=corr, grid_times=times,
@@ -228,7 +228,7 @@ class MonteCarloExposureEngine(ExposureEngine):
 
         A counterparty's trades must share ONE reporting discount curve (v1 single
         reporting currency), and all trades on the same underlying must agree on the
-        GBM factor inputs (spot/rate/div/vol over the horizon) — there is exactly one
+        GBM factor inputs (spot, vol over the horizon, dividend at every node) — there is exactly one
         simulated process per underlying, so disagreeing market data is ill-defined
         rather than something to silently pick one of.
         """
@@ -244,9 +244,8 @@ class MonteCarloExposureEngine(ExposureEngine):
                     "reporting discount curve (v1 single reporting currency)")
             k = self._underlying_key(tr)
             sp = float(tr.env.spot)
-            market = (sp, float(tr.env.get_rate(horizon)),
-                      float(tr.env.get_div_yield(horizon)),
-                      float(tr.env.get_vol(sp, horizon)))
+            market = (sp, float(tr.env.get_rate(horizon)), float(tr.env.get_vol(sp, horizon)),
+                      *(float(tr.env.get_div_yield(float(t))) for t in times if float(t) > 0.0))
             if k in by_key:
                 if not np.allclose(by_key[k], market, rtol=1e-9, atol=1e-12):
                     raise ValidationError(
@@ -259,18 +258,23 @@ class MonteCarloExposureEngine(ExposureEngine):
     def _step_forwards(self, keys, market_env, times):
         """Per-(asset, step) forward rate/div for term-structure drift, or (None, None).
 
-        Activated only when some underlying carries a non-flat discount curve
-        (``is_flat_rate_curve`` false). The integrated rate R(t)=-ln DF(t) and integrated dividend Q(t)=q(t)*t are
-        differenced over each step: forward = (X(t_{j+1})-X(t_j))/dt_j. For a flat curve
-        this reproduces the constant rate, so flat-only portfolios are left on the scalar
-        path (returns None) and are byte-identical to before.
+        Activated when some underlying carries a non-flat discount curve (``is_flat_rate_curve``
+        false) or a dividend yield that is not the same at every node. The integrated rate
+        R(t)=-ln DF(t) and integrated dividend Q(t)=q(t)*t are differenced over each step:
+        forward = (X(t_{j+1})-X(t_j))/dt_j, so the simulated forward of every node is the curves'
+        and agrees with the as-of repricer, which rolls both curves (``equity_asof_env``). Flat
+        portfolios are left on the scalar path (returns None).
         """
+        div_yields = {k: [float(market_env[k].get_div_yield(float(t))) for t in times if float(t) > 0.0]
+                      for k in keys}
+        flat_div = {k: all(q == qs[0] for q in qs) for k, qs in div_yields.items()}
         term = any(getattr(market_env[k], "rate_curve", None) is not None
                    and not is_flat_rate_curve(getattr(market_env[k], "rate_curve", None))
-                   for k in keys)
+                   for k in keys) or not all(flat_div.values())
         if not term:
             return None, None
-        dt = np.diff(np.asarray(times, dtype=float))
+        times = np.asarray(times, dtype=float)
+        dt = np.diff(times)
         step_rates, step_divs = [], []
         for k in keys:
             e = market_env[k]
@@ -278,17 +282,12 @@ class MonteCarloExposureEngine(ExposureEngine):
             if np.any(df <= 0):
                 raise ValidationError(f"non-positive discount factor on underlying {k}")
             step_rates.append(np.diff(-np.log(df)) / dt)
-            # The as-of repricer rolls only the RATE curve forward (``rolled``), so a
-            # non-flat dividend would make the simulated drift and the node repricing
-            # inconsistent. Require an EXACTLY flat dividend (raise, not approximate): check
-            # the SOURCE yields for exact equality rather than approximate-comparing
-            # computed forwards. The forward-dividend roll-down is a deferred extension.
-            qs = [float(e.get_div_yield(float(t))) for t in times if float(t) > 0.0]
-            if any(q != qs[0] for q in qs):
-                raise ValidationError(
-                    f"term-structure exposure requires a flat dividend on underlying {k}; "
-                    "a term-structure dividend roll-down is not supported")
-            step_divs.append(np.full(dt.shape[0], qs[0]))
+            qs = div_yields[k]
+            if flat_div[k]:
+                step_divs.append(np.full(dt.shape[0], qs[0]))
+            else:
+                cumulative = np.concatenate(([0.0], np.asarray(qs) * times[1:]))
+                step_divs.append(np.diff(cumulative) / dt)
         return np.asarray(step_rates), np.asarray(step_divs)
 
     def _corr_matrix(self, keys):
@@ -372,6 +371,7 @@ class MonteCarloExposureEngine(ExposureEngine):
         keys, spots, vols, rates, divs = [], [], [], [], []
         snow_spot = float(snow.env.spot)
         seen = {snow_key: snow_spot}
+        market_env = {snow_key: snow.env}
         keys.append(snow_key)
         spots.append(snow_spot)
         vols.append(spec.vol)
@@ -385,15 +385,20 @@ class MonteCarloExposureEngine(ExposureEngine):
                         f"inconsistent spot for underlying {k} across trades")
                 continue
             seen[k] = float(t.env.spot)
+            market_env[k] = t.env
             keys.append(k)
             spots.append(float(t.env.spot))
             vols.append(float(t.env.get_vol(float(t.env.spot), horizon)))
             rates.append(float(t.env.get_rate(horizon)))
             divs.append(float(t.env.get_div_yield(horizon)))
+        # the backward surfaces are priced on the env's term curves, so the paths drift on their
+        # forwards too
+        step_rates, step_divs = self._step_forwards(keys, market_env, times)
         paths = StatePathGenerator(
             keys=keys, spots=spots, vols=vols, rates=rates, divs=divs,
             corr=self._corr_matrix(keys), grid_times=times,
-            num_paths=self.config.num_paths, seed=self.config.seed).generate()
+            num_paths=self.config.num_paths, seed=self.config.seed,
+            step_rates=step_rates, step_divs=step_divs).generate()
 
         # bridge RNG on a separate deterministic stream (seed+1) so the knock-in
         # bridge uniforms are not coupled to the path-generator draws (MC hygiene),

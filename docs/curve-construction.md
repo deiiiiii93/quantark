@@ -278,12 +278,11 @@ shortcut and were reconciled to the exact formulas.
   already ended returns 0.0 (it used to return a number from the old
   shortcut); `price` is unaffected (`is_expired` returns 0 first). The
   swaption par-rate numerator (`notional·(DF_start − DF_end)`) is untouched.
-- SA-CVA as-of roll-down rolls the rate curve only: a term-structure dividend
-  yield (incl. a `CarryCurve`) is read off the un-rolled
-  base at the future date (pre-existing for the 0.18 interpolated rate curves).
-  SA-CVA has no trading-clock handling: a `TradingClockRateCurve` env is now
-  rolled on its trading axis with a calendar `t0` (unsupported before and
-  still unsupported; refuse or map in a follow-up).
+- SA-CVA as-of roll-down rolls the rate curve and a term-structure dividend
+  yield (incl. a `CarryCurve`; until 0.21.3 the dividend was read off the
+  un-rolled base at the future date). SA-CVA has no trading-clock handling: a
+  `TradingClockRateCurve` env is now rolled on its trading axis with a calendar
+  `t0` (unsupported before and still unsupported; refuse or map in a follow-up).
 - `create_calendar` holiday files cover 2020–2030; dated examples keep
   maturities ≤ 2030 or use `CalendarType.NONE`.
 - Monotone-convex forward continuity at a knot with exactly equal consecutive
