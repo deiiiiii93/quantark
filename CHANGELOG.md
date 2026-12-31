@@ -7,6 +7,16 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **SA-CCR basis and volatility hedging sets** (d291 paragraphs 162-163 and 184; CRE52.46, 52.47 and 52.73); both were
+  refused. A volatility trade goes to its own hedging set, built like the asset class's own ones, at 5 times the
+  supervisory factor. A basis trade names its two risk factors in the new `SACCRTrade.basis_pair` and forms one hedging
+  set per pair (and currency, for rates) at half the factor; `LONG` is long the first factor against the second, so
+  `LONG ("A", "B")` offsets `LONG ("B", "A")`. The breakdown labels them `EQUITY:VOLATILITY` or
+  `IR:USD:BASIS:SOFR-3M/SOFR-OIS`. FX has no basis transactions: a two-currency swap is a regular FX trade. Trades of one
+  basis set that carry different supervisory factors are refused. Results without these trades are unchanged bit for bit.
+
 ## [0.21.3] - 2026-12-31
 
 ### Added

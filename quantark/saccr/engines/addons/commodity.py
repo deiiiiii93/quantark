@@ -18,6 +18,7 @@ from quantark.saccr.models.enums import (
     CommodityHedgingSet,
     CommodityType,
     COMMODITY_TYPE_TO_HEDGING_SET,
+    TransactionType,
 )
 from quantark.saccr.models.netting_set import SACCRNettingSet
 from quantark.saccr.models.trade import SACCRTrade
@@ -29,34 +30,32 @@ from quantark.util.numerical import safe_sqrt
 class CommodityAddOn(BaseAddOn):
     """Commodity derivatives add-on (paragraphs 178-182)."""
 
-    def calculate_with_breakdown(
+    ASSET_CLASS = AssetClass.COMMODITY
+    LABEL = "COMMODITY"
+
+    def _hedging_sets(
         self,
         trades: List[SACCRTrade],
         netting_set: SACCRNettingSet,
-    ) -> Tuple[float, Dict[str, float]]:
-        commodity_trades = [t for t in trades if t.asset_class == AssetClass.COMMODITY]
-        breakdown: Dict[str, float] = {}
-        if not commodity_trades:
-            return 0.0, breakdown
-
+        transaction_type: TransactionType,
+    ) -> Dict[str, float]:
+        """Four hedging sets: energy, metals, agricultural and other (paragraph 161)."""
         trades_by_hs: Dict[CommodityHedgingSet, List[SACCRTrade]] = defaultdict(list)
-        for trade in commodity_trades:
+        for trade in trades:
             trades_by_hs[self._hedging_set(trade)].append(trade)
-
-        total = 0.0
-        for hedging_set, hs_trades in trades_by_hs.items():
-            addon = self._hedging_set_addon(hs_trades, netting_set)
-            breakdown[f"COMMODITY:{hedging_set.name}"] = addon
-            total += addon
-        return total, breakdown
+        return {
+            f"{self.LABEL}:{hedging_set.name}": self._hedging_set_addon(hs_trades, netting_set, transaction_type)
+            for hedging_set, hs_trades in trades_by_hs.items()
+        }
 
     def _hedging_set_addon(
         self,
         trades: List[SACCRTrade],
         netting_set: SACCRNettingSet,
+        transaction_type: TransactionType = TransactionType.REGULAR,
     ) -> float:
         """Single-factor add-on for one hedging set (paragraph 179)."""
-        type_addons = self._type_addons(trades, netting_set)
+        type_addons = self._type_addons(trades, netting_set, transaction_type)
         if not type_addons:
             return 0.0
         rho = SupervisoryParameters.CORRELATION_COMMODITY
@@ -70,6 +69,7 @@ class CommodityAddOn(BaseAddOn):
         self,
         trades: List[SACCRTrade],
         netting_set: SACCRNettingSet,
+        transaction_type: TransactionType = TransactionType.REGULAR,
     ) -> List[float]:
         """Type-level add-ons within a hedging set (paragraph 179)."""
         trades_by_type: Dict[CommodityType, List[SACCRTrade]] = defaultdict(list)
@@ -77,16 +77,11 @@ class CommodityAddOn(BaseAddOn):
             trades_by_type[trade.commodity_type].append(trade)
 
         type_addons: List[float] = []
-        for commodity_type, type_trades in trades_by_type.items():
+        for type_trades in trades_by_type.values():
             effective_notional = 0.0
             for trade in type_trades:
-                adjusted_notional = trade.notional
-                mf = self.get_maturity_factor(trade, netting_set)
-                delta = self._delta(trade)
-                effective_notional += delta * adjusted_notional * mf
-            sf = SupervisoryParameters.get_supervisory_factor(
-                AssetClass.COMMODITY, commodity_type=commodity_type)
-            type_addons.append(sf * effective_notional)
+                effective_notional += self._effective_notional(trade, netting_set)
+            type_addons.append(self._supervisory_factor(type_trades[0], transaction_type) * effective_notional)
         return type_addons
 
     @staticmethod

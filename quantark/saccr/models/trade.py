@@ -7,13 +7,20 @@ Conventions:
   are year-fractions (floats). ``maturity`` is floored at 10 business days
   (``10/250``).
 - All monetary values are in a single reporting currency (no FX conversion).
+- A BASIS trade names its two risk factors in ``basis_pair`` and is LONG the first
+  against the second; its supervisory factor comes from the trade's own rating, index
+  flag or commodity type. FX has no basis transactions: a two-currency float/float swap
+  is a regular FX trade (paragraph 162, footnote 14).
+- A VOLATILITY trade's ``notional`` is the adjusted notional the caller supplies, as for
+  every trade: for an equity or commodity volatility or variance trade that is the
+  referenced volatility (or variance) times the contractual notional.
 - ``currency`` (IR) / ``currency_pair`` (FX) are hedging-set keys only;
   ``currency_pair`` must use the canonical ``"CCY1/CCY2"`` format.
 """
 
 import re
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Tuple
 
 from quantark.saccr.models.enums import (
     AssetClass,
@@ -78,8 +85,11 @@ class SACCRTrade:
     # Position
     position: Position = Position.LONG
 
-    # Transaction type
+    # Transaction type (paragraphs 162-163)
     transaction_type: TransactionType = TransactionType.REGULAR
+    # BASIS only: the two risk factors, e.g. ("SOFR-3M", "SOFR-OIS") or ("BRENT", "HENRY-HUB").
+    # LONG means long the first factor against the second.
+    basis_pair: Optional[Tuple[str, str]] = None
 
     def __post_init__(self):
         """Validate trade parameters (raises :class:`ValidationError`)."""
@@ -101,13 +111,7 @@ class SACCRTrade:
         if not isinstance(self.is_cdo_tranche, bool):
             raise ValidationError(
                 f"is_cdo_tranche must be a bool, got {self.is_cdo_tranche!r}")
-        # BASIS/VOLATILITY require separate hedging sets and SF multipliers
-        # (paragraphs 162-163) that are not implemented; reject rather than
-        # silently treating them as REGULAR.
-        # TODO(saccr): implement BASIS/VOLATILITY hedging-set treatment.
-        if self.transaction_type != TransactionType.REGULAR:
-            raise ValidationError(
-                f"transaction_type {self.transaction_type.name} is not yet supported")
+        self._validate_basis_pair()
 
         validate_positive(self.notional, "notional")
 
@@ -192,3 +196,25 @@ class SACCRTrade:
             if self.attachment_point is None or self.detachment_point is None:
                 raise ValidationError(
                     "CDO tranches require attachment and detachment points")
+
+    def _validate_basis_pair(self) -> None:
+        """A BASIS trade names two distinct risk factors, any other trade none (paragraph 162)."""
+        if self.transaction_type != TransactionType.BASIS:
+            if self.basis_pair is not None:
+                raise ValidationError(
+                    f"basis_pair is for BASIS trades only, got {self.basis_pair!r} on "
+                    f"{self.transaction_type.name}")
+            return
+        if self.asset_class == AssetClass.FX:
+            raise ValidationError(
+                "FX has no basis transactions: a swap between two currencies is a REGULAR FX trade "
+                "(paragraph 162, footnote 14)")
+        pair = self.basis_pair
+        if (not isinstance(pair, (tuple, list)) or len(pair) != 2
+                or not all(isinstance(f, str) and f.strip() for f in pair)):
+            raise ValidationError(
+                f"BASIS trades require basis_pair, two risk-factor names, got {pair!r}")
+        first, second = (f.strip().upper() for f in pair)
+        if first == second:
+            raise ValidationError(f"basis_pair must name two different risk factors, got {pair!r}")
+        self.basis_pair = (first, second)

@@ -12,7 +12,7 @@ from typing import Dict, List, Tuple
 
 from quantark.saccr.engines.addons.base import BaseAddOn
 from quantark.saccr.engines.maths import supervisory_delta
-from quantark.saccr.models.enums import AssetClass
+from quantark.saccr.models.enums import AssetClass, TransactionType
 from quantark.saccr.models.netting_set import SACCRNettingSet
 from quantark.saccr.models.trade import SACCRTrade
 from quantark.saccr.parameters.supervisory import SupervisoryParameters
@@ -23,24 +23,24 @@ from quantark.util.numerical import safe_sqrt
 class EquityAddOn(BaseAddOn):
     """Equity derivatives add-on (paragraphs 176-178)."""
 
-    HEDGING_SET_LABEL = "EQUITY"
+    ASSET_CLASS = AssetClass.EQUITY
+    LABEL = "EQUITY"
 
-    def calculate_with_breakdown(
+    def _hedging_sets(
         self,
         trades: List[SACCRTrade],
         netting_set: SACCRNettingSet,
-    ) -> Tuple[float, Dict[str, float]]:
-        equity_trades = [t for t in trades if t.asset_class == AssetClass.EQUITY]
-        if not equity_trades:
-            return 0.0, {}
-        entity_addons = self._entity_addons(equity_trades, netting_set)
-        total = self._aggregate_single_factor(entity_addons)
-        return total, {self.HEDGING_SET_LABEL: total}
+        transaction_type: TransactionType,
+    ) -> Dict[str, float]:
+        """A single hedging set for the class (paragraph 161)."""
+        return {self.LABEL: self._aggregate_single_factor(
+            self._entity_addons(trades, netting_set, transaction_type))}
 
     def _entity_addons(
         self,
         trades: List[SACCRTrade],
         netting_set: SACCRNettingSet,
+        transaction_type: TransactionType = TransactionType.REGULAR,
     ) -> List[Tuple[float, float]]:
         """Return ``[(entity_addon, correlation), ...]`` (paragraph 176)."""
         trades_by_entity: Dict[str, List[SACCRTrade]] = defaultdict(list)
@@ -58,13 +58,9 @@ class EquityAddOn(BaseAddOn):
                         "all trades must share is_index")
             effective_notional = 0.0
             for trade in entity_trades:
-                adjusted_notional = trade.notional
-                mf = self.get_maturity_factor(trade, netting_set)
-                delta = self._delta(trade)
-                effective_notional += delta * adjusted_notional * mf
+                effective_notional += self._effective_notional(trade, netting_set)
 
-            sf = SupervisoryParameters.get_supervisory_factor(
-                AssetClass.EQUITY, is_index=rep.is_index)
+            sf = self._supervisory_factor(rep, transaction_type)
             correlation = SupervisoryParameters.get_correlation(
                 AssetClass.EQUITY, is_index=rep.is_index)
             entity_addons.append((sf * effective_notional, correlation))

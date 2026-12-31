@@ -17,7 +17,7 @@ from typing import Dict, List, Tuple
 
 from quantark.saccr.engines.addons.base import BaseAddOn
 from quantark.saccr.engines.maths import supervisory_delta
-from quantark.saccr.models.enums import AssetClass
+from quantark.saccr.models.enums import AssetClass, TransactionType
 from quantark.saccr.models.netting_set import SACCRNettingSet
 from quantark.saccr.models.trade import SACCRTrade
 from quantark.saccr.parameters.supervisory import SupervisoryParameters
@@ -26,41 +26,36 @@ from quantark.saccr.parameters.supervisory import SupervisoryParameters
 class FXAddOn(BaseAddOn):
     """Foreign Exchange add-on (paragraphs 170-171)."""
 
-    def calculate_with_breakdown(
+    ASSET_CLASS = AssetClass.FX
+    LABEL = "FX"
+
+    def _hedging_sets(
         self,
         trades: List[SACCRTrade],
         netting_set: SACCRNettingSet,
-    ) -> Tuple[float, Dict[str, float]]:
-        fx_trades = [t for t in trades if t.asset_class == AssetClass.FX]
-        breakdown: Dict[str, float] = {}
-        if not fx_trades:
-            return 0.0, breakdown
-
+        transaction_type: TransactionType,
+    ) -> Dict[str, float]:
+        """One hedging set per currency pair (paragraph 161)."""
         trades_by_pair: Dict[str, List[SACCRTrade]] = defaultdict(list)
-        for trade in fx_trades:
-            pair = self._normalize_currency_pair(trade.currency_pair)
-            trades_by_pair[pair].append(trade)
-
-        total = 0.0
-        for pair, pair_trades in trades_by_pair.items():
-            addon = self._calculate_pair_addon(pair_trades, netting_set)
-            breakdown[f"FX:{pair}"] = addon
-            total += addon
-        return total, breakdown
+        for trade in trades:
+            trades_by_pair[self._normalize_currency_pair(trade.currency_pair)].append(trade)
+        return {
+            f"{self.LABEL}:{pair}": self._calculate_pair_addon(pair_trades, netting_set, transaction_type)
+            for pair, pair_trades in trades_by_pair.items()
+        }
 
     def _calculate_pair_addon(
         self,
         trades: List[SACCRTrade],
         netting_set: SACCRNettingSet,
+        transaction_type: TransactionType = TransactionType.REGULAR,
     ) -> float:
         """Add-on for a single currency-pair hedging set (paragraph 171)."""
         effective_notional = 0.0
         for trade in trades:
-            adjusted_notional = trade.notional  # already in domestic currency (para 171)
-            mf = self.get_maturity_factor(trade, netting_set)
-            delta = self._delta(trade)
-            effective_notional += delta * adjusted_notional * mf
-        return SupervisoryParameters.SF_FX * abs(effective_notional)
+            # the notional is already in domestic currency (paragraph 171)
+            effective_notional += self._effective_notional(trade, netting_set)
+        return self._supervisory_factor(trades[0], transaction_type) * abs(effective_notional)
 
     @staticmethod
     def _delta(trade: SACCRTrade) -> float:

@@ -12,7 +12,7 @@ from typing import Dict, List, Tuple
 
 from quantark.saccr.engines.addons.base import BaseAddOn
 from quantark.saccr.engines.maths import supervisory_duration, supervisory_delta
-from quantark.saccr.models.enums import AssetClass
+from quantark.saccr.models.enums import AssetClass, TransactionType
 from quantark.saccr.models.netting_set import SACCRNettingSet
 from quantark.saccr.models.trade import SACCRTrade
 from quantark.saccr.parameters.supervisory import SupervisoryParameters
@@ -23,24 +23,24 @@ from quantark.util.numerical import safe_sqrt
 class CreditAddOn(BaseAddOn):
     """Credit derivatives add-on (paragraphs 172-175)."""
 
-    HEDGING_SET_LABEL = "CREDIT"
+    ASSET_CLASS = AssetClass.CREDIT
+    LABEL = "CREDIT"
 
-    def calculate_with_breakdown(
+    def _hedging_sets(
         self,
         trades: List[SACCRTrade],
         netting_set: SACCRNettingSet,
-    ) -> Tuple[float, Dict[str, float]]:
-        credit_trades = [t for t in trades if t.asset_class == AssetClass.CREDIT]
-        if not credit_trades:
-            return 0.0, {}
-        entity_addons = self._entity_addons(credit_trades, netting_set)
-        total = self._aggregate_single_factor(entity_addons)
-        return total, {self.HEDGING_SET_LABEL: total}
+        transaction_type: TransactionType,
+    ) -> Dict[str, float]:
+        """A single hedging set for the class (paragraph 161)."""
+        return {self.LABEL: self._aggregate_single_factor(
+            self._entity_addons(trades, netting_set, transaction_type))}
 
     def _entity_addons(
         self,
         trades: List[SACCRTrade],
         netting_set: SACCRNettingSet,
+        transaction_type: TransactionType = TransactionType.REGULAR,
     ) -> List[Tuple[float, float]]:
         """Return ``[(entity_addon, correlation), ...]`` (paragraph 172)."""
         trades_by_entity: Dict[str, List[SACCRTrade]] = defaultdict(list)
@@ -61,18 +61,9 @@ class CreditAddOn(BaseAddOn):
                         "all trades must share is_index, credit_rating and index_grade")
             effective_notional = 0.0
             for trade in entity_trades:
-                adjusted_notional = trade.notional * supervisory_duration(
-                    trade.start_date, trade.end_date)
-                mf = self.get_maturity_factor(trade, netting_set)
-                delta = self._delta(trade)
-                effective_notional += delta * adjusted_notional * mf
+                effective_notional += self._effective_notional(trade, netting_set)
 
-            sf = SupervisoryParameters.get_supervisory_factor(
-                AssetClass.CREDIT,
-                credit_rating=rep.credit_rating,
-                index_grade=rep.index_grade,
-                is_index=rep.is_index,
-            )
+            sf = self._supervisory_factor(rep, transaction_type)
             correlation = SupervisoryParameters.get_correlation(
                 AssetClass.CREDIT, is_index=rep.is_index)
             entity_addons.append((sf * effective_notional, correlation))
@@ -87,6 +78,9 @@ class CreditAddOn(BaseAddOn):
             systematic += rho * addon
             idiosyncratic += (1 - rho ** 2) * addon ** 2
         return float(safe_sqrt(systematic ** 2 + idiosyncratic))
+
+    def _adjusted_notional(self, trade: SACCRTrade) -> float:
+        return trade.notional * supervisory_duration(trade.start_date, trade.end_date)
 
     @staticmethod
     def _delta(trade: SACCRTrade) -> float:

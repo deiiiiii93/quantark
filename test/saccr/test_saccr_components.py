@@ -336,15 +336,6 @@ def test_ir_bucket_boundary_five_years_is_bucket_two():
     assert addon._maturity_bucket(5.0001) == 3
 
 
-def test_trade_rejects_unsupported_transaction_type():
-    from quantark.saccr.models.trade import SACCRTrade
-    from quantark.saccr.models.enums import AssetClass, TransactionType
-    for tt in (TransactionType.BASIS, TransactionType.VOLATILITY):
-        with pytest.raises(ValidationError):
-            SACCRTrade("T", AssetClass.INTEREST_RATE, 1e6, 0.0, currency="USD",
-                       start_date=0, end_date=5, maturity=5, transaction_type=tt)
-
-
 def test_trade_rejects_negative_and_invalid_maturity():
     from quantark.saccr.models.trade import SACCRTrade
     from quantark.saccr.models.enums import AssetClass
