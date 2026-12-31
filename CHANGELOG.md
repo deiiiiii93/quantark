@@ -30,6 +30,10 @@ During 0.x the public API may still change between minor versions.
   the bumped date and carries what the as-of date decides: a coupon as a receivable, a knock-in as state, a knock-out or
   the final row as the end of the note. On a two-year test note (notional 1,000,000) one-day theta is 580, not 0.
   `build_cash_greeks_report` rolled the schedule itself and was right.
+- **Heston and Heston-SLV PDE prices no longer depend on the platform when `v0` equals `theta`.** The variance grid can
+  then put the state exactly halfway between two nodes, and rounding decided which node moved onto it: Linux and macOS
+  prices differed by up to 8.6e-7 relative. The lower node is now always taken. Where rounding picked the upper one,
+  as on Linux CI, prices move by about that much.
 - Theta of a DCN with an `AutocallableCashLeg` raised `ValidationError` on both the event and the folded route, because
   the leg aged and the note did not.
 

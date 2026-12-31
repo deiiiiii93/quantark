@@ -53,8 +53,16 @@ def _unique_sorted(values: list[float], tol: float = 1e-12) -> list[float]:
     return out
 
 
+#: distances to the two nodes around a pinned target that differ by less than this share of their gap are a tie
+_PIN_TIE = 1e-9
+
+
 def _pin_grid_targets(grid: np.ndarray, targets: list[float]) -> np.ndarray:
-    """Move nearest interior nodes exactly onto requested targets while preserving order."""
+    """Move nearest interior nodes exactly onto requested targets while preserving order.
+
+    A target halfway between two nodes takes the lower one. The path-focused variance grid is symmetric about
+    ``v0 == theta``, which puts it there exactly: left to the last digit of the distances, the choice (and the price,
+    by about 1e-6 relative) depended on the platform's rounding."""
     if not targets:
         return grid
 
@@ -64,8 +72,12 @@ def _pin_grid_targets(grid: np.ndarray, targets: list[float]) -> np.ndarray:
     for target in _unique_sorted(targets):
         if target <= pinned[0] or target >= pinned[-1]:
             continue
-        for idx_raw in np.argsort(np.abs(pinned - target)):
-            idx = int(idx_raw)
+        # only the two nodes around the target can move onto it and keep the order
+        above = int(np.searchsorted(pinned, target, side="right"))
+        below = above - 1
+        gap = pinned[above] - pinned[below]
+        upper_is_nearer = (target - pinned[below]) - (pinned[above] - target) > _PIN_TIE * gap
+        for idx in ((above, below) if upper_is_nearer else (below, above)):
             if idx == 0 or idx == n - 1 or idx in used:
                 continue
             if pinned[idx - 1] < target < pinned[idx + 1]:

@@ -21,6 +21,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from autocall_path_reference import CONTRACTS, MARKETS, check_grid  # noqa: E402
+from golden_compare import GOLDEN_REL_TOL  # noqa: E402
 import autocall_reference_builders as B  # noqa: E402
 
 from quantark.asset.equity.engine.mc import LocalVolSnowballMCEngine  # noqa: E402
@@ -189,11 +190,10 @@ def test_heston_adi_n1_on_the_flat_vol_surrogate_statistics():
     assert 0.0 < stats.termination.probability.sum() < 1.0
 
 
-#: The Heston / SLV ADI pins below were captured on arm64 (numpy 2.4.6, scipy 1.17.1). x86_64 CI (numpy 2.5.5,
-#: scipy 1.18.1) prices them 8.6e-7 / 5.2e-7 relative lower (88.67384889573137, 99.34775758713441), the same on
-#: py3.10-3.13; numba and TZ are ruled out, the platform cause is not isolated (open item). A guard that touched the
-#: plain march would raise or move the price far more than this bound.
-HESTON_ADI_PLATFORM_REL = 1e-5
+#: The Heston / SLV ADI pins below were captured on arm64 macOS. Linux CI priced them 8.6e-7 / 5.2e-7 relative lower
+#: until the variance grid stopped choosing between two equally near nodes by rounding
+#: (``test/volmodels/test_adi_grid_pinning.py``); the golden tolerance now covers every platform.
+HESTON_ADI_PLATFORM_REL = GOLDEN_REL_TOL
 
 
 def test_heston_and_slv_adi_plain_snowball_is_unchanged():
