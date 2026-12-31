@@ -285,7 +285,7 @@ def test_equity_single_name_addon_sign_and_sf():
     assert total == pytest.approx(0.32 * 10_000, rel=0.05) and "EQUITY" in bd
 
 
-def test_fx_addon_value_and_pair_normalization_offset():
+def test_fx_addon_value():
     from quantark.saccr.engines.addons.fx import FXAddOn
     from quantark.saccr.models.trade import SACCRTrade
     from quantark.saccr.models.enums import AssetClass, Position
@@ -294,12 +294,6 @@ def test_fx_addon_value_and_pair_normalization_offset():
     total1, bd1 = FXAddOn().calculate_with_breakdown([one], _unmargined([one]))
     assert total1 == pytest.approx(0.04 * 10_000, rel=0.05)
     assert "FX:EUR/USD" in bd1
-    # EUR/USD and USD/EUR are the SAME hedging set (normalized) and offset:
-    two = [one, SACCRTrade("FX2", AssetClass.FX, 10_000, 0, currency_pair="USD/EUR",
-                           start_date=0, end_date=1, maturity=1, position=Position.SHORT)]
-    total2, bd2 = FXAddOn().calculate_with_breakdown(two, _unmargined(two))
-    assert set(bd2) == {"FX:EUR/USD"}            # one normalized hedging set
-    assert total2 == pytest.approx(0.0, abs=1e-6)  # long EUR/USD offsets short USD/EUR
 
 
 def test_commodity_unknown_type_rejected_via_supervisory_lookup():

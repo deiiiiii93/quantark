@@ -14,8 +14,9 @@ Conventions:
 - A VOLATILITY trade's ``notional`` is the adjusted notional the caller supplies, as for
   every trade: for an equity or commodity volatility or variance trade that is the
   referenced volatility (or variance) times the contractual notional.
-- ``currency`` (IR) / ``currency_pair`` (FX) are hedging-set keys only;
-  ``currency_pair`` must use the canonical ``"CCY1/CCY2"`` format.
+- ``currency`` (IR) is a hedging-set key only. ``currency_pair`` (FX) is in the
+  ``"CCY1/CCY2"`` format and gives the direction too: LONG is long CCY1 against CCY2, so
+  long EUR/USD offsets long USD/EUR. State all options on one pair the same way round.
 """
 
 import re

@@ -29,6 +29,11 @@ During 0.x the public API may still change between minor versions.
   rate and yield at maturity while the value surfaces were priced on the curves. On a one-year Snowball the discounted
   value drifted 0.9% from the price with either curve and 1.7% with both; now under 0.1%.
 - Trades on one underlying must share the whole dividend curve in SA-CVA; only the yield at the horizon was compared.
+- **SA-CCR FX trades stated on both orderings of a pair netted the wrong way.** `EUR/USD` and `USD/EUR` shared a hedging
+  set but kept their signs, so long EUR/USD and short USD/EUR, both long EUR, cancelled: an add-on of 0 on 10,000 each
+  instead of 800; long both gave 800 instead of 0. `LONG` is now long the first currency of the pair as the trade states
+  it. FX options stated on both orderings in one netting set are refused, since their supervisory delta depends on the
+  ordering and one must be used per pair (CRE52.59, FAQ1). Books that state each pair one way are unchanged bit for bit.
 
 ## [0.21.3] - 2026-12-31
 
