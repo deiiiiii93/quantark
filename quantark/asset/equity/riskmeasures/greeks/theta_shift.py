@@ -301,18 +301,64 @@ def _accumulator_t0(product, env, env_t1, time_bump):
     return _carried_to_t1(cash * float(env.get_discount_factor(pay)), pay, env, env_t1, time_bump), False
 
 
+# --- the DCN --------------------------------------------------------------------------------------------------
+
+def _dcn_theta_shift(product, env, env_t1, time_bump, state) -> ThetaShift:
+    """``shift_for_theta`` of a DCN. Its times run from its schedule's valuation date, so the contract ages by
+    rebuilding the schedule on the bumped date (contract dates fixed), not by ``time_shift``.
+
+    What ``t0`` decides is the engines' valuation-date row (``observe_valuation_row``): a knock-out ends the note at
+    its payment; a coupon is a receivable; a knock-in, on the row or on a daily knock-in date, is carried on the
+    product. A row the environment places at the valuation instant but dated on or after the bumped date is still
+    ahead there and is not decided here."""
+    from quantark.asset.equity.engine.dcn_valuation import observe_valuation_row
+    from quantark.asset.equity.product.option.dcn_grid import build_dcn_grid_context
+
+    if product.event_times is not None:
+        raise CapabilityError(
+            "theta: a DCN placed on explicit event times (the intraday route's contract) does not age by dates; "
+            "use the intraday route's theta")
+    schedule = product.schedule
+    if env.valuation_date < schedule.valuation_date:    # booked ahead: it does not age before its valuation date
+        rolled_date = max(schedule.valuation_date, env_t1.valuation_date)
+    else:
+        rolled_date = schedule.valuation_date + (env_t1.valuation_date - env.valuation_date)
+    ctx = build_dcn_grid_context(product, env)
+    knocked_in = bool(product.knocked_in_at_valuation or getattr(state, "knocked_in", False)
+                      or (any(d < rolled_date for d in ctx.column_dates[0])
+                          and float(env.spot) <= product.ki_barrier))
+    fixed_pv = 0.0
+    if schedule.monthly[0].observation_date < rolled_date:
+        row = observe_valuation_row(product, env, ctx)
+        if row is not None and row.ends_contract:
+            pay = float(ctx.ko_pay_times[0] if row.knocked_out else ctx.loss_pay_time)
+            return ThetaShift(deepcopy(product), env_t1, state, 0.0, (product, env, pay, time_bump), time_bump)
+        if row is not None and row.coupon_paid:
+            fixed_pv = _carried_to_t1(row.pv, float(ctx.coupon_pay_times[0]), env, env_t1, time_bump)
+    shifted = deepcopy(product)
+    shifted.schedule = replace(schedule.spec, valuation_date=rolled_date).build(schedule.calendar)
+    shifted.knocked_in_at_valuation = knocked_in
+    if state is not None:                               # a dated state is as of its valuation date: moved with the note
+        state = deepcopy(state)
+        state.knocked_in = knocked_in
+        state.advance_to(rolled_date)
+    return ThetaShift(shifted, env_t1, state, fixed_pv, None, time_bump)
+
+
 # --- entry points ---------------------------------------------------------------------------------------------
 
 def shift_for_theta(product, pricing_env, time_bump: float, bumped_date, *, lifecycle_state=None) -> ThetaShift:
     """Decide ``t0``'s observation on the spot, carry its outcome, and move the product to ``bumped_date``."""
-    from quantark.asset.equity.product.option import (AccumulatorOption, BarrierOption, DoubleBarrierOption,
-                                                      DoubleOneTouchOption, DoubleSharkfinOption,
+    from quantark.asset.equity.product.option import (AccumulatorOption, BarrierOption, DCNOption,
+                                                      DoubleBarrierOption, DoubleOneTouchOption, DoubleSharkfinOption,
                                                       KnockInTerminationSnowballOption, KnockOutResetSnowballOption,
                                                       OneTouchOption, PhoenixOption, SingleSharkfinOption,
                                                       SnowballOption)
 
     env_t1 = deepcopy(pricing_env)
     env_t1.valuation_date = bumped_date
+    if isinstance(product, DCNOption):
+        return _dcn_theta_shift(product, pricing_env, env_t1, time_bump, lifecycle_state)
     shifted = deepcopy(product)
     knocked_in, fixed_pv, ended_pay, arrears = False, 0.0, None, None
     accumulator_ended = False
