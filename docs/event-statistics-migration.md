@@ -159,7 +159,7 @@ A statistic listed in `unavailable` is recorded as NaN, never as a stand-in.
    different length from the KO grid.
 6. **REBASED KO-reset on MC** converts to an `EventDistribution` on the absolute candidate axis; cash
    legs value it (an `AutocallableCashLeg` must list every candidate time that carries mass). Folding
-   a REBASED note is still refused (`CapabilityError`).
+   a REBASED note was refused (`CapabilityError`) up to 0.21.2; it now folds on MC.
 7. **`price_with_events(...).npv == price()` bitwise** on every engine. MC trade PVs moved by MC
    noise to the `price()` value (statistics are now recorded on `price()`'s paths); Heston ADI moved
    by 1–2 ULP.

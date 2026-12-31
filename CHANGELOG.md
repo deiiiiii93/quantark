@@ -7,6 +7,32 @@ During 0.x the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **KO-reset snowballs with a separate reset trigger on the Heston and Heston-SLV PDE.** `HestonKOResetSnowballPDESolver`
+  and `HestonSLVKOResetSnowballPDESolver` march the triggered state as a third surface and give price, Greeks, event
+  statistics and folded cash legs; they used to raise `NotImplementedError`. On two one-year notes the price is within
+  0.01 per 100 of the Heston Monte Carlo (0.3 standard errors), and at the flat-vol limit within 0.005 of the 1D PDE.
+  The gap to the 1D PDE is the time step's: 0.045 at 250 steps, the same as the KO-reset without a trigger; use about
+  1,000 steps on a daily knock-in. As on the 1D PDE, the knock-in path statistics are reported unavailable.
+- **PnL explain of DCN positions**, on two snapshots and in the daily explain of `BacktestEngine` and the replay (it was
+  refused). See "DCN positions" in `quantark/pnlexplain/README.md`.
+- **Cash legs fold into a KO-reset whose second schedule starts at the knock-in** (`PostKOScheduleMode.REBASED`), in both
+  `FoldMode`s, on Monte Carlo, the one engine family that prices it. The result equals the event route leg by leg on the
+  same paths. The overlay has one entry per date a knock-in can place a knock-out on, so with a daily knock-in it is
+  large and slow to build (about 1,500 entries and 4 s for two legs on a one-year knock-in schedule, against 0.2 s for
+  the event route): use the event route there.
+
+### Fixed
+
+- **DCN theta, charm, colour and vega-theta were 0 on every engine.** A DCN measures its times from its schedule's
+  valuation date, and the Greeks moved only the environment's date, so the note was priced unaged. The note now rolls to
+  the bumped date and carries what the as-of date decides: a coupon as a receivable, a knock-in as state, a knock-out or
+  the final row as the end of the note. On a two-year test note (notional 1,000,000) one-day theta is 580, not 0.
+  `build_cash_greeks_report` rolled the schedule itself and was right.
+- Theta of a DCN with an `AutocallableCashLeg` raised `ValidationError` on both the event and the folded route, because
+  the leg aged and the note did not.
+
 ## [0.21.2] - 2026-12-30
 
 ### Added
